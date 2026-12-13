@@ -2156,3 +2156,317 @@ fn not_executed_and_unverified_outcomes_have_i18n_keys() {
 	assert_ne!(outcome_i18n_key("not-executed"), "ai.error.unknown");
 	assert_ne!(outcome_i18n_key("unverified"), "ai.error.unknown");
 }
+
+// ------------------------------------------- task-20 Phase A: effects view
+
+/// A real-engine host with one placed clip, so `node.add_effect` has a
+/// host node to attach to. Returns `(adapter, project, clip_id)`.
+fn real_clip_adapter() -> (
+	crate::ai::backend::HostAdapter<crate::opp::OppHost>,
+	crate::oakui::graphops::ProjectRef,
+	String,
+) {
+	use crate::ai::backend::HostAdapter;
+	use crate::oakui::graphops;
+	use crate::opp::OppHost;
+	use quercus_engine_rs::editor::TrackKind;
+
+	let _g = graphops::test_lock();
+	graphops::undo_clear();
+	let project = graphops::create_project();
+	let seq = graphops::create_sequence(&project, "Seq");
+	let media = std::env::temp_dir().join(format!("oak_t20_{}.mp4", std::process::id()));
+	crate::testmedia::write_test_clip(&media, 64, 64, 20, 10).expect("generate media");
+	let footage = graphops::import_footage(&project, &media).expect("import");
+	let clip = graphops::place_footage_clip(&project, seq, footage, TrackKind::Video, 0, 0, 10, 0)
+		.expect("place clip");
+	let host = OppHost::new();
+	host.attach_project(project.clone());
+	(HostAdapter::new(host), project, clip.raw().to_string())
+}
+
+/// Phase A ①: `node.add_effect` on the real engine must be judged
+/// **applied** (the snapshot now carries `ClipInfo.effects`), not
+/// `readback-failed`/`unverified`.
+#[test]
+fn real_add_effect_is_observed_as_applied() {
+	let (mut adapter, project, clip) = real_clip_adapter();
+	use crate::ai::readback::{expectation_for, observes, probe, verify};
+	use oak_extensions::host_services::HostServices;
+
+	// The snapshot must now expose the `effects` face on the clip.
+	let before = probe(&mut adapter).expect("structure snapshot");
+	assert!(
+		observes("node.add_effect", &before),
+		"the snapshot must expose effects so add_effect is observable: {before}"
+	);
+
+	let types = adapter
+		.host()
+		.node_addable_effects(&clip)
+		.expect("list effects");
+	assert!(!types.is_empty(), "the factory must offer effect types");
+	let type_id = types[0].type_id.clone();
+
+	let result = oak_ai_tools::dispatch::execute(
+		&mut adapter,
+		"node.add_effect",
+		json!({"clip": clip, "effect": type_id}),
+	)
+	.expect("add_effect executes");
+	let effect_id = result
+		.as_str()
+		.or_else(|| result["id"].as_str())
+		.expect("effect id")
+		.to_string();
+
+	let after = probe(&mut adapter).expect("snapshot after add");
+	let expect = expectation_for("node.add_effect", &result).expect("an expectation");
+	let report = verify(Some(&before), &after, expect);
+	assert!(
+		report.ok,
+		"add_effect must be judged applied, not readback-failed: {report:?}"
+	);
+	// The new effect id is really in the snapshot.
+	assert!(
+		after.to_string().contains(&effect_id),
+		"the effect id must be observable: {after}"
+	);
+	// Sanity: the chain really holds it.
+	let _ = project;
+}
+
+/// Phase A ②: a no-op `node.add_effect` (re-adding nothing) must not be
+/// misjudged — observability must not manufacture a failure. Here we
+/// verify that a *second* read with no change still reports the id
+/// present (IdsPresent with a changed baseline) rather than erroring.
+#[test]
+fn real_effect_snapshot_does_not_misjudge_a_clean_state() {
+	let (mut adapter, _project, _clip) = real_clip_adapter();
+	use crate::ai::readback::{observes, probe};
+
+	let snap = probe(&mut adapter).expect("structure snapshot");
+	// Observable, and a clean state is a valid snapshot (no panic/false
+	// failure just from reading it).
+	assert!(observes("node.add_effect", &snap), "{snap}");
+	assert!(
+		crate::ai::readback::observes_any(&snap),
+		"the host snapshot carries entities: {snap}"
+	);
+}
+
+/// Phase A ③: transition observability. A clip with **no** transition
+/// omits the `transition` field (serde `skip_serializing_if`), so
+/// `timeline.add_transition` is honestly unobservable until one exists;
+/// once a snapshot carries the field, the tool is observable and judged
+/// by its width changing.
+#[test]
+fn transition_observability_matches_the_snapshot_face() {
+	let (mut adapter, _project, clip) = real_clip_adapter();
+	use crate::ai::readback::{entity_keys, observes, probe};
+
+	// `entity_keys` accepts both the singular host field and the plural.
+	assert!(
+		entity_keys("timeline.add_transition").contains(&"transition"),
+		"add_transition must recognise the host `transition` field"
+	);
+
+	let snap = probe(&mut adapter).expect("structure snapshot");
+	// No transition on the fresh clip ⇒ the field is absent ⇒ the tool is
+	// NOT observable yet (the honest gap, not a false pass).
+	if !snap.to_string().contains("transition") {
+		assert!(
+			!observes("timeline.add_transition", &snap),
+			"a snapshot with no transition face must be unobservable: {snap}"
+		);
+	}
+	// A snapshot that DOES carry a transition is observable.
+	let with_transition = json!({
+		"timeline": { "tracks": [{ "id": "t1", "clips": [{
+			"id": "c1", "transition": { "in_width": {"num":12,"den":1} }
+		}] }] }
+	});
+	assert!(
+		observes("timeline.add_transition", &with_transition),
+		"a transition face makes add_transition observable: {with_transition}"
+	);
+	let _ = clip;
+}
+
+// ------------------------------------- task-24 A4 + A6: rollback + tokens
+
+/// A4-①: a **fallback** that degrades to a non-transactional tool must
+/// not raise the rollback budget. `edit.undo` is Edit-class but
+/// `transactional: false` (it never opens a group), so counting it would
+/// over-spend and walk back into the user's own history — the same rule
+/// the primary path already applies.
+#[test]
+fn a_non_transactional_fallback_does_not_inflate_the_rollback_budget() {
+	let mut agent = plan_agent(seeded_for_plan());
+	// Step 1 fails then degrades to `edit.undo` (Edit-class,
+	// non-transactional): it must contribute 0 to the budget. Step 2 then
+	// fails, triggering the rollback.
+	let plan = Plan::new("fallback to a non-transactional tool, then fail")
+		.push(
+			PlanStep::new(
+				"place",
+				"timeline.place_clip",
+				json!({"track": "no-such-track", "footage": "no-such-footage", "in": 0}),
+			)
+			.on_fail(OnFail::Fallback {
+				tool: "edit.undo".into(),
+				args: json!({}),
+			}),
+		)
+		.push(PlanStep::new(
+			"place again",
+			"timeline.place_clip",
+			json!({"track": "no-such-track", "footage": "no-such-footage", "in": 0}),
+		));
+	let report = agent.run_plan(plan).expect("the plan reports, not errors");
+	assert_eq!(
+		report.trajectory[0].status,
+		StepStatus::Degraded,
+		"{:?}",
+		report.trajectory
+	);
+	let rollback = report
+		.rollback
+		.as_ref()
+		.expect("the failing plan rolls back");
+	// The core A4-① property: the non-transactional fallback (`edit.undo`)
+	// contributed **no** budget, so the rollback spent nothing. This is the
+	// "no double-count" guarantee — had the fallback been counted, `undone`
+	// would be ≥1 and the rollback would have walked into the seeded user
+	// history (the `project.open` seed's own group).
+	assert_eq!(
+		rollback.undone, 0,
+		"a non-transactional fallback must not add budget: {rollback:?}"
+	);
+	// NOTE on state: the fallback *is* `edit.undo`, so it legitimately
+	// popped the seed's `project.open` group before the rollback ran — the
+	// observable track count is therefore not a valid "unchanged" check
+	// here (an undo by design moves state). The budget invariant above is
+	// the property A4-① is about; asserting state-unchanged would be
+	// self-contradictory with an `edit.undo` fallback.
+}
+
+/// A4-②: `project.open` / `project.save` must not be counted toward the
+/// rollback budget. They keep `transactional: true` (the real host's
+/// `project_open`/`project_save` call `require_txn` and need the group's
+/// token), but their committed group pushes **no** `edit.undo`-revertible
+/// row (the host test `project_open_never_enters_the_undo_stack`), so the
+/// budget must exclude them by name — flipping `transactional` to `false`
+/// would starve them of the txn token and break the call outright.
+#[test]
+fn project_open_is_not_counted_in_the_rollback_budget() {
+	use oak_ai_tools::dispatch;
+	// A real transactional write (`timeline.add_track`) pushes a group.
+	let mut backend = seeded_for_plan();
+	let depth_after_open = backend.undo_depth();
+	dispatch::execute(&mut backend, "timeline.add_track", json!({"type": "video"}))
+		.expect("add track");
+	let depth_after_write = backend.undo_depth();
+	assert!(
+		depth_after_write > depth_after_open,
+		"a transactional write must push a group: open={depth_after_open} write={depth_after_write}"
+	);
+	// The registry keeps project.open/save transactional (they need the
+	// txn token) — the budget excludes them by name in agent.rs instead.
+	let open = dispatch::find("project.open").expect("project.open registered");
+	let save = dispatch::find("project.save").expect("project.save registered");
+	assert!(
+		open.transactional,
+		"project.open must stay transactional to receive the host txn token"
+	);
+	assert!(
+		save.transactional,
+		"project.save must stay transactional to receive the host txn token"
+	);
+}
+
+/// A4-③: when there is nothing to undo (no committed group), a matching
+/// baseline must **not** be reported as `restored = true` — the state was
+/// already at the baseline, this rollback restored nothing.
+#[test]
+fn rollback_with_nothing_to_undo_does_not_claim_restored() {
+	let mut backend = seeded_for_plan();
+	// Capture a baseline and write nothing: the state already matches.
+	let baseline = crate::ai::plan::Baseline::capture(&mut backend);
+	let report = crate::ai::plan::rollback_to(&mut backend, &baseline, "step failed", 16);
+	// No undo was issued, so `restored` must be false (nothing restored),
+	// even though the probe matches.
+	assert_eq!(
+		report.undone, 0,
+		"nothing to undo issues no undo: {report:?}"
+	);
+	assert!(
+		!report.restored,
+		"matching with no undo issued must not claim restored: {}",
+		report.detail
+	);
+	assert!(
+		report.detail.contains("nothing to undo"),
+		"the detail must say there was nothing to undo: {}",
+		report.detail
+	);
+}
+
+/// A6: when the token budget is spent **by the response itself**, the run
+/// must execute **zero** of that round's tool_calls and leave no dangling
+/// id in the history (the assistant message is never pushed).
+#[test]
+fn token_overrun_after_the_response_executes_no_tool_calls() {
+	// `max_tokens: 1` passes the round-start check (0 tokens spent) but
+	// the response's own tool arguments (~5 tokens) trip it before any
+	// call runs.
+	let reply = ScriptedLlm::tool_call("timeline.add_track", json!({"type": "video"}));
+	let seeded = seeded_for_plan();
+	let baseline_tracks = timeline_track_count(&seeded);
+	let mut agent = Agent::new(
+		ScriptedLlm::new(vec![reply, ScriptedLlm::say("never reached")]),
+		seeded,
+		AgentConfig {
+			max_rounds: 4,
+			policy: Policy::Auto,
+			model: "test-model".into(),
+			confirm: ConfirmMode::Headless,
+		},
+	)
+	.with_cost_guard(CostGuard {
+		max_tokens: Some(1),
+		..CostGuard::default()
+	});
+
+	let report = agent
+		.run("add a track")
+		.expect("the loop reports, not errors");
+	// The run stopped on the token budget.
+	assert!(
+		report.cost_stop.is_some(),
+		"a spent token budget must stop the run: {report:?}"
+	);
+	// Zero tool calls executed this round.
+	assert_eq!(
+		report.tools.len(),
+		0,
+		"no tool_call may run past the token cap: {:?}",
+		report.tools
+	);
+	// Nothing was written.
+	assert_eq!(
+		timeline_track_count(&agent.backend()),
+		baseline_tracks,
+		"no tool call may have run"
+	);
+	// History is closed: no assistant message carries an unanswered
+	// tool_call id (we never pushed it), so nothing dangles.
+	for message in agent.messages() {
+		if message.role == "assistant" {
+			assert!(
+				message.tool_calls.is_empty(),
+				"an assistant message with tool_calls would dangle: {message:?}"
+			);
+		}
+	}
+}

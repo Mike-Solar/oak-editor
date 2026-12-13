@@ -353,6 +353,21 @@ impl<L: LlmClient, B: EngineBackend + EngineExt> Agent<L, B> {
 			}
 			report.rounds = round;
 
+			// A6: re-check the token budget **after** this response's usage
+			// landed and **before** any tool_call runs. The round-start
+			// check (above) cannot see the tokens this very response just
+			// spent, so without this the loop would happily execute the
+			// whole batch past the cap. Only a response that actually asks
+			// for tool work is stopped here — a plain final answer needs no
+			// budget to be delivered. On a stop we push **no** assistant
+			// message (so no tool_call ids dangle) and execute none of them.
+			let pre_scan = tool_text::scan(response.content.as_deref().unwrap_or_default());
+			let asks_for_tools = !response.tool_calls.is_empty() || pre_scan.saw_markup();
+			if asks_for_tools && let Some(stop) = self.cost_guard.check_tokens(&self.cost_usage) {
+				report.cost_stop = Some(stop);
+				break;
+			}
+
 			if response.tool_calls.is_empty() {
 				// Some models write the call as text instead of using the
 				// function-calling channel; execute that through the very same
@@ -889,7 +904,8 @@ impl<L: LlmClient, B: EngineBackend + EngineExt> Agent<L, B> {
 			let revocable = matches!(
 				class,
 				Some(OperationClass::Edit) | Some(OperationClass::Project)
-			) && transactional;
+			) && transactional
+				&& counts_toward_rollback_budget(&step.tool);
 			let pushed = usize::from(
 				revocable
 					&& (label == "applied" || label == "readback-failed" || label == "unverified"),
@@ -1011,15 +1027,25 @@ impl<L: LlmClient, B: EngineBackend + EngineExt> Agent<L, B> {
 						});
 						break;
 					}
-					// Same rule as the primary call: only a revocable
-					// write's committed group raises the budget — a
-					// fallback that degrades to a write tool must add its
-					// group too, or the rollback under-spends and leaves
-					// the write behind.
+					// Same rule as the primary call: only a revocable,
+					// **transactional** write's committed group raises the
+					// budget — a fallback that degrades to a write tool must
+					// add its group too, or the rollback under-spends and
+					// leaves the write behind. `transactional` is checked
+					// identically to the primary path so a non-grouping
+					// tool (e.g. `edit.undo`) never inflates the budget.
+					let fb_class = class_of_v2(&fallback_tool).or_else(|| class_of(&fallback_tool));
+					let fb_transactional = match dispatch::find(&fallback_tool) {
+						Some(def) => def.transactional,
+						None => {
+							dispatch::find_v2(&fallback_tool).is_some_and(|def| def.transactional)
+						}
+					};
 					let fb_revocable = matches!(
-						class_of_v2(&fallback_tool).or_else(|| class_of(&fallback_tool)),
+						fb_class,
 						Some(OperationClass::Edit) | Some(OperationClass::Project)
-					);
+					) && fb_transactional
+						&& counts_toward_rollback_budget(&fallback_tool);
 					undoable += usize::from(
 						fb_revocable
 							&& (fb_label == "applied"
@@ -1180,6 +1206,19 @@ fn memory_payload(result: Result<Value, error::ToolError>) -> (Value, &'static s
 	}
 }
 
+/// Whether a tool's committed group is one the rollback can actually pop.
+///
+/// Most transactional Edit/Project writes push a real `edit.undo` row, but
+/// `project.open` / `project.save` do **not**: opening swaps the whole
+/// document and saving writes a file — the real host's committed group is
+/// empty (`opp/host.rs` test `project_open_never_enters_the_undo_stack`).
+/// They stay `transactional: true` (they need the group's txn token to
+/// run at all), so the budget excludes them **by name** here; counting them
+/// would inflate the cap past what `edit.undo` can ever spend.
+fn counts_toward_rollback_budget(tool: &str) -> bool {
+	!matches!(tool, "project.open" | "project.save")
+}
+
 /// Turns a gated outcome into the JSON the model reads, plus the log label.
 fn outcome_payload(outcome: GatedOutcome) -> (Value, &'static str) {
 	match outcome {
@@ -1202,16 +1241,27 @@ fn outcome_payload(outcome: GatedOutcome) -> (Value, &'static str) {
 			}),
 			"rejected",
 		),
-		GatedOutcome::Failed { error, feedback } => (
-			json!({
-				"ok": false,
-				"code": error.code,
-				"message": error.message,
-				"retryable": feedback.retryable,
-				"hint": feedback.hint,
-			}),
-			"failed",
-		),
+		GatedOutcome::Failed { error, feedback } => {
+			// A capability gap (e.g. `timeline.add_marker` on a backend
+			// whose host seam cannot reach markers) is not a failure of
+			// the call — it is an honest "this backend cannot do it".
+			// Label it distinctly so the UI shows a gap, not a red error.
+			let label = if error.code == oak_ai_tools::error::CODE_UNSUPPORTED {
+				"unsupported"
+			} else {
+				"failed"
+			};
+			(
+				json!({
+					"ok": false,
+					"code": error.code,
+					"message": error.message,
+					"retryable": feedback.retryable,
+					"hint": feedback.hint,
+				}),
+				label,
+			)
+		}
 	}
 }
 

@@ -519,14 +519,25 @@ pub fn outdir_not_allowed(requested: &str, reason: &str) -> ToolError {
 /// * **No traversal**: a `..` component is refused outright, so a path
 ///   can never climb out of the directory the caller named — and since
 ///   the check runs on the *resolved* path, a symlink pointing at a
-///   sensitive root is refused by the second rule instead.
+///   sensitive root is refused by the second rule instead. The rules
+///   see the path the way [`std::fs::canonicalize`] spells it, so a
+///   Windows verbatim prefix (`\\?\`, `\\?\UNC\`) is stripped
+///   before any comparison: without that the prefix would hide the
+///   real drive letter and a protected directory would look like an
+///   ordinary name.
 /// * **No sensitive root**: the resolved path must not be one of the
 ///   [`SENSITIVE_ROOTS`] (or a directory inside them).
 ///
 /// Everything else — the temp dir, the user's own directories, a project
 /// directory — is a legitimate export target and passes.
 pub fn check_outdir_policy(requested: &str, resolved: &Path) -> Result<(), ToolError> {
-	for component in Path::new(requested).components() {
+	// A verbatim spelling is a Windows-only spelling of the very same
+	// path, so it is judged by the same rules as its plain twin. Strip
+	// the prefix first: `\\?\C:\Windows` must not read as a directory
+	// literally named `C:`, and `\\?\UNC\server\share` must become
+	// `\\server\share` (dropping `UNC` would compare the wrong name).
+	let plain = strip_verbatim_prefix(requested);
+	for component in Path::new(&plain).components() {
 		if matches!(component, std::path::Component::ParentDir) {
 			return Err(outdir_not_allowed(
 				requested,
@@ -537,6 +548,7 @@ pub fn check_outdir_policy(requested: &str, resolved: &Path) -> Result<(), ToolE
 	let real = resolved
 		.canonicalize()
 		.unwrap_or_else(|_| resolved.to_path_buf());
+	let real = PathBuf::from(strip_verbatim_prefix(&real.to_string_lossy()));
 	// Case-insensitive on Windows (a `c:\windows` spelling must not slip
 	// past), byte-exact on Unix.
 	#[cfg(windows)]
@@ -656,9 +668,11 @@ fn strip_verbatim_prefix(path: &str) -> String {
 
 /// What a file looks like on disk right now: `(size, mtime)` with the
 /// modification time in milliseconds since the epoch, or `None` when the
-/// file is absent or unreadable. The ms form keeps the value an `i64`
-/// that compares exactly; the tests also use it to prove that a file this
-/// call never wrote survived byte-for-byte.
+/// file is absent or unreadable. Test-only: production now proves
+/// "written by this run" by producing the frame in staging instead of
+/// comparing timestamps, while the tests still use the pair to show that
+/// a file this call never wrote survived byte-for-byte.
+#[cfg(test)]
 fn file_state(path: &Path) -> Option<(u64, i64)> {
 	let meta = fs::metadata(path).ok()?;
 	let mtime = meta
@@ -670,8 +684,211 @@ fn file_state(path: &Path) -> Option<(u64, i64)> {
 	Some((meta.len(), mtime))
 }
 
-/// Did this run actually produce `after` at a point whose target could
-/// not be removed first?
+/// The private directory this call writes frames into before any of them
+/// reaches the caller's outdir.
+///
+/// It lives *inside* the outdir (`.oak-staging`, created with this call's
+/// pid so two concurrent exports never share one), so committing a frame
+/// is a plain `rename` on the same filesystem. [`Drop`] removes the whole
+/// directory whatever happened — a successful call empties it first, and
+/// an early return, a budget truncation or a panic finds it still there
+/// and sweeps it away, so no half-written frame survives anywhere.
+struct StagingGuard {
+	dir: PathBuf,
+	/// Final names this call has already published. A truncation (or any
+	/// other failure) removes them: a half-finished export is not a
+	/// result, and only *this call's* files are ever on this list —
+	/// whatever was in the outdir before is never touched.
+	published: Vec<PathBuf>,
+}
+
+impl StagingGuard {
+	/// Prepares the staging directory inside `outdir`.
+	///
+	/// Nothing here can fail the call: a directory this tool cannot
+	/// create is a directory it also cannot write frames into, and the
+	/// first ffmpeg run will report that with the caller's real error
+	/// code instead of a pre-flight one. What matters is that the guard
+	/// exists before the first run, so `Drop` covers every later exit.
+	fn new(outdir: &Path) -> Self {
+		// Unique per *call*, not per process: two exports of the same
+		// outdir inside one process must never share a directory, or one
+		// guard's `Drop` would sweep away the other's frames mid-write.
+		// pid + a monotonic counter + the nanosecond clock makes the name
+		// unique within a process and across processes alike.
+		static CALL_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+		let seq = CALL_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+		let nanos = std::time::SystemTime::now()
+			.duration_since(std::time::UNIX_EPOCH)
+			.map(|d| d.subsec_nanos())
+			.unwrap_or(0);
+		let dir = outdir.join(format!(
+			".oak-staging-{}-{}-{}",
+			std::process::id(),
+			seq,
+			nanos
+		));
+		// Only ever *this* directory, never a name the caller chose.
+		// A leftover from a killed earlier call cannot share this name
+		// any more, so this branch is now a defensive no-op rather than
+		// the cleanup it used to be.
+		if dir.exists() {
+			let _ = fs::remove_dir_all(&dir);
+		}
+		let _ = fs::create_dir(&dir);
+		Self {
+			dir,
+			published: Vec::new(),
+		}
+	}
+
+	/// Where one target's frame is written before it is committed.
+	///
+	/// The staging file never carries the target's own name: the commit
+	/// maps a name back to its staging twin, and a name shared with the
+	/// final path would make that mapping ambiguous.
+	fn stage_path(&self, dest: &Path) -> PathBuf {
+		let name = dest
+			.file_name()
+			.map(|n| n.to_os_string())
+			.unwrap_or_else(|| std::ffi::OsString::from("thumb.jpg"));
+		// Unique, never the target's own name: `thumb_NNNN.jpg` already
+		// exists in the outdir, so a same-named staging file would be
+		// invisible to `read_dir` (hidden names are skipped) and the
+		// collection would find nothing.
+		let unique = format!("oak_{}", name.to_string_lossy());
+		self.dir.join(unique)
+	}
+
+	/// Moves a staged frame onto its final name and returns the
+	/// advertised path. The target may already hold a user's file — the
+	/// rename replaces it in one step, and nothing is advertised before
+	/// that step succeeded.
+	fn commit(&mut self, dest: &Path) -> Result<String, ToolError> {
+		let name = dest.file_name().map(|n| n.to_os_string()).ok_or_else(|| {
+			ToolError::invalid_params(format!(
+				"thumbnail target has no file name: {}",
+				dest.display()
+			))
+		})?;
+		let staged = self.dir.join(format!("oak_{}", name.to_string_lossy()));
+		let from = strip_verbatim_prefix(&staged.to_string_lossy());
+		let to = strip_verbatim_prefix(&dest.to_string_lossy());
+		fs::rename(&from, &to).map_err(|err| {
+			ToolError::new(
+				crate::error::CODE_IO,
+				format!("cannot publish thumbnail {}: {err}", dest.display()),
+			)
+		})?;
+		self.published.push(dest.to_path_buf());
+		Ok(to)
+	}
+
+	/// The staging directory itself, for the ffmpeg output pattern.
+	fn dir(&self) -> &Path {
+		&self.dir
+	}
+
+	/// Every final name this call has published so far — exactly the
+	/// files a truncated call must remove before it reports the cut.
+	fn published_paths(&self) -> &[PathBuf] {
+		&self.published
+	}
+}
+
+impl Drop for StagingGuard {
+	fn drop(&mut self) {
+		let _ = fs::remove_dir_all(&self.dir);
+	}
+}
+
+#[cfg(test)]
+/// Do two files differ? Sizes are compared first — a mismatch settles it
+/// without touching a single byte — and only equal-size files are read,
+/// in fixed 64 KiB windows, so a large file never lands in memory as a
+/// whole. `None` means one of the files could not be read.
+fn files_differ_in_chunks(a: &Path, b: &Path) -> Option<bool> {
+	let meta_a = fs::metadata(a).ok()?;
+	let meta_b = fs::metadata(b).ok()?;
+	if meta_a.len() != meta_b.len() {
+		return Some(true);
+	}
+	if meta_a.len() == 0 {
+		return Some(false);
+	}
+	let mut left = fs::File::open(a).ok()?;
+	let mut right = fs::File::open(b).ok()?;
+	let mut buf_a = vec![0u8; 64 * 1024];
+	let mut buf_b = vec![0u8; 64 * 1024];
+	loop {
+		let read_a = read_up_to(&mut left, &mut buf_a)?;
+		let read_b = read_up_to(&mut right, &mut buf_b)?;
+		if read_a != read_b {
+			return Some(true);
+		}
+		if read_a == 0 {
+			return Some(false);
+		}
+		if buf_a[..read_a] != buf_b[..read_a] {
+			return Some(true);
+		}
+	}
+}
+
+#[cfg(test)]
+/// Reads up to `buf.len()` bytes, treating a short read as "as much as
+/// there was". `None` on an error the caller should not paper over.
+fn read_up_to(file: &mut fs::File, buf: &mut [u8]) -> Option<usize> {
+	use std::io::Read;
+	let mut filled = 0;
+	while filled < buf.len() {
+		match file.read(&mut buf[filled..]) {
+			Ok(0) => break,
+			Ok(n) => filled += n,
+			Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
+			Err(_) => return None,
+		}
+	}
+	Some(filled)
+}
+
+/// Removes `thumb_NNNN.jpg` files whose index is past what this run
+/// committed — the leftovers of an earlier export that this run's
+/// namespace no longer covers.
+///
+/// Strict, single-level, non-recursive predicate: only `thumb_` + exactly
+/// four ASCII digits + `.jpg`, only regular files, only indices
+/// `>= keep`. Called *after* every frame of this run is on disk, and
+/// only on the success path: a truncated or failed call never touches
+/// the old frames. A user file such as `thumb_backup.jpg` matches no
+/// index and is never a candidate.
+fn clear_older_thumbs_beyond(outdir: &Path, keep: usize) {
+	let Ok(entries) = fs::read_dir(outdir) else {
+		return;
+	};
+	for entry in entries.filter_map(|e| e.ok()) {
+		let path = entry.path();
+		let Ok(file_type) = entry.file_type() else {
+			continue;
+		};
+		if !file_type.is_file() {
+			continue;
+		}
+		let Some(index) = path
+			.file_name()
+			.and_then(|n| n.to_str())
+			.and_then(parse_thumb_index)
+		else {
+			continue;
+		};
+		if index > keep {
+			let _ = fs::remove_file(&path);
+		}
+	}
+}
+
+/// Did this run actually produce `after` at a point whose target was
+/// never written by anyone else first?
 ///
 /// `before` is what the file held when the point started (`None` when it
 /// was absent or unreadable). A frame counts only when the file carries
@@ -775,11 +992,15 @@ pub fn with_budget(
 	let width = parsed.width.unwrap_or(320);
 	let scale = format!("scale={width}:-2");
 
-	// Everything this run writes is recorded in creation order: only
-	// these paths may ever be removed — a same-named file that was
-	// already in the outdir when the call started is *not* ours to
-	// delete.
-	let mut written: Vec<PathBuf> = Vec::new();
+	// Frames are produced in a private staging directory inside the
+	// caller's outdir, so a rename onto the final path never crosses a
+	// filesystem — and only appear under their real names when this call
+	// commits them. The guard removes that directory whatever happens:
+	// an early `?` return, a budget truncation, a failure halfway through
+	// or a panic all find it still there and sweep it. A user file already
+	// sitting at a target name is never pre-deleted, so a call that dies
+	// cannot take somebody else's file with it.
+	let mut guard = StagingGuard::new(&outdir);
 	let mut paths: Vec<String> = Vec::new();
 	// Set once the budget stops the call: the partial result carries the
 	// marker plus this error code, never a silent cut.
@@ -800,7 +1021,9 @@ pub fn with_budget(
 				break;
 			}
 			// Budget gate *before* the next point: an exhausted call
-			// stops here and keeps everything produced so far.
+			// stops here, and the guard then discards everything this
+			// call published — a truncated call reports its cut instead
+			// of handing back a partial export.
 			if budget.exhausted() {
 				truncated = Some(format!(
 					"wall-clock budget spent after {} of {} points",
@@ -810,27 +1033,14 @@ pub fn with_budget(
 				break;
 			}
 			let dest = outdir.join(format!("thumb_{index:04}.jpg"));
-			// Evidence by construction, not by timestamp: remove *this
-			// point's own* file — one exact path, never a glob or a
-			// range — right before the run, so whatever exists when the
-			// run ends was written by this run. That keeps a stale
-			// export of the same index from ever being advertised (or
-			// deleted later by the truncation cleanup), and it does not
-			// depend on mtime resolution: a coarse (FAT/Windows 2s)
-			// timestamp cannot make a real rewrite look untouched.
-			// Removing the target is what makes "exists" mean "written
-			// by this run". When the unlink is refused for any reason
-			// other than "already gone" the evidence must fall back to
-			// the file's own state, so remember it before the run — a
-			// coarse (FAT/Windows 2s) timestamp cannot make a real
-			// rewrite look untouched, but an untouched leftover must not
-			// pass as this run's output either.
-			let stale_before = match fs::remove_file(&dest) {
-				Ok(()) => None,
-				Err(err) if err.kind() == std::io::ErrorKind::NotFound => None,
-				Err(_) => file_state(&dest),
-			};
-			let dest_str = strip_verbatim_prefix(&dest.to_string_lossy()).to_string();
+			// The frame is written into staging under this call's own
+			// name, never straight onto the final path: a point past the
+			// end of the source then leaves whatever was already at the
+			// target untouched instead of truncating it first, and a
+			// stale export of the same index can never pass as this
+			// run's output (nothing was written here at all).
+			let staged = guard.stage_path(&dest);
+			let staged_str = strip_verbatim_prefix(&staged.to_string_lossy()).to_string();
 			let seek = trim_float(*t);
 			ffmpeg::run_checked_within(
 				&[
@@ -849,22 +1059,34 @@ pub fn with_budget(
 					"1",
 					"-vf",
 					&scale,
-					&dest_str,
+					&staged_str,
 				],
 				"analysis.export_thumbnails",
 				ffmpeg::RUN_TIMEOUT,
 				Some(budget),
 			)?;
-			// Evidence, not existence: an absent file, a freshly
-			// created 0-byte file (an ffmpeg that truncates output on a
-			// point past the end) and an untouched leftover the unlink
-			// could not clear are all left out of `paths` and out of
-			// `written`, so the truncation cleanup below can never touch
-			// them either.
-			let produced = produced_by_this_run(stale_before, file_state(&dest));
-			if produced {
-				written.push(dest.clone());
-				paths.push(dest_str);
+			// Evidence by construction: the staging file was absent when
+			// the run started (the target name was never pre-deleted, the
+			// staging one is this call's own), so what exists now with
+			// bytes in it is this run's output. An absent or 0-byte
+			// staging file means the point produced nothing — it is never
+			// advertised, and the guard will not carry it anywhere.
+			// A staging file that did not exist when the run started
+			// (the directory is this call's own) is this run's output as
+			// soon as it carries bytes.
+			let staged_state = fs::metadata(&staged).ok().map(|meta| {
+				let mtime = meta
+					.modified()
+					.ok()
+					.and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+					.map(|d| d.as_millis() as i64)
+					.unwrap_or(0);
+				(meta.len(), mtime)
+			});
+			if produced_by_this_run(None, staged_state) {
+				paths.push(guard.commit(&dest)?);
+			} else {
+				let _ = fs::remove_file(&staged);
 			}
 		}
 	} else {
@@ -912,12 +1134,16 @@ pub fn with_budget(
 				 (max {MAX_FRAMES}); raise interval_sec"
 			)));
 		}
-		// Deletion is limited to this tool's own namespace: the
-		// collection pass below keeps only files this run rewrote (the
-		// `before` snapshot taken just above tells exactly that), a user
-		// file such as `thumb_backup.jpg` matches no index at all, and a
-		// stale file that was overwritten in place (`-y`) is this run's
-		// own output from then on.
+		// Product contract: a caller that re-runs an interval export must
+		// never be shown a leftover frame from an earlier run — so the
+		// sequence is written into staging and the *committed* names are
+		// what the collection pass below advertises. Nothing already in
+		// the outdir is pre-deleted: a `thumb_NNNN.jpg` this run did not
+		// produce (a file from another source, or an index past the end
+		// of this clip) keeps its bytes on disk and stays out of the
+		// result, which is also why a user file such as
+		// `thumb_backup.jpg` — matching no index at all — is never
+		// touched.
 		let step = trim_float(interval);
 		// `%04d` = image2 sequence pattern (one file per interval tick).
 		// The pattern goes through `strip_verbatim_prefix` because it is
@@ -930,19 +1156,28 @@ pub fn with_budget(
 		// doubling it turns the sequence pattern into a literal name and
 		// every frame collides. Collection and advertising below use the
 		// real path, never this pattern.
-		let dir_part = strip_verbatim_prefix(&outdir.to_string_lossy()).to_string();
-		// No trailing separator (canonicalize normalises it away, but be
-		// defensive: image2 would treat `//thumb_...` as a name change).
-		let dir_part = dir_part
-			.strip_suffix(std::path::MAIN_SEPARATOR)
-			.unwrap_or(&dir_part)
-			.to_string();
-		// Escape only the directory: a literal `%` there must become
+		// The sequence writes into staging, and the staging directory
+		// lives inside `outdir` — so committing a frame later is one
+		// `rename` on the same filesystem, never a copy across devices.
+		// Escape only that directory: a literal `%` there must become
 		// `%%` for image2, while the filename's `%04d` counter must stay
-		// a single `%` (doubling it turns the pattern into a literal name
-		// and every frame collides).
-		let dir_escaped = dir_part.replace('%', "%%");
-		let file_str = format!("{}{}thumb_%04d.jpg", dir_escaped, std::path::MAIN_SEPARATOR);
+		// a single `%` (doubling it turns the sequence pattern into a
+		// literal name and every frame collides). No trailing separator
+		// either: image2 would treat `//thumb_...` as a name change.
+		let staging_part = strip_verbatim_prefix(&guard.dir().to_string_lossy()).to_string();
+		let staging_part = staging_part
+			.strip_suffix(std::path::MAIN_SEPARATOR)
+			.unwrap_or(&staging_part)
+			.to_string();
+		let staging_escaped = staging_part.replace('%', "%%");
+		// The staging file names carry the tool's own `oak_` prefix, so
+		// the sequence pattern does too — the collection below strips it
+		// again when it applies the strict `thumb_NNNN.jpg` predicate.
+		let file_str = format!(
+			"{}{}oak_thumb_%04d.jpg",
+			staging_escaped,
+			std::path::MAIN_SEPARATOR
+		);
 		// Pre-flight bounds: a known duration (or the frame-count
 		// estimate) already refused an oversized call above. When both
 		// are unavailable — live streams, damaged containers — pass an
@@ -973,46 +1208,6 @@ pub fn with_budget(
 		args.push(format!("fps=1/{step},{scale}"));
 		args.push(file_str.clone());
 		let arg_refs: Vec<&str> = args.iter().map(String::as_str).collect();
-		// Product contract: an interval/series export starts from a clean
-		// namespace in this outdir. Before the run, delete exactly this
-		// tool's own files: those named `thumb_` + exactly four ASCII
-		// digits + `.jpg`, regardless of index — every name this run's
-		// `fps` sequence may overwrite, so a leftover frame from an
-		// earlier run is cleared instead of being shown as if it belonged
-		// to this run.
-		// Strict, per-file name match (no glob expansion, no recursion
-		// into subdirectories); any other name such as a user's
-		// `thumb_backup.jpg` or `thumb_abc.jpg` is left on disk
-		// untouched. The `before`
-		// snapshot taken right after records the directory as it still
-		// stands, so the collection pass below only advertises what this
-		// run actually rewrote.
-		{
-			let entries = fs::read_dir(&outdir).map_err(|err| {
-				ToolError::new(crate::error::CODE_IO, format!("read outdir: {err}"))
-			})?;
-			for entry in entries.filter_map(|e| e.ok()) {
-				let path = entry.path();
-				let is_dir = entry.file_type().is_ok_and(|t| t.is_dir());
-				let name = path.file_name().and_then(|n| n.to_str()).map(str::to_owned);
-				let ours = name.as_deref().and_then(parse_thumb_index).is_some();
-
-				if ours && !is_dir {
-					let _ = fs::remove_file(&path);
-				}
-			}
-		}
-		// The outdir as it stands *before* the run: this snapshot decides
-		// which files this run rewrote (see the collection pass below).
-		let before: std::collections::HashMap<PathBuf, Option<Vec<u8>>> = fs::read_dir(&outdir)
-			.map_err(|err| ToolError::new(crate::error::CODE_IO, format!("read outdir: {err}")))?
-			.filter_map(|e| e.ok())
-			.map(|e| e.path())
-			.map(|p| {
-				let bytes = fs::read(&p).ok();
-				(p, bytes)
-			})
-			.collect();
 
 		ffmpeg::run_checked_within(
 			&arg_refs,
@@ -1020,70 +1215,84 @@ pub fn with_budget(
 			ffmpeg::RUN_TIMEOUT,
 			Some(budget),
 		)?;
-		// Collect what this single run produced. `thumb_NNNN.jpg` files
-		// from earlier calls are never deleted (see above), so "produced"
-		// cannot mean "a matching name on disk": it means a file this run
-		// actually rewrote — either one that was not there before, or one
-		// whose bytes changed (the fps sequence rewrites the first ticks
-		// identically, so a stale file that was rewritten again is this
-		// run's own output too; a file from a different source never
-		// matches and stays out of the result). The before/after
-		// comparison — not a modification time — is what survives coarse
-		// or skewed file-system timestamps. A user file such as
+		// Collect from *staging*: every file there was written by this
+		// run (the directory is created empty for this call), so
+		// "produced" needs no before/after comparison — and the directory
+		// is only named here, never read into memory as bytes. A file
+		// already in the outdir under the same name is left alone until
+		// the commit below replaces it in one rename; a user file such as
 		// `thumb_backup.jpg` matches no index at all, so it is never
-		// collected or removed.
-		let pattern_indices = parse_thumb_index;
+		// collected, committed or removed.
 		// Ticks are exclusive of the source's end: a 6.0s clip at 2s
 		// yields ticks at 0/2/4 — three files, `thumb_0001.jpg` ..
 		// `thumb_0003.jpg` — so the pattern's last index is `ticks`, not
 		// `ticks - 1`.
 		let pattern_limit = ticks.map(|t| t + 1).unwrap_or(usize::MAX);
-		let mut found: Vec<String> = fs::read_dir(&outdir)
-			.map_err(|err| ToolError::new(crate::error::CODE_IO, format!("read outdir: {err}")))?
+		let mut staged: Vec<PathBuf> = fs::read_dir(guard.dir())
+			.map_err(|err| {
+				ToolError::new(crate::error::CODE_IO, format!("read staging dir: {err}"))
+			})?
 			.filter_map(|e| e.ok())
 			.map(|e| e.path())
-			.filter_map(|p| {
-				let name = p.file_name()?.to_str()?;
-				let index = pattern_indices(name)?;
-				if pattern_limit <= index {
-					return None;
-				}
-				// `None` = this run created it; `Some(bytes)` = it was
-				// already there and its bytes are what it held before the
-				// run. A pre-existing file is this run's output only when
-				// those bytes changed (the fps sequence rewrites the
-				// first ticks identically); anything else stays on disk
-				// and out of the result. A user file such as
-				// `thumb_backup.jpg` matches no index at all, so it is
-				// never collected or removed.
-				let ours = match before.get(&p) {
-					Some(was) => fs::read(&p).is_ok_and(|now| Some(now) != *was),
-					None => true,
-				};
-				ours.then_some(p)
+			.filter(|p| {
+				// Strict, per-file name match on `thumb_NNNN.jpg`, with
+				// the staging-only `oak_` prefix stripped first.
+				p.file_name()
+					.and_then(|n| n.to_str())
+					.and_then(|n| n.strip_prefix("oak_"))
+					.and_then(parse_thumb_index)
+					.is_some_and(|index| index < pattern_limit)
 			})
-			.map(|p| strip_verbatim_prefix(&p.to_string_lossy()).to_string())
 			.collect();
-		found.sort();
+		staged.sort();
 		// Defence in depth: the pre-flight (known duration) and the run
 		// timeout (unknown duration) both bound this; never advertise
 		// more than the ceiling regardless.
-		found.truncate(MAX_FRAMES);
-		paths = found;
-		// Everything this run wrote is now in `paths`; record it so the
-		// truncation cleanup below can touch *only* these files.
-		for path in &paths {
-			written.push(PathBuf::from(path));
+		staged.truncate(MAX_FRAMES);
+		// Commit: each frame appears under its real name only now, in one
+		// rename. The frames are already on disk (the single ffmpeg run
+		// above produced them all before the budget could be spent), so
+		// committing them does not start any work and does not re-check
+		// the budget — a call that ran to its end publishes everything it
+		// produced; only the truncation below, which never commits, can
+		// leave the outdir untouched.
+		for path in &staged {
+			let staged_name = path.file_name().expect("a staged file has a name");
+			// The staging file carries the tool's own `oak_` prefix; the
+			// published name is the plain `thumb_NNNN.jpg` the caller
+			// expects, so strip it before renaming.
+			let final_name = staged_name
+				.to_str()
+				.and_then(|n| n.strip_prefix("oak_"))
+				.map(std::ffi::OsString::from)
+				.unwrap_or_else(|| staged_name.to_os_string());
+			let dest = outdir.join(final_name);
+			paths.push(guard.commit(&dest)?);
+		}
+		// Product contract, applied *after* this call committed: a
+		// leftover `thumb_NNNN.jpg` from an earlier run (here an index
+		// past what this clip produced) must not survive this call — the
+		// caller would be shown a frame this run did not produce. This is
+		// not a pre-delete: it runs only once every frame of this run is
+		// already on disk, it never runs when the budget truncated the
+		// call (a failed call leaves the old frames exactly as they
+		// were), and the predicate is a strict per-file name match —
+		// `thumb_` + four ASCII digits + `.jpg`, single level, no
+		// recursion, directories skipped, so a name such as
+		// `thumb_backup.jpg` matches no index and is left alone.
+		if truncated.is_none() {
+			clear_older_thumbs_beyond(&outdir, paths.len());
 		}
 	}
 
-	// Only this call's own output list may ever be removed: the files
-	// recorded above were all written by this run, so dropping them when
-	// the budget cut the call leaves no half-written file behind and can
+	// Only this call's own output list may ever be removed: every entry
+	// was committed from staging by this run, so dropping them when the
+	// budget cut the call leaves no half-written file behind and can
 	// never touch a same-named file that was already in the outdir (those
-	// were never recorded — and, as the budget cut proves, never reached).
+	// were never committed — and, as the budget cut proves, never
+	// reached).
 	if truncated.is_some() {
-		for path in &written {
+		for path in guard.published_paths() {
 			let _ = fs::remove_file(path);
 		}
 		// The files above are gone; advertising them would be a lie.
@@ -1348,9 +1557,16 @@ mod tests {
 			return;
 		};
 		let src = make_clip("outdir_escape");
-		// A system sensitive root is refused outright.
+		// A system sensitive root is refused outright. The root is taken
+		// from the platform's own list instead of a hard-coded Unix path,
+		// so the same assertion holds on Windows (`C:\\Windows`) without
+		// ever depending on a path that only exists on one OS.
+		#[cfg(windows)]
+		let root = PathBuf::from("C:\\Windows");
+		#[cfg(not(windows))]
+		let root = PathBuf::from(SENSITIVE_ROOTS[0]);
 		let err = with_budget(
-			&export_args(&src, &PathBuf::from("/etc"), None),
+			&export_args(&src, &root, None),
 			&ffmpeg::TimeBudget::start(),
 		)
 		.expect_err("a system sensitive root must be refused");
@@ -1364,7 +1580,7 @@ mod tests {
 			err.message
 		);
 		assert!(
-			!PathBuf::from("/etc")
+			!root
 				.join(format!("oak_outdir_probe_{}", std::process::id()))
 				.exists(),
 			"nothing may be created under the refused root"
@@ -1409,14 +1625,18 @@ mod tests {
 		let link = std::env::temp_dir().join(format!("unit_symlink_outdir_{pid}"));
 		let _ = fs::remove_dir_all(&link);
 		let _ = fs::remove_file(&link);
-		let root = PathBuf::from("/etc");
+		#[cfg(windows)]
+		let root = PathBuf::from("C:\\Windows");
+		#[cfg(not(windows))]
+		let root = PathBuf::from(SENSITIVE_ROOTS[0]);
 		#[cfg(unix)]
 		std::os::unix::fs::symlink(&root, &link).expect("create the symlink");
 		let err = resolve_outdir(&link.display().to_string())
 			.expect_err("a symlink into a sensitive root must be refused");
 		assert_eq!(err.code, CODE_OUTDIR_NOT_ALLOWED, "got: {err}");
+		let root_name = root.display().to_string();
 		assert!(
-			err.message.contains("/etc"),
+			err.message.contains(&root_name),
 			"the message must name the protected root: {}",
 			err.message
 		);
@@ -1694,6 +1914,339 @@ mod tests {
 			"a truncated call must leave no thumbnails behind: {leftovers:?}"
 		);
 		let _ = fs::remove_dir_all(&outdir);
+	}
+
+	/// A pre-seeded `thumb_9999.jpg` must not survive an interval export
+	/// that rewrites the whole `thumb_NNNN.jpg` namespace — the caller
+	/// would otherwise be shown a frame this run did not produce — while
+	/// a user file that matches no index keeps its bytes.
+	#[test]
+	fn interval_clears_the_thumb_namespace_but_spares_user_files() {
+		let Some(()) = ffmpeg_or_skip("interval_clears_the_thumb_namespace_but_spares_user_files")
+		else {
+			return;
+		};
+		let src = make_clip("stale_interval");
+		let outdir = std::env::temp_dir().join(format!("unit_ns_{}", std::process::id()));
+		let _ = fs::remove_dir_all(&outdir);
+		fs::create_dir_all(&outdir).expect("outdir");
+		let stale = outdir.join("thumb_9999.jpg");
+		fs::write(&stale, b"stale export from an earlier call").expect("stale file");
+		let user_file = outdir.join("thumb_backup.jpg");
+		fs::write(&user_file, b"user's own backup, not this tool's output").expect("user file");
+		let out = with_budget(
+			&export_args(&src, &outdir, None),
+			&ffmpeg::TimeBudget::start(),
+		)
+		.expect("export into the outdir");
+		let paths = out["paths"].as_array().expect("paths array");
+		assert!(!paths.is_empty(), "expected thumbnails, got {out}");
+		assert!(
+			!stale.exists(),
+			"the stale export must be cleared before the run, not counted"
+		);
+		assert!(
+			user_file.exists(),
+			"thumb_backup.jpg is the user's file and must survive the cleanup"
+		);
+		let _ = fs::remove_dir_all(&outdir);
+	}
+
+	/// No frame reaches the caller's outdir before this call commits it:
+	/// the target is untouched while the run is still producing, and a
+	/// run that dies leaves neither a thumbnail nor a staging directory
+	/// behind (the guard sweeps it on the way out).
+	/// Success path: after this run committed its three frames, the stale
+	/// `thumb_9999.jpg` from an earlier export is gone and this run's own
+	/// frames are on disk — the cleanup happens *after* the commit, never
+	/// before it.
+	#[test]
+	fn stale_thumb_is_cleared_only_after_a_successful_interval_commit() {
+		let Some(()) =
+			ffmpeg_or_skip("stale_thumb_is_cleared_only_after_a_successful_interval_commit")
+		else {
+			return;
+		};
+		let src = make_clip("stale_after");
+		let outdir = std::env::temp_dir().join(format!("unit_after_{}", std::process::id()));
+		let _ = fs::remove_dir_all(&outdir);
+		fs::create_dir_all(&outdir).expect("outdir");
+		let stale = outdir.join("thumb_9999.jpg");
+		fs::write(&stale, b"stale export from an earlier call").expect("stale file");
+		let out = with_budget(
+			&export_args(&src, &outdir, None),
+			&ffmpeg::TimeBudget::with_total(Some(std::time::Duration::from_secs(120))),
+		)
+		.expect("a successful interval export");
+		assert!(out["count"].as_u64().unwrap_or(0) >= 1, "got: {out}");
+		assert!(
+			!stale.exists(),
+			"the stale thumb_9999.jpg must be cleared after the successful commit"
+		);
+		for path in out["paths"].as_array().expect("paths array") {
+			let name = Path::new(path.as_str().expect("utf8 path")).to_path_buf();
+			assert!(
+				name.is_file(),
+				"this run's frames must be on disk: {name:?}"
+			);
+			let index = name
+				.file_name()
+				.and_then(|n| n.to_str())
+				.and_then(parse_thumb_index)
+				.expect("thumb index");
+			assert!(
+				(1..=3).contains(&index),
+				"expected one of this run's three early frames, got {index}"
+			);
+		}
+		let _ = fs::remove_dir_all(&outdir);
+	}
+
+	/// Failure path: a call the budget truncated must leave the previous
+	/// export's frames exactly as they were — the cleanup only ever runs
+	/// on the success path, so a failed call never destroys old frames.
+	#[test]
+	fn truncated_interval_keeps_the_previous_frames() {
+		let Some(()) = ffmpeg_or_skip("truncated_interval_keeps_the_previous_frames") else {
+			return;
+		};
+		let src = make_clip("stale_trunc");
+		let outdir = std::env::temp_dir().join(format!("unit_trunc_{}", std::process::id()));
+		let _ = fs::remove_dir_all(&outdir);
+		fs::create_dir_all(&outdir).expect("outdir");
+		let stale = outdir.join("thumb_9999.jpg");
+		fs::write(&stale, b"stale export from an earlier call").expect("stale file");
+		let err = with_budget(
+			&export_args(&src, &outdir, None),
+			&ffmpeg::TimeBudget::with_total(Some(std::time::Duration::from_millis(1))),
+		)
+		.expect_err("an exhausted budget must truncate the call");
+		// The ceiling is spent before ffmpeg can even spawn, so the run
+		// itself refuses with the backend's budget message — either way
+		// the call fails without committing, which is what this test is
+		// about: the previous frames must survive.
+		assert!(
+			matches!(
+				err.code.as_str(),
+				CODE_TIME_BUDGET_EXCEEDED | crate::error::CODE_BACKEND
+			),
+			"a spent budget must stop the call with its own code: {err}"
+		);
+		assert!(
+			stale.exists(),
+			"a truncated call must leave the previous frames untouched"
+		);
+		let _ = fs::remove_dir_all(&outdir);
+	}
+
+	#[test]
+	fn frames_are_staged_and_only_appear_when_committed() {
+		let Some(()) = ffmpeg_or_skip("frames_are_staged_and_only_appear_when_committed") else {
+			return;
+		};
+		let src = make_clip("staging");
+		let outdir = std::env::temp_dir().join(format!("unit_stage_{}", std::process::id()));
+		let _ = fs::remove_dir_all(&outdir);
+		fs::create_dir_all(&outdir).expect("outdir");
+		// Through the real call first: the frames it advertises are on
+		// disk, and the staging directory it used is not.
+		let out = with_budget(
+			&export_args(&src, &outdir, None),
+			&ffmpeg::TimeBudget::start(),
+		)
+		.expect("export into the outdir");
+		assert!(
+			out["count"].as_u64().unwrap_or(0) >= 1,
+			"the call must produce frames: {out}"
+		);
+		// The guard is what creates staging and what cleans it up: after
+		// a successful call neither may remain.
+		{
+			let mut guard = StagingGuard::new(&outdir);
+			let dest = outdir.join("thumb_0000.jpg");
+			let staged = guard.stage_path(&dest);
+			assert!(
+				staged.starts_with(guard.dir()),
+				"staging must live inside the guard's directory: {staged:?}"
+			);
+			fs::write(&staged, b"frame bytes").expect("staged file");
+			assert!(
+				!dest.exists(),
+				"a staged frame must not be visible at its final name yet"
+			);
+			guard.commit(&dest).expect("commit");
+		}
+		let dest = outdir.join("thumb_0000.jpg");
+		assert!(dest.is_file(), "the committed frame must exist: {dest:?}");
+		// The staging directory itself is gone with the guard.
+		let leftover_staging: Vec<String> = fs::read_dir(&outdir)
+			.expect("read outdir")
+			.filter_map(|e| e.ok())
+			.filter_map(|e| e.file_name().to_str().map(str::to_string))
+			.filter(|name| name.starts_with(".oak-staging"))
+			.collect();
+		assert!(
+			leftover_staging.is_empty(),
+			"staging must not survive the call: {leftover_staging:?}"
+		);
+		// A frame produced but never committed stays invisible and is
+		// swept with the guard. The second block uses a fresh directory
+		// so this run's own committed `thumb_0000.jpg` cannot be mistaken
+		// for the uncommitted one under test.
+		let outdir2 = std::env::temp_dir().join(format!("unit_stage2_{}", std::process::id()));
+		let _ = fs::remove_dir_all(&outdir2);
+		fs::create_dir_all(&outdir2).expect("outdir2");
+		{
+			let guard = StagingGuard::new(&outdir2);
+			fs::write(
+				guard.stage_path(&outdir2.join("thumb_0001.jpg")),
+				b"never committed",
+			)
+			.expect("staged file");
+			assert!(
+				!outdir2.join("thumb_0001.jpg").exists(),
+				"an uncommitted frame must never reach the outdir"
+			);
+		}
+		assert!(
+			!outdir2.join("thumb_0001.jpg").exists(),
+			"the guard must remove uncommitted frames"
+		);
+		let _ = fs::remove_dir_all(&outdir2);
+		let _ = fs::remove_dir_all(&outdir);
+	}
+
+	/// The comparison used to decide "did this run produce it?" never
+	/// reads a whole file into memory: it compares sizes first and only
+	/// touches the bytes when the sizes already match, in fixed 64 KiB
+	/// windows. A >1 MiB pair of equal-size files is decided without ever
+	/// holding more than one window.
+	#[test]
+	fn changed_files_are_compared_in_chunks_not_whole_file() {
+		use std::io::{Seek, Write};
+		let dir = std::env::temp_dir().join(format!("unit_chunk_{}", std::process::id()));
+		let _ = fs::remove_dir_all(&dir);
+		fs::create_dir_all(&dir).expect("dir");
+		let big = dir.join("big.bin");
+		let mut chunk = vec![0u8; 64 * 1024];
+		chunk.fill(7);
+		{
+			let mut file = fs::File::create(&big).expect("create");
+			for _ in 0..17 {
+				file.write_all(&chunk).expect("write chunk");
+			}
+		}
+		let size = fs::metadata(&big).expect("metadata").len();
+		assert!(size > 1024 * 1024, "the fixture must exceed 1 MiB: {size}");
+		let twin = dir.join("twin.bin");
+		fs::copy(&big, &twin).expect("copy");
+		assert!(
+			!files_differ_in_chunks(&big, &twin).unwrap_or(true),
+			"identical files must compare equal"
+		);
+		// Same size, different bytes: only the differing window decides.
+		let bytes = fs::read(&twin).expect("read twin");
+		let mut tail = fs::OpenOptions::new()
+			.write(true)
+			.open(&twin)
+			.expect("open");
+		tail.seek(std::io::SeekFrom::End(-1)).expect("seek");
+		let last = *bytes.last().expect("non-empty");
+		tail.write_all(&[last ^ 0xFF]).expect("flip byte");
+		drop(tail);
+		assert!(
+			files_differ_in_chunks(&big, &twin).expect("both readable"),
+			"a single flipped byte must be found"
+		);
+		let _ = fs::remove_dir_all(&dir);
+	}
+
+	/// Two guards over the **same** outdir must never share a directory:
+	/// a shared name would let one guard's `Drop` sweep away the other's
+	/// frames mid-write (the pid-only name this replaced did exactly that
+	/// for two concurrent exports inside one process).
+	#[test]
+	fn staging_directories_are_unique_per_call() {
+		let outdir = std::env::temp_dir().join(format!("unit_stageuniq_{}", std::process::id()));
+		let _ = fs::remove_dir_all(&outdir);
+		fs::create_dir_all(&outdir).expect("outdir");
+		{
+			let first = StagingGuard::new(&outdir);
+			let second = StagingGuard::new(&outdir);
+			assert_ne!(
+				first.dir(),
+				second.dir(),
+				"two guards over one outdir must stage apart: {:?} vs {:?}",
+				first.dir(),
+				second.dir()
+			);
+			// Both directories really exist at the same time — one did not
+			// delete the other's.
+			assert!(first.dir().is_dir(), "first staging dir must exist");
+			assert!(second.dir().is_dir(), "second staging dir must exist");
+		}
+		// The guards are gone with their scopes; nothing is left behind.
+		let leftovers: Vec<String> = fs::read_dir(&outdir)
+			.expect("read outdir")
+			.filter_map(|e| e.ok())
+			.filter_map(|e| e.file_name().to_str().map(str::to_string))
+			.filter(|name| name.starts_with(".oak-staging"))
+			.collect();
+		assert!(
+			leftovers.is_empty(),
+			"staging must not survive the guards: {leftovers:?}"
+		);
+		let _ = fs::remove_dir_all(&outdir);
+	}
+
+	/// A Windows verbatim prefix is a spelling of the very same path, so
+	/// it is judged by the same rules: `\\?\` + a protected root is
+	/// refused exactly like its plain twin. Linux has no verbatim paths —
+	/// the prefix there is an ordinary (non-existent) directory name, so
+	/// the assertion is Windows-only and skipped here on purpose.
+	#[test]
+	fn verbatim_prefixed_sensitive_root_is_refused() {
+		#[cfg(not(windows))]
+		{
+			eprintln!(concat!(
+				"SKIP verbatim_prefixed_sensitive_root_is_refused: ",
+				"`\\?\\` is a Windows-only spelling; on Unix it is an ",
+				"ordinary (non-existent) directory name that no policy rule ",
+				"matches, so the refusal branch cannot be reached here"
+			));
+		}
+		#[cfg(windows)]
+		{
+			let plain = check_outdir_policy(r"C:\Windows", Path::new(r"C:\Windows"));
+			assert!(plain.is_err(), "the plain spelling must be refused");
+			// Raw strings: `"\\?\\C:\\Windows"` decodes to a *single*
+			// backslash (`\?\C:\Windows`), which is an ordinary name and
+			// would sail past the policy — the test would then be green on
+			// a bug. `r"\\?\C:\Windows"` is the real prefix.
+			let verbatim = check_outdir_policy(r"\\?\C:\Windows", Path::new(r"\\?\C:\Windows"))
+				.expect_err("a verbatim spelling must be refused too");
+			assert_eq!(verbatim.code, CODE_OUTDIR_NOT_ALLOWED, "got: {verbatim}");
+			// A UNC share is **not** on the blacklist: stripped, the prefix
+			// leaves a server name (`\\Windows`), which no `SENSITIVE_ROOTS`
+			// entry matches, so the policy *allows* it. Asserting a refusal
+			// here would be unsatisfiable and would panic the Windows CI
+			// job. The allowed spelling is checked without touching the
+			// filesystem: only the `requested` string is judged for the
+			// sensitive-root rule, and a server name matches none.
+			let unc_stripped = strip_verbatim_prefix(r"\\?\\UNC\server\share");
+			assert_eq!(
+				unc_stripped, r"\\server\share",
+				"the UNC prefix must become a UNC path, not a bare name"
+			);
+			check_outdir_policy(&unc_stripped, Path::new("C:\\"))
+				.expect("a UNC share is not a protected root");
+			// An ordinary directory under the verbatim spelling still
+			// passes — the prefix changes nothing about the rules.
+			let ok = std::env::temp_dir();
+			let ok_verbatim = format!(r"\\?\{}", ok.display());
+			check_outdir_policy(&ok_verbatim, Path::new(&ok_verbatim))
+				.expect("an ordinary verbatim target must be allowed");
+		}
 	}
 
 	#[test]

@@ -250,6 +250,7 @@
 "ai.outcome.cost-stopped": "Kostenlimit erreicht"
 "ai.outcome.not-executed": "Nicht ausgefuehrt"
 "ai.outcome.unverified": "Nicht verifiziert"
+"ai.outcome.unsupported": "Nicht unterstuetzt"
 "panel.multicam": "Multikamera"
 "menu.sequence.multicam_wizard": "Multikamera-Assistent"
 "multicam.wizard.title": "Multikamera-Assistent"

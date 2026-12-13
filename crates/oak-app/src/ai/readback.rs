@@ -17,6 +17,18 @@
 //! `export.start` is deliberately **not** read back: its artifact is a
 //! file outside the engine, and the tool already reports the byte count
 //! it wrote (see `ai/oak-ai-tools` README, "No fake success").
+//!
+//! ## Known host-seam gap: markers
+//!
+//! `timeline.add_marker` / `remove_marker` cannot be observed (or written)
+//! through the current host seam: marker data lives in the engine's
+//! `EditorSession`, the live session is thread-local (`oakui::real`), and
+//! `OppHost` only holds the project `RwLock` on an IO thread — so the host
+//! cannot reach it. The host therefore returns a structured **`UNSUPPORTED`**
+//! (not a false `failed`/`unverified`), the mock path keeps working, and
+//! `entity_keys` still lists `markers` so a backend that *does* expose them
+//! is verified normally. Wiring markers needs a UI-thread session attach —
+//! tracked as a separate PR, deliberately excluded from this change.
 
 use oak_ai_tools::backend::EngineExt;
 use oak_ai_tools::error::ToolError;
@@ -159,8 +171,13 @@ pub fn entity_keys(tool: &str) -> &'static [&'static str] {
 		| "timeline.place_clip" => &["clips"],
 		"timeline.add_marker" => &["markers"],
 		"media.import_footage" => &["footage"],
+		// Effects live on clips: `ClipInfo.effects` is now in the host
+		// snapshot, so `add_effect` / `remove_effect` / `set_param` can be
+		// verified rather than falling to `unverified`.
 		"node.add_effect" | "node.set_param" | "node.remove_effect" => &["effects"],
-		"timeline.add_transition" => &["transitions"],
+		// `ClipInfo.transition` (singular) is the host field; `transitions`
+		// is the plural some snapshots use. Either key proves observable.
+		"timeline.add_transition" => &["transitions", "transition"],
 		// Project-level tools are answered by `ProjectInfo` itself.
 		_ => &[],
 	}
@@ -286,6 +303,15 @@ pub fn expectation_for(tool: &str, result: &Value) -> Option<Expect> {
 		// the only proof is that the settings actually moved — a no-op
 		// must not pass.
 		"sequence.set_format" => return Some(Expect::Changed),
+		// A transition carries **no id** on the real backend: the host
+		// snapshot's `ClipInfo.transition` is only `{in_width, out_width}`
+		// (host_services.rs), so an `IdsPresent(transition_id)` check can
+		// never find the id and every `add_transition` would read back as
+		// a false `READBACK_MISMATCH` (the mock, which does expose the id,
+		// hid this). Judge it by the observable state instead: the
+		// clip's transition widths must actually change — a no-op
+		// (identical widths) must not pass.
+		"timeline.add_transition" => return Some(Expect::Changed),
 		_ => {}
 	}
 	// A delete reports the ids it *removed*: the verification is that
@@ -982,5 +1008,51 @@ mod tests {
 	/// Recursively whether a snapshot carries any entity key (test helper).
 	fn readback_has_any_entity(value: &Value) -> bool {
 		observes_any(value)
+	}
+
+	/// P1: `timeline.add_transition` is judged by **state change**, not by
+	/// an id — the real backend's snapshot transition has no id. Without
+	/// this, every add_transition read back as a false `READBACK_MISMATCH`
+	/// on the real engine (the mock, which exposes the id, hid it).
+	#[test]
+	fn add_transition_is_judged_by_state_change_not_by_id() {
+		assert_eq!(
+			expectation_for(
+				"timeline.add_transition",
+				&json!({"id": "tr-9", "placement": "seam"})
+			),
+			Some(Expect::Changed),
+			"an id-bearing result must not route to IdsPresent: the real \
+			 snapshot has no transition id to find"
+		);
+	}
+
+	/// P1: on the **real backend shape** (transition = widths only, no id)
+	/// a transition that actually landed is `applied`, and a no-op
+	/// (widths unchanged) is not mistaken for success.
+	#[test]
+	fn add_transition_reads_back_on_the_real_snapshot_shape() {
+		// Before: the clip has no transition (real host omits the field).
+		let before = json!({
+			"timeline": {"tracks": [{"id": "t1", "clips": [{"id": "c1"}]}]}
+		});
+		// After: the real host's transition face is `{in_width, out_width}`
+		// — no `id` anywhere.
+		let after = json!({
+			"timeline": {"tracks": [{"id": "t1", "clips": [{
+				"id": "c1",
+				"transition": {"in_width": {"num": 12, "den": 1}}
+			}]}]}
+		});
+		// A transition that landed ⇒ applied (widths moved).
+		let report = verify(Some(&before), &after, Expect::Changed);
+		assert!(report.ok, "a landed transition must read back: {report:?}");
+		// A no-op: the widths are byte-identical to the baseline ⇒ not
+		// misjudged as success.
+		let noop = verify(Some(&after), &after, Expect::Changed);
+		assert!(
+			!noop.ok,
+			"an unchanged width must not pass as success: {noop:?}"
+		);
 	}
 }

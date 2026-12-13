@@ -250,6 +250,7 @@
 "ai.outcome.cost-stopped": "Cost limit reached"
 "ai.outcome.not-executed": "Not executed"
 "ai.outcome.unverified": "Unverified"
+"ai.outcome.unsupported": "Unsupported"
 "menu.sequence.multicam_wizard": "Multi-Cam Wizard"
 "multicam.wizard.title": "Multi-Cam Wizard"
 "multicam.wizard.default_name": "Multi-Cam"

@@ -28,6 +28,32 @@ pub trait TxnOps {
 	fn txn_abort(&mut self) -> Result<(), ToolError>;
 }
 
+/// Commits the group; on a failing commit an immediate `abort` cleans up
+/// the backend (P2-3: a stranded holder would make every later `begin`
+/// conflict until restart) and **both** errors surface — the commit error
+/// first, the cleanup abort merged in with its own step marker. The
+/// result is never a silent success.
+fn commit_or_cleanup<T: TxnOps + ?Sized>(ops: &mut T, tool: &str) -> Result<(), ToolError> {
+	match ops.txn_commit() {
+		Ok(()) => Ok(()),
+		Err(commit_err) => {
+			let primary = commit_err.with_tool(tool).with_step("commit");
+			match ops.txn_abort() {
+				Ok(()) => Err(primary),
+				Err(abort_err) => Err(ToolError::new(
+					CODE_TRANSACTION,
+					format!(
+						"{} (cleanup abort also failed: {})",
+						primary.message, abort_err.message
+					),
+				)
+				.with_tool(tool)
+				.with_step("abort")),
+			}
+		}
+	}
+}
+
 /// Runs `call` as a single undo group.
 ///
 /// * success: `begin → call → commit`, result passed through;
@@ -45,15 +71,26 @@ where
 		.map_err(|err| err.with_tool(tool).with_step("begin"))?;
 	match call(ops) {
 		Ok(value) => {
-			ops.txn_commit()
-				.map_err(|err| err.with_tool(tool).with_step("commit"))?;
+			commit_or_cleanup(ops, tool)?;
 			Ok(value)
 		}
 		Err(err) => {
-			// A failing abort must not mask the original failure: the
-			// edit error is what the model needs to re-plan.
-			let _ = ops.txn_abort();
-			Err(err.with_tool(tool).with_step("invoke").aborted())
+			// The edit error is what the model needs to re-plan, but a
+			// failing abort must surface too: the group may still be open
+			// on the backend and the state is then inconsistent.
+			let annotated = err.with_tool(tool).with_step("invoke").aborted();
+			match ops.txn_abort() {
+				Ok(()) => Err(annotated),
+				Err(abort_err) => Err(ToolError::new(
+					CODE_TRANSACTION,
+					format!(
+						"{} (additionally the rollback failed: {})",
+						annotated.message, abort_err.message
+					),
+				)
+				.with_tool(tool)
+				.with_step("abort")),
+			}
 		}
 	}
 }
@@ -111,19 +148,33 @@ where
 	let value = match call(ops) {
 		Ok(value) => value,
 		Err(err) => {
-			// Same contract as `run`: a failing body never leaves a group.
-			let _ = ops.txn_abort();
-			return Err(err.with_tool(tool).with_step("invoke").aborted());
+			// Same contract as `run`: the body error first, but a failing
+			// abort must surface — it means the group may still be open.
+			let annotated = err.with_tool(tool).with_step("invoke").aborted();
+			return match ops.txn_abort() {
+				Ok(()) => Err(annotated),
+				Err(abort_err) => Err(ToolError::new(
+					CODE_TRANSACTION,
+					format!(
+						"{} (additionally the rollback failed: {})",
+						annotated.message, abort_err.message
+					),
+				)
+				.with_tool(tool)
+				.with_step("abort")),
+			};
 		}
 	};
 	match decide(&value) {
 		Verdict::Commit => {
-			ops.txn_commit()
-				.map_err(|err| err.with_tool(tool).with_step("commit"))?;
+			commit_or_cleanup(ops, tool)?;
 			Ok(GroupOutcome::Committed(value))
 		}
 		Verdict::Abort => {
-			let _ = ops.txn_abort();
+			// A refused edit must not land: a failing abort is a failure
+			// the caller has to see, never a swallowed warning.
+			ops.txn_abort()
+				.map_err(|err| err.with_tool(tool).with_step("abort"))?;
 			Ok(GroupOutcome::Aborted(value))
 		}
 	}
@@ -198,6 +249,7 @@ mod tests {
 		calls: Vec<String>,
 		fail_begin: bool,
 		fail_commit: bool,
+		fail_abort: bool,
 		aborted_state: u32,
 		committed_state: u32,
 	}
@@ -220,6 +272,9 @@ mod tests {
 		}
 		fn txn_abort(&mut self) -> Result<(), ToolError> {
 			self.calls.push("abort".to_string());
+			if self.fail_abort {
+				return Err(ToolError::new(CODE_TRANSACTION, "abort failed"));
+			}
 			self.aborted_state += 1;
 			Ok(())
 		}
@@ -276,6 +331,35 @@ mod tests {
 		assert_eq!(err.step.as_deref(), Some("commit"));
 	}
 
+	/// P2-3: when both the commit and the cleanup abort fail, neither
+	/// error is swallowed — the commit is primary, the abort is merged in
+	/// with its own step marker, and the group stays visible for retry.
+	#[test]
+	fn a_failing_commit_reports_both_errors_when_cleanup_also_fails() {
+		let mut fake = FakeTxn {
+			fail_commit: true,
+			fail_abort: true,
+			..Default::default()
+		};
+		let err = run(&mut fake, "timeline.add_track", |_| Ok(json!({}))).unwrap_err();
+		assert_eq!(err.code, CODE_TRANSACTION);
+		assert_eq!(
+			err.step.as_deref(),
+			Some("abort"),
+			"the cleanup abort names the step"
+		);
+		assert!(
+			err.message.contains("cleanup abort also failed"),
+			"both errors must be visible: {}",
+			err.message
+		);
+		assert!(
+			err.message.contains("commit failed") && err.message.contains("abort failed"),
+			"the two original messages must both survive: {}",
+			err.message
+		);
+	}
+
 	#[test]
 	fn plain_calls_have_no_transaction_marker() {
 		let mut fake = FakeTxn::default();
@@ -296,5 +380,46 @@ mod tests {
 			// dropped without commit
 		}
 		assert_eq!(fake.calls, vec!["begin:x", "abort"]);
+	}
+
+	/// A failing abort on a `Verdict::Abort` is reported, never swallowed.
+	#[test]
+	fn a_failing_abort_of_a_refused_edit_is_reported() {
+		let mut fake = FakeTxn {
+			fail_abort: true,
+			..Default::default()
+		};
+		let err = run_gated(
+			&mut fake,
+			"timeline.add_track",
+			|_| Ok(json!({})),
+			|_| Verdict::Abort,
+		)
+		.unwrap_err();
+		assert_eq!(err.code, CODE_TRANSACTION);
+		assert_eq!(err.step.as_deref(), Some("abort"));
+		assert_eq!(err.tool.as_deref(), Some("timeline.add_track"));
+	}
+
+	/// A failing abort after a failing body must not disappear: the
+	/// original edit error stays primary, the rollback failure surfaces
+	/// with its own code and step.
+	#[test]
+	fn a_failing_abort_after_a_failing_body_surfaces_too() {
+		let mut fake = FakeTxn {
+			fail_abort: true,
+			..Default::default()
+		};
+		let err = run(&mut fake, "timeline.split_clip", |_| {
+			Err(ToolError::not_found("no such clip"))
+		})
+		.unwrap_err();
+		assert_eq!(err.code, CODE_TRANSACTION);
+		assert_eq!(err.step.as_deref(), Some("abort"));
+		assert!(
+			err.message.contains("rollback failed"),
+			"the abort failure must be visible: {}",
+			err.message
+		);
 	}
 }

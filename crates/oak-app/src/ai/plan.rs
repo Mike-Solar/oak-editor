@@ -690,8 +690,32 @@ pub fn rollback_to(
 	// (which would call a snapshot with only markers observable).
 	let blind =
 		readback::probe(backend).is_ok_and(|snapshot| !readback::observes("edit.undo", &snapshot));
+	// Did the state already match the baseline on entry? A `cap 0` plan
+	// (e.g. a first step whose budget is excluded, like `project.open`)
+	// exits the loop with no undo issued either way, so the entry match
+	// is what separates "state already at baseline" (truth) from "blocked
+	// by the cap with the state still differing" (not restored — must not
+	// claim it matched).
+	let matched_at_entry = !blind && baseline.matches(&readback::probe(backend));
 	loop {
 		if !blind && baseline.matches(&readback::probe(backend)) {
+			// Two different situations share this first-match:
+			//
+			// * An **unreadable** baseline matched by an unreadable probe
+			//   means "there was nothing to restore" — that is the truth,
+			//   so `restored = true` (the report says so honestly).
+			// * A **readable** (Snapshot) baseline that already matches
+			//   with **no undo issued** proves nothing was restored: the
+			//   state was at the baseline all along (a no-op plan, an
+			//   already-reverted write, or a baseline captured after the
+			//   writes). Claiming `restored = true` would assert a
+			//   restoration that never happened, so it stays false.
+			//
+			// A match *after* at least one successful undo is a verified
+			// restore either way.
+			if undone == 0 && matches!(baseline, Baseline::Snapshot(_)) {
+				break;
+			}
 			restored = true;
 			break;
 		}
@@ -730,8 +754,12 @@ pub fn rollback_to(
 	// Final verification even on the exit paths above: an unreadable
 	// baseline matched by an unreadable probe is the truth of "there
 	// was nothing to restore"; only a *readable* probe that cannot see
-	// the entities stays UNVERIFIED.
+	// the entities stays UNVERIFIED. With **no undo issued** there is
+	// nothing to confirm a restoration happened — a matching probe then
+	// only says the state was already at the baseline, which is not a
+	// rollback, so `restored` stays false (reported as "nothing to undo").
 	if !restored
+		&& undone > 0
 		&& !blind
 		&& let Ok(snapshot) = readback::probe(backend)
 	{
@@ -744,6 +772,23 @@ pub fn rollback_to(
 			"rollback UNVERIFIED: {undone} undo(s) issued, but the probe cannot observe \
 			 tracks/clips — the state may or may not match the baseline"
 		)
+	} else if undone == 0 && failed_undos.is_empty() {
+		if matched_at_entry {
+			// No undo group to pop and the state already matched on
+			// entry: nothing to restore. Not a verified restore — do not
+			// report `restored = true`.
+			"rollback: nothing to undo — no undo group was issued, so the state was not \
+			 restored by this rollback (it already matched the baseline)"
+				.to_string()
+		} else {
+			// No undo was issued (the cap blocked it) **and** the state
+			// does not match the baseline — reporting "already matched"
+			// here would be a lie.
+			format!(
+				"not restored: no revocable group (cap {max_undos}); state differs from \
+				 the baseline"
+			)
+		}
 	} else if !failed_undos.is_empty() {
 		format!(
 			"rollback FAILED after {undone} undo(s): {}; the state may still hold the \
@@ -951,6 +996,40 @@ mod tests {
 	}
 
 	// ----------------------------------------------------------- rollback
+
+	/// P2-2: with the undo **cap blocked at 0** and the state still
+	/// differing, the report must not claim "it already matched the
+	/// baseline" — that is a lie. It says the state differs instead.
+	#[test]
+	fn cap_zero_with_a_differing_state_does_not_claim_it_matched() {
+		let mut backend = MockBackend::new();
+		dispatch::execute(
+			&mut backend,
+			"project.open",
+			json!({"name": "cap0", "fps": 30}),
+		)
+		.expect("open");
+		let baseline = Baseline::capture(&mut backend);
+		// A write so the state no longer matches the baseline on entry.
+		dispatch::execute(&mut backend, "timeline.add_track", json!({"type": "video"}))
+			.expect("track");
+
+		// `max_undos = 0`: no revocable group may be spent, so the loop
+		// cannot undo — and the state differs.
+		let report = rollback_to(&mut backend, &baseline, "step failed", 0);
+		assert_eq!(report.undone, 0, "{report:?}");
+		assert!(!report.restored, "a cap-0 run cannot restore: {report:?}");
+		assert!(
+			report.detail.contains("state differs"),
+			"cap-blocked must report the state differs, not that it matched: {}",
+			report.detail
+		);
+		assert!(
+			!report.detail.contains("already matched"),
+			"must not claim it matched when it did not: {}",
+			report.detail
+		);
+	}
 
 	/// ⑨ Undo-back restores a seeded state, and reports it honestly.
 	#[test]

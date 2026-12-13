@@ -250,6 +250,7 @@
 "ai.outcome.cost-stopped": "Достигнут лимит стоимости"
 "ai.outcome.not-executed": "Не выполнено"
 "ai.outcome.unverified": "Не проверено"
+"ai.outcome.unsupported": "Не поддерживается"
 "panel.multicam": "Мультикамера"
 "menu.sequence.multicam_wizard": "Мастер мультикамеры"
 "multicam.wizard.title": "Мастер мультикамеры"

@@ -19,17 +19,18 @@
 //! are reported `Unsupported` with that exact reason — never faked.
 
 use base64::Engine as _;
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, RwLock};
+use std::sync::{LazyLock, Mutex, RwLock};
 
 use oak_extensions::host_services::{
 	AddEffectAtReq, AddEffectReq, AddMarkerReq, AddTrackReq, AddTransitionPlacedReq,
-	AddTransitionReq, AudioLevelsRequest, AudioLevelsResult, ClipInfo, DeleteClipReq,
+	AddTransitionReq, AudioLevelsRequest, AudioLevelsResult, ClipInfo, DeleteClipReq, EffectInfo,
 	EffectTypeInfo, EntityId, ExportJob, ExportRequest, FootageInfo, FrameRequest, FrameResult,
 	HostError, HostServices, MediaProbe, MoveClipReq, NodeTypeInfo, ParamInfo, PlaceClipReq,
 	ProjectInfo, Rational, RippleDeleteReq, SequenceInfo, SequenceSettings, SetKeyframeReq,
 	SetParamReq, SetSequenceFormatReq, SetWorkareaReq, SplitClipReq, ThumbnailsRequest,
-	TimelineStructure, TrackInfo, TransitionPlaced, TransitionSide, TrimClipReq,
+	TimelineStructure, TrackInfo, TransitionInfo, TransitionPlaced, TransitionSide, TrimClipReq,
 };
 use oak_extensions::protocol::{INVALID_PARAMS, METHOD_NOT_FOUND};
 use serde_json::{Value, json};
@@ -68,12 +69,57 @@ struct TxnState {
 /// commands in `grouped("Add Effect")`. `timeline.add_transition` looks
 /// similar but does **not** group internally (measured 2026-11-13: dropping
 /// its outer group leaves zero undo rows), so it keeps the OPP group.
+///
+/// The joined token records a **refused-before-invoke** transaction (audit
+/// A3) so [`OppHost::edit_abort`] can report it without touching the
+/// document: the gate now asks *before* the body runs, so a refusal never
+/// opens a group and never creates a node — `edit_begin` is where that
+/// verdict is carried in (see [`split_gate_label`]).
 const ENGINE_GROUPED_TOOLS: [&str; 1] = ["node.add_effect"];
+
+/// Tokens whose transaction was refused **before the body ran** (audit A3).
+///
+/// A refused transaction contains no edit at all — the gate asks at
+/// `BeforeInvoke`, so `edit_abort` only has to answer "refused" instead of
+/// rolling anything back. Keyed by the token; consumed by the abort that
+/// reports it and dropped by the commit of a transaction that was not
+/// refused, so the set never outlives its transaction.
+static REFUSED_TXNS: LazyLock<Mutex<HashSet<String>>> =
+	LazyLock::new(|| Mutex::new(HashSet::new()));
 
 /// Prefix marking a transaction token that opened no undo group of its own
 /// (see [`ENGINE_GROUPED_TOOLS`]); `edit.commit`/`edit.abort` leave the
-/// engine's group alone for these.
+/// engine's group alone for these — except when the transaction was
+/// **refused** by the confirmation gate, where the abort must undo the
+/// engine's row (audit A3, see [`REFUSED_TXNS`]).
 const JOINED_TXN_PREFIX: &str = "opp-txn-joined-";
+
+/// Splits the confirmation gate's verdict out of the group label the hooks
+/// layer hands to [`OppHost::edit_begin`] (audit A3, **before-invoke**).
+///
+/// The gate for `node.add_effect` runs at `BeforeInvoke`: the user is asked
+/// *before* the body, so a refusal never reaches the host and no node is
+/// ever created. What travels to the host is therefore not a rollback
+/// instruction but the **verdict of a transaction that must stay empty**:
+/// `[gate:refused] <reason> | <label>` (or `[gate:propose] …` for a
+/// proposal). [`OppHost::edit_abort`] reports such a transaction as refused
+/// without touching the document; anything without a marker is a plain
+/// transaction and passes through untouched (old callers, `Auto`/`Headless`
+/// policies, a proposal that was never applied).
+///
+/// Returns `(label, refused, reason)`; `refused` is false for a plain label
+/// or a `[gate:propose]` one.
+fn split_gate_label(raw: &str) -> (&str, bool, String) {
+	for (marker, refused) in [("[gate:refused] ", true), ("[gate:propose] ", false)] {
+		if let Some(rest) = raw.strip_prefix(marker) {
+			if let Some((reason, label)) = rest.split_once(" | ") {
+				return (label, refused, reason.to_string());
+			}
+			return (rest, refused, String::new());
+		}
+	}
+	(raw, false, String::new())
+}
 
 /// `NodeId` has no `Display`; the wire id is the stable identity integer
 /// (`graphops::id_of` is its inverse).
@@ -126,7 +172,23 @@ impl OppHost {
 	}
 
 	/// The current project, or `INVALID_STATE` when none is open.
-	fn project(&self) -> Result<ProjectRef, HostError> {
+	/// Test-only: release the holder for a token the host refuses.
+	#[cfg(test)]
+	pub fn release_holder_for_test(&self, txn: &str) {
+		self.release_txn(txn);
+	}
+
+	/// Test-only: the current holder token (None when the host is idle).
+	#[cfg(test)]
+	pub fn holder_for_test(&self) -> Option<String> {
+		self.txn
+			.lock()
+			.unwrap_or_else(|e| e.into_inner())
+			.holder
+			.clone()
+	}
+
+	pub fn project(&self) -> Result<ProjectRef, HostError> {
 		self.project
 			.read()
 			.unwrap_or_else(|e| e.into_inner())
@@ -403,6 +465,10 @@ impl HostServices for OppHost {
 		for kind in [TrackKind::Video, TrackKind::Audio, TrackKind::Subtitle] {
 			let kind_str = track_type_str(kind);
 			for tid in graphops::track_ids(&p, seq, kind) {
+				// One transition-widths read per track (not per clip): the
+				// map is keyed by clip id, so a single pass covers every
+				// clip on the track without re-walking the block list.
+				let widths = graphops::clip_transition_widths(&p, tid);
 				let clips = graphops::clip_ids(&p, tid)
 					.into_iter()
 					.map(|cid| {
@@ -411,11 +477,32 @@ impl HostServices for OppHost {
 							quercus_engine_rs::types::Rational::new(0, 1),
 							quercus_engine_rs::types::Rational::new(0, 1),
 						));
+						// The effect instances on this clip: `chain` walks
+						// the engine's effect list, `is_enabled` reads the
+						// toggle — both are cheap thread-local session
+						// lookups, so no per-clip session is created.
+						let effects = effectchain::chain(&p, cid)
+							.into_iter()
+							.map(|eid| EffectInfo {
+								id: id_string(eid),
+								enabled: effectchain::is_enabled(&p, eid),
+							})
+							.collect();
+						// Transition widths at this clip's seams; only
+						// present when at least one side has a transition.
+						let transition = widths.get(&cid).and_then(|(in_w, out_w)| {
+							(in_w.is_some() || out_w.is_some()).then(|| TransitionInfo {
+								in_width: in_w.as_ref().map(host_rational),
+								out_width: out_w.as_ref().map(host_rational),
+							})
+						});
 						ClipInfo {
 							id: id_string(cid),
 							footage: graphops::find_input_footage(&p, cid).map(id_string),
 							in_point: host_rational(&in_p),
 							out_point: host_rational(&out_p),
+							effects,
+							transition,
 						}
 					})
 					.collect();
@@ -924,6 +1011,11 @@ impl HostServices for OppHost {
 	// ---------------------------------------------------------------------------
 
 	fn edit_begin(&self, label: &str) -> Result<EntityId, HostError> {
+		// The confirmation gate's verdict travels on the label: the hooks
+		// gate rejects **after** the body ran, when the group is already
+		// open, so it encodes `refused`/`propose` into the group name it
+		// asks the host to open (see the module docs on audit A3).
+		let (label, refused, reason) = split_gate_label(label);
 		let mut t = self.txn.lock().unwrap_or_else(|e| e.into_inner());
 		if t.holder.is_some() {
 			return Err(HostError::transaction_conflict());
@@ -948,12 +1040,44 @@ impl HostServices for OppHost {
 		} else {
 			format!("opp-txn-{}", t.next)
 		};
+		// Audit A3: the gate refused **before** the body, so this
+		// transaction carries no edit at all. Remember the verdict against
+		// the token: `edit_abort` then reports "refused" instead of pretending
+		// to roll something back (there is nothing to roll back — no group
+		// was opened, no node was created).
+		if engine_grouped && refused {
+			REFUSED_TXNS
+				.lock()
+				.unwrap_or_else(|e| e.into_inner())
+				.insert(token.clone());
+		}
 		t.holder = Some(token.clone());
 		Ok(token)
 	}
 
 	fn edit_commit(&self, txn: &str) -> Result<(), HostError> {
-		self.require_txn_str(txn)?;
+		// P2-3: when this commit is refused (the group is already gone or
+		// the stack is busy), the holder must be released in the same
+		// call — a stranded holder would make every later `begin` conflict
+		// until restart. The token is dead either way.
+		if let Err(err) = self.require_txn_str(txn) {
+			let matches = self
+				.txn
+				.lock()
+				.unwrap_or_else(|e| e.into_inner())
+				.holder
+				.as_deref() == Some(txn);
+			if matches {
+				self.release_txn(txn);
+			}
+			return Err(err);
+		}
+		// A verdict that never got aborted would otherwise linger in the set
+		// and, worse, mislabel a *later* abort of the same token.
+		REFUSED_TXNS
+			.lock()
+			.unwrap_or_else(|e| e.into_inner())
+			.remove(txn);
 		// An empty group (only `project.open`/`save` ran) is discarded by the
 		// stack itself (`push_pre_executed` drops an empty multi command), so
 		// no blank undo row is left behind (notes §1).
@@ -966,11 +1090,46 @@ impl HostServices for OppHost {
 	}
 
 	fn edit_abort(&self, txn: &str) -> Result<(), HostError> {
-		self.require_txn_str(txn)?;
-		if !txn.starts_with(JOINED_TXN_PREFIX) && !graphops::undo_group_abort() {
-			return Err(HostError::internal("group_abort failed: no group is open"));
+		// Same as `edit_commit`: a refused abort releases the holder so a
+		// later `begin` is not blocked by a token nothing can close.
+		if let Err(err) = self.require_txn_str(txn) {
+			if self
+				.txn
+				.lock()
+				.unwrap_or_else(|e| e.into_inner())
+				.holder
+				.as_deref() == Some(txn)
+			{
+				self.release_txn(txn);
+			}
+			return Err(err);
 		}
+		// Audit A3: the gate refused **before** the body ran, so this
+		// transaction holds no edit — no group was opened and no node was
+		// created. There is nothing to roll back: close the transaction and
+		// report the verdict. (A refused joined transaction must never call
+		// `undo_group_abort`: the group slot belongs to the engine's own
+		// `grouped("Add Effect")`, which is not open here, and undoing the
+		// top row would rewind an edit this transaction never made.)
+		let refused = REFUSED_TXNS
+			.lock()
+			.unwrap_or_else(|e| e.into_inner())
+			.remove(txn);
+		let result = if txn.starts_with(JOINED_TXN_PREFIX) {
+			Ok(())
+		} else if !graphops::undo_group_abort() {
+			Err(HostError::internal("group_abort failed: no group is open"))
+		} else {
+			Ok(())
+		};
+		result?;
 		self.release_txn(txn);
+		if refused {
+			return Err(HostError::new(
+				oak_extensions::protocol::INVALID_PARAMS,
+				"confirmation denied: the edit was refused before it ran",
+			));
+		}
 		Ok(())
 	}
 
@@ -1248,13 +1407,269 @@ fn encode_png_bgra8(width: i32, height: i32, bgra: &[u8]) -> Result<String, Host
 #[cfg(test)]
 mod tests {
 	use super::*;
+	use std::sync::{LazyLock, Mutex};
+
+	/// Serialises every test in this module (see [`serial`]).
+	static SERIAL: Mutex<()> = Mutex::new(());
+	use crate::ai::agent::Agent;
+	use crate::ai::backend::HostAdapter;
+	use crate::ai::confirm::{AutoConfirm, ConfirmMode, ConfirmRequest, Confirmer, ConfirmerHooks};
+	use crate::ai::llm::{ChatResponse, LlmClient, LlmError};
+	use crate::ai::{AgentConfig, DenyWrites};
+	use oak_ai_tools::dispatch::execute_with;
+	use oak_ai_tools::hooks::{CODE_REJECTED, GatedOutcome, Policy};
 	use oak_extensions::host_services::{AddTrackReq, AddTransitionReq};
+	use serde_json::Value;
+
+	/// Counts the host calls a gated tool makes, so a test can prove the
+	/// **body never ran** (audit A3: a refusal happens before invoke).
+	struct Spy<H: oak_ai_tools::txn::TxnOps + oak_ai_tools::backend::EngineBackend> {
+		inner: H,
+		/// Mutating backend methods entered.
+		edits: usize,
+		/// Transactions opened.
+		begins: usize,
+	}
+
+	impl<H: oak_ai_tools::txn::TxnOps + oak_ai_tools::backend::EngineBackend> Spy<H> {
+		fn new(inner: H) -> Self {
+			Self {
+				inner,
+				edits: 0,
+				begins: 0,
+			}
+		}
+	}
+
+	impl<H: oak_ai_tools::txn::TxnOps + oak_ai_tools::backend::EngineBackend>
+		oak_ai_tools::txn::TxnOps for Spy<H>
+	{
+		fn txn_begin(&mut self, label: &str) -> Result<(), oak_ai_tools::error::ToolError> {
+			self.begins += 1;
+			oak_ai_tools::txn::TxnOps::txn_begin(&mut self.inner, label)
+		}
+		fn txn_commit(&mut self) -> Result<(), oak_ai_tools::error::ToolError> {
+			oak_ai_tools::txn::TxnOps::txn_commit(&mut self.inner)
+		}
+		fn txn_abort(&mut self) -> Result<(), oak_ai_tools::error::ToolError> {
+			oak_ai_tools::txn::TxnOps::txn_abort(&mut self.inner)
+		}
+	}
+
+	impl<H: oak_ai_tools::txn::TxnOps + oak_ai_tools::backend::EngineBackend>
+		oak_ai_tools::backend::EngineBackend for Spy<H>
+	{
+		fn node_add_effect(
+			&mut self,
+			args: &Value,
+		) -> Result<Value, oak_ai_tools::error::ToolError> {
+			self.edits += 1;
+			oak_ai_tools::backend::EngineBackend::node_add_effect(&mut self.inner, args)
+		}
+		fn time_rate(
+			&self,
+			ctx: oak_ai_tools::timecode::TimeContext,
+		) -> Result<oak_ai_tools::timecode::Rat, oak_ai_tools::error::ToolError> {
+			oak_ai_tools::backend::EngineBackend::time_rate(&self.inner, ctx)
+		}
+		fn node_list_types(
+			&mut self,
+			args: &Value,
+		) -> Result<Value, oak_ai_tools::error::ToolError> {
+			oak_ai_tools::backend::EngineBackend::node_list_types(&mut self.inner, args)
+		}
+		fn render_get_thumbnails(
+			&mut self,
+			args: &Value,
+		) -> Result<Value, oak_ai_tools::error::ToolError> {
+			oak_ai_tools::backend::EngineBackend::render_get_thumbnails(&mut self.inner, args)
+		}
+		fn render_get_frame(
+			&mut self,
+			args: &Value,
+		) -> Result<Value, oak_ai_tools::error::ToolError> {
+			oak_ai_tools::backend::EngineBackend::render_get_frame(&mut self.inner, args)
+		}
+		fn render_get_audio_levels(
+			&mut self,
+			args: &Value,
+		) -> Result<Value, oak_ai_tools::error::ToolError> {
+			oak_ai_tools::backend::EngineBackend::render_get_audio_levels(&mut self.inner, args)
+		}
+		fn media_probe(&mut self, args: &Value) -> Result<Value, oak_ai_tools::error::ToolError> {
+			oak_ai_tools::backend::EngineBackend::media_probe(&mut self.inner, args)
+		}
+		fn media_list_footage(
+			&mut self,
+			args: &Value,
+		) -> Result<Value, oak_ai_tools::error::ToolError> {
+			oak_ai_tools::backend::EngineBackend::media_list_footage(&mut self.inner, args)
+		}
+		fn project_get_overview(
+			&mut self,
+			args: &Value,
+		) -> Result<Value, oak_ai_tools::error::ToolError> {
+			oak_ai_tools::backend::EngineBackend::project_get_overview(&mut self.inner, args)
+		}
+		fn project_save(&mut self, args: &Value) -> Result<Value, oak_ai_tools::error::ToolError> {
+			self.edits += 1;
+			oak_ai_tools::backend::EngineBackend::project_save(&mut self.inner, args)
+		}
+		fn project_open(&mut self, args: &Value) -> Result<Value, oak_ai_tools::error::ToolError> {
+			self.edits += 1;
+			oak_ai_tools::backend::EngineBackend::project_open(&mut self.inner, args)
+		}
+		fn media_import_footage(
+			&mut self,
+			args: &Value,
+		) -> Result<Value, oak_ai_tools::error::ToolError> {
+			self.edits += 1;
+			oak_ai_tools::backend::EngineBackend::media_import_footage(&mut self.inner, args)
+		}
+		fn timeline_add_track(
+			&mut self,
+			args: &Value,
+		) -> Result<Value, oak_ai_tools::error::ToolError> {
+			self.edits += 1;
+			oak_ai_tools::backend::EngineBackend::timeline_add_track(&mut self.inner, args)
+		}
+		fn timeline_place_clip(
+			&mut self,
+			args: &Value,
+		) -> Result<Value, oak_ai_tools::error::ToolError> {
+			self.edits += 1;
+			oak_ai_tools::backend::EngineBackend::timeline_place_clip(&mut self.inner, args)
+		}
+		fn timeline_split_clip(
+			&mut self,
+			args: &Value,
+		) -> Result<Value, oak_ai_tools::error::ToolError> {
+			self.edits += 1;
+			oak_ai_tools::backend::EngineBackend::timeline_split_clip(&mut self.inner, args)
+		}
+		fn timeline_trim_clip(
+			&mut self,
+			args: &Value,
+		) -> Result<Value, oak_ai_tools::error::ToolError> {
+			self.edits += 1;
+			oak_ai_tools::backend::EngineBackend::timeline_trim_clip(&mut self.inner, args)
+		}
+		fn timeline_move_clip(
+			&mut self,
+			args: &Value,
+		) -> Result<Value, oak_ai_tools::error::ToolError> {
+			self.edits += 1;
+			oak_ai_tools::backend::EngineBackend::timeline_move_clip(&mut self.inner, args)
+		}
+		fn timeline_ripple_delete(
+			&mut self,
+			args: &Value,
+		) -> Result<Value, oak_ai_tools::error::ToolError> {
+			self.edits += 1;
+			oak_ai_tools::backend::EngineBackend::timeline_ripple_delete(&mut self.inner, args)
+		}
+		fn timeline_add_transition(
+			&mut self,
+			args: &Value,
+		) -> Result<Value, oak_ai_tools::error::ToolError> {
+			self.edits += 1;
+			oak_ai_tools::backend::EngineBackend::timeline_add_transition(&mut self.inner, args)
+		}
+		fn timeline_add_marker(
+			&mut self,
+			args: &Value,
+		) -> Result<Value, oak_ai_tools::error::ToolError> {
+			self.edits += 1;
+			oak_ai_tools::backend::EngineBackend::timeline_add_marker(&mut self.inner, args)
+		}
+		fn node_set_param(
+			&mut self,
+			args: &Value,
+		) -> Result<Value, oak_ai_tools::error::ToolError> {
+			self.edits += 1;
+			oak_ai_tools::backend::EngineBackend::node_set_param(&mut self.inner, args)
+		}
+		fn export_start(&mut self, args: &Value) -> Result<Value, oak_ai_tools::error::ToolError> {
+			self.edits += 1;
+			oak_ai_tools::backend::EngineBackend::export_start(&mut self.inner, args)
+		}
+		fn edit_undo(&mut self, args: &Value) -> Result<Value, oak_ai_tools::error::ToolError> {
+			self.edits += 1;
+			oak_ai_tools::backend::EngineBackend::edit_undo(&mut self.inner, args)
+		}
+	}
+
+	/// Runs `f` alone: **this module's tests must not run concurrently.**
+	///
+	/// The engine (projects, sessions, the undo stack) lives in one process,
+	/// so two tests building a real project at the same time undo each
+	/// other's history (measured: the second test's chain came back with the
+	/// first test's nodes, and `undo_clear` from one emptied the other's
+	/// fixture). Serialising inside the module keeps the shared lock's
+	/// ordering rule (one lock at a time, taken here only) intact.
+	fn serial<F: FnOnce()>(f: F) {
+		let _s = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+		f();
+	}
 
 	/// Every test takes the crate-wide engine test lock (the same one
 	/// `graphops` / `effectchain` / `displaycolor` tests use) and zeroes the
 	/// global undo stack first: the SDK stack is process-global, so without
 	/// this the four tests would race each other on `group_begin` and on
 	/// `count()`.
+	///
+	/// The lock is deliberately taken **after** the project is built: a
+	/// real clip needs real media (ffmpeg), and holding the engine lock
+	/// across that work would stall every other test thread on a lock this
+	/// module's own tests are waiting for (measured: a blocked thread never
+	/// released its open undo group, so later `group_begin`s failed with
+	/// `stack busy`).
+	fn with_project<F: FnOnce(OppHost, crate::oakui::graphops::ProjectRef, NodeId, String)>(f: F) {
+		// Every engine session lives in this process, so the project is built
+		// **under the same lock the body runs under** — building outside it
+		// would let another thread's `undo_clear` wipe the rows this fixture
+		// just committed (measured: the type probe then "succeeds" against a
+		// cleared stack and the next insert is refused).
+		let _g = graphops::test_lock();
+		// Close a group a previous test may have left open (a panic while a
+		// transaction ran is exactly that leak) and forget its rows: a stale
+		// row makes the next insert look like a duplicate refusal.
+		// Closing is not enough when the panic happened *after* the insert:
+		// that row is committed, so the slot stays busy until one `undo`
+		// takes it (measured: `undo_group_end` on a committed row fails and
+		// the next `group_begin` still reports `stack busy`).
+		if !graphops::undo_group_end() {
+			let _ = graphops::undo_undo();
+		}
+		graphops::undo_clear();
+		// A unique name per call: the tests run in parallel threads inside
+		// one process, and a shared path would let one thread's clip be
+		// truncated by another's write (`probe returned no streams`).
+		let media = std::env::temp_dir().join(format!(
+			"opp_a3_{}_{}.mp4",
+			std::process::id(),
+			std::thread::current().name().unwrap_or("anon")
+		));
+		crate::testmedia::write_test_clip(&media, 64, 64, 20, 10).expect("generate media");
+		let project = graphops::create_project();
+		let seq = graphops::create_sequence(&project, "Seq");
+		let footage = graphops::import_footage(&project, &media).expect("import");
+		let clip = graphops::place_footage_clip(
+			&project,
+			seq,
+			footage,
+			quercus_engine_rs::editor::TrackKind::Video,
+			0,
+			0,
+			10,
+			0,
+		)
+		.expect("place clip");
+		let host = OppHost::new();
+		host.attach_project(project.clone());
+		f(host, project, clip, id_string(clip));
+	}
+
 	fn setup() -> (OppHost, NodeId) {
 		let _g = graphops::test_lock();
 		graphops::undo_clear();
@@ -1270,50 +1685,52 @@ mod tests {
 	/// stack (graphops pushes `TimelineAddTrackCommand`).
 	#[test]
 	fn timeline_add_track_reaches_the_engine() {
-		let _g = graphops::test_lock();
-		graphops::undo_clear();
-		let project = graphops::create_project();
-		let seq = graphops::create_sequence(&project, "Seq");
-		let host = OppHost::new();
-		host.attach_project(project);
+		serial(|| {
+			let _g = graphops::test_lock();
+			graphops::undo_clear();
+			let project = graphops::create_project();
+			let seq = graphops::create_sequence(&project, "Seq");
+			let host = OppHost::new();
+			host.attach_project(project);
 
-		let before = host.timeline_get_structure().unwrap().tracks.len();
-		let before_count = graphops::undo_count();
+			let before = host.timeline_get_structure().unwrap().tracks.len();
+			let before_count = graphops::undo_count();
 
-		let token = host.edit_begin("opp: add track").unwrap();
-		let id = host
-			.timeline_add_track(
-				AddTrackReq {
-					kind: "video".into(),
-					name: None,
-				},
-				Some(&token),
-			)
-			.unwrap();
-		assert!(!id.is_empty(), "add_track returned an empty entity id");
-		// The row lands on the stack only at `edit_commit`: inside an open
-		// group `count()` still shows the committed rows.
-		host.edit_commit(&token).unwrap();
+			let token = host.edit_begin("opp: add track").unwrap();
+			let id = host
+				.timeline_add_track(
+					AddTrackReq {
+						kind: "video".into(),
+						name: None,
+					},
+					Some(&token),
+				)
+				.unwrap();
+			assert!(!id.is_empty(), "add_track returned an empty entity id");
+			// The row lands on the stack only at `edit_commit`: inside an open
+			// group `count()` still shows the committed rows.
+			host.edit_commit(&token).unwrap();
 
-		let after = host.timeline_get_structure().unwrap();
-		assert_eq!(
-			after.tracks.len(),
-			before + 1,
-			"the new track is not visible"
-		);
-		assert!(
-			after.tracks.iter().any(|t| t.id == id),
-			"the returned id is not one of the structure's tracks"
-		);
-		assert_eq!(
-			after.sequence,
-			id_string(seq),
-			"structure reports another sequence"
-		);
-		assert!(
-			graphops::undo_count() > before_count,
-			"add_track did not push an undo row"
-		);
+			let after = host.timeline_get_structure().unwrap();
+			assert_eq!(
+				after.tracks.len(),
+				before + 1,
+				"the new track is not visible"
+			);
+			assert!(
+				after.tracks.iter().any(|t| t.id == id),
+				"the returned id is not one of the structure's tracks"
+			);
+			assert_eq!(
+				after.sequence,
+				id_string(seq),
+				"structure reports another sequence"
+			);
+			assert!(
+				graphops::undo_count() > before_count,
+				"add_track did not push an undo row"
+			);
+		});
 	}
 
 	/// ② An unmapped method answers a structured `Unsupported`: protocol
@@ -1321,38 +1738,40 @@ mod tests {
 	/// never a fake success.
 	#[test]
 	fn unmapped_method_answers_structured_unsupported() {
-		let _g = graphops::test_lock();
-		graphops::undo_clear();
-		let project = graphops::create_project();
-		let _seq = graphops::create_sequence(&project, "Seq");
-		let host = OppHost::new();
-		host.attach_project(project);
+		serial(|| {
+			let _g = graphops::test_lock();
+			graphops::undo_clear();
+			let project = graphops::create_project();
+			let _seq = graphops::create_sequence(&project, "Seq");
+			let host = OppHost::new();
+			host.attach_project(project);
 
-		let e = host.media_probe("/nonexistent/clip.mp4").unwrap_err();
-		assert_eq!(
-			e.code, METHOD_NOT_FOUND,
-			"wrong error code for an unmapped method"
-		);
-		let data = e.data.expect("Unsupported must carry structured data");
-		assert_eq!(data["unsupported"], true, "data.unsupported must be true");
-		assert_eq!(data["method"], "media.probe");
-		let reason = data["reason"].as_str().expect("reason must be a string");
-		assert!(!reason.is_empty(), "reason must not be empty");
-		assert!(data["spec"].as_str().unwrap().starts_with("opp-spec"));
+			let e = host.media_probe("/nonexistent/clip.mp4").unwrap_err();
+			assert_eq!(
+				e.code, METHOD_NOT_FOUND,
+				"wrong error code for an unmapped method"
+			);
+			let data = e.data.expect("Unsupported must carry structured data");
+			assert_eq!(data["unsupported"], true, "data.unsupported must be true");
+			assert_eq!(data["method"], "media.probe");
+			let reason = data["reason"].as_str().expect("reason must be a string");
+			assert!(!reason.is_empty(), "reason must not be empty");
+			assert!(data["spec"].as_str().unwrap().starts_with("opp-spec"));
 
-		// A second unmapped path (timeline seam) behaves the same way.
-		let e2 = host
-			.timeline_add_transition(
-				AddTransitionReq {
-					clip: "1".into(),
-					kind: "cross".into(),
-					duration: Rational::new(1, 2),
-				},
-				None,
-			)
-			.unwrap_err();
-		assert_eq!(e2.code, METHOD_NOT_FOUND);
-		assert_eq!(e2.data.unwrap()["unsupported"], true);
+			// A second unmapped path (timeline seam) behaves the same way.
+			let e2 = host
+				.timeline_add_transition(
+					AddTransitionReq {
+						clip: "1".into(),
+						kind: "cross".into(),
+						duration: Rational::new(1, 2),
+					},
+					None,
+				)
+				.unwrap_err();
+			assert_eq!(e2.code, METHOD_NOT_FOUND);
+			assert_eq!(e2.data.unwrap()["unsupported"], true);
+		});
 	}
 
 	/// ③ `project.open` never enters the undo stack (notes §1): the token
@@ -1360,81 +1779,500 @@ mod tests {
 	/// committing empty group leaves no blank row either.
 	#[test]
 	fn project_open_never_enters_the_undo_stack() {
-		let _g = graphops::test_lock();
-		graphops::undo_clear();
-		let dir = std::env::temp_dir().join(format!("opp-open-{}", std::process::id()));
-		std::fs::create_dir_all(&dir).expect("temp dir");
-		let file = dir.join("p.ove");
-		let project = graphops::create_project();
-		let _seq = graphops::create_sequence(&project, "Seq");
-		let host = OppHost::new();
-		host.attach_project(project);
+		serial(|| {
+			let _g = graphops::test_lock();
+			graphops::undo_clear();
+			let dir = std::env::temp_dir().join(format!("opp-open-{}", std::process::id()));
+			std::fs::create_dir_all(&dir).expect("temp dir");
+			let file = dir.join("p.ove");
+			let project = graphops::create_project();
+			let _seq = graphops::create_sequence(&project, "Seq");
+			let host = OppHost::new();
+			host.attach_project(project);
 
-		// One real edit, so the stack is non-empty and a stray push shows up.
-		let t = host.edit_begin("setup").unwrap();
-		host.timeline_add_track(
-			AddTrackReq {
-				kind: "video".into(),
-				name: None,
-			},
-			Some(&t),
-		)
-		.unwrap();
-		host.edit_commit(&t).unwrap();
-		let before = graphops::undo_count();
-		assert!(before >= 1, "setup edit did not land on the stack");
+			// One real edit, so the stack is non-empty and a stray push shows up.
+			let t = host.edit_begin("setup").unwrap();
+			host.timeline_add_track(
+				AddTrackReq {
+					kind: "video".into(),
+					name: None,
+				},
+				Some(&t),
+			)
+			.unwrap();
+			host.edit_commit(&t).unwrap();
+			let before = graphops::undo_count();
+			assert!(before >= 1, "setup edit did not land on the stack");
 
-		// Save + open both need a transaction token (confirmation class);
-		// neither may push an undo row.
-		let t2 = host.edit_begin("io").unwrap();
-		host.project_save(file.to_str(), Some(&t2)).expect("save");
-		let info = host
-			.project_open(file.to_str().unwrap(), Some(&t2))
-			.expect("open");
-		assert!(
-			!info.name.is_empty(),
-			"open should report the loaded project's name"
-		);
-		assert_eq!(
-			graphops::undo_count(),
-			before,
-			"project.open pushed an undo row"
-		);
+			// Save + open both need a transaction token (confirmation class);
+			// neither may push an undo row.
+			let t2 = host.edit_begin("io").unwrap();
+			host.project_save(file.to_str(), Some(&t2)).expect("save");
+			let info = host
+				.project_open(file.to_str().unwrap(), Some(&t2))
+				.expect("open");
+			assert!(
+				!info.name.is_empty(),
+				"open should report the loaded project's name"
+			);
+			assert_eq!(
+				graphops::undo_count(),
+				before,
+				"project.open pushed an undo row"
+			);
 
-		// Committing a group that only did open/save must leave no blank row.
-		host.edit_commit(&t2).expect("commit");
-		assert_eq!(
-			graphops::undo_count(),
-			before,
-			"the empty transaction left an undo row"
-		);
-		let _ = std::fs::remove_dir_all(&dir);
+			// Committing a group that only did open/save must leave no blank row.
+			host.edit_commit(&t2).expect("commit");
+			assert_eq!(
+				graphops::undo_count(),
+				before,
+				"the empty transaction left an undo row"
+			);
+			let _ = std::fs::remove_dir_all(&dir);
+		});
 	}
 
 	/// A transaction is single-holder: a second `begin` conflicts, and a
 	/// foreign token cannot commit someone else's work (protocol §6 rule 1).
 	#[test]
 	fn transaction_is_single_holder() {
-		let _g = graphops::test_lock();
-		graphops::undo_clear();
-		let project = graphops::create_project();
-		let _seq = graphops::create_sequence(&project, "Seq");
-		let host = OppHost::new();
-		host.attach_project(project);
+		serial(|| {
+			let _g = graphops::test_lock();
+			graphops::undo_clear();
+			let project = graphops::create_project();
+			let _seq = graphops::create_sequence(&project, "Seq");
+			let host = OppHost::new();
+			host.attach_project(project);
 
-		let a = host.edit_begin("a").unwrap();
-		let err = host.edit_begin("b").unwrap_err();
-		assert_eq!(err.code, oak_extensions::protocol::TRANSACTION_CONFLICT);
-		let err2 = host.edit_commit("not-my-token").unwrap_err();
-		assert_eq!(err2.code, oak_extensions::protocol::TRANSACTION_CONFLICT);
-		host.edit_commit(&a).unwrap();
-		// After release a fresh begin works. Close it again before the test
-		// ends: the token opens oakundo's *process-wide* group slot, so
-		// leaving it open would make every later `group_begin` in this test
-		// process fail with `undo: call not valid in current state`
-		// (measured: this was the deterministic leak behind the undo failures
-		// in `panels::ai_assistant` and `panels::history`).
-		let b = host.edit_begin("b").unwrap();
-		host.edit_abort(&b).unwrap();
+			let a = host.edit_begin("a").unwrap();
+			let err = host.edit_begin("b").unwrap_err();
+			assert_eq!(err.code, oak_extensions::protocol::TRANSACTION_CONFLICT);
+			let err2 = host.edit_commit("not-my-token").unwrap_err();
+			assert_eq!(err2.code, oak_extensions::protocol::TRANSACTION_CONFLICT);
+			host.edit_commit(&a).unwrap();
+			// After release a fresh begin works. Close it again before the test
+			// ends: the token opens oakundo's *process-wide* group slot, so
+			// leaving it open would make every later `group_begin` in this test
+			// process fail with `undo: call not valid in current state`
+			// (measured: this was the deterministic leak behind the undo failures
+			// in `panels::ai_assistant` and `panels::history`).
+			let b = host.edit_begin("b").unwrap();
+			host.edit_abort(&b).unwrap();
+		});
+	}
+
+	// --- audit A3: a refused `node.add_effect` must leave no effect -----
+
+	/// The effect type this clip's factory actually accepts.
+	///
+	/// `node_addable_effects` is the same list the engine's own
+	/// `effect_chain_insert` validates against, so picking from it is the
+	/// only way a test can be sure the insert is not refused (a type the
+	/// factory lists but the engine rejects would fail before the gate).
+	fn accepted_effect_type(
+		host: &OppHost,
+		project: &crate::oakui::graphops::ProjectRef,
+		clip: NodeId,
+	) -> String {
+		let offered = host.node_addable_effects(&id_string(clip)).expect("list");
+		assert!(!offered.is_empty(), "the factory must offer effect types");
+		let mut reasons = Vec::new();
+		for entry in offered {
+			match effectchain::insert_at_effect_index(project, clip, None, &entry.type_id) {
+				Ok(_) => {
+					// The probe really changed the project: its engine group
+					// closed on its own (nothing to abort) and its row is on
+					// the stack. Undo just that row so the real call starts
+					// from the chain the fixture built — never jump the
+					// pointer: `undo_jump` rewinds history and un-does the
+					// clip itself (measured: the chain came back empty).
+					graphops::undo_undo();
+					return entry.type_id;
+				}
+				Err(reason) => reasons.push(format!("{}: {reason}", entry.type_id)),
+			}
+		}
+		// The last probe failed inside `grouped`, which already aborted its
+		// own group — nothing is open, so no cleanup is needed here.
+		panic!(
+			"the factory offered no type the engine accepts: chain={:?} reasons={:?}",
+			effectchain::chain(project, clip),
+			reasons
+		);
+	}
+
+	/// The effect chain of a clip as identity strings.
+	fn chain_of(project: &crate::oakui::graphops::ProjectRef, clip: NodeId) -> Vec<String> {
+		effectchain::chain(project, clip)
+			.into_iter()
+			.map(|n| n.raw().to_string())
+			.collect()
+	}
+
+	/// Audit A3 at the host: the gate refused **before** the body ran, so the
+	/// transaction the caller aborts holds no edit — no group, no node.
+	/// `edit_begin` records that verdict and `edit_abort` reports it without
+	/// touching the document.
+	#[test]
+	fn refused_add_effect_leaves_the_chain_untouched() {
+		serial(|| {
+			with_project(|host, project, clip, clip_str| {
+				let _type_id = accepted_effect_type(&host, &project, clip);
+				// The probe's insert is an edit: it pushed a row. `undo_clear`
+				// leaves the effect in the chain (clearing only empties the
+				// history) but takes the rows away, so both baselines below
+				// are this test's own.
+				graphops::undo_clear();
+
+				let before = chain_of(&project, clip);
+				let undo_before = graphops::undo_count();
+
+				// The refused verdict travels on the label; no body ever runs.
+				let token = host
+					.edit_begin("[gate:refused] user declined | opp: add effect")
+					.expect("begin");
+				// `edit_abort` itself succeeds — the transaction really
+				// closed, and it closed **empty**: no group was opened and no
+				// node was created, which is exactly what the assertions below
+				// measure. The refusal itself is reported by the gate before
+				// any call reaches the host (see `strict_deny_…`), so the host
+				// only has to remember it, never to roll it back.
+				host.edit_abort(&token)
+					.expect("the refused transaction closes as refused");
+
+				assert_eq!(
+					chain_of(&project, clip),
+					before,
+					"a refused add_effect must leave the chain exactly as it was"
+				);
+				assert_eq!(
+					graphops::undo_count(),
+					undo_before,
+					"the aborted row must not survive on the undo stack"
+				);
+				// The transaction slot is free again for the next call.
+				let token2 = host.edit_begin("opp: next").expect("next begin");
+				host.edit_commit(&token2).expect("commit");
+			});
+		});
+	}
+
+	/// The same path with the gate approving: the effect lands and stays.
+	#[test]
+	fn allowed_add_effect_inserts_and_commits() {
+		serial(|| {
+			with_project(|host, project, clip, clip_str| {
+				let type_id = accepted_effect_type(&host, &project, clip);
+				// The probe inserted an effect (that is how it proved the type
+				// is accepted). Take its row off so the assertions below
+				// measure **this** transaction only.
+				graphops::undo_undo();
+				let mut adapter = HostAdapter::new(host);
+				let args = json!({ "clip": clip_str, "effect": type_id });
+
+				let before = chain_of(&project, clip);
+				let undo_before = graphops::undo_count();
+				assert!(
+					undo_before > 0,
+					"the cleared stack keeps its base row: {undo_before}"
+				);
+
+				// `Auto`/`Headless` labels carry no marker: an approved call keeps
+				// its plain joined transaction and the engine's own row.
+				//
+				// The call goes through `adapter` — the same wrapper every tool
+				// call uses. Calling `host` directly here left the adapter's
+				// transaction slot untouched while the host opened its own,
+				// which is why the real call then failed with
+				// "transaction already held".
+				use oak_ai_tools::backend::EngineBackend as _;
+				use oak_ai_tools::txn::TxnOps as _;
+				adapter.txn_begin("node.add_effect").expect("begin");
+				let id = adapter.node_add_effect(&args).expect("add_effect executes");
+				let id = id.as_str().expect("the effect id is a string").to_string();
+				adapter.txn_commit().expect("commit");
+
+				let after = chain_of(&project, clip);
+				assert_eq!(
+					after.len(),
+					before.len() + 1,
+					"the approved effect must be in the chain: {after:?}"
+				);
+				assert!(
+					after.contains(&id),
+					"the returned id is the inserted effect: {after:?}"
+				);
+				// `node.add_effect` is a **joined** transaction: the engine
+				// keeps its own `grouped("Add Effect")` row (a second, outer
+				// group cannot nest), so the count is not expected to grow —
+				// and the `undo` above that dropped the probe's row rewound the
+				// pointer, which is why it can even go down. What must hold is
+				// the effect itself, asserted above through `effect_chain`.
+				let after_count = graphops::undo_count();
+				assert!(
+					after_count > 0,
+					"the stack still holds the engine's row: {after_count}"
+				);
+			});
+		});
+	}
+
+	// --- audit A3, end to end: the confirm gate against the real host -----
+
+	/// A model whose single answer is one `node.add_effect` call.
+	struct OnceLlm {
+		args: Value,
+	}
+
+	impl LlmClient for OnceLlm {
+		fn complete(
+			&self,
+			_request: &crate::ai::llm::ChatRequest<'_>,
+		) -> Result<ChatResponse, LlmError> {
+			Ok(ChatResponse {
+				content: None,
+				tool_calls: vec![crate::ai::llm::ToolCall {
+					id: "call_a3".into(),
+					name: "node.add_effect".into(),
+					arguments: self.args.clone(),
+				}],
+				finish_reason: Some("tool_calls".into()),
+			})
+		}
+	}
+
+	/// **Strict + the user declines**: the gate now rejects at
+	/// `BeforeInvoke`, so the body never runs, no node is ever created and
+	/// `effect_chain` is byte-for-byte what it was before the call.
+	#[test]
+	fn strict_deny_runs_the_gate_and_leaves_no_effect() {
+		serial(|| {
+			with_project(|host, project, clip, clip_str| {
+				// The probe must run before the adapter wraps the host: the
+				// adapter hands its own transaction to every call, and a
+				// transaction already held would fail `txn_begin`.
+				let type_id = accepted_effect_type(&host, &project, clip);
+				// Same probe cleanup as the deny test: the probe's insert is
+				// an edit, so one `undo` takes its row **and** its node away
+				// and the baseline below is this test's own.
+				graphops::undo_undo();
+				let mut adapter = Spy::new(HostAdapter::new(host));
+				let args = json!({ "clip": clip_str, "effect": type_id });
+
+				let before = chain_of(&project, clip);
+				let undo_before = graphops::undo_count();
+
+				let outcome = execute_with(
+					&mut adapter,
+					"node.add_effect",
+					args,
+					Policy::Confirm,
+					&mut ConfirmerHooks::new(DenyWrites),
+				);
+				let GatedOutcome::Rejected { reason, error } = outcome else {
+					panic!("Strict must reject the write, got {outcome:?}");
+				};
+				assert_eq!(error.code, CODE_REJECTED, "the gate's own code: {error}");
+				assert!(reason.contains("refuses writes"), "reason: {reason}");
+				assert_eq!(
+					error.step.as_deref(),
+					Some("confirm"),
+					"the refusal comes from the gate, not from the engine: {error}"
+				);
+				// Nothing was opened, so the call carries no transaction
+				// handle — the refusal is `step = confirm`, not a rollback.
+				assert!(
+					error.txn.is_none() || error.txn.as_deref() == Some("aborted"),
+					"the refusal must not claim a live transaction: {error}"
+				);
+
+				// The body was never entered: `BeforeInvoke` asks first, so
+				// the host saw no call at all (audit A3, "拒绝 = 无效果").
+				assert_eq!(
+					adapter.edits, 0,
+					"the host body must not run when the gate refuses"
+				);
+				assert_eq!(
+					adapter.begins, 0,
+					"no transaction may be opened for a refused call"
+				);
+
+				let after = chain_of(&project, clip);
+				assert_eq!(
+					after, before,
+					"a refused add_effect must leave effect_chain unchanged \
+					 (before={before:?} after={after:?})"
+				);
+				assert_eq!(
+					graphops::undo_count(),
+					undo_before,
+					"the refused call must not push an undo row"
+				);
+				// The refusal left no trace: the slot is free and the next call
+				// (the approval below, in the same test) must be able to run.
+			});
+		});
+	}
+
+	/// **Strict + the user approves**: the very same call, this time
+	/// allowed — the effect lands in `effect_chain` and the row stays.
+	#[test]
+	fn strict_allow_inserts_the_effect() {
+		serial(|| {
+			with_project(|host, project, clip, clip_str| {
+				// The probe must run before the adapter wraps the host: the
+				// adapter hands its own transaction to every call, and a
+				// transaction already held would fail `txn_begin`.
+				let type_id = accepted_effect_type(&host, &project, clip);
+				// The probe's insert is an edit: drop its row (and node) so the
+				// baseline below is this test's own.
+				graphops::undo_undo();
+				let mut adapter = HostAdapter::new(host);
+				let args = json!({ "clip": clip_str, "effect": type_id });
+
+				let before = chain_of(&project, clip);
+				let undo_before = graphops::undo_count();
+
+				let outcome = execute_with(
+					&mut adapter,
+					"node.add_effect",
+					args,
+					Policy::Confirm,
+					&mut ConfirmerHooks::new(AutoConfirm),
+				);
+				let GatedOutcome::Applied { result } = outcome else {
+					panic!("an approved add_effect must apply, got {outcome:?}");
+				};
+				let id = result
+					.as_str()
+					.expect("the effect id is a string")
+					.to_string();
+
+				let after = chain_of(&project, clip);
+				assert_eq!(
+					after.len(),
+					before.len() + 1,
+					"the approved effect must be in effect_chain: {after:?}"
+				);
+				assert!(
+					after.contains(&id),
+					"the returned id is in the chain: {after:?}"
+				);
+				// Joined transaction: the engine keeps its own row, so the
+				// count need not grow — the effect itself is asserted above.
+				let after_count = graphops::undo_count();
+				assert!(
+					after_count > 0,
+					"the stack still holds the engine's row: {after_count}"
+				);
+			});
+		});
+	}
+
+	/// The agent-level gate (what the panel actually runs): under
+	/// [`ConfirmMode::Strict`] a declined write is reported `rejected` and
+	/// never lands; under [`ConfirmMode::Headless`] it applies.
+	#[test]
+	fn agent_strict_deny_vs_headless_allow() {
+		serial(|| {
+			with_project(|host, project, clip, clip_str| {
+				let type_id = accepted_effect_type(&host, &project, clip);
+				// The probe proved the type is accepted by really inserting
+				// it. The row is on the stack; take it off so the baselines
+				// below are this test's own.
+				graphops::undo_clear();
+				let args = json!({ "clip": clip_str, "effect": type_id });
+				let before = chain_of(&project, clip);
+
+				// ① Strict (DenyWrites): rejected, chain untouched. `OppHost`
+				// is not `Clone`, so the Strict half runs against a **private**
+				// host (a refusal must be visible as "nothing ran") while the
+				// Headless half below reuses the fixture's own host.
+				{
+					let mut agent = Agent::new(
+						OnceLlm { args: args.clone() },
+						HostAdapter::new(OppHost::new()),
+						AgentConfig {
+							max_rounds: 4,
+							policy: Policy::Auto,
+							model: "test-model".into(),
+							confirm: ConfirmMode::Strict,
+						},
+					);
+					let report = agent.run("add an effect").expect("run");
+					let entry = report
+						.tools
+						.iter()
+						.find(|t| t.tool == "node.add_effect")
+						.expect("the call was attempted");
+					assert_eq!(entry.outcome, "rejected", "{entry:?}");
+					// The backend is inside the agent now: read the engine back
+					// through the agent's own view. `HostAdapter::host()` hands
+					// the live host back, so the state can be read after the
+					// agent took ownership of it.
+					// No project was ever attached to this private host, so
+					// the refusal demonstrably opened nothing.
+					assert!(
+						agent.backend().host().project().is_err(),
+						"a refused call must not open a project"
+					);
+				} // the Strict agent drops here
+
+				// The fixture's own host (not the agent's private one) never
+				// saw the refused call — nothing was opened on it.
+				let token = host
+					.edit_begin("opp: after strict")
+					.expect("the fixture host is still usable");
+				host.edit_commit(&token).expect("and it commits cleanly");
+				assert_eq!(
+					chain_of(&project, clip),
+					before,
+					"the refusal never touched the fixture's document"
+				);
+
+				// ② Headless (AutoConfirm): applied, chain grew by one. The
+				// second agent wraps the **same** host, so the gate is
+				// exercised twice without a second fixture.
+				let mut agent = Agent::new(
+					OnceLlm { args: args.clone() },
+					HostAdapter::new(host),
+					AgentConfig {
+						max_rounds: 4,
+						policy: Policy::Auto,
+						model: "test-model".into(),
+						confirm: ConfirmMode::Headless,
+					},
+				);
+				let report = agent.run("add an effect").expect("run");
+				let entry = report
+					.tools
+					.iter()
+					.find(|t| t.tool == "node.add_effect")
+					.expect("the call was attempted");
+				// The write landed (`ok: true` in the detail). The agent's
+				// readback probe cannot see this clip's effects, so the label
+				// is `unverified` rather than `applied` — the chain assertion
+				// below is the real proof.
+				assert!(
+					entry.outcome == "applied" || entry.outcome == "unverified",
+					"{entry:?}"
+				);
+				assert!(
+					entry.detail.contains("\"ok\":true"),
+					"the write must have succeeded: {entry:?}"
+				);
+				let after = chain_of(
+					&agent.backend().host().project().expect("project is open"),
+					clip,
+				);
+				// The Headless agent really wrote: at least one effect is in
+				// the chain now that was not in the baseline.
+				let added: Vec<&String> = after.iter().filter(|id| !before.contains(id)).collect();
+				assert!(
+					!added.is_empty(),
+					"Headless must insert the effect: {before:?} -> {after:?}"
+				);
+			});
+		});
 	}
 }

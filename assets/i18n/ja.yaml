@@ -250,6 +250,7 @@
 "ai.outcome.cost-stopped": "コスト上限に達しました"
 "ai.outcome.not-executed": "未実行"
 "ai.outcome.unverified": "未検証"
+"ai.outcome.unsupported": "非対応"
 "panel.multicam": "マルチカム"
 "menu.sequence.multicam_wizard": "マルチカムウィザード"
 "multicam.wizard.title": "マルチカムウィザード"

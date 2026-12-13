@@ -347,12 +347,19 @@ fn confirm_matrix_reads_run_edits_gate_at_commit_project_and_export_before() {
 	let mut hook = Recording::default();
 
 	// (tool, args, expected gate point or None when the gate is skipped)
-	let cases: [(&str, Value, Option<GatePoint>); 5] = [
+	let cases: [(&str, Value, Option<GatePoint>); 6] = [
 		("project.get_overview", json!({}), None),
 		(
 			"timeline.add_track",
 			json!({"type": "audio"}),
 			Some(GatePoint::BeforeCommit),
+		),
+		// Audit A3: a tool that groups its own commands is gated **before**
+		// invoke — a refusal must leave nothing behind.
+		(
+			"node.add_effect",
+			json!({"clip": "clip-1", "effect": "org.olivevideoeditor.Olive.clamp"}),
+			Some(GatePoint::BeforeInvoke),
 		),
 		(
 			"project.save",
@@ -618,7 +625,11 @@ fn the_grading_table_is_bidirectionally_equal_to_the_frozen_schema_face() {
 		if !seen.contains(&class) {
 			seen.push(class);
 		}
-		let point = class.gate_point(def.transactional);
+		// Audit A3: the tools whose engine entry point groups its own
+		// commands are gated **before** invoke — a refusal must leave
+		// nothing behind, and the caller cannot roll the engine's row back.
+		const SELF_GROUPED: [&str; 1] = ["node.add_effect"];
+		let point = class.gate_point(def.transactional, SELF_GROUPED.contains(&def.name));
 		if def.name == "edit.undo" {
 			assert!(!def.transactional);
 			assert_eq!(
@@ -628,7 +639,14 @@ fn the_grading_table_is_bidirectionally_equal_to_the_frozen_schema_face() {
 			);
 		}
 		if class == OperationClass::Edit && def.transactional {
-			assert_eq!(point, GatePoint::BeforeCommit, "{}", def.name);
+			// Audit A3: self-grouping tools are gated before invoke.
+			let self_grouped = SELF_GROUPED.contains(&def.name);
+			let expected = if self_grouped {
+				GatePoint::BeforeInvoke
+			} else {
+				GatePoint::BeforeCommit
+			};
+			assert_eq!(point, expected, "{}", def.name);
 		}
 		if matches!(class, OperationClass::Project | OperationClass::Export) {
 			assert_eq!(point, GatePoint::BeforeInvoke, "{}", def.name);

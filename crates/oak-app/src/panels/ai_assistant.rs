@@ -108,6 +108,8 @@ pub fn outcome_i18n_key(outcome: &str) -> &'static str {
 		// The probe could not observe this tool's entity: the write is
 		// unverified, not failed.
 		"unverified" => "ai.outcome.unverified",
+		// A capability gap: this backend does not implement the tool.
+		"unsupported" => "ai.outcome.unsupported",
 		_ => "ai.error.unknown",
 	}
 }

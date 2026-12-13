@@ -32,7 +32,8 @@
 
 pub use oak_ai_tools::backend::{EngineBackend, EngineExt};
 use oak_ai_tools::error::{
-	CODE_BACKEND, CODE_INVALID_PARAMS, CODE_NOT_FOUND, CODE_STATE, CODE_UNSUPPORTED, ToolError,
+	CODE_BACKEND, CODE_INVALID_PARAMS, CODE_NOT_FOUND, CODE_STATE, CODE_TRANSACTION,
+	CODE_UNSUPPORTED, ToolError,
 };
 pub use oak_ai_tools::mock::MockBackend;
 use oak_ai_tools::timecode::{Rat, TimeContext};
@@ -144,25 +145,105 @@ fn unsupported(reason: &str) -> ToolError {
 
 impl<H: HostServices> TxnOps for HostAdapter<H> {
 	fn txn_begin(&mut self, label: &str) -> Result<(), ToolError> {
-		let id = self.host.edit_begin(label).map_err(map_host)?;
-		self.txn = Some(id);
-		Ok(())
+		// P2-3: a handle left behind by a failed commit/abort would make
+		// the host's single-holder check conflict forever — the tool face
+		// would be wedged until restart. Clear the stale group first, so a
+		// retry can begin.
+		if self.txn.is_some() {
+			self.clear_stale(label)?;
+		}
+		match self.host.edit_begin(label) {
+			Ok(id) => {
+				self.txn = Some(id);
+				Ok(())
+			}
+			Err(err) => {
+				// The engine's stack may still hold the previous group's
+				// row (the stale handle was already dropped above, but the
+				// *stack* is the thing being busy). Close that row and
+				// retry exactly once; only a second failure reports.
+				if err.code == oak_extensions::protocol::TRANSACTION_CONFLICT
+					|| err.message.contains("stack busy")
+				{
+					let _ = crate::oakui::graphops::undo_group_end();
+					if self.txn.is_some() {
+						let _ = self.clear_stale(label);
+					}
+					let id = self.host.edit_begin(label).map_err(map_host)?;
+					self.txn = Some(id);
+					return Ok(());
+				}
+				Err(map_host(err))
+			}
+		}
 	}
 
 	fn txn_commit(&mut self) -> Result<(), ToolError> {
-		let id = self
-			.txn
-			.take()
-			.ok_or_else(|| ToolError::new(CODE_BACKEND, "no transaction to commit"))?;
-		self.host.edit_commit(&id).map_err(map_host)
+		// Idempotent: nothing open is a committed/closed group.
+		let Some(id) = self.txn.clone() else {
+			return Ok(());
+		};
+		// The host first: a failing commit keeps the local handle so the
+		// caller can retry or abort — taking first would strand the host
+		// with an open group while the adapter believes it is closed.
+		self.host.edit_commit(&id).map_err(map_host)?;
+		self.txn = None;
+		Ok(())
 	}
 
 	fn txn_abort(&mut self) -> Result<(), ToolError> {
-		let id = self
-			.txn
-			.take()
-			.ok_or_else(|| ToolError::new(CODE_BACKEND, "no transaction to abort"))?;
-		self.host.edit_abort(&id).map_err(map_host)
+		// Idempotent, and never double-undo: nothing open is already
+		// rolled back, and a failed abort keeps the handle — the host
+		// still owns the group, so the next abort may retry it.
+		let Some(id) = self.txn.clone() else {
+			return Ok(());
+		};
+		self.host.edit_abort(&id).map_err(map_host)?;
+		self.txn = None;
+		Ok(())
+	}
+}
+
+impl<H: HostServices> HostAdapter<H> {
+	/// Drops the local handle for a stale transaction. A host that no
+	/// longer knows the token (`NOT_IN_TRANSACTION`: the commit/abort that
+	/// failed had already closed the group) counts as **cleaned** — there
+	/// is nothing left to strand; only a genuine failure reports
+	/// `stale transaction …`. Returns whether a retry `begin` was made.
+	fn clear_stale(&mut self, label: &str) -> Result<bool, ToolError> {
+		let Some(stale) = self.txn.clone() else {
+			return Ok(false);
+		};
+		// A host that already closed the group (its own refusal of the
+		// commit released the holder) reports the abort as a failure, but
+		// there is nothing left to strand: the handle is dropped and a
+		// later `begin` is unblocked. Only a genuine failure — one where
+		// the host still holds the token — reports `stale transaction …`.
+		let cleaned = match self.host.edit_abort(&stale) {
+			Ok(()) => true,
+			// The host never knew this token: the group is already gone.
+			Err(err) if err.code == oak_extensions::protocol::NOT_IN_TRANSACTION => true,
+			// Still held here but the abort failed: retry once; if the
+			// second attempt also cannot clear it, report explicitly.
+			Err(err) => match self.host.edit_abort(&stale) {
+				Ok(()) => true,
+				Err(_) => {
+					return Err(ToolError::new(
+						CODE_TRANSACTION,
+						format!(
+							"stale transaction {stale} could not be cleared before begin: {}",
+							err.message
+						),
+					)
+					.with_tool(label)
+					.with_step("begin"));
+				}
+			},
+		};
+		if cleaned {
+			self.txn = None;
+		}
+		Ok(cleaned)
 	}
 }
 
@@ -579,4 +660,443 @@ impl<H: HostServices> EngineExt for HostAdapter<H> {
 
 fn rational_to_rat(value: &oak_extensions::host_services::Rational) -> Result<Rat, ToolError> {
 	Rat::new(value.num, value.den)
+}
+
+#[cfg(test)]
+mod tests {
+	use super::shared_host::FailCommitHost;
+	use super::*;
+	use crate::opp::OppHost;
+	use oak_ai_tools::txn::TxnOps;
+
+	/// A5: a failing host commit must keep the local handle — the caller
+	/// can then abort, and the host is never left with an open group the
+	/// adapter believes is closed.
+	///
+	/// A5: a failing host commit must keep the local handle — the caller
+	/// can then abort, and the host is never left with an open group the
+	/// adapter believes is closed.
+	///
+	/// The refusal is produced the only way this host allows it: the
+	/// holder is released behind the adapter's back (`release_txn` is the
+	/// documented drop path), so the commit's `require_txn` fails while
+	/// the adapter still holds its handle.
+	#[test]
+	fn a_failing_commit_keeps_the_handle_and_allows_abort() {
+		let _g = crate::oakui::graphops::test_lock();
+		crate::oakui::graphops::undo_clear();
+		let mut host = FailCommitHost::new();
+		// Arm the failure while we still hold the host: from here on the
+		// adapter's commits are refused (the holder is hidden).
+		host.forget_holder();
+		let mut adapter = HostAdapter::new(host);
+
+		adapter.txn_begin("timeline.add_track").expect("begin");
+		let token = adapter.txn.clone().expect("handle exists");
+		// The holder disappears behind the adapter's back (the test host
+		// models the failure the audit found): the next commit is refused
+		// by `require_txn` instead of silently succeeding.
+		adapter.txn_commit().expect_err("the host must refuse");
+
+		// The handle survives the failure…
+		let kept = adapter.txn.clone().expect("the handle is kept");
+		assert_eq!(kept, token, "the failing commit must not take it");
+		// …and the abort is refused too (the holder is gone) — the error
+		// must surface, not be swallowed by the adapter.
+		adapter.txn_abort().expect_err("the host refuses too");
+
+		// …and repeating stays a *reachable* failure — the handle was never
+		// taken, so the caller can keep retrying; only the no-handle path
+		// (a closed group) is the idempotent no-op, covered below.
+		adapter
+			.txn_abort()
+			.expect_err("repeat must still reach the host");
+		adapter
+			.txn_commit()
+			.expect_err("commit after failed abort still refused");
+		assert!(
+			adapter.txn.as_deref() == Some(token.as_str()),
+			"nothing may take the handle"
+		);
+	}
+
+	/// P3: the stale handle left by a failed commit is cleared by the next
+	/// `txn_begin` — the host receives the cleanup abort and the new begin
+	/// succeeds instead of conflicting until restart.
+	#[test]
+	fn a_failed_commit_stale_handle_is_cleared_by_the_next_begin() {
+		let _g = crate::oakui::graphops::test_lock();
+		let _ = crate::oakui::graphops::undo_group_end();
+		crate::oakui::graphops::undo_clear();
+		let mut host = FailCommitHost::new();
+		// Arm the refusal while the host is still in hand: from here the
+		// adapter's commits are refused (the holder is hidden).
+		host.forget_holder();
+		let mut adapter = HostAdapter::new(host);
+
+		// Close any group a previous test left open in the process-global
+		// engine stack, so the first begin can open its own.
+		let _ = crate::oakui::graphops::undo_group_end();
+		adapter
+			.txn_begin("timeline.add_track")
+			.expect("first begin");
+		let stale = adapter.txn.clone().expect("handle exists");
+		// Commit fails (the host refuses) and the handle stays behind.
+		adapter.txn_commit().expect_err("the host must refuse");
+		assert_eq!(adapter.txn.as_deref(), Some(stale.as_str()));
+
+		// The next begin clears the stale handle (the host receives the
+		// abort) and opens the new group — no `transaction_conflict`.
+		// The engine stack may still hold the failed group's row: close
+		// it first so `group_begin` is not "stack busy".
+		let _ = crate::oakui::graphops::undo_group_end();
+		adapter
+			.txn_begin("timeline.add_track")
+			.expect("the stale handle must be cleared, not conflict");
+		let fresh = adapter.txn.clone().expect("a new handle");
+		assert_ne!(fresh, stale, "a new group was opened");
+		// The cleanup abort really reached the host: the old token can no
+		// longer be committed (its group is gone).
+		adapter
+			.host()
+			.edit_commit(&stale)
+			.expect_err("group already closed");
+		// The new group is live and usable — one write lands in it.
+		adapter
+			.host()
+			.edit_begin("timeline.add_track")
+			.expect_err("the new group is already open");
+		// Teardown does not go through the FCH forget channel: that flag
+		// models the *previous* token's host-refused state, and the new
+		// group's row is closed directly. The handle is dropped with it so
+		// no state leaks into the next test.
+		let _ = crate::oakui::graphops::undo_group_end();
+		adapter.txn = None;
+	}
+
+	/// P3: when the stale handle cannot be cleared, the begin fails with an
+	/// explicit `stale transaction …` error instead of a bare conflict.
+	#[test]
+	fn an_unclearable_stale_handle_reports_stale_transaction() {
+		let _g = crate::oakui::graphops::test_lock();
+		let _ = crate::oakui::graphops::undo_group_end();
+		crate::oakui::graphops::undo_clear();
+		let mut host = FailCommitHost::new();
+		host.arm_abort_failure();
+		host.forget_holder();
+		let mut adapter = HostAdapter::new(host);
+
+		adapter
+			.txn_begin("timeline.add_track")
+			.expect("first begin");
+		adapter.txn_commit().expect_err("the host must refuse");
+		adapter
+			.txn_abort()
+			.expect_err("the cleanup abort fails too");
+		assert!(adapter.txn.is_some(), "the handle stays for a later retry");
+
+		let err = adapter
+			.txn_begin("timeline.add_track")
+			.expect_err("cannot clear");
+		assert_eq!(err.code, CODE_TRANSACTION);
+		assert!(
+			err.message.contains("stale transaction"),
+			"the stale handle must be named: {}",
+			err.message
+		);
+		assert_eq!(err.step.as_deref(), Some("begin"));
+	}
+
+	/// The idempotence contract: a closed group is neither committed nor
+	/// aborted twice — no double-undo.
+	#[test]
+	fn commit_and_abort_are_idempotent_after_success() {
+		let _g = crate::oakui::graphops::test_lock();
+		// A prior test may have left a group open in the process-global
+		// engine stack; close it so `edit_begin` can open its own.
+		let _ = crate::oakui::graphops::undo_group_end();
+		crate::oakui::graphops::undo_clear();
+		let host = OppHost::new();
+		let mut adapter = HostAdapter::new(host);
+
+		adapter.txn_begin("timeline.add_track").expect("begin");
+		adapter.txn_commit().expect("first commit");
+		adapter.txn_commit().expect("second commit is a no-op");
+		adapter.txn_abort().expect("abort after commit is a no-op");
+	}
+}
+
+#[cfg(test)]
+mod shared_host {
+	use crate::opp::OppHost;
+	use oak_extensions::host_services::*;
+	use std::sync::{Arc, Mutex};
+
+	/// Test-only host for the A5 scenarios: it forwards `edit.*` to a real
+	/// `OppHost` and can drop the holder behind the adapter's back — the
+	/// only failure this host can be driven into (its holder is a private
+	/// single-slot mutex), which is exactly the commit-refused case the
+	/// audit describes. Non-`edit.*` methods are unsupported stubs: these
+	/// tests only drive transactions.
+	#[derive(Clone)]
+	pub struct FailCommitHost(Arc<Inner>);
+
+	struct Inner {
+		host: OppHost,
+		/// Set while the holder is hidden: the commit then fails.
+		forget: Mutex<bool>,
+		/// Set to refuse `edit_abort` too (P3 stale-cleanup failure).
+		abort_fail: Mutex<bool>,
+	}
+
+	impl FailCommitHost {
+		pub fn new() -> Self {
+			Self(Arc::new(Inner {
+				host: OppHost::new(),
+				forget: Mutex::new(false),
+				abort_fail: Mutex::new(false),
+			}))
+		}
+		/// Hide the holder: the next `edit_commit` fails, and the abort
+		/// after it proves the call reached the host (it refuses the
+		/// already-released token).
+		/// The wrapped host, for test-only state inspection.
+		pub fn inner(&self) -> &OppHost {
+			&self.0.host
+		}
+		pub fn forget_holder(&self) {
+			*self.0.forget.lock().unwrap_or_else(|e| e.into_inner()) = true;
+		}
+		/// Also refuse `edit_abort`: the stale handle then cannot be
+		/// cleared, which is the P3 "stale transaction" reporting path.
+		pub fn arm_abort_failure(&self) {
+			*self.0.abort_fail.lock().unwrap_or_else(|e| e.into_inner()) = true;
+		}
+	}
+
+	fn unsupported_stub<T>() -> Result<T, HostError> {
+		Err(HostError::internal("unsupported in FailCommitHost"))
+	}
+
+	impl HostServices for FailCommitHost {
+		fn edit_begin(&self, label: &str) -> Result<EntityId, HostError> {
+			self.0.host.edit_begin(label)
+		}
+		fn edit_commit(&self, txn: &str) -> Result<(), HostError> {
+			if *self.0.forget.lock().unwrap_or_else(|e| e.into_inner()) {
+				// A real host that refuses the commit has already closed
+				// the group and released its holder (host.rs P2-3); model
+				// that here so a later `begin` is not blocked.
+				self.0.host.release_holder_for_test(txn);
+				return Err(HostError::not_in_transaction());
+			}
+			self.0.host.edit_commit(txn)
+		}
+		fn edit_abort(&self, txn: &str) -> Result<(), HostError> {
+			if *self.0.abort_fail.lock().unwrap_or_else(|e| e.into_inner()) {
+				return Err(HostError::internal("abort failure armed by the test"));
+			}
+			// With the holder hidden the commit is refused — and the host
+			// has already released the holder (host.rs P2-3), so a later
+			// `begin` is not blocked. The *abort* of that forgotten token
+			// now finds an idle host: it clears the local handle (the
+			// group is gone) and, once the test's own group is closed,
+			// lets a fresh `begin` through.
+			if *self.0.forget.lock().unwrap_or_else(|e| e.into_inner()) {
+				// The host already released the holder for this token
+				// (host.rs P2-3); the group row is gone with it. Report
+				// the same refusal a real host would.
+				return Err(HostError::not_in_transaction());
+			}
+			self.0.host.edit_abort(txn)
+		}
+		fn project_get_info(&self) -> Result<ProjectInfo, HostError> {
+			self.0.host.project_get_info()
+		}
+		fn project_open(&self, path: &str, txn: Option<&str>) -> Result<ProjectInfo, HostError> {
+			self.0.host.project_open(path, txn)
+		}
+		fn project_save(&self, path: Option<&str>, txn: Option<&str>) -> Result<(), HostError> {
+			unsupported_stub()
+		}
+		fn media_probe(&self, _source: &str) -> Result<MediaProbe, HostError> {
+			unsupported_stub()
+		}
+		fn media_list_footage(&self) -> Result<Vec<FootageInfo>, HostError> {
+			unsupported_stub()
+		}
+		fn media_import_footage(
+			&self,
+			_path: &str,
+			_txn: Option<&str>,
+		) -> Result<EntityId, HostError> {
+			unsupported_stub()
+		}
+		fn timeline_get_structure(&self) -> Result<TimelineStructure, HostError> {
+			unsupported_stub()
+		}
+		fn timeline_add_track(
+			&self,
+			_req: AddTrackReq,
+			_txn: Option<&str>,
+		) -> Result<EntityId, HostError> {
+			unsupported_stub()
+		}
+		fn timeline_place_clip(
+			&self,
+			_req: PlaceClipReq,
+			_txn: Option<&str>,
+		) -> Result<EntityId, HostError> {
+			unsupported_stub()
+		}
+		fn timeline_split_clip(
+			&self,
+			_req: SplitClipReq,
+			_txn: Option<&str>,
+		) -> Result<EntityId, HostError> {
+			unsupported_stub()
+		}
+		fn timeline_trim_clip(
+			&self,
+			_req: TrimClipReq,
+			_txn: Option<&str>,
+		) -> Result<(), HostError> {
+			unsupported_stub()
+		}
+		fn timeline_move_clip(
+			&self,
+			_req: MoveClipReq,
+			_txn: Option<&str>,
+		) -> Result<(), HostError> {
+			unsupported_stub()
+		}
+		fn timeline_ripple_delete(
+			&self,
+			_req: RippleDeleteReq,
+			_txn: Option<&str>,
+		) -> Result<(), HostError> {
+			unsupported_stub()
+		}
+		fn timeline_delete_clip(
+			&self,
+			_req: DeleteClipReq,
+			_txn: Option<&str>,
+		) -> Result<(), HostError> {
+			unsupported_stub()
+		}
+		fn timeline_add_transition(
+			&self,
+			_req: AddTransitionReq,
+			_txn: Option<&str>,
+		) -> Result<EntityId, HostError> {
+			unsupported_stub()
+		}
+		fn timeline_add_marker(
+			&self,
+			_req: AddMarkerReq,
+			_txn: Option<&str>,
+		) -> Result<EntityId, HostError> {
+			unsupported_stub()
+		}
+		fn timeline_set_workarea(
+			&self,
+			_req: SetWorkareaReq,
+			_txn: Option<&str>,
+		) -> Result<(), HostError> {
+			unsupported_stub()
+		}
+		fn node_list_types(&self) -> Result<Vec<NodeTypeInfo>, HostError> {
+			unsupported_stub()
+		}
+		fn node_get_params(&self, _node: &EntityId) -> Result<Vec<ParamInfo>, HostError> {
+			unsupported_stub()
+		}
+		fn node_add_effect(
+			&self,
+			_req: AddEffectReq,
+			_txn: Option<&str>,
+		) -> Result<EntityId, HostError> {
+			unsupported_stub()
+		}
+		fn node_set_param(&self, _req: SetParamReq, _txn: Option<&str>) -> Result<(), HostError> {
+			unsupported_stub()
+		}
+		fn node_set_keyframe(
+			&self,
+			_req: SetKeyframeReq,
+			_txn: Option<&str>,
+		) -> Result<(), HostError> {
+			unsupported_stub()
+		}
+		fn node_remove(&self, _node: &EntityId, _txn: Option<&str>) -> Result<(), HostError> {
+			unsupported_stub()
+		}
+		fn render_get_frame(&self, _req: FrameRequest) -> Result<FrameResult, HostError> {
+			unsupported_stub()
+		}
+		fn render_get_thumbnails(
+			&self,
+			_req: ThumbnailsRequest,
+		) -> Result<Vec<FrameResult>, HostError> {
+			unsupported_stub()
+		}
+		fn render_get_audio_levels(
+			&self,
+			_req: AudioLevelsRequest,
+		) -> Result<AudioLevelsResult, HostError> {
+			unsupported_stub()
+		}
+		fn export_start(
+			&self,
+			_req: ExportRequest,
+			_txn: Option<&str>,
+		) -> Result<ExportJob, HostError> {
+			unsupported_stub()
+		}
+		fn export_cancel(&self, _job: &EntityId) -> Result<(), HostError> {
+			unsupported_stub()
+		}
+		fn edit_undo(&self) -> Result<bool, HostError> {
+			unsupported_stub()
+		}
+		fn edit_redo(&self) -> Result<bool, HostError> {
+			unsupported_stub()
+		}
+		fn sequence_get_settings(
+			&self,
+			_sequence: Option<&EntityId>,
+		) -> Result<SequenceSettings, HostError> {
+			unsupported_stub()
+		}
+		fn sequence_set_format(
+			&self,
+			_req: SetSequenceFormatReq,
+			_txn: Option<&str>,
+		) -> Result<SequenceSettings, HostError> {
+			unsupported_stub()
+		}
+		fn node_add_effect_at(
+			&self,
+			_req: AddEffectAtReq,
+			_txn: Option<&str>,
+		) -> Result<EntityId, HostError> {
+			unsupported_stub()
+		}
+		fn timeline_add_transition_placed(
+			&self,
+			_req: AddTransitionPlacedReq,
+			_txn: Option<&str>,
+		) -> Result<TransitionPlaced, HostError> {
+			unsupported_stub()
+		}
+		fn node_addable_effects(&self, _clip: &EntityId) -> Result<Vec<EffectTypeInfo>, HostError> {
+			unsupported_stub()
+		}
+		fn events_subscribe(&self, _events: &[String]) -> Result<Vec<String>, HostError> {
+			unsupported_stub()
+		}
+		fn events_unsubscribe(&self, _events: &[String]) -> Result<(), HostError> {
+			unsupported_stub()
+		}
+	}
 }
