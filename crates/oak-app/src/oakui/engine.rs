@@ -1296,23 +1296,6 @@ pub trait AppEngine:
 		Ok(())
 	}
 
-	/// Replaces the master-bus limiter settings.
-	///
-	/// `enabled` toggles the limiter, `ceiling_db` is the output ceiling
-	/// in dBFS (0 = full scale, negative leaves headroom) and
-	/// `release_ms` the release time in milliseconds. `Err` when the
-	/// engine has no audio-bus support (the default) or no project is
-	/// open.
-	fn set_audio_bus_limiter(
-		&mut self,
-		_enabled: bool,
-		_ceiling_db: f64,
-		_release_ms: f64,
-		_cx: &mut Context<Self>,
-	) -> Result<(), String> {
-		Err("audio bus is not supported".into())
-	}
-
 	/// Reads a clip's audio mix (gain, pan, fades) and effect chain.
 	///
 	/// `clip` is a timeline clip id; returns `None` when the engine has

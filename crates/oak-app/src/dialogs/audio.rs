@@ -1,3 +1,10 @@
+//! Audio Properties modal content: per-clip mix/effect controls and the
+//! sequence's master-bus effect chain form.
+//!
+//! Kept as one file (>1000 lines per `docs/code-style.md` §2) because the
+//! dialog is a single tightly coupled modal form view whose widgets, staged
+//! diffing, and rendering share one entity state.
+
 use super::*;
 use crate::oakui::engine::AudioBusEdit;
 use quercus_engine_rs::editor::AudioBusEffect;
@@ -45,37 +52,78 @@ pub struct AudioPropertiesContent {
 	error: Option<String>,
 }
 
-type BusParam = (&'static str, &'static str, f64, f64, f64, f64);
+struct BusParamSpec {
+	input: &'static str,
+	label: &'static str,
+	min: f64,
+	max: f64,
+	step: f64,
+	default: f64,
+}
 
 struct BusEffectSpec {
 	id: &'static str,
 	name: &'static str,
 	add_label: &'static str,
-	params: &'static [BusParam],
+	params: &'static [BusParamSpec],
 }
 
-// Parameter entries are (input id, label, minimum, maximum, step, default).
 const BUS_EFFECTS: &[BusEffectSpec] = &[
 	BusEffectSpec {
 		id: "org.olivevideoeditor.Olive.volume",
 		name: "audio.props.volume",
 		add_label: "audio.props.volume_effect",
-		params: &[("volume_in", "audio.props.volume", 0.0, 4.0, 0.05, 1.0)],
+		params: &[BusParamSpec {
+			input: "volume_in",
+			label: "audio.props.volume",
+			min: 0.0,
+			max: 4.0,
+			step: 0.05,
+			default: 1.0,
+		}],
 	},
 	BusEffectSpec {
 		id: "org.olivevideoeditor.Olive.pan",
 		name: "audio.props.pan",
 		add_label: "audio.props.pan_effect",
-		params: &[("panning_in", "audio.props.pan_value", -1.0, 1.0, 0.05, 0.0)],
+		params: &[BusParamSpec {
+			input: "panning_in",
+			label: "audio.props.pan_value",
+			min: -1.0,
+			max: 1.0,
+			step: 0.05,
+			default: 0.0,
+		}],
 	},
 	BusEffectSpec {
 		id: "org.olivevideoeditor.Olive.eq",
 		name: "audio.props.eq",
 		add_label: "audio.props.eq_effect",
 		params: &[
-			("low_gain_db", "audio.props.eq_low", -24.0, 24.0, 1.0, 0.0),
-			("mid_gain_db", "audio.props.eq_mid", -24.0, 24.0, 1.0, 0.0),
-			("high_gain_db", "audio.props.eq_high", -24.0, 24.0, 1.0, 0.0),
+			BusParamSpec {
+				input: "low_gain_db",
+				label: "audio.props.eq_low",
+				min: -24.0,
+				max: 24.0,
+				step: 1.0,
+				default: 0.0,
+			},
+			BusParamSpec {
+				input: "mid_gain_db",
+				label: "audio.props.eq_mid",
+				min: -24.0,
+				max: 24.0,
+				step: 1.0,
+				default: 0.0,
+			},
+			BusParamSpec {
+				input: "high_gain_db",
+				label: "audio.props.eq_high",
+				min: -24.0,
+				max: 24.0,
+				step: 1.0,
+				default: 0.0,
+			},
 		],
 	},
 	BusEffectSpec {
@@ -83,39 +131,46 @@ const BUS_EFFECTS: &[BusEffectSpec] = &[
 		name: "audio.props.compressor",
 		add_label: "audio.props.comp_effect",
 		params: &[
-			(
-				"threshold_db",
-				"audio.props.comp_threshold",
-				-80.0,
-				0.0,
-				1.0,
-				-24.0,
-			),
-			("ratio", "audio.props.comp_ratio", 1.0, 40.0, 0.1, 4.0),
-			(
-				"attack_ms",
-				"audio.props.comp_attack",
-				0.1,
-				1000.0,
-				0.1,
-				10.0,
-			),
-			(
-				"release_ms",
-				"audio.props.comp_release",
-				1.0,
-				5000.0,
-				1.0,
-				100.0,
-			),
-			(
-				"makeup_db",
-				"audio.props.comp_makeup",
-				-24.0,
-				24.0,
-				1.0,
-				0.0,
-			),
+			BusParamSpec {
+				input: "threshold_db",
+				label: "audio.props.comp_threshold",
+				min: -80.0,
+				max: 0.0,
+				step: 1.0,
+				default: -24.0,
+			},
+			BusParamSpec {
+				input: "ratio",
+				label: "audio.props.comp_ratio",
+				min: 1.0,
+				max: 40.0,
+				step: 0.1,
+				default: 4.0,
+			},
+			BusParamSpec {
+				input: "attack_ms",
+				label: "audio.props.comp_attack",
+				min: 0.1,
+				max: 1000.0,
+				step: 0.1,
+				default: 10.0,
+			},
+			BusParamSpec {
+				input: "release_ms",
+				label: "audio.props.comp_release",
+				min: 1.0,
+				max: 5000.0,
+				step: 1.0,
+				default: 100.0,
+			},
+			BusParamSpec {
+				input: "makeup_db",
+				label: "audio.props.comp_makeup",
+				min: -24.0,
+				max: 24.0,
+				step: 1.0,
+				default: 0.0,
+			},
 		],
 	},
 	BusEffectSpec {
@@ -123,22 +178,22 @@ const BUS_EFFECTS: &[BusEffectSpec] = &[
 		name: "audio.props.bus_limiter",
 		add_label: "audio.props.limiter_effect",
 		params: &[
-			(
-				"ceiling_db",
-				"audio.props.bus_limiter_ceiling",
-				-60.0,
-				0.0,
-				0.1,
-				-1.0,
-			),
-			(
-				"release_ms",
-				"audio.props.bus_limiter_release",
-				1.0,
-				5000.0,
-				1.0,
-				50.0,
-			),
+			BusParamSpec {
+				input: "ceiling_db",
+				label: "audio.props.bus_limiter_ceiling",
+				min: -60.0,
+				max: 0.0,
+				step: 0.1,
+				default: -1.0,
+			},
+			BusParamSpec {
+				input: "release_ms",
+				label: "audio.props.bus_limiter_release",
+				min: 1.0,
+				max: 5000.0,
+				step: 1.0,
+				default: 50.0,
+			},
 		],
 	},
 	BusEffectSpec {
@@ -146,31 +201,38 @@ const BUS_EFFECTS: &[BusEffectSpec] = &[
 		name: "audio.props.gate",
 		add_label: "audio.props.gate_effect",
 		params: &[
-			(
-				"threshold_db",
-				"audio.props.gate_threshold",
-				-100.0,
-				0.0,
-				1.0,
-				-40.0,
-			),
-			(
-				"attack_ms",
-				"audio.props.gate_attack",
-				0.1,
-				1000.0,
-				0.1,
-				5.0,
-			),
-			(
-				"release_ms",
-				"audio.props.gate_release",
-				1.0,
-				5000.0,
-				1.0,
-				100.0,
-			),
-			("hold_ms", "audio.props.gate_hold", 0.0, 5000.0, 1.0, 20.0),
+			BusParamSpec {
+				input: "threshold_db",
+				label: "audio.props.gate_threshold",
+				min: -100.0,
+				max: 0.0,
+				step: 1.0,
+				default: -40.0,
+			},
+			BusParamSpec {
+				input: "attack_ms",
+				label: "audio.props.gate_attack",
+				min: 0.1,
+				max: 1000.0,
+				step: 0.1,
+				default: 5.0,
+			},
+			BusParamSpec {
+				input: "release_ms",
+				label: "audio.props.gate_release",
+				min: 1.0,
+				max: 5000.0,
+				step: 1.0,
+				default: 100.0,
+			},
+			BusParamSpec {
+				input: "hold_ms",
+				label: "audio.props.gate_hold",
+				min: 0.0,
+				max: 5000.0,
+				step: 1.0,
+				default: 20.0,
+			},
 		],
 	},
 ];
@@ -224,24 +286,24 @@ impl BusEffectRow {
 			.into_iter()
 			.flat_map(|spec| spec.params)
 			.enumerate()
-			.map(|(offset, &(input, label, min, max, step, default))| {
+			.map(|(offset, param)| {
 				let value = initial
-					.and_then(|effect| effect.params.iter().find(|(id, _)| id == input))
+					.and_then(|effect| effect.params.iter().find(|(id, _)| id == param.input))
 					.map(|(_, value)| *value)
 					.filter(|value| value.is_finite())
-					.unwrap_or(default);
-				let (eff_min, eff_max) = (min.min(value), max.max(value));
+					.unwrap_or(param.default);
+				let (eff_min, eff_max) = (param.min.min(value), param.max.max(value));
 				let field = cx.new(|cx| {
 					SpinBox::new(
 						control + offset + 1,
-						SliderModel::new(ValueKind::Float, eff_min, eff_max, step, value),
+						SliderModel::new(ValueKind::Float, eff_min, eff_max, param.step, value),
 						window,
 						cx,
 					)
 				});
 				BusParamField {
-					input,
-					label,
+					input: param.input,
+					label: param.label,
 					initial: value,
 					field,
 				}
@@ -1153,7 +1215,9 @@ impl Render for AudioPropertiesContent {
 			.child(form_row(
 				&colors,
 				i18n::tr("audio.props.gain").into(),
-				self.gain.clone(),
+				div()
+					.debug_selector(|| "clip-audio-gain".into())
+					.child(self.gain.clone()),
 			))
 			.child(form_row(
 				&colors,
