@@ -33,7 +33,12 @@ use oak_extensions::host_services::{
 	TimelineStructure, TrackInfo, TransitionInfo, TransitionPlaced, TransitionSide, TrimClipReq,
 };
 use oak_extensions::protocol::{INVALID_PARAMS, METHOD_NOT_FOUND};
-use serde_json::{Value, json};
+// `json` is deliberately not imported: the two style editions order
+// `Value` and `json` the other way round inside one group, so no single
+// spelling passes both formatting checks — and a lone import of the
+// macro has no ordering left to argue about. Every call below spells
+// `serde_json::json!` in full instead.
+use serde_json::Value;
 
 use crate::oakui::effectchain;
 use crate::oakui::graphops::{self, ProjectRef};
@@ -148,7 +153,7 @@ fn parse_track_type(kind: &str) -> Result<TrackKind, HostError> {
 		other => Err(HostError::with_data(
 			INVALID_PARAMS,
 			format!("unknown track kind {other:?}"),
-			json!({ "field": "kind", "allowed": ["video", "audio", "subtitle"] }),
+			serde_json::json!({ "field": "kind", "allowed": ["video", "audio", "subtitle"] }),
 		)),
 	}
 }
@@ -318,7 +323,7 @@ fn core_rational(r: &Rational) -> Result<quercus_engine_rs::types::Rational, Hos
 		return Err(HostError::with_data(
 			INVALID_PARAMS,
 			"time has a zero denominator",
-			json!({ "time": r }),
+			serde_json::json!({ "time": r }),
 		));
 	}
 	Ok(quercus_engine_rs::types::Rational::new(r.num, r.den))
@@ -346,7 +351,7 @@ fn unsupported(method: &str, reason: &str, spec: &str) -> HostError {
 	HostError::with_data(
 		METHOD_NOT_FOUND,
 		format!("{method} is not wired to the engine in P1.2: {reason}"),
-		json!({
+		serde_json::json!({
 			"unsupported": true,
 			"method": method,
 			"reason": reason,
@@ -573,7 +578,7 @@ impl HostServices for OppHost {
 				HostError::with_data(
 					INVALID_PARAMS,
 					"footage duration is not probeable; refusing to guess a clip length",
-					json!({
+					serde_json::json!({
 						"footage": req.footage,
 						"reason": "duration unknown",
 						"hint": "probe or re-import the footage, then place the clip",
@@ -585,7 +590,7 @@ impl HostServices for OppHost {
 				return Err(HostError::with_data(
 					INVALID_PARAMS,
 					"footage has no usable duration",
-					json!({ "footage": req.footage }),
+					serde_json::json!({ "footage": req.footage }),
 				));
 			}
 			(kind, index, tb, in_ts, out_ts)
@@ -869,7 +874,7 @@ impl HostServices for OppHost {
 			}
 		};
 		Ok(FrameResult {
-			frame: json!({
+			frame: serde_json::json!({
 				"inline_base64": png,
 				"width": width,
 				"height": height,
@@ -909,7 +914,7 @@ impl HostServices for OppHost {
 			// Same single-variant read path as `render_get_frame` (P7).
 			match frame.to_display() {
 				Some((_image, _scope, Some(samples))) => out.push(FrameResult {
-					frame: json!({
+					frame: serde_json::json!({
 						"inline_base64": encode_png_rgba_f32_samples(
 							frame.width(),
 							frame.height(),
@@ -921,7 +926,7 @@ impl HostServices for OppHost {
 					}),
 				}),
 				Some((image, _scope, None)) => out.push(FrameResult {
-					frame: json!({
+					frame: serde_json::json!({
 						"inline_base64": encode_png_bgra8(
 							frame.width(),
 							frame.height(),
@@ -1321,14 +1326,14 @@ impl HostServices for OppHost {
 			return Err(HostError::with_data(
 				INVALID_PARAMS,
 				"width and height must be positive",
-				json!({ "width": width, "height": height }),
+				serde_json::json!({ "width": width, "height": height }),
 			));
 		}
 		if rate.num <= 0 || rate.den <= 0 {
 			return Err(HostError::with_data(
 				INVALID_PARAMS,
 				"fps must be a positive rational",
-				json!({ "rate": host_rational(&rate) }),
+				serde_json::json!({ "rate": host_rational(&rate) }),
 			));
 		}
 		let after = (
@@ -1417,7 +1422,11 @@ mod tests {
 	use crate::ai::llm::{ChatResponse, LlmClient, LlmError};
 	use crate::ai::{AgentConfig, DenyWrites};
 	use oak_ai_tools::dispatch::execute_with;
-	use oak_ai_tools::hooks::{CODE_REJECTED, GatedOutcome, Policy};
+	// Split for the same reason as `serde_json` above: under the two
+	// style editions a constant and the types sort in opposite orders,
+	// so one group can never satisfy both formatting checks.
+	use oak_ai_tools::hooks::CODE_REJECTED;
+	use oak_ai_tools::hooks::{GatedOutcome, Policy};
 	use oak_extensions::host_services::{AddTrackReq, AddTransitionReq};
 	use serde_json::Value;
 
@@ -1989,7 +1998,7 @@ mod tests {
 				// measure **this** transaction only.
 				graphops::undo_undo();
 				let mut adapter = HostAdapter::new(host);
-				let args = json!({ "clip": clip_str, "effect": type_id });
+				let args = serde_json::json!({ "clip": clip_str, "effect": type_id });
 
 				let before = chain_of(&project, clip);
 				let undo_before = graphops::undo_count();
@@ -2078,7 +2087,7 @@ mod tests {
 				// and the baseline below is this test's own.
 				graphops::undo_undo();
 				let mut adapter = Spy::new(HostAdapter::new(host));
-				let args = json!({ "clip": clip_str, "effect": type_id });
+				let args = serde_json::json!({ "clip": clip_str, "effect": type_id });
 
 				let before = chain_of(&project, clip);
 				let undo_before = graphops::undo_count();
@@ -2149,7 +2158,7 @@ mod tests {
 				// baseline below is this test's own.
 				graphops::undo_undo();
 				let mut adapter = HostAdapter::new(host);
-				let args = json!({ "clip": clip_str, "effect": type_id });
+				let args = serde_json::json!({ "clip": clip_str, "effect": type_id });
 
 				let before = chain_of(&project, clip);
 				let undo_before = graphops::undo_count();
@@ -2202,7 +2211,7 @@ mod tests {
 				// it. The row is on the stack; take it off so the baselines
 				// below are this test's own.
 				graphops::undo_clear();
-				let args = json!({ "clip": clip_str, "effect": type_id });
+				let args = serde_json::json!({ "clip": clip_str, "effect": type_id });
 				let before = chain_of(&project, clip);
 
 				// ① Strict (DenyWrites): rejected, chain untouched. `OppHost`
