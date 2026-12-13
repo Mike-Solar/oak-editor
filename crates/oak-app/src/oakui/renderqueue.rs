@@ -417,6 +417,7 @@ mod tests {
 	#[test]
 	fn invalid_transitions_are_rejected_without_changing_the_queue() {
 		let (mut queue, ids) = queued(&["a", "b"]);
+		let before_pending = queue.jobs().to_vec();
 		assert!(matches!(
 			queue.succeed(ids[0]),
 			Err(RenderQueueError::InvalidTransition { .. })
@@ -435,19 +436,24 @@ mod tests {
 			Err(RenderQueueError::UnknownJob(unknown))
 		);
 		assert_eq!(
+			queue.fail(unknown, "nope"),
+			Err(RenderQueueError::UnknownJob(unknown))
+		);
+		assert_eq!(
 			queue.cancel(unknown),
 			Err(RenderQueueError::UnknownJob(unknown))
 		);
-		assert!(
-			queue
-				.jobs()
-				.iter()
-				.all(|job| job.state() == RenderJobState::Pending && job.result().is_none())
+		assert_eq!(
+			queue.set_progress(unknown, 0.5),
+			Err(RenderQueueError::UnknownJob(unknown))
 		);
+		assert_eq!(queue.jobs(), before_pending.as_slice());
+
 		assert_eq!(queue.start_next(), Some(ids[0]));
 		assert_eq!(queue.start_next(), None);
 		assert_eq!(queue.running().unwrap().id(), ids[0]);
 		queue.succeed(ids[0]).unwrap();
+		let before_succeeded = queue.jobs().to_vec();
 		assert!(matches!(
 			queue.cancel(ids[0]),
 			Err(RenderQueueError::InvalidTransition { .. })
@@ -456,10 +462,15 @@ mod tests {
 			queue.succeed(ids[0]),
 			Err(RenderQueueError::InvalidTransition { .. })
 		));
-		assert_eq!(
-			queue.job(ids[0]).unwrap().state(),
-			RenderJobState::Succeeded
-		);
+		assert!(matches!(
+			queue.fail(ids[0], "late"),
+			Err(RenderQueueError::InvalidTransition { .. })
+		));
+		assert!(matches!(
+			queue.set_progress(ids[0], 0.2),
+			Err(RenderQueueError::InvalidTransition { .. })
+		));
+		assert_eq!(queue.jobs(), before_succeeded.as_slice());
 	}
 
 	#[test]
@@ -499,5 +510,117 @@ mod tests {
 		assert_eq!(job.state(), RenderJobState::Succeeded);
 		assert_eq!(job.progress(), 1.0);
 		assert_eq!(job.result(), Some(&RenderJobResult::Succeeded));
+	}
+
+	#[test]
+	fn terminal_states_reject_all_mutations_and_preserve_snapshot() {
+		let (mut queue, ids) = queued(&["ok", "bad", "stop"]);
+
+		assert_eq!(queue.start_next(), Some(ids[0]));
+		queue.succeed(ids[0]).unwrap();
+
+		assert_eq!(queue.start_next(), Some(ids[1]));
+		queue.set_progress(ids[1], 0.3).unwrap();
+		queue.fail(ids[1], "io error").unwrap();
+
+		assert_eq!(queue.start_next(), Some(ids[2]));
+		queue.set_progress(ids[2], 0.7).unwrap();
+		queue.cancel(ids[2]).unwrap();
+
+		assert_eq!(queue.job(ids[1]).unwrap().progress(), 0.3);
+		assert_eq!(queue.job(ids[2]).unwrap().progress(), 0.7);
+		assert!(queue.jobs().iter().all(|job| job.state().is_terminal()));
+
+		let before = queue.jobs().to_vec();
+		for (id, expected_state) in [
+			(ids[0], RenderJobState::Succeeded),
+			(ids[1], RenderJobState::Failed),
+			(ids[2], RenderJobState::Cancelled),
+		] {
+			assert!(matches!(
+				queue.cancel(id),
+				Err(RenderQueueError::InvalidTransition { id: err_id, from, .. })
+					if err_id == id && from == expected_state
+			));
+			assert!(matches!(
+				queue.succeed(id),
+				Err(RenderQueueError::InvalidTransition { id: err_id, from, .. })
+					if err_id == id && from == expected_state
+			));
+			assert!(matches!(
+				queue.fail(id, "again"),
+				Err(RenderQueueError::InvalidTransition { id: err_id, from, .. })
+					if err_id == id && from == expected_state
+			));
+			assert!(matches!(
+				queue.set_progress(id, 0.9),
+				Err(RenderQueueError::InvalidTransition { id: err_id, from, .. })
+					if err_id == id && from == expected_state
+			));
+		}
+		assert_eq!(queue.jobs(), before.as_slice());
+	}
+
+	#[test]
+	fn late_events_for_cancelled_job_do_not_affect_next_running_job() {
+		let (mut queue, ids) = queued(&["first", "second"]);
+		assert_eq!(queue.start_next(), Some(ids[0]));
+		queue.set_progress(ids[0], 0.4).unwrap();
+		queue.cancel(ids[0]).unwrap();
+
+		assert_eq!(queue.start_next(), Some(ids[1]));
+		queue.set_progress(ids[1], 0.6).unwrap();
+
+		let before = queue.jobs().to_vec();
+		assert!(matches!(
+			queue.set_progress(ids[0], 0.9),
+			Err(RenderQueueError::InvalidTransition {
+				id,
+				from: RenderJobState::Cancelled,
+				..
+			}) if id == ids[0]
+		));
+		assert!(matches!(
+			queue.succeed(ids[0]),
+			Err(RenderQueueError::InvalidTransition {
+				id,
+				from: RenderJobState::Cancelled,
+				..
+			}) if id == ids[0]
+		));
+		assert!(matches!(
+			queue.fail(ids[0], "late failure"),
+			Err(RenderQueueError::InvalidTransition {
+				id,
+				from: RenderJobState::Cancelled,
+				..
+			}) if id == ids[0]
+		));
+		assert!(matches!(
+			queue.cancel(ids[0]),
+			Err(RenderQueueError::InvalidTransition {
+				id,
+				from: RenderJobState::Cancelled,
+				..
+			}) if id == ids[0]
+		));
+		assert_eq!(queue.jobs(), before.as_slice());
+		assert_eq!(queue.running().unwrap().id(), ids[1]);
+		assert_eq!(queue.running().unwrap().progress(), 0.6);
+	}
+
+	#[test]
+	fn non_finite_progress_is_rejected_without_changing_existing_progress() {
+		let (mut queue, ids) = queued(&["a"]);
+		queue.start_next();
+		queue.set_progress(ids[0], 0.42).unwrap();
+		let before = queue.jobs().to_vec();
+		for invalid in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+			assert!(matches!(
+				queue.set_progress(ids[0], invalid),
+				Err(RenderQueueError::InvalidProgress(_))
+			));
+		}
+		assert_eq!(queue.jobs(), before.as_slice());
 	}
 }
