@@ -1645,10 +1645,31 @@ mod tests {
 		// A unique name per call: the tests run in parallel threads inside
 		// one process, and a shared path would let one thread's clip be
 		// truncated by another's write (`probe returned no streams`).
+		//
+		// The thread name is the test's full path (`opp::host::tests::
+		// <name>`), and `:` is not a legal file-name character on Windows:
+		// ffmpeg then fails with "Invalid argument" and every fixture
+		// panics there. Sanitise to the portable set instead of dropping
+		// the name — the result still identifies the test, and a pid +
+		// counter keeps two threads apart even after sanitising.
+		static FIXTURE_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+		let seq = FIXTURE_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+		let raw = std::thread::current().name().unwrap_or("anon").to_string();
+		let safe: String = raw
+			.chars()
+			.map(|c| {
+				if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') {
+					c
+				} else {
+					'_'
+				}
+			})
+			.collect();
 		let media = std::env::temp_dir().join(format!(
-			"opp_a3_{}_{}.mp4",
+			"opp_a3_{}_{}_{}.mp4",
 			std::process::id(),
-			std::thread::current().name().unwrap_or("anon")
+			seq,
+			safe
 		));
 		crate::testmedia::write_test_clip(&media, 64, 64, 20, 10).expect("generate media");
 		let project = graphops::create_project();
