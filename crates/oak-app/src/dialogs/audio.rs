@@ -1134,15 +1134,7 @@ impl Render for AudioPropertiesContent {
 					.gap_2()
 					.children(BUS_EFFECTS.iter().map(|spec| {
 						let name = spec.id.rsplit('.').next().unwrap_or(spec.id);
-						pill_button(
-							spec.id,
-							i18n::tr(spec.add_label),
-							colors.background,
-							crate::widgets::theme::neutral_hover(&colors),
-							colors.text,
-						)
-						.debug_selector(move || format!("master-bus-add-{name}"))
-						.on_click(cx.listener(move |this, _, window, cx| {
+						let on_add = cx.listener(move |this, _, window, cx| {
 							this.bus_effects.push(BusEffectRow::new(
 								this.next_bus_control,
 								BusEffectSource::Added(spec.id),
@@ -1153,10 +1145,27 @@ impl Render for AudioPropertiesContent {
 							));
 							this.next_bus_control += BUS_CONTROL_STRIDE;
 							cx.notify();
-						}))
+						});
+						pill_button(
+							spec.id,
+							i18n::tr(spec.add_label),
+							colors.background,
+							crate::widgets::theme::neutral_hover(&colors),
+							colors.text,
+						)
+						.debug_selector(move || format!("master-bus-add-{name}"))
+						.on_click(on_add)
 					})),
 			)
 			.children(self.bus_effects.iter().enumerate().map(|(index, row)| {
+				let on_remove = cx.listener(move |this, _, _, cx| {
+					if let BusEffectSource::Existing(original) =
+						this.bus_effects.remove(index).source
+					{
+						this.removed_bus_effects.push(original);
+					}
+					cx.notify();
+				});
 				div()
 					.id(ElementId::named_usize("master-bus-effect", row.control))
 					.flex()
@@ -1186,14 +1195,7 @@ impl Render for AudioPropertiesContent {
 									colors.text,
 								)
 								.debug_selector(move || format!("master-bus-remove-{index}"))
-								.on_click(cx.listener(move |this, _, _, cx| {
-									if let BusEffectSource::Existing(original) =
-										this.bus_effects.remove(index).source
-									{
-										this.removed_bus_effects.push(original);
-									}
-									cx.notify();
-								})),
+								.on_click(on_remove),
 							),
 					)
 					.children(row.params.iter().map(|param| {
