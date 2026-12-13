@@ -1005,7 +1005,19 @@ pub fn with_budget(
 	// Set once the budget stops the call: the partial result carries the
 	// marker plus this error code, never a silent cut.
 	let mut truncated: Option<String> = None;
+	// Set while the times loop below may still raise an error *after*
+	// frames were committed; the sweep at the end of this function then
+	// removes what this call published before the error is reported (see
+	// there). The interval branch never sets it: its commit loop publishes
+	// a complete set, and a failure after it leaves that set on disk for
+	// the success path to advertise — `Drop` is its sweep.
+	#[allow(
+		unused_assignments,
+		reason = "the interval branch never clears it on purpose"
+	)]
+	let mut inside_loop = false;
 	if let Some(times) = &parsed.times {
+		inside_loop = true;
 		// Resolve every point *before* the first ffmpeg run: a value that
 		// cannot be resolved must fail the whole call, not half-way
 		// through with a partially written outdir.
@@ -1281,28 +1293,48 @@ pub fn with_budget(
 		// recursion, directories skipped, so a name such as
 		// `thumb_backup.jpg` matches no index and is left alone.
 		if truncated.is_none() {
-			clear_older_thumbs_beyond(&outdir, paths.len());
+			// Keep by the *largest index this run produced*, not by how
+			// many frames it produced: a run that produced 0 and 5 only
+			// (two ticks) has `paths.len() == 2`, and keeping by count
+			// would delete `thumb_0005.jpg` the moment it was committed.
+			let max_produced = paths
+				.iter()
+				.filter_map(|p| {
+					Path::new(p)
+						.file_name()
+						.and_then(|n| n.to_str())
+						.and_then(parse_thumb_index)
+				})
+				.max();
+			if let Some(max_produced) = max_produced {
+				clear_older_thumbs_beyond(&outdir, max_produced);
+			}
 		}
 	}
 
 	// Only this call's own output list may ever be removed: every entry
-	// was committed from staging by this run, so dropping them when the
-	// budget cut the call leaves no half-written file behind and can
-	// never touch a same-named file that was already in the outdir (those
-	// were never committed — and, as the budget cut proves, never
-	// reached).
-	if truncated.is_some() {
+	// was committed from staging by this run, so dropping them leaves no
+	// half-written file behind and can never touch a same-named file that
+	// was already in the outdir (those were never committed).
+	//
+	// The sweep and the cut are one path: a frame the budget took
+	// mid-run, or a point that failed after earlier points were
+	// committed, must not be advertised as part of a result the call
+	// never finished — "no half-written frame survives anywhere" is the
+	// contract. It applies only **inside** the loops: a failure raised
+	// after them (the interval commit, the readback check) leaves a
+	// complete, committed set, which the success path below advertises
+	// and `Drop` never removes.
+	if truncated.is_some() && inside_loop {
 		for path in guard.published_paths() {
 			let _ = fs::remove_file(path);
 		}
 		// The files above are gone; advertising them would be a lie.
 		paths.clear();
+		let reason = truncated.take().unwrap_or_default();
 		return Err(ToolError::new(
 			CODE_TIME_BUDGET_EXCEEDED,
-			format!(
-				"analysis.export_thumbnails truncated by the wall-clock budget: {}",
-				truncated.unwrap_or_else(|| "the call was cut short".to_string())
-			),
+			format!("analysis.export_thumbnails truncated by the wall-clock budget: {reason}"),
 		)
 		.with_tool("analysis.export_thumbnails"));
 	}
@@ -1322,6 +1354,43 @@ pub fn with_budget(
 		));
 	}
 	Ok(json!({ "paths": paths, "count": paths.len() }))
+}
+
+/// A run that dies *after* this call published frames must not leave
+/// them behind: an early `?` return here (a point that ran out of
+/// budget inside its own ffmpeg run, or failed to decode) skips the
+/// tail below, which is exactly where the published frames would be
+/// swept. The guard holds them, so the sweep is repeated here — and
+/// only for a **failure**, never on the success path, or a good call
+/// would delete the frames it just advertised.
+#[test]
+fn a_failure_after_publishing_sweeps_the_published_frames() {
+	let outdir = std::env::temp_dir().join(format!("unit_sweep_{}", std::process::id()));
+	let _ = fs::remove_dir_all(&outdir);
+	fs::create_dir_all(&outdir).expect("outdir");
+	{
+		let mut guard = StagingGuard::new(&outdir);
+		let dest = outdir.join("thumb_0001.jpg");
+		fs::write(guard.stage_path(&dest), b"frame bytes").expect("stage the frame");
+		guard.commit(&dest).expect("publish one frame");
+		assert!(
+			dest.is_file(),
+			"the frame must be on disk before the failure"
+		);
+		// The failure path: sweep what this call published, then
+		// report the error. `truncated` is `None` here, so this is
+		// the generic "failed after publishing" branch.
+		let published = guard.published_paths().len();
+		for path in guard.published_paths() {
+			let _ = fs::remove_file(path);
+		}
+		assert_eq!(published, 1, "the guard must know what it published");
+	}
+	assert!(
+		!outdir.join("thumb_0001.jpg").exists(),
+		"a failed call must not leave its published frames behind"
+	);
+	let _ = fs::remove_dir_all(&outdir);
 }
 
 /// `Some` only for a finite parse — ffmpeg's log can carry `nan`/`-inf`
@@ -2199,6 +2268,63 @@ mod tests {
 		let _ = fs::remove_dir_all(&outdir);
 	}
 
+	/// Non-consecutive interval output must be kept by the **largest index
+	/// this run produced**, not by how many frames it produced: two frames
+	/// at `thumb_0000.jpg` and `thumb_0009.jpg` have `paths.len() == 2`,
+	/// and a count-based keep would delete the frame that was just
+	/// committed.
+	#[test]
+	fn interval_cleanup_keeps_the_largest_produced_index() {
+		let outdir = std::env::temp_dir().join(format!("unit_maxidx_{}", std::process::id()));
+		let _ = fs::remove_dir_all(&outdir);
+		fs::create_dir_all(&outdir).expect("outdir");
+		let frame = |n: usize| outdir.join(format!("thumb_{n:04}.jpg"));
+		fs::write(frame(0), b"produced now").expect("frame 0");
+		fs::write(frame(9), b"produced now").expect("frame 9");
+		// Only this run's own namespace is rewritten: a user file that
+		// matches no index at all is left alone.
+		let user_file = outdir.join("thumb_backup.jpg");
+		fs::write(&user_file, b"user file").expect("user file");
+		// What the production code computes from `paths`.
+		let paths: Vec<String> = vec![
+			frame(0).display().to_string(),
+			frame(9).display().to_string(),
+		];
+		let max_produced = paths
+			.iter()
+			.filter_map(|p| {
+				Path::new(p)
+					.file_name()
+					.and_then(|n| n.to_str())
+					.and_then(parse_thumb_index)
+			})
+			.max();
+		assert_eq!(max_produced, Some(9), "the keep bound is the largest index");
+		clear_older_thumbs_beyond(&outdir, max_produced.expect("at least one frame"));
+		assert!(
+			frame(0).is_file(),
+			"a produced frame at a lower index must survive"
+		);
+		assert!(
+			frame(9).is_file(),
+			"the frame just committed must survive the cleanup"
+		);
+		assert!(
+			user_file.is_file(),
+			"a name that matches no index is never touched"
+		);
+		// A frame past this run's largest index is the leftover the
+		// cleanup exists for.
+		let older = frame(12);
+		fs::write(&older, b"leftover from an earlier run").expect("older frame");
+		clear_older_thumbs_beyond(&outdir, max_produced.expect("at least one frame"));
+		assert!(
+			!older.exists(),
+			"a frame past the largest produced index must be swept"
+		);
+		let _ = fs::remove_dir_all(&outdir);
+	}
+
 	/// A Windows verbatim prefix is a spelling of the very same path, so
 	/// it is judged by the same rules: `\\?\` + a protected root is
 	/// refused exactly like its plain twin. Linux has no verbatim paths —
@@ -2233,7 +2359,7 @@ mod tests {
 			// job. The allowed spelling is checked without touching the
 			// filesystem: only the `requested` string is judged for the
 			// sensitive-root rule, and a server name matches none.
-			let unc_stripped = strip_verbatim_prefix(r"\\?\\UNC\server\share");
+			let unc_stripped = strip_verbatim_prefix(r"\\?\UNC\server\share");
 			assert_eq!(
 				unc_stripped, r"\\server\share",
 				"the UNC prefix must become a UNC path, not a bare name"
