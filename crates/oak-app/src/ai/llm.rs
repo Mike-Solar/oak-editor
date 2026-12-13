@@ -136,7 +136,15 @@ pub enum LlmError {
 	/// The response body was not the documented shape.
 	#[error("AI response was not understood: {0}")]
 	Parse(String),
+	/// The response body exceeded the size cap — refused before it could
+	/// exhaust memory (an unbounded read of an untrusted body is a DoS).
+	#[error("AI response exceeded the {limit} byte limit")]
+	TooLarge { limit: u64 },
 }
+
+/// Hard cap on one model response body. A hostile or looping endpoint must
+/// not be able to OOM the client by returning an unbounded body.
+const MAX_RESPONSE_BYTES: u64 = 8 * 1024 * 1024; // 8 MiB
 
 impl LlmError {
 	pub fn code(&self) -> &'static str {
@@ -145,6 +153,7 @@ impl LlmError {
 			Self::Http(_) => "AI_HTTP_ERROR",
 			Self::Api { .. } => "AI_API_ERROR",
 			Self::Parse(_) => "AI_BAD_RESPONSE",
+			Self::TooLarge { .. } => "AI_RESPONSE_TOO_LARGE",
 		}
 	}
 }
@@ -296,10 +305,23 @@ impl LlmClient for UreqClient {
 			.send(payload)
 			.map_err(|e| LlmError::Http(e.to_string()))?;
 		let status = response.status().as_u16();
-		let text = response
+		// Read the body under an explicit 8 MiB cap: an untrusted response
+		// must never be able to exhaust memory. `with_config().limit()`
+		// makes ureq stop at the cap and surface `BodyExceedsLimit`,
+		// which we map to a structured error instead of an opaque Http.
+		let text = match response
 			.body_mut()
+			.with_config()
+			.limit(MAX_RESPONSE_BYTES)
+			.lossy_utf8(true)
 			.read_to_string()
-			.map_err(|e| LlmError::Http(e.to_string()))?;
+		{
+			Ok(text) => text,
+			Err(ureq::Error::BodyExceedsLimit(limit)) => {
+				return Err(LlmError::TooLarge { limit });
+			}
+			Err(e) => return Err(LlmError::Http(e.to_string())),
+		};
 		if !(200..300).contains(&status) {
 			return Err(LlmError::Api {
 				status,

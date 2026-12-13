@@ -2470,3 +2470,234 @@ fn token_overrun_after_the_response_executes_no_tool_calls() {
 		}
 	}
 }
+
+// ------------------------------------- task-33 #5: interactive confirm gate
+
+/// A confirmer driven by a fixed answer (stands in for the panel's
+/// Approve/Deny buttons).
+struct FixedConfirm(crate::ai::confirm::ConfirmAnswer);
+
+impl crate::ai::confirm::Confirmer for FixedConfirm {
+	fn confirm(
+		&mut self,
+		_req: &crate::ai::confirm::ConfirmRequest,
+	) -> crate::ai::confirm::ConfirmAnswer {
+		self.0.clone()
+	}
+}
+
+/// #5(d) Confirm + **Deny**: the write never reaches the host — no engine
+/// call, no effect chain change, state and undo stack untouched.
+#[test]
+fn confirm_deny_never_executes_the_write() {
+	let mut agent = Agent::new(
+		ScriptedLlm::new(vec![
+			ScriptedLlm::tool_call("timeline.add_track", json!({"type": "video"})),
+			ScriptedLlm::say("done"),
+		]),
+		seeded_for_plan(),
+		AgentConfig {
+			max_rounds: 4,
+			policy: Policy::Confirm,
+			model: "test-model".into(),
+			confirm: ConfirmMode::Interactive,
+		},
+	);
+	let tracks_before = timeline_track_count(agent.backend());
+	let depth_before = agent.backend().undo_depth();
+
+	let report = agent
+		.run_with_confirmer(
+			"add a track",
+			Box::new(FixedConfirm(crate::ai::confirm::ConfirmAnswer::Deny {
+				reason: "user said no".into(),
+			})),
+			&mut oak_ai_tools::hooks::NoHooks,
+		)
+		.expect("the run reports, not errors");
+
+	assert_eq!(report.tools.len(), 1, "{:?}", report.tools);
+	assert_eq!(
+		report.tools[0].outcome, "rejected",
+		"{}",
+		report.tools[0].detail
+	);
+	// Deny ⇒ the host saw no write: state and undo stack are untouched.
+	assert_eq!(
+		timeline_track_count(agent.backend()),
+		tracks_before,
+		"a denied write must not land"
+	);
+	assert_eq!(
+		agent.backend().undo_depth(),
+		depth_before,
+		"a denied write must not open an undo group"
+	);
+}
+
+/// #5(d) Confirm + **Approve**: the write executes for real.
+#[test]
+fn confirm_approve_executes_the_write() {
+	let mut agent = Agent::new(
+		ScriptedLlm::new(vec![
+			ScriptedLlm::tool_call("timeline.add_track", json!({"type": "video"})),
+			ScriptedLlm::say("done"),
+		]),
+		seeded_for_plan(),
+		AgentConfig {
+			max_rounds: 4,
+			policy: Policy::Confirm,
+			model: "test-model".into(),
+			confirm: ConfirmMode::Interactive,
+		},
+	);
+	let tracks_before = timeline_track_count(agent.backend());
+
+	let report = agent
+		.run_with_confirmer(
+			"add a track",
+			Box::new(FixedConfirm(crate::ai::confirm::ConfirmAnswer::Approve)),
+			&mut oak_ai_tools::hooks::NoHooks,
+		)
+		.expect("the run reports, not errors");
+
+	assert_eq!(report.tools.len(), 1, "{:?}", report.tools);
+	assert_eq!(
+		report.tools[0].outcome, "applied",
+		"{}",
+		report.tools[0].detail
+	);
+	assert!(
+		timeline_track_count(agent.backend()) > tracks_before,
+		"an approved write must land"
+	);
+}
+
+/// #5(d) **Auto** policy: the write runs straight through with no confirm
+/// prompt (no confirmer consulted — the gate never asks).
+#[test]
+fn auto_policy_runs_without_a_confirm_prompt() {
+	let mut agent = Agent::new(
+		ScriptedLlm::new(vec![
+			ScriptedLlm::tool_call("timeline.add_track", json!({"type": "video"})),
+			ScriptedLlm::say("done"),
+		]),
+		seeded_for_plan(),
+		AgentConfig {
+			max_rounds: 4,
+			policy: Policy::Auto,
+			model: "test-model".into(),
+			confirm: ConfirmMode::Headless,
+		},
+	);
+	let tracks_before = timeline_track_count(agent.backend());
+
+	// Plain `run` (no confirmer injected): Auto executes immediately.
+	let report = agent
+		.run("add a track")
+		.expect("the run reports, not errors");
+
+	assert_eq!(report.tools.len(), 1, "{:?}", report.tools);
+	assert_eq!(
+		report.tools[0].outcome, "applied",
+		"{}",
+		report.tools[0].detail
+	);
+	assert!(
+		timeline_track_count(agent.backend()) > tracks_before,
+		"Auto must execute the write"
+	);
+}
+
+/// #5 fail-closed: with **no responder** answering (the answer channel is
+/// dropped), a write under `ConfirmMode::Interactive` must be **denied**,
+/// never executed and never auto-approved. This pins the anti-fake-success
+/// guarantee: an unanswered confirmation blocks the write.
+#[test]
+fn unanswered_confirmation_fails_closed_and_denies_the_write() {
+	let mut agent = Agent::new(
+		ScriptedLlm::new(vec![
+			ScriptedLlm::tool_call("timeline.add_track", json!({"type": "video"})),
+			ScriptedLlm::say("done"),
+		]),
+		seeded_for_plan(),
+		AgentConfig {
+			max_rounds: 4,
+			policy: Policy::Confirm,
+			model: "test-model".into(),
+			confirm: ConfirmMode::Interactive,
+		},
+	);
+	let tracks_before = timeline_track_count(agent.backend());
+	let depth_before = agent.backend().undo_depth();
+
+	// Pair the confirmer, then **drop the answer sender** — no responder
+	// will ever answer, exactly the "UI gone / nobody clicked" case.
+	let (confirmer, _req_rx, ans_tx) = crate::ai::confirm::ChannelConfirmer::pair();
+	drop(ans_tx);
+
+	let report = agent
+		.run_with_confirmer(
+			"add a track",
+			Box::new(confirmer),
+			&mut oak_ai_tools::hooks::NoHooks,
+		)
+		.expect("the run reports, not errors");
+
+	// Fail-closed: the write is refused, not executed, not approved.
+	assert_eq!(report.tools.len(), 1, "{:?}", report.tools);
+	assert_eq!(
+		report.tools[0].outcome, "rejected",
+		"an unanswered confirmation must deny: {}",
+		report.tools[0].detail
+	);
+	assert_eq!(
+		timeline_track_count(agent.backend()),
+		tracks_before,
+		"an unanswered confirmation must not land the write"
+	);
+	assert_eq!(
+		agent.backend().undo_depth(),
+		depth_before,
+		"an unanswered confirmation must not open an undo group"
+	);
+}
+
+/// #5 fail-closed: `ConfirmMode::Interactive` **without** an injected
+/// confirmer must deny (not silently auto-approve). Forgetting to wire the
+/// live confirmer must never turn the gate into a rubber stamp.
+#[test]
+fn interactive_without_an_injected_confirmer_denies() {
+	let mut agent = Agent::new(
+		ScriptedLlm::new(vec![
+			ScriptedLlm::tool_call("timeline.add_track", json!({"type": "video"})),
+			ScriptedLlm::say("done"),
+		]),
+		seeded_for_plan(),
+		AgentConfig {
+			max_rounds: 4,
+			policy: Policy::Confirm,
+			model: "test-model".into(),
+			confirm: ConfirmMode::Interactive,
+		},
+	);
+	let tracks_before = timeline_track_count(agent.backend());
+
+	// Plain `run` — no confirmer injected. Interactive must fall back to
+	// DenyWrites (fail-closed), never AutoConfirm.
+	let report = agent
+		.run("add a track")
+		.expect("the run reports, not errors");
+
+	assert_eq!(report.tools.len(), 1, "{:?}", report.tools);
+	assert_eq!(
+		report.tools[0].outcome, "rejected",
+		"Interactive with no confirmer must deny: {}",
+		report.tools[0].detail
+	);
+	assert_eq!(
+		timeline_track_count(agent.backend()),
+		tracks_before,
+		"an un-wired interactive gate must not land the write"
+	);
+}

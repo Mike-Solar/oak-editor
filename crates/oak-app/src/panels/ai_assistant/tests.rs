@@ -2021,3 +2021,106 @@ async fn e2e_real_engine_tools_run_in_the_panel(cx: &mut TestAppContext) {
 	//    `capture_screenshot` exists only on the macOS-only
 	//    `VisualTestAppContext`. Screenshot: UNVERIFIED.
 }
+
+// ------------------------------ task-33 follow-up: confirm-channel fixes
+
+/// #2 (deadlock): one run can ask for **several** writes; each Approve /
+/// Deny must reach the still-blocked agent. `answer_confirm` must keep the
+/// sender (not `take()`), or the second `confirm()` blocks forever.
+#[gpui_kit::test]
+async fn answer_confirm_keeps_the_sender_for_consecutive_writes(cx: &mut TestAppContext) {
+	let _env = env_lock();
+	cx.update(|cx| {
+		gpui_kit::init(cx);
+		cx.init_colors();
+	});
+	let window = cx.open_window(size(px(800.0), px(600.0)), |window, cx| {
+		let engine = cx.new(RealEngine::create);
+		AiAssistantPanel::new(engine, window, cx)
+	});
+	cx.run_until_parked();
+	let panel = window.root(cx).expect("panel root");
+
+	// A live confirm channel, as a Confirm run would install.
+	let (req_tx, req_rx) = std::sync::mpsc::channel::<crate::ai::confirm::ConfirmRequest>();
+	let (ans_tx, ans_rx) = std::sync::mpsc::channel::<crate::ai::confirm::ConfirmAnswer>();
+
+	cx.update(|app| {
+		panel.update(app, |panel, cx| {
+			panel.confirm_rx = Some(req_rx);
+			panel.confirm_tx = Some(ans_tx);
+			panel.pending_confirm = Some(crate::ai::confirm::ConfirmRequest {
+				tool: "timeline.ripple_delete".into(),
+				class: oak_ai_tools::hooks::OperationClass::Edit,
+				point: oak_ai_tools::hooks::GatePoint::BeforeCommit,
+				args: serde_json::json!({"clip": "c1"}),
+				has_result: false,
+			});
+
+			// First write answered: the verdict must reach the agent.
+			panel.answer_confirm(crate::ai::confirm::ConfirmAnswer::Approve, cx);
+			assert!(
+				panel.pending_confirm.is_none(),
+				"the first pending write is cleared"
+			);
+
+			// Second write in the same run: the sender is still live, so
+			// this answer is delivered too (no deadlock).
+			panel.pending_confirm = Some(crate::ai::confirm::ConfirmRequest {
+				tool: "project.save".into(),
+				class: oak_ai_tools::hooks::OperationClass::Project,
+				point: oak_ai_tools::hooks::GatePoint::BeforeInvoke,
+				args: serde_json::json!({}),
+				has_result: false,
+			});
+			panel.answer_confirm(crate::ai::confirm::ConfirmAnswer::Approve, cx);
+			assert!(
+				panel.pending_confirm.is_none(),
+				"the second pending write is cleared too"
+			);
+			assert!(
+				panel.confirm_tx.is_some(),
+				"the sender must survive the first answer"
+			);
+		});
+	});
+
+	// Both verdicts arrived on the agent side (would be a deadlock if the
+	// sender had been taken after the first).
+	assert_eq!(
+		ans_rx.try_recv().expect("first answer delivered"),
+		crate::ai::confirm::ConfirmAnswer::Approve
+	);
+	assert_eq!(
+		ans_rx.try_recv().expect("second answer delivered"),
+		crate::ai::confirm::ConfirmAnswer::Approve
+	);
+	// Keep req_tx alive for the duration of the assertions.
+	drop(req_tx);
+}
+
+/// #3 (blind approve): the confirm bar summary must show the **arguments**,
+/// not just a token count.
+#[test]
+fn pending_confirm_summary_shows_the_arguments() {
+	let request = crate::ai::confirm::ConfirmRequest {
+		tool: "timeline.ripple_delete".into(),
+		class: oak_ai_tools::hooks::OperationClass::Edit,
+		point: oak_ai_tools::hooks::GatePoint::BeforeCommit,
+		args: serde_json::json!({"clip": "clip-42"}),
+		has_result: false,
+	};
+	let summary = pending_confirm_summary(&request);
+	assert!(
+		summary.contains("timeline.ripple_delete"),
+		"the tool name must show: {summary}"
+	);
+	assert!(
+		summary.contains("clip-42"),
+		"the argument text must show (not just a token count): {summary}"
+	);
+	assert!(
+		summary.contains("tok"),
+		"the token estimate stays as a footnote: {summary}"
+	);
+}

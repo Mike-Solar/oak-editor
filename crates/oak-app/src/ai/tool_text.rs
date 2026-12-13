@@ -57,6 +57,25 @@ const CLOSE: &str = "</tool_call";
 const FUNCTION: &str = "<function=";
 const PARAMETER: &str = "<parameter=";
 
+/// Report cap for unparsed raw text: a malformed response can be arbitrarily
+/// long, and the whole point of `unparsed_text` is a *diagnostic* snippet,
+/// not a copy of the payload. Truncate on a char boundary and mark it.
+const UNPARSED_REPORT_CAP: usize = 512;
+
+/// Truncate `s` to [`UNPARSED_REPORT_CAP`] bytes, appending `[truncated]`
+/// when anything was cut, so a pathological response cannot bloat the
+/// report or the UI bubble.
+fn truncate_for_report(s: &str) -> String {
+	if s.len() <= UNPARSED_REPORT_CAP {
+		return s.to_string();
+	}
+	let mut end = UNPARSED_REPORT_CAP;
+	while !s.is_char_boundary(end) {
+		end -= 1;
+	}
+	format!("{}[truncated]", &s[..end])
+}
+
 /// Scans `content` for text-form tool calls.
 pub fn scan(content: &str) -> TextCallScan {
 	let mut calls: Vec<ToolCall> = Vec::new();
@@ -87,7 +106,7 @@ pub fn scan(content: &str) -> TextCallScan {
 		match parse_block(block) {
 			Ok(call) => calls.push(call),
 			Err(reason) => {
-				let raw = block.trim().to_string();
+				let raw = truncate_for_report(block.trim());
 				unparsed = Some(match unparsed {
 					Some(prev) => format!("{prev}\n{reason}: {raw}"),
 					None => format!("{reason}: {raw}"),
@@ -101,7 +120,7 @@ pub fn scan(content: &str) -> TextCallScan {
 	// The cap turns a pathological response into "malformed" rather than an
 	// eight-call burst inside one round.
 	if calls.len() > MAX_TEXT_CALLS {
-		let raw = content.trim().to_string();
+		let raw = truncate_for_report(content.trim());
 		unparsed = Some(format!(
 			"more than {MAX_TEXT_CALLS} text-form calls in one response: {raw}"
 		));
@@ -117,7 +136,7 @@ pub fn scan(content: &str) -> TextCallScan {
 	{
 		unparsed = Some(format!(
 			"text-form markup without a `<tool_call>` block: {}",
-			content.trim()
+			truncate_for_report(content.trim())
 		));
 	}
 

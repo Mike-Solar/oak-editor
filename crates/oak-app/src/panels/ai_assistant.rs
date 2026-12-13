@@ -26,8 +26,8 @@
 
 use crate::ai::backend::HostAdapter;
 use crate::ai::{
-	Agent, AgentConfig, AgentError, AgentReport, AiConfig, EngineBackend, LlmClient, MockBackend,
-	UreqClient,
+	Agent, AgentConfig, AgentError, AgentReport, AiConfig, ConfirmMode, EngineBackend, LlmClient,
+	MockBackend, UreqClient,
 };
 use crate::oakui::AppEngine;
 use crate::oakui::component::text_input::{set_input_text, text_input};
@@ -283,6 +283,36 @@ fn strip_inline(line: &str) -> String {
 /// Appends a finished run to the transcript: tool calls first (in call
 /// order), then the final answer — or the round-cap notice when the loop
 /// ran out of rounds.
+/// Detail cap for a tool bubble: a diagnostic snippet, never a payload copy.
+const BUBBLE_DETAIL_CAP: usize = 512;
+
+/// The one-line summary the pending-confirm bar shows: the tool name plus
+/// its **arguments** (so the user sees what they are approving), with the
+/// token estimate only as a footnote. The args text is the substance — a
+/// bare token count would invite a blind approve.
+pub fn pending_confirm_summary(request: &crate::ai::confirm::ConfirmRequest) -> String {
+	let args_text = truncate_bubble_detail(&request.args.to_string());
+	format!(
+		"{} · {} ({} tok)",
+		request.tool,
+		args_text,
+		crate::ai::estimate_tokens(&request.args.to_string())
+	)
+}
+
+/// Truncate a bubble detail to [`BUBBLE_DETAIL_CAP`] bytes, marking the cut,
+/// so an oversized `unparsed_text` can never stall the transcript UI.
+fn truncate_bubble_detail(s: &str) -> String {
+	if s.len() <= BUBBLE_DETAIL_CAP {
+		return s.to_string();
+	}
+	let mut end = BUBBLE_DETAIL_CAP;
+	while !s.is_char_boundary(end) {
+		end -= 1;
+	}
+	format!("{}[truncated]", &s[..end])
+}
+
 pub fn append_report(bubbles: &mut Vec<Bubble>, report: &AgentReport) {
 	// Unparseable text-form markup is reported, never shown as an answer:
 	// the raw text lands in the tool bubble's detail for diagnosis.
@@ -294,7 +324,11 @@ pub fn append_report(bubbles: &mut Vec<Bubble>, report: &AgentReport) {
 			bubbles.push(Bubble::Tool {
 				name: "text_tool_call".to_string(),
 				outcome: "unparsed",
-				detail: raw.clone(),
+				// Defensive cap: the raw text is already truncated at the
+				// source (`tool_text::truncate_for_report`), but the bubble
+				// must never render an unbounded payload regardless of who
+				// populated `unparsed_text`.
+				detail: truncate_bubble_detail(raw),
 			});
 		}
 	}
@@ -657,6 +691,20 @@ pub struct AiAssistantPanel<E: AppEngine> {
 	/// Set when a save was refused (empty key) or the keyring errored;
 	/// shown in the settings view and mapped through [`error_i18n_key`].
 	settings_error: Option<String>,
+	/// Write policy for runs: `Confirm` (default — every write asks the
+	/// user) or `Auto` (execute without prompting). Drives the agent's
+	/// `AgentConfig::policy` and, for `Confirm`, whether a live blocking
+	/// confirmer is attached.
+	policy: oak_ai_tools::hooks::Policy,
+	/// The live confirm channel halves while a `Confirm` run is in flight:
+	/// `req_rx` receives the write the agent is asking about (the UI polls
+	/// it and renders a pending bubble); `ans_tx` carries the user's
+	/// Approve/Deny back to the blocked agent thread.
+	confirm_rx: Option<std::sync::mpsc::Receiver<crate::ai::confirm::ConfirmRequest>>,
+	confirm_tx: Option<std::sync::mpsc::Sender<crate::ai::confirm::ConfirmAnswer>>,
+	/// The write currently waiting on the user (rendered as a 「待确认」
+	/// bubble with Approve / Deny buttons). `None` ⇒ nothing pending.
+	pending_confirm: Option<crate::ai::confirm::ConfirmRequest>,
 }
 
 impl<E: AppEngine> AiAssistantPanel<E> {
@@ -701,6 +749,10 @@ impl<E: AppEngine> AiAssistantPanel<E> {
 			settings_url,
 			settings_model,
 			settings_error: None,
+			policy: oak_ai_tools::hooks::Policy::Confirm,
+			confirm_rx: None,
+			confirm_tx: None,
+			pending_confirm: None,
 		}
 	}
 
@@ -832,6 +884,26 @@ impl<E: AppEngine> AiAssistantPanel<E> {
 		cx.notify();
 	}
 
+	/// Answers the pending write confirmation (Approve / Deny buttons).
+	/// Sends the verdict back to the blocked agent thread and clears the
+	/// pending bubble. A missing channel (run already over) is a no-op.
+	///
+	/// The sender is **kept** (`as_ref`, not `take`): one run can ask for
+	/// several writes in sequence (e.g. `ripple_delete` then
+	/// `project.save`), and each needs its own answer. Dropping the sender
+	/// after the first would leave the next `confirm()` blocked forever.
+	pub fn answer_confirm(
+		&mut self,
+		answer: crate::ai::confirm::ConfirmAnswer,
+		cx: &mut Context<Self>,
+	) {
+		if let Some(tx) = self.confirm_tx.as_ref() {
+			let _ = tx.send(answer);
+		}
+		self.pending_confirm = None;
+		cx.notify();
+	}
+
 	/// The actual reset: transcript, live agent, error, copy flag, prompt
 	/// state and the composer — back to the blank first-run state, so the
 	/// next send starts a genuinely fresh conversation.
@@ -903,6 +975,10 @@ impl<E: AppEngine> AiAssistantPanel<E> {
 		self.error = None;
 
 		// The conversation lives across runs: take it, run, hand it back.
+		// Under `Confirm` the run carries a live blocking confirmer: the
+		// background executor blocks on the reply channel until the UI
+		// answers each write (Approve/Deny).
+		let policy = self.policy;
 		let mut agent = self.agent.take().unwrap_or_else(|| {
 			let backend = if want_mock {
 				PanelBackend::Mock(MockBackend::new())
@@ -912,7 +988,17 @@ impl<E: AppEngine> AiAssistantPanel<E> {
 			Agent::new(
 				Box::new(UreqClient::new(config)),
 				backend,
-				AgentConfig::default(),
+				AgentConfig {
+					policy,
+					// Confirm ⇒ interactive gate (asks per write);
+					// Auto ⇒ headless (runs straight through).
+					confirm: if matches!(policy, oak_ai_tools::hooks::Policy::Confirm) {
+						ConfirmMode::Interactive
+					} else {
+						ConfirmMode::Headless
+					},
+					..AgentConfig::default()
+				},
 			)
 		});
 		// Re-point the real host at the engine's current project on every
@@ -921,11 +1007,78 @@ impl<E: AppEngine> AiAssistantPanel<E> {
 			agent.backend_mut().attach(project);
 		}
 		let executor = cx.background_executor().clone();
+		// Confirm mode: pair a blocking confirmer. The confirmer (its
+		// blocking `confirm()`) goes to the agent thread; the request /
+		// answer halves stay on the UI side so the panel can render a
+		// pending bubble and send the user's verdict back. Auto runs plain
+		// `run` with no channel at all.
+		let confirm_confirmer = if matches!(policy, oak_ai_tools::hooks::Policy::Confirm) {
+			let (confirmer, req_rx, ans_tx) = crate::ai::confirm::ChannelConfirmer::pair();
+			self.confirm_rx = Some(req_rx);
+			self.confirm_tx = Some(ans_tx);
+			self.pending_confirm = None;
+			Some(confirmer)
+		} else {
+			self.confirm_rx = None;
+			self.confirm_tx = None;
+			self.pending_confirm = None;
+			None
+		};
+		// The UI-side poller: while the agent blocks in `confirm()`, this
+		// loop pulls each request into `pending_confirm` (rendered with
+		// Approve/Deny buttons) and `cx.notify()`s. It ends when the agent
+		// drops its confirmer (run finished / errored), which closes the
+		// request channel.
+		if confirm_confirmer.is_some() {
+			cx.spawn(async move |this, cx| {
+				loop {
+					// Poll the request channel inside `update` (WeakEntity has
+					// no `read`): pull one pending write, or detect the closed
+					// channel (run over) and stop.
+					let (request, closed) = this
+						.update(cx, |this, cx| {
+							let Some(rx) = this.confirm_rx.as_ref() else {
+								return (None, true);
+							};
+							// `try_recv`: Ok = a request; Empty = none yet
+							// (keep polling); Disconnected = run over (stop).
+							match rx.try_recv() {
+								Ok(request) => {
+									cx.notify();
+									(Some(request), false)
+								}
+								Err(std::sync::mpsc::TryRecvError::Empty) => (None, false),
+								Err(std::sync::mpsc::TryRecvError::Disconnected) => (None, true),
+							}
+						})
+						.unwrap_or_else(|_| (None, true));
+					if let Some(request) = request {
+						let _ = this.update(cx, |this, _cx| {
+							this.pending_confirm = Some(request);
+						});
+					}
+					if closed {
+						break;
+					}
+					cx.background_executor()
+						.timer(std::time::Duration::from_millis(50))
+						.await;
+				}
+			})
+			.detach();
+		}
 		cx.spawn(async move |this, cx| {
 			let outcome = executor
 				.spawn(async move {
 					let mut agent = agent;
-					let result = agent.run(&text);
+					let result = match confirm_confirmer {
+						Some(confirmer) => agent.run_with_confirmer(
+							&text,
+							Box::new(confirmer),
+							&mut oak_ai_tools::hooks::NoHooks,
+						),
+						None => agent.run(&text),
+					};
 					(agent, result)
 				})
 				.await;
@@ -940,6 +1093,12 @@ impl<E: AppEngine> AiAssistantPanel<E> {
 	fn on_agent_done(&mut self, (agent, outcome): AgentOutcome, cx: &mut Context<Self>) {
 		self.agent = Some(agent);
 		self.busy = false;
+		// The run is over: close the confirm channel so the poller sees a
+		// Disconnected and stops waking the UI every 50 ms (the agent has
+		// dropped its confirmer with the run).
+		self.confirm_rx = None;
+		self.confirm_tx = None;
+		self.pending_confirm = None;
 		match outcome {
 			Ok(report) => append_report(&mut self.bubbles, &report),
 			Err(err) => self.error = Some(err.code().to_string()),
@@ -1210,6 +1369,9 @@ impl<E: AppEngine> Render for AiAssistantPanel<E> {
 		// the transcript right after the reset).
 		let new_session_enabled = !busy;
 		let pending_confirm = self.pending_new_session;
+		// A write is waiting on the user (Confirm policy): render the
+		// 「待确认」 bar with Approve / Deny.
+		let pending_write = self.pending_confirm.clone();
 
 		let bubbles: Vec<AnyElement> = if self.bubbles.is_empty() {
 			vec![
@@ -1256,6 +1418,87 @@ impl<E: AppEngine> Render for AiAssistantPanel<E> {
 				})
 				.into_any_element()
 		};
+
+		// The pending-write confirm bar: shows the tool + its arguments (so
+		// the user sees *what* they are approving) and offers Approve /
+		// Deny. Only while a write is waiting (Confirm policy).
+		let pending_write_bar = pending_write.as_ref().map(|request| {
+			let summary = pending_confirm_summary(request);
+			div()
+				.id("ai-assistant-pending-confirm")
+				.flex()
+				.flex_shrink_0()
+				.items_center()
+				.justify_between()
+				.gap_3()
+				.px_3()
+				.py_2()
+				.border_b_1()
+				.border_color(colors.border)
+				.bg(colors.container)
+				.child(
+					div()
+						.flex_1()
+						.min_w_0()
+						.text_color(colors.text)
+						.child(format!(
+							"{}: {}",
+							crate::i18n::tr("ai.confirm.pending"),
+							summary
+						)),
+				)
+				.child(
+					div()
+						.flex()
+						.gap_2()
+						.child(
+							div()
+								.id("ai-assistant-confirm-approve")
+								.px_3()
+								.py_1()
+								.rounded_md()
+								.bg(colors.selected)
+								.text_color(colors.text)
+								.child(crate::i18n::tr("ai.confirm.approve").to_owned())
+								.on_click({
+									let this = this.clone();
+									move |_: &ClickEvent, _window, cx| {
+										this.update(cx, |this, cx| {
+											this.answer_confirm(
+												crate::ai::confirm::ConfirmAnswer::Approve,
+												cx,
+											);
+										});
+									}
+								}),
+						)
+						.child(
+							div()
+								.id("ai-assistant-confirm-deny")
+								.px_3()
+								.py_1()
+								.rounded_md()
+								.bg(colors.container)
+								.border_1()
+								.border_color(colors.border)
+								.text_color(colors.text)
+								.child(crate::i18n::tr("ai.confirm.deny").to_owned())
+								.on_click({
+									let this = this.clone();
+									move |_: &ClickEvent, _window, cx| {
+										this.update(cx, |this, cx| {
+											this.answer_confirm(
+												crate::ai::confirm::ConfirmAnswer::Deny {
+													reason: "the user denied this write".into(),
+												},
+												cx,
+											);
+										});
+									}
+								}),
+						),
+				)
+		});
 
 		let header = div()
 			.flex()
@@ -1486,6 +1729,7 @@ impl<E: AppEngine> Render for AiAssistantPanel<E> {
 			.track_focus(&self.focus_handle)
 			.child(header)
 			.children(confirm_bar)
+			.children(pending_write_bar)
 			.children(settings_view)
 			.child(
 				div()

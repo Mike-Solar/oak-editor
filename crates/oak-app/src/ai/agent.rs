@@ -11,7 +11,7 @@
 //! loop runs under test with a scripted model and a mock engine.
 
 use super::config;
-use super::confirm::{ConfirmAnswer, ConfirmMode, ConfirmRequest, GatedHooks};
+use super::confirm::{ConfirmAnswer, ConfirmMode, ConfirmRequest, Confirmer, GatedHooks};
 use super::plan::{
 	Baseline, CostGuard, CostStop, CostUsage, OnFail, Plan, PlanStep, RetryPolicy, RollbackReport,
 	StepStatus, StepTrace, estimate_tokens, rollback_to, substitute,
@@ -191,6 +191,11 @@ pub struct Agent<L, B> {
 	/// at most this many, so a plan never spends an earlier run's
 	/// history. Reset when each plan starts.
 	plan_undoable: usize,
+	/// A live, blocking [`Confirmer`] injected for interactive runs
+	/// (`ConfirmMode::Interactive`): the gate consults it instead of the
+	/// mode's default. `None` ⇒ use `config.confirm.confirmer()`. `Send`
+	/// so the panel can ship the agent to a background executor.
+	interactive_confirmer: Option<Box<dyn Confirmer + Send>>,
 }
 
 impl<L: LlmClient, B: EngineBackend + EngineExt> Agent<L, B> {
@@ -219,6 +224,7 @@ impl<L: LlmClient, B: EngineBackend + EngineExt> Agent<L, B> {
 			retry: RetryPolicy::default(),
 			readback: true,
 			plan_undoable: 0,
+			interactive_confirmer: None,
 		}
 	}
 
@@ -299,10 +305,32 @@ impl<L: LlmClient, B: EngineBackend + EngineExt> Agent<L, B> {
 		// The confirm gate sits between the loop and the caller's hooks:
 		// mutating calls are asked per `config.confirm` before they run,
 		// and an approval still falls through to the caller's hooks.
-		let mut gate = GatedHooks::new(self.config.confirm, hooks);
-		let mut report = self.run_loop(user, &mut gate)?;
+		let mut gate = match self.interactive_confirmer.take() {
+			Some(confirmer) => GatedHooks::with_confirmer(confirmer, hooks),
+			None => GatedHooks::new(self.config.confirm, hooks),
+		};
+		let result = self.run_loop(user, &mut gate);
+		// Put an injected confirmer back for the next turn (it is the
+		// panel's channel handle, not a per-call value).
+		self.interactive_confirmer = Some(gate.into_confirmer());
+		let mut report = result?;
 		report.cost = self.cost_usage.clone();
 		Ok(report)
+	}
+
+	/// Runs one turn with a **live, blocking confirmer** (the interactive
+	/// panel path). Under `ConfirmMode::Interactive` the gate consults
+	/// `confirmer` for every mutating call; it stays attached for later
+	/// turns until replaced. The confirmer typically blocks on a channel
+	/// until the user answers Approve/Deny.
+	pub fn run_with_confirmer(
+		&mut self,
+		user: &str,
+		confirmer: Box<dyn Confirmer + Send>,
+		hooks: &mut dyn Hooks,
+	) -> Result<AgentReport, AgentError> {
+		self.interactive_confirmer = Some(confirmer);
+		self.run_with(user, hooks)
 	}
 
 	/// The policy the engine actually runs under: a strict confirm gate
@@ -310,7 +338,7 @@ impl<L: LlmClient, B: EngineBackend + EngineExt> Agent<L, B> {
 	/// exempt by class); headless keeps the configured policy untouched.
 	fn effective_policy(&self) -> Policy {
 		match self.config.confirm {
-			ConfirmMode::Strict => Policy::Confirm,
+			ConfirmMode::Strict | ConfirmMode::Interactive => Policy::Confirm,
 			ConfirmMode::Headless => self.config.policy,
 		}
 	}
@@ -684,7 +712,7 @@ impl<L: LlmClient, B: EngineBackend + EngineExt> Agent<L, B> {
 	/// the confirmer exactly like an engine write does; reads and the
 	/// auto policy always run. Returns the refusal payload when the gate
 	/// says no (and its outcome label).
-	fn memory_gate(&self, name: &str, args: &Value) -> Option<(Value, &'static str)> {
+	fn memory_gate(&mut self, name: &str, args: &Value) -> Option<(Value, &'static str)> {
 		if !matches!(name, "memory.remember" | "memory.forget") {
 			return None;
 		}
@@ -701,7 +729,17 @@ impl<L: LlmClient, B: EngineBackend + EngineExt> Agent<L, B> {
 			args: args.clone(),
 			has_result: false,
 		};
-		match self.config.confirm.confirmer().confirm(&request) {
+		// An injected interactive confirmer (blocking on the user) wins
+		// over the mode's default for this write.
+		let answer = match self.interactive_confirmer.take() {
+			Some(mut confirmer) => {
+				let answer = confirmer.confirm(&request);
+				self.interactive_confirmer = Some(confirmer);
+				answer
+			}
+			None => self.config.confirm.confirmer().confirm(&request),
+		};
+		match answer {
 			ConfirmAnswer::Approve => None,
 			ConfirmAnswer::Deny { reason } => Some((
 				json!({

@@ -15,6 +15,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 #[cfg(test)]
 use std::process::Command;
@@ -514,6 +515,31 @@ pub fn outdir_not_allowed(requested: &str, reason: &str) -> ToolError {
 	)
 }
 
+/// The [`SENSITIVE_ROOTS`] as they appear on *this* machine: each root
+/// canonicalised once (its literal spelling kept when it does not
+/// resolve), so [`check_outdir_policy`] can match a path that arrived
+/// canonicalised from either side — macOS's `/etc` is `/private/etc`,
+/// and matching only the literal spelling would let an export in.
+fn canonical_root_spellings() -> &'static Vec<String> {
+	static SPELLINGS: OnceLock<Vec<String>> = OnceLock::new();
+	SPELLINGS.get_or_init(|| {
+		SENSITIVE_ROOTS
+			.iter()
+			.flat_map(|root| {
+				let canonical = Path::new(root)
+					.canonicalize()
+					.map(|p| p.to_string_lossy().into_owned())
+					.unwrap_or_else(|_| (*root).to_string());
+				let mut pair = vec![(*root).to_string()];
+				if canonical != *root {
+					pair.push(canonical);
+				}
+				pair
+			})
+			.collect()
+	})
+}
+
 /// The two rules that decide whether an `outdir` may be written into.
 ///
 /// * **No traversal**: a `..` component is refused outright, so a path
@@ -545,20 +571,46 @@ pub fn check_outdir_policy(requested: &str, resolved: &Path) -> Result<(), ToolE
 			));
 		}
 	}
+	// A caller-supplied root may not exist yet, so `canonicalize` stops
+	// at its closest existing parent — the prefix that *does* resolve is
+	// resolved here too, or a `/private/etc/new` outdir would compare as
+	// the literal tail and miss every root spelling.
+	let mut probe = resolved.to_path_buf();
+	while !probe.exists() {
+		let Some(parent) = probe.parent() else {
+			break;
+		};
+		probe = parent.to_path_buf();
+	}
+	let resolved = match probe.canonicalize() {
+		Ok(real_parent) => real_parent.join(resolved.strip_prefix(&probe).unwrap_or(Path::new(""))),
+		Err(_) => resolved.to_path_buf(),
+	};
 	let real = resolved
 		.canonicalize()
 		.unwrap_or_else(|_| resolved.to_path_buf());
 	let real = PathBuf::from(strip_verbatim_prefix(&real.to_string_lossy()));
 	// Case-insensitive on Windows (a `c:\windows` spelling must not slip
 	// past), byte-exact on Unix.
+	// `SENSITIVE_ROOTS` is spelled the way a system *names* its
+	// directories, but the path compared here is already canonicalised —
+	// on macOS `/etc` is `/private/etc`, `/var/lib` is
+	// `/private/var/lib`, and matching only the literal spelling would
+	// then let an export into a protected root through. Each root is
+	// therefore canonicalised once (a root that does not resolve on this
+	// machine keeps its literal spelling) and *both* spellings are
+	// matched, so neither the plain nor the canonical name can slip past.
+	#[cfg(windows)]
+	let root_names: Vec<String> = canonical_root_spellings()
+		.iter()
+		.map(|r| r.to_lowercase())
+		.collect();
 	#[cfg(windows)]
 	let real_str = real.to_string_lossy().to_lowercase();
-	#[cfg(windows)]
-	let root_names: Vec<String> = SENSITIVE_ROOTS.iter().map(|r| r.to_lowercase()).collect();
+	#[cfg(not(windows))]
+	let root_names: Vec<String> = canonical_root_spellings().clone();
 	#[cfg(not(windows))]
 	let real_str = real.to_string_lossy().into_owned();
-	#[cfg(not(windows))]
-	let root_names: Vec<String> = SENSITIVE_ROOTS.iter().map(|r| (*r).to_string()).collect();
 	for root in &root_names {
 		// Exact match (the root itself) or a path inside it: the
 		// separator check keeps `/etcetera` from matching `/etc`.
@@ -695,11 +747,18 @@ fn file_state(path: &Path) -> Option<(u64, i64)> {
 /// and sweeps it away, so no half-written frame survives anywhere.
 struct StagingGuard {
 	dir: PathBuf,
-	/// Final names this call has already published. A truncation (or any
-	/// other failure) removes them: a half-finished export is not a
-	/// result, and only *this call's* files are ever on this list —
-	/// whatever was in the outdir before is never touched.
+	/// Final names this call has already published. A call that never
+	/// finished removes them: a half-finished export is not a result, and
+	/// only *this call's* files are ever on this list — whatever was in
+	/// the outdir before is never touched.
 	published: Vec<PathBuf>,
+	/// Set only when the export ran to a *successful* end and every
+	/// published frame is now part of the advertised result. `Drop` then
+	/// keeps them; every other exit (`?`, a panic, the budget cut) finds
+	/// this still clear and sweeps what this call published, so no
+	/// half-finished export survives and no frame this call overwrote is
+	/// left behind.
+	finished: bool,
 }
 
 impl StagingGuard {
@@ -739,6 +798,7 @@ impl StagingGuard {
 		Self {
 			dir,
 			published: Vec::new(),
+			finished: false,
 		}
 	}
 
@@ -788,16 +848,19 @@ impl StagingGuard {
 	fn dir(&self) -> &Path {
 		&self.dir
 	}
-
-	/// Every final name this call has published so far — exactly the
-	/// files a truncated call must remove before it reports the cut.
-	fn published_paths(&self) -> &[PathBuf] {
-		&self.published
-	}
 }
 
 impl Drop for StagingGuard {
 	fn drop(&mut self) {
+		if !self.finished {
+			// Every exit but a successful end: the frames this call
+			// published are not a result, so they go — including the
+			// ones a `?` return or a panic left on disk after an
+			// earlier point committed. `Drop` runs on all of those.
+			for path in std::mem::take(&mut self.published) {
+				let _ = fs::remove_file(path);
+			}
+		}
 		let _ = fs::remove_dir_all(&self.dir);
 	}
 }
@@ -862,6 +925,55 @@ fn read_up_to(file: &mut fs::File, buf: &mut [u8]) -> Option<usize> {
 /// only on the success path: a truncated or failed call never touches
 /// the old frames. A user file such as `thumb_backup.jpg` matches no
 /// index and is never a candidate.
+/// Shared by both modes: everything this run advertised is on disk, so
+/// only the leftovers of an *earlier, longer* export — indices past the
+/// largest one this run produced — may go.
+///
+/// A `paths` list that produced nothing (an error path, a truncation)
+/// removes nothing: the bound would be "the largest index ever", and
+/// there is nothing this call may claim to have superseded.
+fn clear_residual_beyond_last_produced(outdir: &Path, paths: &[String]) {
+	let Some(max_produced) = paths
+		.iter()
+		.filter_map(|p| {
+			Path::new(p)
+				.file_name()
+				.and_then(|n| n.to_str())
+				.and_then(parse_thumb_index)
+		})
+		.max()
+	else {
+		return;
+	};
+	clear_older_thumbs_beyond(outdir, max_produced);
+}
+
+/// The error a failed run reports: the call-level ceiling is what
+/// stopped it when the budget is spent by then, so the cut carries the
+/// budget's own code and a `truncated` marker (the same wording both
+/// modes use); any other failure keeps the code and message it arrived
+/// with — a source that will not decode at t=10 is a backend failure,
+/// not a budget one, and must not read as "spend more time".
+fn map_budget_err(err: ToolError, budget: &ffmpeg::TimeBudget) -> ToolError {
+	// Either the ceiling was already spent when this run was about to
+	// start, or the run was killed by the window its remainder handed it
+	// — both name the call's wall-clock budget in the message. A decode
+	// failure names ffmpeg's exit code instead and keeps its own code.
+	let cut = budget.exhausted() || err.message.contains("wall-clock budget");
+	if cut {
+		ToolError::new(
+			CODE_TIME_BUDGET_EXCEEDED,
+			format!(
+				"analysis.export_thumbnails truncated by the wall-clock budget: {}",
+				err.message
+			),
+		)
+		.with_tool("analysis.export_thumbnails")
+	} else {
+		err
+	}
+}
+
 fn clear_older_thumbs_beyond(outdir: &Path, keep: usize) {
 	let Ok(entries) = fs::read_dir(outdir) else {
 		return;
@@ -1002,22 +1114,18 @@ pub fn with_budget(
 	// cannot take somebody else's file with it.
 	let mut guard = StagingGuard::new(&outdir);
 	let mut paths: Vec<String> = Vec::new();
-	// Set once the budget stops the call: the partial result carries the
-	// marker plus this error code, never a silent cut.
+	// Set once the budget cuts this call: the failure that reaches the
+	// caller is then reported as a truncation (with the cut's own code
+	// and the shared marker) instead of an empty result. Never set for
+	// any other failure — a decode error at an ordinary point keeps its
+	// own code.
 	let mut truncated: Option<String> = None;
-	// Set while the times loop below may still raise an error *after*
-	// frames were committed; the sweep at the end of this function then
-	// removes what this call published before the error is reported (see
-	// there). The interval branch never sets it: its commit loop publishes
-	// a complete set, and a failure after it leaves that set on disk for
-	// the success path to advertise — `Drop` is its sweep.
-	#[allow(
-		unused_assignments,
-		reason = "the interval branch never clears it on purpose"
-	)]
-	let mut inside_loop = false;
+	// Set by the loop when its own ceiling check stops the call, before
+	// any run was started for the next point: with a ceiling that tight
+	// ffmpeg is never even spawned, so the run below cannot classify the
+	// failure and the loop's own marker is what reports it.
+	let mut spent_before_run = false;
 	if let Some(times) = &parsed.times {
-		inside_loop = true;
 		// Resolve every point *before* the first ffmpeg run: a value that
 		// cannot be resolved must fail the whole call, not half-way
 		// through with a partially written outdir.
@@ -1037,11 +1145,10 @@ pub fn with_budget(
 			// call published — a truncated call reports its cut instead
 			// of handing back a partial export.
 			if budget.exhausted() {
-				truncated = Some(format!(
-					"wall-clock budget spent after {} of {} points",
-					paths.len(),
-					seconds.len()
-				));
+				// The cut arrives as an error through `map_budget_err`
+				// below, so the loop only stops here and `Drop` sweeps
+				// what this call published.
+				spent_before_run = true;
 				break;
 			}
 			let dest = outdir.join(format!("thumb_{index:04}.jpg"));
@@ -1076,7 +1183,19 @@ pub fn with_budget(
 				"analysis.export_thumbnails",
 				ffmpeg::RUN_TIMEOUT,
 				Some(budget),
-			)?;
+			)
+			// Reclassified only when the ceiling is what stopped this
+			// run: a decode failure at an ordinary point keeps the
+			// backend's code, so the caller is never told to buy more
+			// time for a source that will not decode. Either way `?`
+			// leaves here and `StagingGuard`'s `Drop` sweeps what this
+			// call published.
+			.map_err(|err| map_budget_err(err, budget))
+			.inspect_err(|err| {
+				if err.code == CODE_TIME_BUDGET_EXCEEDED {
+					truncated = Some("the wall-clock budget ran out during this run".into());
+				}
+			})?;
 			// Evidence by construction: the staging file was absent when
 			// the run started (the target name was never pre-deleted, the
 			// staging one is this call's own), so what exists now with
@@ -1226,7 +1345,15 @@ pub fn with_budget(
 			"analysis.export_thumbnails",
 			ffmpeg::RUN_TIMEOUT,
 			Some(budget),
-		)?;
+		)
+		.map_err(|err| map_budget_err(err, budget))
+		.inspect_err(|err| {
+			// A run the window killed, or a ceiling already spent when
+			// this call got here: report the cut, never an empty result.
+			if err.code == CODE_TIME_BUDGET_EXCEEDED && truncated.is_none() {
+				truncated = Some("the wall-clock budget ran out during this run".into());
+			}
+		})?;
 		// Collect from *staging*: every file there was written by this
 		// run (the directory is created empty for this call), so
 		// "produced" needs no before/after comparison — and the directory
@@ -1281,57 +1408,20 @@ pub fn with_budget(
 			let dest = outdir.join(final_name);
 			paths.push(guard.commit(&dest)?);
 		}
-		// Product contract, applied *after* this call committed: a
-		// leftover `thumb_NNNN.jpg` from an earlier run (here an index
-		// past what this clip produced) must not survive this call — the
-		// caller would be shown a frame this run did not produce. This is
-		// not a pre-delete: it runs only once every frame of this run is
-		// already on disk, it never runs when the budget truncated the
-		// call (a failed call leaves the old frames exactly as they
-		// were), and the predicate is a strict per-file name match —
-		// `thumb_` + four ASCII digits + `.jpg`, single level, no
-		// recursion, directories skipped, so a name such as
-		// `thumb_backup.jpg` matches no index and is left alone.
-		if truncated.is_none() {
-			// Keep by the *largest index this run produced*, not by how
-			// many frames it produced: a run that produced 0 and 5 only
-			// (two ticks) has `paths.len() == 2`, and keeping by count
-			// would delete `thumb_0005.jpg` the moment it was committed.
-			let max_produced = paths
-				.iter()
-				.filter_map(|p| {
-					Path::new(p)
-						.file_name()
-						.and_then(|n| n.to_str())
-						.and_then(parse_thumb_index)
-				})
-				.max();
-			if let Some(max_produced) = max_produced {
-				clear_older_thumbs_beyond(&outdir, max_produced);
-			}
-		}
+		// The shared cleanup below runs only after every failure return:
+		// this branch commits and falls through, so a truncated or
+		// failed call never reaches it and the old frames stay put.
 	}
 
-	// Only this call's own output list may ever be removed: every entry
-	// was committed from staging by this run, so dropping them leaves no
-	// half-written file behind and can never touch a same-named file that
-	// was already in the outdir (those were never committed).
-	//
-	// The sweep and the cut are one path: a frame the budget took
-	// mid-run, or a point that failed after earlier points were
-	// committed, must not be advertised as part of a result the call
-	// never finished — "no half-written frame survives anywhere" is the
-	// contract. It applies only **inside** the loops: a failure raised
-	// after them (the interval commit, the readback check) leaves a
-	// complete, committed set, which the success path below advertises
-	// and `Drop` never removes.
-	if truncated.is_some() && inside_loop {
-		for path in guard.published_paths() {
-			let _ = fs::remove_file(path);
-		}
-		// The files above are gone; advertising them would be a lie.
+	// A call the ceiling stopped never advertised anything: report the
+	// cut with its own code and the shared marker instead of an empty
+	// result (the frames this call published go with it — `Drop` sweeps
+	// them, and the previous export stays untouched below this point).
+	if spent_before_run && truncated.is_none() {
+		truncated = Some("the wall-clock budget was spent before the next point".into());
+	}
+	if let Some(reason) = truncated.take() {
 		paths.clear();
-		let reason = truncated.take().unwrap_or_default();
 		return Err(ToolError::new(
 			CODE_TIME_BUDGET_EXCEEDED,
 			format!("analysis.export_thumbnails truncated by the wall-clock budget: {reason}"),
@@ -1347,48 +1437,111 @@ pub fn with_budget(
 			));
 		}
 	}
+	// Both modes share one cleanup, and it runs **here** — after every
+	// failure return: a leftover `thumb_NNNN.jpg` from an earlier,
+	// *longer* export must not survive this call (the caller would be
+	// shown a frame this run did not produce), but a call that failed
+	// or was cut short may not take the previous export with it: its
+	// own frames go with it (`Drop`) and everything the last run left
+	// stays exactly as it was. Keeping by the largest index this run
+	// produced — not by how many frames it produced — is what makes a
+	// non-consecutive export safe: a run that produced 0 and 5 only
+	// keeps `thumb_0005.jpg` instead of sweeping it as the second of
+	// two frames. The predicate is a strict per-file name match
+	// (`thumb_` + four ASCII digits + `.jpg`, single level, no
+	// recursion, regular files only), so a name such as
+	// `thumb_backup.jpg` matches no index and is left alone.
 	if paths.is_empty() {
 		return Err(ffmpeg::no_markers(
 			"analysis.export_thumbnails",
 			"ffmpeg produced no thumbnails for the requested interval",
 		));
 	}
+	clear_residual_beyond_last_produced(&outdir, &paths);
+	// The call ran to a successful end: every advertised frame stays.
+	guard.finished = true;
 	Ok(json!({ "paths": paths, "count": paths.len() }))
 }
 
-/// A run that dies *after* this call published frames must not leave
-/// them behind: an early `?` return here (a point that ran out of
-/// budget inside its own ffmpeg run, or failed to decode) skips the
-/// tail below, which is exactly where the published frames would be
-/// swept. The guard holds them, so the sweep is repeated here — and
-/// only for a **failure**, never on the success path, or a good call
-/// would delete the frames it just advertised.
+/// #4 (error codes): a run that fails for its *own* reason keeps the
+/// backend's code, never the budget's — a caller that reads
+/// `ANALYSIS_TIME_BUDGET_EXCEEDED` would buy more time for a source
+/// that will not decode. The guard is the `map_budget_err` predicate
+/// itself: a failure message that names the call's wall-clock budget
+/// *is* a cut, anything else is not.
 #[test]
-fn a_failure_after_publishing_sweeps_the_published_frames() {
-	let outdir = std::env::temp_dir().join(format!("unit_sweep_{}", std::process::id()));
+fn only_a_budget_stopped_run_carries_the_budget_code() {
+	let spent = ffmpeg::TimeBudget::with_total(Some(std::time::Duration::ZERO));
+	let backend = ToolError::new(
+		crate::error::CODE_BACKEND,
+		"ffmpeg failed with exit code 1 for 'analysis.export_thumbnails': Invalid argument",
+	);
+	let reclassified = map_budget_err(backend, &spent);
+	assert_eq!(
+		reclassified.code, CODE_TIME_BUDGET_EXCEEDED,
+		"a ceiling already spent must read as the cut: {reclassified}"
+	);
+	assert!(
+		reclassified.message.contains("truncated"),
+		"both modes share the marker: {}",
+		reclassified.message
+	);
+	let decode = ToolError::new(
+		crate::error::CODE_BACKEND,
+		"ffmpeg failed with exit code 1 for 'analysis.export_thumbnails': Error while \
+		 decoding stream #0:0: Invalid data found when processing input",
+	);
+	let kept = map_budget_err(decode, &ffmpeg::TimeBudget::start());
+	assert_eq!(
+		kept.code,
+		crate::error::CODE_BACKEND,
+		"a decode failure keeps the backend code: {kept}"
+	);
+	let killed = ToolError::new(
+		crate::error::CODE_BACKEND,
+		"ffmpeg was killed: the call's wall-clock budget of 1ms ran out mid-run",
+	);
+	let cut = map_budget_err(killed, &ffmpeg::TimeBudget::start());
+	assert_eq!(
+		cut.code, CODE_TIME_BUDGET_EXCEEDED,
+		"a run the window killed is a cut too: {cut}"
+	);
+}
+
+/// The Drop contract, in both halves: a guard that never finished
+/// removes what it published when it goes (an early `?` return, a
+/// panic — every exit but success), and a guard marked finished keeps
+/// the frames the successful call advertised. This is the *whole*
+/// mechanism: the production sweep lives in `StagingGuard::drop`, so
+/// deleting it makes this test fail.
+#[test]
+fn staging_guard_sweeps_published_frames_unless_finished() {
+	let outdir = std::env::temp_dir().join(format!("unit_guarddrop_{}", std::process::id()));
 	let _ = fs::remove_dir_all(&outdir);
 	fs::create_dir_all(&outdir).expect("outdir");
 	{
 		let mut guard = StagingGuard::new(&outdir);
 		let dest = outdir.join("thumb_0001.jpg");
-		fs::write(guard.stage_path(&dest), b"frame bytes").expect("stage the frame");
-		guard.commit(&dest).expect("publish one frame");
-		assert!(
-			dest.is_file(),
-			"the frame must be on disk before the failure"
-		);
-		// The failure path: sweep what this call published, then
-		// report the error. `truncated` is `None` here, so this is
-		// the generic "failed after publishing" branch.
-		let published = guard.published_paths().len();
-		for path in guard.published_paths() {
-			let _ = fs::remove_file(path);
-		}
-		assert_eq!(published, 1, "the guard must know what it published");
+		fs::write(guard.stage_path(&dest), b"frame bytes").expect("stage");
+		guard.commit(&dest).expect("publish");
+		assert!(dest.is_file(), "published before the early return");
+		// The early-return path: `guard` drops here with `finished`
+		// still clear, and the published frame must go with it.
 	}
 	assert!(
 		!outdir.join("thumb_0001.jpg").exists(),
-		"a failed call must not leave its published frames behind"
+		"Drop must sweep the frames of a call that never finished"
+	);
+	{
+		let mut guard = StagingGuard::new(&outdir);
+		let dest = outdir.join("thumb_0002.jpg");
+		fs::write(guard.stage_path(&dest), b"frame bytes").expect("stage");
+		guard.commit(&dest).expect("publish");
+		guard.finished = true;
+	}
+	assert!(
+		outdir.join("thumb_0002.jpg").is_file(),
+		"a finished call keeps the frames it advertised"
 	);
 	let _ = fs::remove_dir_all(&outdir);
 }
@@ -1930,6 +2083,127 @@ mod tests {
 		);
 	}
 
+	/// #4: a times export must also sweep the leftovers of an earlier,
+	/// *longer* one — six points first, then three, and `thumb_0004.jpg`
+	/// .. `thumb_0006.jpg` are gone while the three new frames and an
+	/// unrelated `thumb_backup.jpg` stay. (The interval branch already
+	/// did this; the cleanup now lives on the shared success path.)
+	#[test]
+	fn times_export_clears_the_frames_of_a_longer_previous_export() {
+		let Some(()) = ffmpeg_or_skip("times_export_clears_the_frames_of_a_longer_previous_export")
+		else {
+			return;
+		};
+		let src = make_clip("times_sweep");
+		let outdir = std::env::temp_dir().join(format!("unit_tsweep_{}", std::process::id()));
+		let _ = fs::remove_dir_all(&outdir);
+		fs::create_dir_all(&outdir).expect("outdir");
+		let first = json!([0, 1, 2, 3, 4, 5]);
+		with_budget(
+			&export_args(
+				&src,
+				&outdir,
+				Some(first.as_array().cloned().expect("times array")),
+			),
+			&ffmpeg::TimeBudget::start(),
+		)
+		.expect("six-point export");
+		for i in 0..6 {
+			assert!(
+				outdir.join(format!("thumb_{i:04}.jpg")).is_file(),
+				"the six-point export must have produced thumb_{i:04}.jpg"
+			);
+		}
+		let user_file = outdir.join("thumb_backup.jpg");
+		fs::write(&user_file, b"user file").expect("user file");
+		let second = json!([0, 1, 2]);
+		with_budget(
+			&export_args(
+				&src,
+				&outdir,
+				Some(second.as_array().cloned().expect("times array")),
+			),
+			&ffmpeg::TimeBudget::start(),
+		)
+		.expect("three-point export");
+		for i in 0..3 {
+			assert!(
+				outdir.join(format!("thumb_{i:04}.jpg")).is_file(),
+				"a frame of this run must survive: thumb_{i:04}.jpg"
+			);
+		}
+		for i in 3..6 {
+			assert!(
+				!outdir.join(format!("thumb_{i:04}.jpg")).exists(),
+				"the longer previous export's thumb_{i:04}.jpg must be swept"
+			);
+		}
+		assert!(
+			user_file.is_file(),
+			"a name that matches no index is never touched"
+		);
+		let _ = fs::remove_dir_all(&outdir);
+	}
+
+	/// The previous export must survive a call the budget cuts **in the
+	/// middle**: six frames from the last run, then a times export whose
+	/// ceiling is spent before it can publish anything. The failure may
+	/// not take `thumb_0003.jpg` .. `thumb_0006.jpg` with it — the
+	/// cleanup runs only after every failure return, and this call's own
+	/// frames (there are none) are what `Drop` would sweep.
+	#[test]
+	fn times_budget_failure_keeps_the_previous_six_frames() {
+		let Some(()) = ffmpeg_or_skip("times_budget_failure_keeps_the_previous_six_frames") else {
+			return;
+		};
+		let src = make_clip("prev_kept");
+		let outdir = std::env::temp_dir().join(format!("unit_prevkept_{}", std::process::id()));
+		let _ = fs::remove_dir_all(&outdir);
+		fs::create_dir_all(&outdir).expect("outdir");
+		let first = json!([0, 1, 2, 3, 4, 5]);
+		with_budget(
+			&export_args(
+				&src,
+				&outdir,
+				Some(first.as_array().cloned().expect("times array")),
+			),
+			&ffmpeg::TimeBudget::start(),
+		)
+		.expect("six-point export");
+		for i in 0..6 {
+			assert!(
+				outdir.join(format!("thumb_{i:04}.jpg")).is_file(),
+				"the six-point export must have produced thumb_{i:04}.jpg"
+			);
+		}
+		// The next call never gets to publish: its ceiling is already
+		// spent when the first point is about to run.
+		let second = json!([0, 1, 2, 3, 4, 5]);
+		let err = with_budget(
+			&export_args(
+				&src,
+				&outdir,
+				Some(second.as_array().cloned().expect("times array")),
+			),
+			&ffmpeg::TimeBudget::with_total(Some(std::time::Duration::from_millis(1))),
+		)
+		.expect_err("a spent ceiling must fail the call");
+		assert!(
+			matches!(
+				err.code.as_str(),
+				CODE_TIME_BUDGET_EXCEEDED | crate::error::CODE_BACKEND
+			),
+			"the failure must carry a structured code: {err}"
+		);
+		for i in 0..6 {
+			assert!(
+				outdir.join(format!("thumb_{i:04}.jpg")).is_file(),
+				"a failed call must leave the previous export alone: thumb_{i:04}.jpg"
+			);
+		}
+		let _ = fs::remove_dir_all(&outdir);
+	}
+
 	/// The pre-run cleanup only covers the index range this run is about
 	/// to write: a `thumb_NNNN.jpg` outside it (here `thumb_9999.jpg`, far
 	/// past the 6s clip's three ticks) stays on disk untouched.
@@ -2144,6 +2418,12 @@ mod tests {
 				"a staged frame must not be visible at its final name yet"
 			);
 			guard.commit(&dest).expect("commit");
+			// Marked finished *inside* the scope: a committed frame is
+			// part of the result only once the call says so, and a guard
+			// that drops unfinished takes its published frames with it
+			// (the contract `staging_guard_sweeps_published_frames_unless
+			// _finished` pins down).
+			guard.finished = true;
 		}
 		let dest = outdir.join("thumb_0000.jpg");
 		assert!(dest.is_file(), "the committed frame must exist: {dest:?}");
@@ -2323,6 +2603,54 @@ mod tests {
 			"a frame past the largest produced index must be swept"
 		);
 		let _ = fs::remove_dir_all(&outdir);
+	}
+
+	/// #3 (macOS): the policy compares the *canonicalised* outdir, but
+	/// `SENSITIVE_ROOTS` is spelled the way the system names its
+	/// directories — on macOS `/etc` is `/private/etc`, `/var/lib` is
+	/// `/private/var/lib`. Matching only the literal spelling would let
+	/// an export into a protected root through, so every root is
+	/// canonicalised once and both spellings are matched. A machine
+	/// without `/private` (plain Linux) cannot exercise the symlink half
+	/// and skips it with a note; the literal half runs everywhere.
+	#[test]
+	fn canonical_and_literal_root_spellings_are_both_refused() {
+		// Literal spelling, on the resolved path — every machine.
+		let literal = if cfg!(windows) {
+			SENSITIVE_ROOTS
+				.iter()
+				.next()
+				.expect("at least one root")
+				.to_string()
+		} else {
+			"/etc".to_string()
+		};
+		let err = check_outdir_policy(&literal, Path::new(&literal))
+			.expect_err("a protected root must be refused on its literal spelling");
+		assert_eq!(err.code, CODE_OUTDIR_NOT_ALLOWED, "got: {err}");
+		// The macOS half: `/etc` arrives canonicalised as `/private/etc`,
+		// and the literal root spelling must still catch it.
+		#[cfg(not(windows))]
+		{
+			let canonical_etc = Path::new("/etc")
+				.canonicalize()
+				.expect("the system must have an /etc");
+			let canonical_str = canonical_etc.to_string_lossy().into_owned();
+			if !canonical_str.starts_with("/private") {
+				eprintln!(
+					"SKIP macOS spelling: this machine's /etc is {canonical_str}, not under /private"
+				);
+				return;
+			}
+			let err = check_outdir_policy(&canonical_str, &canonical_etc)
+				.expect_err("a canonicalised protected root must still be refused");
+			assert_eq!(err.code, CODE_OUTDIR_NOT_ALLOWED, "got: {err}");
+			// …and a path *inside* the canonicalised root too.
+			let inside = canonical_etc.join("oak-policy-probe");
+			let err = check_outdir_policy(&inside.to_string_lossy(), &inside)
+				.expect_err("a path inside a canonicalised protected root must be refused");
+			assert_eq!(err.code, CODE_OUTDIR_NOT_ALLOWED, "got: {err}");
+		}
 	}
 
 	/// A Windows verbatim prefix is a spelling of the very same path, so

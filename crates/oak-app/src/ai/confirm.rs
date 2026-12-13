@@ -124,6 +124,60 @@ where
 	}
 }
 
+/// A blocking, cross-thread confirmer for an interactive host.
+///
+/// The agent (on a background executor) calls [`Confirmer::confirm`], which
+/// **sends the request to the UI thread and blocks** until the user answers
+/// Approve/Deny on a reply channel. The UI side holds the `Sender` half
+/// (it pushes a "pending confirmation" bubble with two buttons) and the
+/// `Receiver` half answers.
+///
+/// A closed reply channel (the UI went away) denies rather than approving —
+/// never fail open on a write gate.
+pub struct ChannelConfirmer {
+	/// Requests travel to the UI thread.
+	to_ui: std::sync::mpsc::Sender<ConfirmRequest>,
+	/// Answers come back from the UI thread.
+	from_ui: std::sync::mpsc::Receiver<ConfirmAnswer>,
+}
+
+impl ChannelConfirmer {
+	/// Pairs a request sender (UI receives) with an answer receiver
+	/// (UI answers). Returns `(this confirmer, request receiver, answer
+	/// sender)` — the two channel halves the UI keeps.
+	pub fn pair() -> (
+		Self,
+		std::sync::mpsc::Receiver<ConfirmRequest>,
+		std::sync::mpsc::Sender<ConfirmAnswer>,
+	) {
+		let (req_tx, req_rx) = std::sync::mpsc::channel();
+		let (ans_tx, ans_rx) = std::sync::mpsc::channel();
+		(
+			Self {
+				to_ui: req_tx,
+				from_ui: ans_rx,
+			},
+			req_rx,
+			ans_tx,
+		)
+	}
+}
+
+impl Confirmer for ChannelConfirmer {
+	fn confirm(&mut self, request: &ConfirmRequest) -> ConfirmAnswer {
+		// UI gone ⇒ deny (never approve a write we cannot ask about).
+		if self.to_ui.send(request.clone()).is_err() {
+			return ConfirmAnswer::Deny {
+				reason: "the confirmation UI is gone; refusing the write".into(),
+			};
+		}
+		// Block until the user answers (or the UI drops the reply channel).
+		self.from_ui.recv().unwrap_or_else(|_| ConfirmAnswer::Deny {
+			reason: "the confirmation UI closed without answering".into(),
+		})
+	}
+}
+
 /// The default policies for a run with no interactive host.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ConfirmMode {
@@ -131,14 +185,28 @@ pub enum ConfirmMode {
 	Headless,
 	/// Refuse every write: the agent may read and plan, never mutate.
 	Strict,
+	/// An interactive host is attached: writes ask a real [`Confirmer`]
+	/// injected per run (see `Agent::run_with_confirmer`), which blocks
+	/// until the user answers. The gate is consulted (`Policy::Confirm`);
+	/// this unit variant only marks *that* a live confirmer will be
+	/// supplied — the default [`AutoConfirm`] is a safe fallback if a
+	/// caller forgets to inject one.
+	Interactive,
 }
 
 impl ConfirmMode {
-	/// The confirmer this mode stands for.
-	pub fn confirmer(self) -> Box<dyn Confirmer> {
+	/// The confirmer this mode stands for when none is injected.
+	///
+	/// [`Self::Interactive`] falls back to [`DenyWrites`] (**fail-closed**):
+	/// the *live* interactive confirmer is supplied per run through
+	/// `Agent::run_with_confirmer`. If a caller forgets to inject one, the
+	/// run must refuse writes rather than silently approve them — an
+	/// unattended "confirm" gate that auto-approves is worse than no gate.
+	/// `Send` so the returned box fits the panel's background executor.
+	pub fn confirmer(self) -> Box<dyn Confirmer + Send> {
 		match self {
 			Self::Headless => Box::new(AutoConfirm),
-			Self::Strict => Box::new(DenyWrites),
+			Self::Interactive | Self::Strict => Box::new(DenyWrites),
 		}
 	}
 
@@ -147,6 +215,7 @@ impl ConfirmMode {
 		match self {
 			Self::Headless => "headless",
 			Self::Strict => "strict",
+			Self::Interactive => "interactive",
 		}
 	}
 }
@@ -234,7 +303,9 @@ impl<C: Confirmer> EditFailed for ConfirmerHooks<C> {
 ///
 /// `Agent::run` / `Agent::run_with` wrap the caller's hooks in this.
 pub struct GatedHooks<'a> {
-	confirmer: Box<dyn Confirmer>,
+	/// `Send` so an interactive (channel-backed) confirmer survives the
+	/// panel shipping the agent to a background executor and back.
+	confirmer: Box<dyn Confirmer + Send>,
 	inner: &'a mut dyn Hooks,
 	asked: Vec<ConfirmRequest>,
 }
@@ -250,9 +321,27 @@ impl<'a> GatedHooks<'a> {
 		}
 	}
 
+	/// Wraps a **caller-supplied** confirmer (the interactive, blocking
+	/// one a panel injects) around `inner`. This is what makes
+	/// `ConfirmMode::Interactive` real: the gate consults *this*
+	/// confirmer instead of the mode's default.
+	pub fn with_confirmer(confirmer: Box<dyn Confirmer + Send>, inner: &'a mut dyn Hooks) -> Self {
+		Self {
+			confirmer,
+			inner,
+			asked: Vec::new(),
+		}
+	}
+
 	/// Every request the gate asked, in order — the audit trail.
 	pub fn asked(&self) -> &[ConfirmRequest] {
 		&self.asked
+	}
+
+	/// Recovers the confirmer (dropping the gate), so a caller that
+	/// injected a live one can keep it for the next turn.
+	pub fn into_confirmer(self) -> Box<dyn Confirmer + Send> {
+		self.confirmer
 	}
 }
 
