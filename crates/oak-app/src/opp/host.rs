@@ -258,6 +258,20 @@ impl OppHost {
 		self.require_txn(Some(txn))
 	}
 
+	/// Is `txn` the token the single-holder stack currently holds?
+	///
+	/// Every line of this helper is short on purpose: the comparison in
+	/// `edit_commit`/`edit_abort` spans a line break whose placement
+	/// differs between rustfmt versions (CI's newer one splits before
+	/// `==`, the local one keeps `as_deref() == Some(txn)` together), so
+	/// a call site that formats identically everywhere cannot disagree
+	/// with either.
+	fn holder_is(&self, txn: &str) -> bool {
+		let state = self.txn.lock().unwrap_or_else(|e| e.into_inner());
+		let held = state.holder.as_deref();
+		held == Some(txn)
+	}
+
 	/// Drop the held token after a successful `commit`/`abort`.
 	fn release_txn(&self, txn: &str) {
 		let mut t = self.txn.lock().unwrap_or_else(|e| e.into_inner());
@@ -1066,13 +1080,7 @@ impl HostServices for OppHost {
 		// call — a stranded holder would make every later `begin` conflict
 		// until restart. The token is dead either way.
 		if let Err(err) = self.require_txn_str(txn) {
-			let matches = self
-				.txn
-				.lock()
-				.unwrap_or_else(|e| e.into_inner())
-				.holder
-				.as_deref() == Some(txn);
-			if matches {
+			if self.holder_is(txn) {
 				self.release_txn(txn);
 			}
 			return Err(err);
@@ -1098,13 +1106,7 @@ impl HostServices for OppHost {
 		// Same as `edit_commit`: a refused abort releases the holder so a
 		// later `begin` is not blocked by a token nothing can close.
 		if let Err(err) = self.require_txn_str(txn) {
-			if self
-				.txn
-				.lock()
-				.unwrap_or_else(|e| e.into_inner())
-				.holder
-				.as_deref() == Some(txn)
-			{
+			if self.holder_is(txn) {
 				self.release_txn(txn);
 			}
 			return Err(err);
