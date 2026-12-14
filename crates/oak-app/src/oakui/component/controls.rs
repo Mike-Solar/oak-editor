@@ -1126,6 +1126,8 @@ impl Render for ComboBox {
 			// regression).
 			root = root.child(gpui_kit::deferred(
 				div()
+					.id(ElementId::named_usize("oak-combo-popup", control))
+					.debug_selector(move || format!("oak-combo-popup-{control}"))
 					.absolute()
 					.left(px(0.0))
 					.right(px(0.0))
@@ -1140,10 +1142,19 @@ impl Render for ComboBox {
 					// a plain deferred div, not an anchored element, so it
 					// gets no automatic BlockMouse hitbox).
 					.occlude()
+					.max_h(px(240.0))
+					.overflow_y_scroll()
 					.py_1()
 					.children(options.iter().enumerate().map(|(i, opt)| {
 						let highlighted = i == highlight;
 						div()
+							.id(ElementId::named_usize(
+								"oak-combo-option",
+								control.saturating_mul(10000).saturating_add(i),
+							))
+							.debug_selector(move || {
+								format!("oak-combo-option-{}", control.saturating_mul(10000).saturating_add(i))
+							})
 							.px_2()
 							.py_1()
 							.bg(if highlighted {
@@ -1172,6 +1183,8 @@ impl Render for ComboBox {
 								cx.listener(move |this, _event: &MouseDownEvent, window, cx| {
 									window.focus(&this.focus, cx);
 									this.select(opt.index, cx);
+									// Keep the option click from bubbling to the root toggle.
+									cx.stop_propagation();
 								})
 							})
 							.child(opt.label.clone())

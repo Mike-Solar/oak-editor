@@ -798,8 +798,8 @@ fn sv_point_mapping() {
 /// A text field the user is editing is never re-synced mid-edit: the
 /// params view re-renders on every engine change, and reapplying the
 /// engine snapshot would wipe the in-progress text (the "cannot type
-/// into the text field" report). On blur the field re-syncs to the
-/// engine value.
+/// into the text field" report). Blur preserves a dirty draft until the
+/// explicit commit completes.
 #[gpui_kit::test]
 async fn text_field_keeps_in_progress_edits_while_focused(cx: &mut TestAppContext) {
 	use crate::oakui::mock::MockEngine;
@@ -850,6 +850,14 @@ async fn text_field_keeps_in_progress_edits_while_focused(cx: &mut TestAppContex
 		editor.set_text("user typed", window, cx);
 	})
 	.expect("window open");
+	cx.update(|cx| match &editor {
+		TextEditor::Line(state) => state.update(cx, |_state, cx| {
+			cx.emit(InputEvent::Change);
+		}),
+		TextEditor::Area(state) => state.update(cx, |_state, cx| {
+			cx.emit(InputEvent::Change);
+		}),
+	});
 	cx.update(|cx| {
 		view.update(cx, |view, cx| {
 			let engine = view.engine.clone();
@@ -863,7 +871,7 @@ async fn text_field_keeps_in_progress_edits_while_focused(cx: &mut TestAppContex
 		"the in-progress text survives the re-sync while focused"
 	);
 
-	// On blur the field re-syncs to the engine value.
+	// Blur must not restore the old engine value over the dirty draft.
 	window
 		.update(cx, |_root, window, cx| {
 			window.blur(cx);
@@ -878,8 +886,8 @@ async fn text_field_keeps_in_progress_edits_while_focused(cx: &mut TestAppContex
 	cx.run_until_parked();
 	assert_eq!(
 		cx.read(|cx| editor.value(cx)),
-		"文本\nsecond line",
-		"the field re-syncs to the engine value on blur"
+		"user typed",
+		"the dirty draft survives the commit button's blur"
 	);
 }
 
@@ -1546,11 +1554,16 @@ fn combo_haystack_prefers_values_and_keeps_unknown_selection() {
 		],
 	);
 	assert_eq!(combo_haystack(&p), vec!["a", "b"]);
+	assert_eq!(combo_option_labels(&p), vec!["Alpha", "Beta"]);
 
 	// A saved value that is not in the list goes in front (so the
 	// combo shows what the node holds).
 	p.value = NodeValue::StrCombo("saved-elsewhere".to_string());
 	assert_eq!(combo_haystack(&p), vec!["saved-elsewhere", "a", "b"]);
+	assert_eq!(
+		combo_option_labels(&p),
+		vec!["saved-elsewhere", "Alpha", "Beta"]
+	);
 
 	// An empty current value never is inserted.
 	p.value = NodeValue::StrCombo(String::new());
@@ -2084,6 +2097,7 @@ fn add_and_wire_in_view(
 				engine: view.engine.clone(),
 				effect: view.effect,
 				controls,
+				dirty_text: Rc::new(RefCell::new(HashSet::new())),
 			};
 			wire_controls(&temp, cx);
 			view.controls.extend(temp.controls);
@@ -2815,8 +2829,31 @@ async fn push_button_and_text_commit_clicks_fire(cx: &mut TestAppContext) {
 		),
 	];
 	let extras = build_in_view(&view, visual, params);
-	visual.update(|_window, cx| {
-		view.update(cx, |view, _cx| view.controls = extras);
+	let editor = visual.read(|cx| {
+		extras
+			.iter()
+			.find(|control| control.input_id == "render_text_in")
+			.map(|control| match &control.kind {
+				ControlKind::Text { editor, .. } => editor.clone(),
+				_ => panic!("render_text_in should be text"),
+			})
+			.expect("text editor")
+	});
+	visual.update(|window, cx| {
+		view.update(cx, |view, cx| {
+			view.controls = extras;
+			wire_controls(&view, cx);
+		});
+		editor.set_text("edited", window, cx);
+		match &editor {
+			TextEditor::Line(state) => state.update(cx, |_state, cx| {
+				cx.emit(InputEvent::Change);
+			}),
+			TextEditor::Area(state) => state.update(cx, |_state, cx| {
+				cx.emit(InputEvent::Change);
+			}),
+		}
+		view.update(cx, |view, cx| view.sync_values(window, cx));
 	});
 	visual.update(|window, cx| {
 		window.draw(cx).clear(cx);
@@ -2863,7 +2900,7 @@ async fn push_button_and_text_commit_clicks_fire(cx: &mut TestAppContext) {
 	);
 	assert!(
 		sets.iter()
-			.any(|(_, id, value)| id == "render_text_in" && value.contains("value")),
+			.any(|(_, id, value)| id == "render_text_in" && value.contains("edited")),
 		"the text commit routes to set_effect_param: {sets:?}"
 	);
 }

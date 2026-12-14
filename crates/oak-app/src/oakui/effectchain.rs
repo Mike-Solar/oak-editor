@@ -453,11 +453,10 @@ pub fn params_from_sdk_at(
 			if param.input_id == "font_family_in"
 				&& !properties.iter().any(|(key, _)| key == "combo_option")
 			{
-				properties.extend(
-					super::textengine::font_families()
-						.into_iter()
-						.map(|name| ("combo_option".into(), EffectValue::Text(name))),
-				);
+				for (display_name, family) in super::textengine::font_options() {
+					properties.push(("combo_option".into(), EffectValue::Text(display_name)));
+					properties.push(("combo_value".into(), EffectValue::Text(family)));
+				}
 			}
 			if matches!(param.value_type, ParameterValueType::Text)
 				&& matches!(param.input_id.as_str(), "plain_text_in" | "text_in")

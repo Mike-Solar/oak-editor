@@ -969,6 +969,54 @@ async fn combobox_pointer_and_keyboard_selection_paths(cx: &mut TestAppContext) 
 	assert_eq!(visual.read(|app| combo.read(app).selected()), None);
 }
 
+#[gpui_kit::test]
+async fn combobox_long_list_scrolls_and_accepts_a_scrolled_click(cx: &mut TestAppContext) {
+	cx.update(|cx| {
+		gpui_kit::init(cx);
+		cx.init_colors();
+	});
+	let window = cx.open_window(size(px(240.0), px(320.0)), |window, cx| {
+		let options = (0..100)
+			.map(|index| ComboBoxOption::new(index, format!("Font {index:02}")))
+			.collect();
+		let combo = cx.new(|cx| ComboBox::new(3, options, window, cx));
+		ComboProbe { combo }
+	});
+	cx.run_until_parked();
+	let probe = window.root(cx).expect("combo probe");
+	let visual = VisualTestContext::from_window(window.into(), cx).into_mut();
+	let combo = visual.read(|app| probe.read(app).combo.clone());
+	visual.simulate_click(gpui_kit::point(px(20.0), px(12.0)), Modifiers::none());
+	assert!(visual.read(|app| combo.read(app).open));
+	visual.update(|window, cx| {
+		window.draw(cx).clear(cx);
+	});
+	let popup = visual
+		.debug_bounds("oak-combo-popup-3")
+		.expect("bounded popup");
+	assert!(popup.size.height <= px(240.0), "popup height: {popup:?}");
+
+	visual.simulate_event(gpui_kit::ScrollWheelEvent {
+		position: popup.center(),
+		delta: gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.0), px(-4000.0))),
+		modifiers: Modifiers::none(),
+		touch_phase: gpui_kit::TouchPhase::Ended,
+	});
+	visual.update(|window, cx| {
+		window.draw(cx).clear(cx);
+	});
+	let last = visual
+		.debug_bounds("oak-combo-option-30099")
+		.expect("the last font is laid out after scrolling");
+	assert!(
+		last.origin.y >= popup.origin.y && last.bottom() <= popup.bottom(),
+		"the last option is visible after scrolling: popup={popup:?}, last={last:?}"
+	);
+	visual.simulate_click(last.center(), Modifiers::none());
+	assert_eq!(visual.read(|app| combo.read(app).selected()), Some(99));
+	assert!(!visual.read(|app| combo.read(app).open));
+}
+
 /// A probe that gives the spin box the top-left corner.
 struct SpinProbe {
 	spin: Entity<SpinBox>,

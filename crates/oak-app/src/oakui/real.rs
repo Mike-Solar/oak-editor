@@ -8061,6 +8061,73 @@ mod session_smoke_tests {
 		let _ = std::fs::remove_file(&media);
 	}
 
+	/// A text generator on the timeline must produce visible glyph pixels
+	/// through the real in-process Pipeline backend, not just a valid graph.
+	#[test]
+	fn text_clip_pipeline_render_displays_glyph_pixels() {
+		let _engine = crate::oakui::graphops::test_lock();
+		let _media = media_lock();
+		if !crate::oakui::renderops::ensure_render_manager() {
+			panic!("the render manager failed to start");
+		}
+		crate::oakui::textengine::install();
+
+		let project = graphops::create_project();
+		let seq = graphops::create_sequence(&project, "Text Clip Render");
+		let text = graphops::create_text_footage_node(&project).expect("create text footage");
+		let session = editor_session_for_project(&project).expect("editor session");
+		session
+			.execute(quercus_engine_rs::edit::EditCommand::SetNodeTextValue {
+				node: text,
+				input_id: "plain_text_in".into(),
+				element: -1,
+				value: "O".to_string(),
+			})
+			.expect("set the glyph text");
+		crate::oakui::effectchain::set_input_value(
+			&project,
+			text,
+			"size_in",
+			quercus_engine_rs::node::NodeValue {
+				kind: 6,
+				num: 0,
+				den: 0,
+				f: [128.0, 128.0, 0.0, 0.0],
+			},
+		)
+		.expect("set the text-box size");
+		graphops::place_text_clip(&project, seq, text, 0, 0, 30).expect("place text clip");
+		let tb = graphops::sequence_time_base(&project, seq).expect("sequence time base");
+		assert!(
+			quercus_engine_rs::render::manager_set_inline_project(&project),
+			"install the live text-clip graph"
+		);
+		let revision = quercus_engine_rs::node::undo_index().max(0) as u64;
+		assert!(
+			quercus_engine_rs::render::manager_set_graph_snapshot(&project, revision),
+			"upload the text-clip graph snapshot"
+		);
+
+		let frame = crate::oakui::renderops::render_sequence_frame(
+			&project,
+			seq,
+			15,
+			tb,
+			480,
+			270,
+			Some(quercus_engine_rs::types::PixelFormat::F32),
+		)
+		.expect("render the text clip through the Pipeline backend");
+		let (image, _scope, _samples) = frame.to_display().expect("display-ready text frame");
+		let pixels = image.as_bytes(0).expect("text-frame pixels");
+		let ink = pixels
+			.chunks_exact(4)
+			.filter(|pixel| pixel[3] > 12 && pixel[..3].iter().any(|&channel| channel > 12))
+			.count();
+		assert!(ink > 20, "the text clip produced no visible glyph pixels: {ink}");
+		quercus_engine_rs::node::undo_clear();
+	}
+
 	/// M15 S2 acceptance **withdrawn in the P7 merge**: upstream's
 	/// pure-SDK `renderops` delivers every frame as an owned
 	/// `RenderedFrame::Sdk(VideoFrame)` and deleted the process-backend shm

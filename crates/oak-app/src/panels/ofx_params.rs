@@ -46,7 +46,7 @@
 //! the widget values from the engine snapshot on every render.
 
 use crate::oakui::component::text_input;
-use std::sync::Arc;
+use std::{cell::RefCell, collections::HashSet, rc::Rc, sync::Arc};
 
 use crate::oakui::component::controls::{CheckBox, CheckBoxEvent, CheckState};
 use crate::oakui::component::controls::{ComboBox, ComboBoxEvent, ComboBoxOption};
@@ -222,6 +222,7 @@ pub struct OfxParamsView<E: AppEngine> {
 	engine: Entity<E>,
 	effect: EffectId,
 	controls: Vec<ParamControl>,
+	dirty_text: Rc<RefCell<HashSet<String>>>,
 }
 
 impl<E: AppEngine> OfxParamsView<E> {
@@ -297,6 +298,7 @@ impl<E: AppEngine> OfxParamsView<E> {
 			engine,
 			effect,
 			controls,
+			dirty_text: Rc::new(RefCell::new(HashSet::new())),
 		};
 		wire_controls(&this, cx);
 		// The stack view caches one params view per effect, so the view
@@ -481,7 +483,9 @@ impl<E: AppEngine> OfxParamsView<E> {
 					// in-progress text (the "cannot type into the text
 					// field" report). The field re-syncs on blur, and
 					// the row's explicit commit writes the edit back.
-					if editor.is_focused(window, cx) {
+					if editor.is_focused(window, cx)
+						|| self.dirty_text.borrow().contains(&control.input_id)
+					{
 						continue;
 					}
 					// `set_value` lays out against a window, which render
@@ -977,6 +981,29 @@ fn combo_haystack(param: &EffectParam) -> Vec<String> {
 	haystack
 }
 
+/// Display labels aligned with [`combo_haystack`]'s stored values.
+fn combo_option_labels(param: &EffectParam) -> Vec<String> {
+	let values = combo_haystack(param);
+	if param.value_type == ValueType::StrCombo {
+		let declared_values = crate::oakui::effectchain::combo_values(param);
+		let declared_labels = crate::oakui::effectchain::combo_options(param);
+		if !declared_values.is_empty() && declared_values.len() == declared_labels.len() {
+			let mut labels = declared_labels;
+			if values.len() == declared_values.len() + 1 {
+				let current = match &param.value {
+					NodeValue::StrCombo(s) | NodeValue::Text(s) => s.clone(),
+					_ => String::new(),
+				};
+				labels.insert(0, current);
+			}
+			if labels.len() == values.len() {
+				return labels;
+			}
+		}
+	}
+	values
+}
+
 /// The selected option index of a combo/string-combo parameter. Integer
 /// combos carry the index directly; string combos are matched against the
 /// [`combo_haystack`] list by value.
@@ -1376,7 +1403,8 @@ fn build_control<E: AppEngine>(
 				};
 				ControlKind::ReadOnly(text.into())
 			} else {
-				let options = options
+				let labels = combo_option_labels(param);
+				let options = labels
 					.iter()
 					.enumerate()
 					.map(|(i, label)| ComboBoxOption::new(i, label.clone()))
@@ -1565,6 +1593,7 @@ fn wire_controls<E: AppEngine>(view: &OfxParamsView<E>, cx: &mut Context<OfxPara
 		let input_id = control.input_id.clone();
 		let effect = view.effect;
 		let engine = view.engine.clone();
+		let dirty_text = view.dirty_text.clone();
 		match &control.kind {
 			ControlKind::WheelGroup(wheels) => {
 				for band in wheels {
@@ -1748,12 +1777,29 @@ fn wire_controls<E: AppEngine>(view: &OfxParamsView<E>, cx: &mut Context<OfxPara
 				)
 				.detach();
 			}
-			ControlKind::Text { .. } => {
-				// The text field commits explicitly (the commit button in the
-				// row). No event subscription here: the params view is rebuilt
-				// on every card render, so committing on TextChanged would
-				// re-enter the engine update on the same frame the value is
-				// re-synced (an endless re-render loop).
+			ControlKind::Text { editor, .. } => {
+				match editor {
+					TextEditor::Line(state) => {
+						let dirty = dirty_text.clone();
+						let id = input_id.clone();
+						cx.subscribe(state, move |_, _, event: &InputEvent, _cx| {
+							if matches!(event, InputEvent::Change) {
+								dirty.borrow_mut().insert(id.clone());
+							}
+						})
+						.detach();
+					}
+					TextEditor::Area(state) => {
+						let dirty = dirty_text.clone();
+						let id = input_id.clone();
+						cx.subscribe(state, move |_, _, event: &InputEvent, _cx| {
+							if matches!(event, InputEvent::Change) {
+								dirty.borrow_mut().insert(id.clone());
+							}
+						})
+						.detach();
+					}
+				}
 			}
 			ControlKind::Curve(editors) => {
 				// Any point/handle edit on any dimension's editor rebuilds
@@ -2487,6 +2533,7 @@ impl<E: AppEngine> Render for OfxParamsView<E> {
 							multiline: _,
 						} => {
 							let engine = self.engine.clone();
+							let dirty_text = self.dirty_text.clone();
 							let effect = self.effect;
 							let input_id = control.input_id.clone();
 							let editor_commit = editor.clone();
@@ -2546,18 +2593,21 @@ impl<E: AppEngine> Render for OfxParamsView<E> {
 										))
 										.on_click(move |_event: &ClickEvent, _window, cx| {
 											let text = editor_commit.value(cx);
-											engine.update(cx, |engine, cx| {
-												if let Err(err) = engine.set_effect_param(
+											let result = engine.update(cx, |engine, cx| {
+												let result = engine.set_effect_param(
 													effect,
 													&input_id,
 													NodeValue::Text(text),
 													cx,
-												) {
-													eprintln!(
-														"[ofx params] set {input_id:?} failed: {err}"
-													);
+												);
+												if let Err(err) = &result {
+													eprintln!("[ofx params] set {input_id:?} failed: {err}");
 												}
+												result
 											});
+											if result.is_ok() {
+												dirty_text.borrow_mut().remove(&input_id);
+											}
 										}),
 								)
 								.into_any_element()
