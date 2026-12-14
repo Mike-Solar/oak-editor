@@ -495,10 +495,23 @@ impl<E: AppEngine> OakApp<E> {
 		panels.register_for_layout_restore(cx);
 		let saved_layout = restore_workspace
 			.then(|| {
-				serde_json::from_str::<DockAreaState>(&crate::oakui::real::config_get_string(
-					CONFIG_KEY_DOCK_LAYOUT,
-				))
-				.ok()
+				// Round-trip through JSON so a saved layout can be pruned of
+				// panel names this build cannot construct (they would come
+				// back as "Unnamed" dead tabs). Unknown tabs are dropped with
+				// a warning instead.
+				let raw = crate::oakui::real::config_get_string(CONFIG_KEY_DOCK_LAYOUT);
+				let mut value: serde_json::Value = serde_json::from_str(&raw).ok()?;
+				// `None` ⇒ the center pruned to nothing (unusable layout);
+				// fall back to the default rather than show an empty dock.
+				let dropped = layout::prune_unknown_layout_json(&mut value)?;
+				if !dropped.is_empty() {
+					log::warn!(
+						"dock layout: dropped {} unregistered panel tab(s): {}",
+						dropped.len(),
+						dropped.join(", ")
+					);
+				}
+				serde_json::from_value::<DockAreaState>(value).ok()
 			})
 			.flatten();
 		dock.update(cx, |dock, cx| {

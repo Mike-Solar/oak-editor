@@ -244,6 +244,8 @@
 "ai.error.unknown": "Ocorreu um erro desconhecido"
 "ai.error.cost_limit": "A execução parou no limite de chamadas/tokens configurado"
 "ai.error.engine_unsupported": "A engine atual não suporta a execução de ferramentas do agente"
+"ai.error.timeout": "A solicitação expirou"
+"ai.error.response_too_large": "A resposta de IA era grande demais"
 "ai.outcome.applied": "Aplicado"
 "ai.outcome.proposed": "Proposto"
 "ai.outcome.rejected": "Rejeitado"

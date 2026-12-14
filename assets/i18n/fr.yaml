@@ -244,6 +244,8 @@
 "ai.error.unknown": "Une erreur inconnue s'est produite"
 "ai.error.cost_limit": "L'exécution s'est arrêtée à la limite d'appels/jeton configurée"
 "ai.error.engine_unsupported": "Le moteur actuel ne prend pas en charge l'exécution des outils de l'agent"
+"ai.error.timeout": "La requête a expiré"
+"ai.error.response_too_large": "La réponse de l'IA était trop volumineuse"
 "ai.outcome.applied": "Appliqué"
 "ai.outcome.proposed": "Proposé"
 "ai.outcome.rejected": "Rejeté"

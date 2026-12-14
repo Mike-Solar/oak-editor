@@ -852,7 +852,7 @@ impl<L: LlmClient, B: EngineBackend + EngineExt> Agent<L, B> {
 		self.cost_usage.tokens += estimate_tokens(&content);
 		self.messages
 			.push(ChatMessage::assistant(Some(content.clone()), Vec::new()));
-		parse_plan(&content, user)
+		parse_plan_logged(parse_plan(&content, user))
 	}
 
 	/// Executes `plan` step by step: progress events, template vars from
@@ -1303,6 +1303,35 @@ fn outcome_payload(outcome: GatedOutcome) -> (Value, &'static str) {
 	}
 }
 
+/// The single exit of [`parse_plan`]: every parse failure leaves one
+/// diagnostic line (code plus a truncated summary) before it is handed
+/// on. An HTTP 200 whose body is not the documented shape —
+/// `{"choices":[]}` → `AI_BAD_RESPONSE` — used to reach the panel with
+/// nothing in the log at all.
+fn parse_plan_logged(result: Result<Plan, AgentError>) -> Result<Plan, AgentError> {
+	if let Err(AgentError::Llm(err @ LlmError::Parse(_))) = &result {
+		let line = format!("AI plan parse failed: {}", err.display());
+		// Set under `cfg(test)` only: it lets a test assert that the line
+		// was produced without teaching the test to parse log output.
+		#[cfg(test)]
+		LAST_PARSE_LOG.with(|last| *last.borrow_mut() = Some(line.clone()));
+		log::error!("{line}");
+	}
+	result
+}
+
+/// The last line [`parse_plan_logged`] reported, for tests.
+#[cfg(test)]
+thread_local! {
+	static LAST_PARSE_LOG: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Takes the recorded [`LAST_PARSE_LOG`] line (if any) for one test.
+#[cfg(test)]
+fn take_last_parse_log() -> Option<String> {
+	LAST_PARSE_LOG.with(|last| last.borrow_mut().take())
+}
+
 /// Parses a plan out of a model reply (tolerates ```json fences).
 fn parse_plan(content: &str, goal: &str) -> Result<Plan, AgentError> {
 	let trimmed = content.trim();
@@ -1316,8 +1345,20 @@ fn parse_plan(content: &str, goal: &str) -> Result<Plan, AgentError> {
 	} else {
 		trimmed
 	};
-	let root: Value = serde_json::from_str(json_text)
-		.map_err(|err| AgentError::Llm(LlmError::Parse(format!("the plan is not JSON: {err}"))))?;
+	// Every step of the parse — the `from_str` above as much as
+	// `build_plan` — goes through `parse_plan_logged`, so a reply that is
+	// not JSON at all leaves the same diagnostic line as a malformed plan.
+	parse_plan_logged((|| {
+		let root: Value = serde_json::from_str(json_text).map_err(|err| {
+			AgentError::Llm(LlmError::Parse(format!("the plan is not JSON: {err}")))
+		})?;
+		build_plan(&root, goal)
+	})())
+}
+
+/// [`parse_plan`]'s body: every early return is a `LlmError::Parse`,
+/// which [`parse_plan_logged`] reports before the caller sees it.
+fn build_plan(root: &Value, goal: &str) -> Result<Plan, AgentError> {
 	let steps = root
 		.get("steps")
 		.and_then(Value::as_array)

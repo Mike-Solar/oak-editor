@@ -244,6 +244,8 @@
 "ai.error.unknown": "不明なエラーが発生しました"
 "ai.error.cost_limit": "設定された呼び出し/トークン上限に達したため停止しました"
 "ai.error.engine_unsupported": "現在のエンジンはエージェントのツール実行をサポートしていません"
+"ai.error.timeout": "リクエストがタイムアウトしました"
+"ai.error.response_too_large": "AI 応答が大きすぎます"
 "ai.outcome.applied": "実行済み"
 "ai.outcome.proposed": "提案済み"
 "ai.outcome.rejected": "拒否されました"

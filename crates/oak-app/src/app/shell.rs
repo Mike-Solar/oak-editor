@@ -316,6 +316,10 @@ impl<E: AppEngine> ShellPanels<E> {
 		register!(TIMELINE, self.timeline);
 		register!(EFFECT_LIBRARY, self.effect_library);
 		register!(MULTICAM, self.multicam);
+		// The AI assistant must be registered too: a saved DockLayout that
+		// contains `ai-assistant` restores through this registry, and an
+		// unregistered name falls back to the `InvalidPanel` "Unnamed" tab.
+		register!(AI_ASSISTANT, self.ai_assistant);
 	}
 
 	pub(crate) fn id_of_raw(&self, raw: u64) -> Option<PanelId> {

@@ -244,6 +244,8 @@
 "ai.error.unknown": "发生未知错误"
 "ai.error.cost_limit": "已达到本轮的调用/成本上限"
 "ai.error.engine_unsupported": "当前引擎不支持 agent 工具执行"
+"ai.error.timeout": "请求超时"
+"ai.error.response_too_large": "AI 响应过大"
 "ai.outcome.applied": "已执行"
 "ai.outcome.proposed": "待确认"
 "ai.outcome.rejected": "已拒绝"

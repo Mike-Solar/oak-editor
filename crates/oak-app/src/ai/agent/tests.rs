@@ -2701,3 +2701,44 @@ fn interactive_without_an_injected_confirmer_denies() {
 		"an un-wired interactive gate must not land the write"
 	);
 }
+
+/// A reply that is not JSON at all — a model that answers in prose — must
+/// report through the same logged exit as a malformed plan. The `from_str`
+/// used to run *outside* `parse_plan_logged`, so this case reached the
+/// panel as `AI_BAD_RESPONSE` with nothing in the log.
+#[test]
+fn a_plan_that_is_not_json_is_reported_by_the_logged_exit() {
+	let _ = take_last_parse_log();
+	let err = parse_plan("Sure — let's start by opening the project.", "open")
+		.expect_err("prose is not a plan");
+	match &err {
+		AgentError::Llm(err @ LlmError::Parse(_)) => {
+			assert!(
+				err.to_string().contains("not JSON"),
+				"the reason must survive: {err}"
+			);
+		}
+		other => panic!("expected a parse failure, got {other:?}"),
+	}
+	let logged = take_last_parse_log().expect("the failure must be logged");
+	assert!(
+		logged.starts_with("AI plan parse failed: "),
+		"the line must name the failure: {logged}"
+	);
+	assert!(logged.contains("AI_BAD_RESPONSE"), "{logged}");
+}
+
+/// A plan whose steps are malformed takes the same exit — the logging is
+/// in the wrapper, not in any one parse step.
+#[test]
+fn a_malformed_plan_is_reported_by_the_logged_exit() {
+	let _ = take_last_parse_log();
+	let body = json!({"goal": "x", "steps": [{"title": "no tool here"}]}).to_string();
+	let err = parse_plan(&body, "x").expect_err("a step without a tool must fail");
+	assert!(
+		matches!(&err, AgentError::Llm(LlmError::Parse(_))),
+		"{err:?}"
+	);
+	let logged = take_last_parse_log().expect("the failure must be logged");
+	assert!(logged.contains("plan step 0 has no `tool`"), "{logged}");
+}

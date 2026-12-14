@@ -39,7 +39,7 @@ use gpui_kit::component::input::InputEvent;
 use gpui_kit::component::text::TextView;
 use gpui_kit::{
 	AnyElement, App, ClickEvent, ClipboardItem, Context, Entity, EventEmitter, FocusHandle,
-	Focusable, Render, WeakEntity, Window, div, prelude::*, px,
+	Focusable, KeyDownEvent, Render, WeakEntity, Window, div, prelude::*, px,
 };
 use oak_ai_tools::error::ToolError;
 use oak_ai_tools::timecode::{Rat, TimeContext, TimeValue};
@@ -88,6 +88,13 @@ pub fn error_i18n_key(code: &str) -> &'static str {
 		// A run stopped by the agent's own cost/token budget: a budget
 		// decision, not an unknown failure.
 		"COST_LIMIT" => "ai.error.cost_limit",
+		// The HTTP call timed out (any phase) — a timeout, not "unknown".
+		// `i18n::tr` takes no format args, so all phases share one
+		// placeholder-free key.
+		"AI_TIMEOUT_CONNECT" | "AI_TIMEOUT_READ" | "AI_TIMEOUT_TOTAL" => "ai.error.timeout",
+		// The model's response exceeded the byte cap — refused before it
+		// could be parsed, not a parse failure or an unknown error.
+		"AI_RESPONSE_TOO_LARGE" => "ai.error.response_too_large",
 		_ => "ai.error.unknown",
 	}
 }
@@ -1569,6 +1576,7 @@ impl<E: AppEngine> Render for AiAssistantPanel<E> {
 			Some(
 				div()
 					.id("ai-assistant-new-session-confirm")
+					.debug_selector(|| "ai-assistant-new-session-confirm".to_string())
 					.flex()
 					.flex_shrink_0()
 					.items_center()
@@ -1581,42 +1589,63 @@ impl<E: AppEngine> Render for AiAssistantPanel<E> {
 					.bg(colors.container)
 					.child(
 						div()
+							.id("ai-assistant-new-session-confirm-text")
 							.flex_1()
+							// A narrow (~350px) panel must wrap the prompt
+							// instead of pushing the buttons off-screen:
+							// `min_w_0` lets the flex child shrink below its
+							// content width; `whitespace_normal` lets text break.
+							.min_w_0()
+							.whitespace_normal()
 							.text_color(colors.text)
 							.child(crate::i18n::tr("ai.new_session.prompt").to_owned()),
 					)
+					// Buttons never shrink: they stay reachable on the right
+					// even when the text takes most of the width.
 					.child(
 						div()
-							.id("ai-assistant-new-session-confirm-ok")
-							.px_3()
-							.py_1()
-							.rounded_md()
-							.bg(colors.selected)
-							.text_color(colors.text)
-							.child(crate::i18n::tr("ai.new_session.confirm").to_owned())
-							.on_click({
-								let this = this.clone();
-								move |_: &ClickEvent, _window, cx| {
-									this.update(cx, |this, cx| this.confirm_new_session(cx));
-								}
-							}),
-					)
-					.child(
-						div()
-							.id("ai-assistant-new-session-confirm-cancel")
-							.px_3()
-							.py_1()
-							.rounded_md()
-							.border_1()
-							.border_color(colors.border)
-							.text_color(colors.text)
-							.child(crate::i18n::tr("ai.new_session.cancel").to_owned())
-							.on_click({
-								let this = this.clone();
-								move |_: &ClickEvent, _window, cx| {
-									this.update(cx, |this, cx| this.cancel_new_session(cx));
-								}
-							}),
+							.id("ai-assistant-new-session-confirm-actions")
+							.debug_selector(|| {
+								"ai-assistant-new-session-confirm-actions".to_string()
+							})
+							.flex()
+							.flex_shrink_0()
+							.gap_2()
+							.child(
+								div()
+									.id("ai-assistant-new-session-confirm-ok")
+									.px_3()
+									.py_1()
+									.rounded_md()
+									.bg(colors.selected)
+									.text_color(colors.text)
+									.child(crate::i18n::tr("ai.new_session.confirm").to_owned())
+									.on_click({
+										let this = this.clone();
+										move |_: &ClickEvent, _window, cx| {
+											this.update(cx, |this, cx| {
+												this.confirm_new_session(cx)
+											});
+										}
+									}),
+							)
+							.child(
+								div()
+									.id("ai-assistant-new-session-confirm-cancel")
+									.px_3()
+									.py_1()
+									.rounded_md()
+									.border_1()
+									.border_color(colors.border)
+									.text_color(colors.text)
+									.child(crate::i18n::tr("ai.new_session.cancel").to_owned())
+									.on_click({
+										let this = this.clone();
+										move |_: &ClickEvent, _window, cx| {
+											this.update(cx, |this, cx| this.cancel_new_session(cx));
+										}
+									}),
+							),
 					),
 			)
 		} else {
@@ -1727,6 +1756,14 @@ impl<E: AppEngine> Render for AiAssistantPanel<E> {
 			.flex_col()
 			.size_full()
 			.track_focus(&self.focus_handle)
+			// Esc cancels the pending new-session confirm (the buttons are
+			// the mouse path; the keyboard path must reach them too, and at
+			// a narrow width they are the easy target to miss).
+			.on_key_down(cx.listener(move |this, event: &KeyDownEvent, _window, cx| {
+				if event.keystroke.key.as_str() == "escape" && this.pending_new_session {
+					this.cancel_new_session(cx);
+				}
+			}))
 			.child(header)
 			.children(confirm_bar)
 			.children(pending_write_bar)

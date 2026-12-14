@@ -2124,3 +2124,149 @@ fn pending_confirm_summary_shows_the_arguments() {
 		"the token estimate stays as a footnote: {summary}"
 	);
 }
+
+// --------------------------- task-34 P2: confirm bar reachable + Esc
+
+/// P2: the new-session confirm bar renders its action buttons as a
+/// non-shrinking group (they must stay on-screen at a narrow width) and
+/// Esc cancels the pending prompt.
+#[gpui_kit::test]
+async fn confirm_bar_keeps_buttons_reachable_and_esc_cancels(cx: &mut TestAppContext) {
+	let _env = env_lock();
+	cx.update(|cx| {
+		gpui_kit::init(cx);
+		cx.init_colors();
+	});
+	let window = cx.open_window(size(px(800.0), px(600.0)), |window, cx| {
+		let engine = cx.new(RealEngine::create);
+		AiAssistantPanel::new(engine, window, cx)
+	});
+	cx.run_until_parked();
+	let panel = window.root(cx).expect("panel root");
+
+	// Arm the confirm prompt (a conversation exists).
+	cx.update(|app| {
+		panel.update(app, |panel, cx| {
+			panel.bubbles.push(Bubble::User("hi".to_string()));
+			panel.request_new_session(cx);
+			assert!(panel.pending_new_session, "prompt armed");
+		});
+	});
+
+	// Render a frame and assert the bar + its action group laid out with a
+	// real (non-zero) size — i.e. the buttons are present and reachable.
+	let window: gpui_kit::AnyWindowHandle = window.into();
+	let visual = VisualTestContext::from_window(window, cx).into_mut();
+	visual.run_until_parked();
+	let bar = visual
+		.debug_bounds("ai-assistant-new-session-confirm")
+		.expect("the confirm bar must render while pending");
+	assert!(bar.size.width > px(0.0), "bar has width: {bar:?}");
+	let actions = visual
+		.debug_bounds("ai-assistant-new-session-confirm-actions")
+		.expect("the action buttons group must render");
+	assert!(
+		actions.size.width > px(0.0),
+		"the button group has width: {actions:?}"
+	);
+	// The button group must sit within the bar's horizontal extent (not
+	// pushed out to the right of it).
+	assert!(
+		actions.origin.x + actions.size.width <= bar.origin.x + bar.size.width + px(1.0),
+		"buttons stay inside the bar: actions={actions:?} bar={bar:?}"
+	);
+
+	// Esc cancels the pending prompt — via a **real dispatched keystroke**
+	// on the focused panel (not a direct method call), so removing the
+	// root div's `.on_key_down` handler would fail this test.
+	visual.update(|window, cx| {
+		let fh = panel.read(cx).focus_handle.clone();
+		window.focus(&fh, cx);
+	});
+	visual.run_until_parked();
+	visual.dispatch_keystroke(
+		window,
+		gpui_kit::Keystroke::parse("escape").expect("parse escape"),
+	);
+	visual.run_until_parked();
+	let pending = cx.update(|app| panel.read(app).pending_new_session);
+	assert!(
+		!pending,
+		"a dispatched Escape must close the pending prompt (the key handler ran)"
+	);
+}
+
+/// The Escape handler must be inert when no prompt is pending: dispatching
+/// Escape with nothing armed changes nothing (and must not panic).
+#[gpui_kit::test]
+async fn escape_without_a_pending_prompt_does_nothing(cx: &mut TestAppContext) {
+	let _env = env_lock();
+	cx.update(|cx| {
+		gpui_kit::init(cx);
+		cx.init_colors();
+	});
+	let window = cx.open_window(size(px(800.0), px(600.0)), |window, cx| {
+		let engine = cx.new(RealEngine::create);
+		AiAssistantPanel::new(engine, window, cx)
+	});
+	cx.run_until_parked();
+	let panel = window.root(cx).expect("panel root");
+
+	// No conversation ⇒ no prompt armed.
+	let pending = cx.update(|app| panel.read(app).pending_new_session);
+	assert!(!pending, "nothing pending at the start");
+
+	let window: gpui_kit::AnyWindowHandle = window.into();
+	let mut visual = VisualTestContext::from_window(window, cx).into_mut();
+	visual.update(|window, cx| {
+		let fh = panel.read(cx).focus_handle.clone();
+		window.focus(&fh, cx);
+	});
+	visual.run_until_parked();
+	visual.dispatch_keystroke(
+		window,
+		gpui_kit::Keystroke::parse("escape").expect("parse escape"),
+	);
+	visual.run_until_parked();
+
+	// Still not pending, and no error/panic from the handler.
+	let (pending, error) = cx.update(|app| {
+		let p = panel.read(app);
+		(p.pending_new_session, p.error.clone())
+	});
+	assert!(!pending, "Escape with no pending prompt must be a no-op");
+	assert!(
+		error.is_none(),
+		"the no-op handler must not surface an error"
+	);
+}
+
+/// #M1: the new structured error codes must map to a real message, never
+/// the generic "unknown error" fallback.
+#[test]
+fn new_error_codes_map_to_specific_keys_not_unknown() {
+	for code in [
+		"AI_TIMEOUT_CONNECT",
+		"AI_TIMEOUT_READ",
+		"AI_TIMEOUT_TOTAL",
+		"AI_RESPONSE_TOO_LARGE",
+	] {
+		let key = error_i18n_key(code);
+		assert_ne!(
+			key, "ai.error.unknown",
+			"{code} must not fall through to the unknown-error key (got {key})"
+		);
+		assert!(
+			key.starts_with("ai.error."),
+			"{code} maps to an ai.error.* key: {key}"
+		);
+	}
+	// The three timeout phases share one placeholder-free key.
+	assert_eq!(error_i18n_key("AI_TIMEOUT_CONNECT"), "ai.error.timeout");
+	assert_eq!(error_i18n_key("AI_TIMEOUT_READ"), "ai.error.timeout");
+	assert_eq!(error_i18n_key("AI_TIMEOUT_TOTAL"), "ai.error.timeout");
+	assert_eq!(
+		error_i18n_key("AI_RESPONSE_TOO_LARGE"),
+		"ai.error.response_too_large"
+	);
+}
