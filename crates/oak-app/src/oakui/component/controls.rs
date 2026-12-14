@@ -1153,7 +1153,10 @@ impl Render for ComboBox {
 								control.saturating_mul(10000).saturating_add(i),
 							))
 							.debug_selector(move || {
-								format!("oak-combo-option-{}", control.saturating_mul(10000).saturating_add(i))
+								format!(
+									"oak-combo-option-{}",
+									control.saturating_mul(10000).saturating_add(i)
+								)
 							})
 							.px_2()
 							.py_1()

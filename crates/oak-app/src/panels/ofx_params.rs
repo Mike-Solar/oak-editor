@@ -1777,30 +1777,28 @@ fn wire_controls<E: AppEngine>(view: &OfxParamsView<E>, cx: &mut Context<OfxPara
 				)
 				.detach();
 			}
-			ControlKind::Text { editor, .. } => {
-				match editor {
-					TextEditor::Line(state) => {
-						let dirty = dirty_text.clone();
-						let id = input_id.clone();
-						cx.subscribe(state, move |_, _, event: &InputEvent, _cx| {
-							if matches!(event, InputEvent::Change) {
-								dirty.borrow_mut().insert(id.clone());
-							}
-						})
-						.detach();
-					}
-					TextEditor::Area(state) => {
-						let dirty = dirty_text.clone();
-						let id = input_id.clone();
-						cx.subscribe(state, move |_, _, event: &InputEvent, _cx| {
-							if matches!(event, InputEvent::Change) {
-								dirty.borrow_mut().insert(id.clone());
-							}
-						})
-						.detach();
-					}
+			ControlKind::Text { editor, .. } => match editor {
+				TextEditor::Line(state) => {
+					let dirty = dirty_text.clone();
+					let id = input_id.clone();
+					cx.subscribe(state, move |_, _, event: &InputEvent, _cx| {
+						if matches!(event, InputEvent::Change) {
+							dirty.borrow_mut().insert(id.clone());
+						}
+					})
+					.detach();
 				}
-			}
+				TextEditor::Area(state) => {
+					let dirty = dirty_text.clone();
+					let id = input_id.clone();
+					cx.subscribe(state, move |_, _, event: &InputEvent, _cx| {
+						if matches!(event, InputEvent::Change) {
+							dirty.borrow_mut().insert(id.clone());
+						}
+					})
+					.detach();
+				}
+			},
 			ControlKind::Curve(editors) => {
 				// Any point/handle edit on any dimension's editor rebuilds
 				// the whole curve set and commits it as the JSON mirror
@@ -2601,7 +2599,9 @@ impl<E: AppEngine> Render for OfxParamsView<E> {
 													cx,
 												);
 												if let Err(err) = &result {
-													eprintln!("[ofx params] set {input_id:?} failed: {err}");
+													eprintln!(
+														"[ofx params] set {input_id:?} failed: {err}"
+													);
 												}
 												result
 											});
