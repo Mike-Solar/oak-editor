@@ -196,6 +196,12 @@ pub struct Agent<L, B> {
 	/// mode's default. `None` ⇒ use `config.confirm.confirmer()`. `Send`
 	/// so the panel can ship the agent to a background executor.
 	interactive_confirmer: Option<Box<dyn Confirmer + Send>>,
+	/// Tool calls recorded during the **current** run, in order, kept even
+	/// when the run fails. `AgentReport` is local to a run and is dropped
+	/// on `Err`, so without this a mid-run timeout would leave the panel
+	/// with no record of the writes that already executed. Cleared at the
+	/// start of each `run`/`run_plan`.
+	executed_tools: Vec<ToolLogEntry>,
 }
 
 impl<L: LlmClient, B: EngineBackend + EngineExt> Agent<L, B> {
@@ -225,6 +231,7 @@ impl<L: LlmClient, B: EngineBackend + EngineExt> Agent<L, B> {
 			readback: true,
 			plan_undoable: 0,
 			interactive_confirmer: None,
+			executed_tools: Vec::new(),
 		}
 	}
 
@@ -346,6 +353,7 @@ impl<L: LlmClient, B: EngineBackend + EngineExt> Agent<L, B> {
 	/// The turn body behind [`run_with`]: history, rounds, tool calls.
 	fn run_loop(&mut self, user: &str, hooks: &mut dyn Hooks) -> Result<AgentReport, AgentError> {
 		self.messages.push(ChatMessage::user(user));
+		self.executed_tools.clear();
 		let mut report = AgentReport::default();
 
 		// Repeated-identical-failure guard: the streak spans rounds on
@@ -485,13 +493,31 @@ impl<L: LlmClient, B: EngineBackend + EngineExt> Agent<L, B> {
 			});
 			self.messages
 				.push(ChatMessage::tool_result(&call.id, &payload));
-			report.tools.push(ToolLogEntry {
-				round,
-				tool: call.name.clone(),
-				outcome: "not-executed",
-				detail: payload.to_string(),
-			});
+			self.record_tool(
+				report,
+				ToolLogEntry {
+					round,
+					tool: call.name.clone(),
+					outcome: "not-executed",
+					detail: payload.to_string(),
+				},
+			);
 		}
+	}
+
+	/// Records one tool call in both the run's report and the agent's
+	/// retained [`executed_tools`](Self::executed_tools) log. The report is
+	/// dropped when a run fails, so the retained log is what lets the panel
+	/// still show the writes that executed before a timeout.
+	fn record_tool(&mut self, report: &mut AgentReport, entry: ToolLogEntry) {
+		report.tools.push(entry.clone());
+		self.executed_tools.push(entry);
+	}
+
+	/// The tool calls recorded during the current run, in order — including
+	/// a run that failed (the report is gone, this is not).
+	pub fn executed_tools(&self) -> &[ToolLogEntry] {
+		&self.executed_tools
 	}
 
 	/// Executes one tool call through the same gate the structured path uses.
@@ -518,12 +544,15 @@ impl<L: LlmClient, B: EngineBackend + EngineExt> Agent<L, B> {
 			});
 			self.messages
 				.push(ChatMessage::tool_result(&call.id, &payload));
-			report.tools.push(ToolLogEntry {
-				round,
-				tool: call.name.clone(),
-				outcome: "cost-stopped",
-				detail: payload.to_string(),
-			});
+			self.record_tool(
+				report,
+				ToolLogEntry {
+					round,
+					tool: call.name.clone(),
+					outcome: "cost-stopped",
+					detail: payload.to_string(),
+				},
+			);
 			if report.cost_stop.is_none() {
 				report.cost_stop = Some(stop);
 			}
@@ -550,12 +579,15 @@ impl<L: LlmClient, B: EngineBackend + EngineExt> Agent<L, B> {
 		};
 		self.messages
 			.push(ChatMessage::tool_result(&call.id, &payload));
-		report.tools.push(ToolLogEntry {
-			round,
-			tool: call.name.clone(),
-			outcome: label,
-			detail: payload.to_string(),
-		});
+		self.record_tool(
+			report,
+			ToolLogEntry {
+				round,
+				tool: call.name.clone(),
+				outcome: label,
+				detail: payload.to_string(),
+			},
+		);
 
 		// Track the failing streak. Only structured refusals count:
 		// an applied edit is progress even if an earlier one failed.
@@ -775,6 +807,10 @@ impl<L: LlmClient, B: EngineBackend + EngineExt> Agent<L, B> {
 		// (Same reset as `run_plan_with`: a reused Agent must not carry
 		// the previous plan's undo count into this one's cap.)
 		self.plan_undoable = 0;
+		// And the retained tool log: a reused Agent must not let a failure
+		// in `plan_from_llm`/`run_steps` here render the *previous* run's
+		// tools as this one's.
+		self.executed_tools.clear();
 		let mut report = AgentReport::default();
 		let plan = self.plan_from_llm(user)?;
 		report.rounds = self.cost_usage.llm_rounds;
@@ -801,6 +837,7 @@ impl<L: LlmClient, B: EngineBackend + EngineExt> Agent<L, B> {
 		// This plan's own committed groups — the rollback may never spend
 		// more than that, whatever earlier runs left on the stack.
 		self.plan_undoable = 0;
+		self.executed_tools.clear();
 		let mut report = AgentReport::default();
 		let mut gate = GatedHooks::new(self.config.confirm, hooks);
 		self.run_steps(plan, &mut gate, &mut report)?;
@@ -951,12 +988,15 @@ impl<L: LlmClient, B: EngineBackend + EngineExt> Agent<L, B> {
 			// Every executed step is a tool call, so it lands in the log
 			// the same way the loop's own calls do — a plan run must be
 			// auditable from `report.tools` alone.
-			report.tools.push(ToolLogEntry {
-				round: 0,
-				tool: step.tool.clone(),
-				outcome: label,
-				detail: payload.to_string(),
-			});
+			self.record_tool(
+				report,
+				ToolLogEntry {
+					round: 0,
+					tool: step.tool.clone(),
+					outcome: label,
+					detail: payload.to_string(),
+				},
+			);
 			undoable += pushed;
 			// `unverified` wrote successfully but the probe could not
 			// confirm it: same success flow as `applied` (vars merge,

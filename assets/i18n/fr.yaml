@@ -218,6 +218,7 @@
 "ai.not_configured": "Non configuré : cliquez sur « Paramètres » (en haut à droite) pour saisir votre clé API"
 "ai.notice.limit": "Limite d'étapes atteinte — la réponse a été coupée"
 "ai.notice.stalled": "Arrêt sur un échec répété : le même outil a échoué 3+ fois avec la même erreur"
+"ai.notice.run_stopped": "Exécution arrêtée avant la fin — les appels ci-dessous ont déjà tourné ; s'ils ont été annulés est inconnu"
 "ai.notice.unparsed_tool_call": "Le modèle a émis un format d'appel d'outil non reconnu ; rien n'a été exécuté (texte brut dans le détail)"
 "ai.new_session": "Nouvelle session"
 "ai.new_session.prompt": "Démarrer une nouvelle session ? La conversation actuelle sera effacée."

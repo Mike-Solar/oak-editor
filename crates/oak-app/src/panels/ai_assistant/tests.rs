@@ -2270,3 +2270,163 @@ fn new_error_codes_map_to_specific_keys_not_unknown() {
 		"ai.error.response_too_large"
 	);
 }
+
+// ---------------- task: a failed run still shows what executed
+
+/// An LLM that executes one tool call, then fails on the next turn —
+/// standing in for a mid-run timeout.
+struct FailAfterOneLlm {
+	tool: String,
+	args: Value,
+	turns: std::cell::Cell<u32>,
+}
+
+impl LlmClient for FailAfterOneLlm {
+	fn complete(&self, _request: &ChatRequest<'_>) -> Result<ChatResponse, LlmError> {
+		let turn = self.turns.get();
+		self.turns.set(turn + 1);
+		if turn == 0 {
+			Ok(ChatResponse {
+				content: None,
+				finish_reason: Some("tool_calls".to_string()),
+				tool_calls: vec![ToolCall {
+					id: "call-1".to_string(),
+					name: self.tool.clone(),
+					arguments: self.args.clone(),
+				}],
+			})
+		} else {
+			// The model call itself fails (as a timeout would).
+			Err(LlmError::Parse("injected mid-run failure".to_string()))
+		}
+	}
+}
+
+/// On `on_agent_done(Err)`, the transcript must show the tool calls that
+/// already ran plus a System notice that the run stopped, and the error
+/// code must still be set — not a bare user bubble.
+#[gpui_kit::test]
+async fn a_failed_run_still_renders_the_tools_it_executed(cx: &mut TestAppContext) {
+	let _env = env_lock();
+	cx.update(|cx| {
+		gpui_kit::init(cx);
+		cx.init_colors();
+	});
+	let window = cx.open_window(size(px(800.0), px(600.0)), |window, cx| {
+		let engine = cx.new(RealEngine::create);
+		AiAssistantPanel::new(engine, window, cx)
+	});
+	cx.run_until_parked();
+	let panel = window.root(cx).expect("panel root");
+
+	cx.update(|app| {
+		panel.update(app, |panel, cx| {
+			panel.bubbles.push(Bubble::User("add a track".to_string()));
+			// A run that executes one write, then fails.
+			let mut agent = Agent::new(
+				Box::new(FailAfterOneLlm {
+					tool: "timeline.add_track".to_string(),
+					args: json!({"type": "video"}),
+					turns: std::cell::Cell::new(0),
+				}) as Box<dyn LlmClient + Send>,
+				PanelBackend::Real(HostAdapter::new(OppHost::new())),
+				AgentConfig {
+					max_rounds: 4,
+					model: "test-model".into(),
+					..Default::default()
+				},
+			);
+			let outcome = agent.run("add a track");
+			assert!(
+				outcome.is_err(),
+				"the injected failure must fail the run: {outcome:?}"
+			);
+			let err = outcome.unwrap_err();
+			let code = err.code().to_string();
+			// Hand the finished (failed) run to the panel.
+			panel.on_agent_done((agent, Err(err)), cx);
+
+			// The executed tool call is rendered — assert the *specific*
+			// tool, not merely that some tool bubble exists (a stale entry
+			// from a previous run would pass a bare non-empty check).
+			let tools: Vec<_> = panel
+				.bubbles
+				.iter()
+				.filter_map(|b| match b {
+					Bubble::Tool { name, .. } => Some(name.as_str()),
+					_ => None,
+				})
+				.collect();
+			assert_eq!(
+				tools,
+				vec!["timeline.add_track"],
+				"exactly this run's executed tool must be rendered: {:?}",
+				panel.bubbles
+			);
+			// …a System notice says the run stopped…
+			let system: Vec<_> = panel
+				.bubbles
+				.iter()
+				.filter(|b| matches!(b, Bubble::System(_)))
+				.collect();
+			assert!(
+				!system.is_empty(),
+				"a System notice must explain the stop: {:?}",
+				panel.bubbles
+			);
+			// …and the error code is still surfaced.
+			assert_eq!(
+				panel.error.as_deref(),
+				Some(code.as_str()),
+				"the error code must be set alongside the bubbles"
+			);
+		});
+	});
+}
+
+/// The success path is unchanged: `on_agent_done(Ok)` still renders the
+/// report's tools and answer, with no error set.
+#[gpui_kit::test]
+async fn a_successful_run_still_renders_the_report(cx: &mut TestAppContext) {
+	let _env = env_lock();
+	cx.update(|cx| {
+		gpui_kit::init(cx);
+		cx.init_colors();
+	});
+	let window = cx.open_window(size(px(800.0), px(600.0)), |window, cx| {
+		let engine = cx.new(RealEngine::create);
+		AiAssistantPanel::new(engine, window, cx)
+	});
+	cx.run_until_parked();
+	let panel = window.root(cx).expect("panel root");
+
+	cx.update(|app| {
+		panel.update(app, |panel, cx| {
+			let mut agent = Agent::new(
+				Box::new(ToolLlm {
+					tool: "timeline.add_track".to_string(),
+					args: json!({"type": "video"}),
+					turns: std::cell::Cell::new(0),
+				}) as Box<dyn LlmClient + Send>,
+				PanelBackend::Real(HostAdapter::new(OppHost::new())),
+				AgentConfig {
+					max_rounds: 4,
+					model: "test-model".into(),
+					..Default::default()
+				},
+			);
+			let report = agent.run("add a track").expect("success path");
+			panel.on_agent_done((agent, Ok(report)), cx);
+			// Tools rendered, no error, no failure System notice.
+			assert!(
+				panel
+					.bubbles
+					.iter()
+					.any(|b| matches!(b, Bubble::Tool { .. })),
+				"success renders the tool bubble: {:?}",
+				panel.bubbles
+			);
+			assert!(panel.error.is_none(), "success sets no error");
+		});
+	});
+}

@@ -2742,3 +2742,86 @@ fn a_malformed_plan_is_reported_by_the_logged_exit() {
 	let logged = take_last_parse_log().expect("the failure must be logged");
 	assert!(logged.contains("plan step 0 has no `tool`"), "{logged}");
 }
+
+// ---------------- task: retain executed tools across a failed run
+
+/// A run that **fails** (the LLM errors after one successful tool call)
+/// must still retain the tool calls it executed: `AgentReport` is dropped
+/// on `Err`, but `executed_tools()` keeps them for the panel.
+#[test]
+fn a_failed_run_retains_the_tools_it_already_executed() {
+	// Round 1: one tool call that executes. Round 2: the script is
+	// exhausted → `ScriptedLlm` returns `LlmError::Parse` → `run` errs.
+	let llm = ScriptedLlm::new(vec![ScriptedLlm::tool_call(
+		"timeline.add_track",
+		json!({"type": "video"}),
+	)]);
+	let mut agent = Agent::new(
+		llm,
+		seeded_for_plan(),
+		AgentConfig {
+			max_rounds: 4,
+			model: "test-model".into(),
+			..Default::default()
+		},
+	);
+	let result = agent.run("add a track");
+	assert!(
+		result.is_err(),
+		"the exhausted script must fail the run: {result:?}"
+	);
+	let executed = agent.executed_tools();
+	assert!(
+		!executed.is_empty(),
+		"a failed run must retain the tools it executed"
+	);
+	assert_eq!(
+		executed[0].tool, "timeline.add_track",
+		"the executed tool is retained: {executed:?}"
+	);
+}
+
+/// P2 regression: `run_planned` must clear the retained tool log at its
+/// start. A reused Agent that ran once (leaving entries) and then fails in
+/// `plan_from_llm` must report an **empty** `executed_tools()` — otherwise
+/// the panel would render the previous run's tools as this run's.
+#[test]
+fn run_planned_clears_executed_tools_even_when_planning_fails() {
+	// Script: run 1 executes one tool call; the next reply is prose (not
+	// plan JSON), so `plan_from_llm` fails.
+	let llm = ScriptedLlm::new(vec![
+		ScriptedLlm::tool_call("timeline.add_track", json!({"type": "video"})),
+		ScriptedLlm::say("not a plan"),
+	]);
+	let mut agent = Agent::new(
+		llm,
+		seeded_for_plan(),
+		AgentConfig {
+			max_rounds: 4,
+			policy: Policy::Auto,
+			model: "test-model".into(),
+			confirm: ConfirmMode::Headless,
+		},
+	);
+
+	// Run 1 succeeds and leaves one retained tool.
+	let _ = agent.run("add a track").expect("run 1 reports");
+	assert_eq!(
+		agent.executed_tools().len(),
+		1,
+		"run 1 left its tool: {:?}",
+		agent.executed_tools()
+	);
+
+	// Run 2 fails while planning; the log must be empty, not carry run 1.
+	let result = agent.run_planned("make a plan", &mut NoHooks);
+	assert!(
+		result.is_err(),
+		"the non-plan reply must fail planning: {result:?}"
+	);
+	assert!(
+		agent.executed_tools().is_empty(),
+		"run_planned must clear the log before planning, even on failure: {:?}",
+		agent.executed_tools()
+	);
+}

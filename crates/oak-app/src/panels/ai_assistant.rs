@@ -320,6 +320,19 @@ fn truncate_bubble_detail(s: &str) -> String {
 	format!("{}[truncated]", &s[..end])
 }
 
+/// Renders the tool calls a **failed** run already executed (the report was
+/// dropped, but the agent retained them) as tool bubbles, so the transcript
+/// shows what happened before the stop instead of only the user's line.
+pub fn append_executed_tools(bubbles: &mut Vec<Bubble>, tools: &[crate::ai::ToolLogEntry]) {
+	for entry in tools {
+		bubbles.push(Bubble::Tool {
+			name: entry.tool.clone(),
+			outcome: entry.outcome,
+			detail: entry.detail.clone(),
+		});
+	}
+}
+
 pub fn append_report(bubbles: &mut Vec<Bubble>, report: &AgentReport) {
 	// Unparseable text-form markup is reported, never shown as an answer:
 	// the raw text lands in the tool bubble's detail for diagnosis.
@@ -1108,7 +1121,25 @@ impl<E: AppEngine> AiAssistantPanel<E> {
 		self.pending_confirm = None;
 		match outcome {
 			Ok(report) => append_report(&mut self.bubbles, &report),
-			Err(err) => self.error = Some(err.code().to_string()),
+			Err(err) => {
+				// The run failed: the report is gone, but the agent kept
+				// every tool call it made. Render those first so the user
+				// can see what already executed, then a System notice that
+				// the run stopped (and that rollback state is unknown —
+				// the report that carried it was dropped), then the error.
+				let executed = self
+					.agent
+					.as_ref()
+					.map(|a| a.executed_tools().to_vec())
+					.unwrap_or_default();
+				append_executed_tools(&mut self.bubbles, &executed);
+				self.bubbles.push(Bubble::System(format!(
+					"{} ({})",
+					crate::i18n::tr("ai.notice.run_stopped"),
+					err.code()
+				)));
+				self.error = Some(err.code().to_string());
+			}
 		}
 		cx.notify();
 	}

@@ -139,16 +139,16 @@ pub enum LlmError {
 		message: String,
 		provider: ProviderError,
 	},
-	/// The call ran out of time; `phase` says which budget fired.
+	/// The call ran out of time; `phase` says which budget fired, and
+	/// `secs` is the budget that was actually in force — so a timeout
+	/// that is really a misconfiguration is visible in the log instead of
+	/// reading like a slow provider.
 	#[error(
-		"AI request timed out during the {} phase",
-		match *.0 {
-			TimeoutPhase::Connect => "connect",
-			TimeoutPhase::Read => "read",
-			TimeoutPhase::Total => "total",
-		}
+		"AI request timed out during the {} phase ({}s budget)",
+		phase_name(*.0),
+		.1
 	)]
-	Timeout(TimeoutPhase),
+	Timeout(TimeoutPhase, u64),
 	/// The response body was not the documented shape.
 	///
 	/// The shape is not the network's doing, so a parse failure does not
@@ -171,6 +171,146 @@ pub enum TimeoutPhase {
 	Connect,
 	Read,
 	Total,
+}
+
+/// The lowercase name of a phase, as the error text uses it.
+fn phase_name(phase: TimeoutPhase) -> &'static str {
+	match phase {
+		TimeoutPhase::Connect => "connect",
+		TimeoutPhase::Read => "read",
+		TimeoutPhase::Total => "total",
+	}
+}
+
+/// The budget in force for one [`UreqClient`], in seconds.
+///
+/// The defaults came off a real run: a multi-turn tool task on a slow
+/// machine was cut at the 60s wall in round four, so the whole call gets
+/// 180s and a single read 60s (first token and long bodies both live
+/// there). `OAK_AI_TIMEOUT_SECS` and `OAK_AI_TIMEOUT_READ_SECS` override
+/// them; an unusable value falls back to the default and says so in the
+/// log rather than failing to start.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Timeouts {
+	pub global: u64,
+	pub connect: u64,
+	pub read: u64,
+}
+
+impl Default for Timeouts {
+	fn default() -> Self {
+		Self {
+			global: 180,
+			connect: 10,
+			read: 60,
+		}
+	}
+}
+
+/// Reads `OAK_AI_TIMEOUT_SECS` / `OAK_AI_TIMEOUT_READ_SECS` over
+/// [`Timeouts::default`], warning (never panicking) about anything that
+/// is not a positive number of seconds.
+pub fn timeouts_from_env() -> Timeouts {
+	Timeouts::from_reader(|name| std::env::var(name).ok())
+}
+
+/// Parses one override: either the seconds to use, or the single reason
+/// it was refused.
+///
+/// Kept pure so the two failure paths — not a number, and out of range —
+/// are separately assertable without capturing log output (the project
+/// has no log capture facility, and none is worth adding for this).
+fn parse_timeout_value(raw: &str) -> Result<u64, &'static str> {
+	let trimmed = raw.trim();
+	let secs: u64 = trimmed
+		.parse()
+		.map_err(|_| "is not a positive number of seconds")?;
+	// `Duration::from_secs` accepts any `u64`, but a budget of 584 billion
+	// years is a misconfiguration, not a setting — and ureq's behaviour at
+	// that extreme is untested. Cap it at a day so a typo cannot hang a
+	// request forever.
+	if (1..=MAX_TIMEOUT_SECS).contains(&secs) {
+		Ok(secs)
+	} else if secs == 0 {
+		Err("is not a positive number of seconds")
+	} else {
+		Err("is out of range (1..=86400 seconds)")
+	}
+}
+
+impl Timeouts {
+	/// Resolves the same settings from any source, so tests do not have to
+	/// mutate process-wide environment.
+	fn from_reader(read: impl Fn(&str) -> Option<String>) -> Self {
+		let mut out = Self::default();
+		for slot in [Slot::Global, Slot::Read] {
+			let name = slot.var();
+			let Some(raw) = read(name) else { continue };
+			// One parse, one verdict: a value either resolves or produces
+			// exactly one warning — never both, and never the wrong one
+			// (a rejected `86401` is a positive number, so it must not be
+			// reported as "not a positive number of seconds").
+			match parse_timeout_value(&raw) {
+				Ok(secs) => slot.store(&mut out, secs),
+				Err(reason) => log::warn!(
+					"{name}={raw:?} {reason}; using the default ({})s",
+					slot.fallback(out)
+				),
+			}
+		}
+		out
+	}
+
+	/// The budget the given phase reports in an error line.
+	pub fn budget_for(self, phase: TimeoutPhase) -> u64 {
+		match phase {
+			TimeoutPhase::Connect => self.connect,
+			TimeoutPhase::Read => self.read,
+			TimeoutPhase::Total => self.global,
+		}
+	}
+}
+
+/// The largest budget an env override may set, in seconds (24h).
+///
+/// Anything above this is treated as a typo and falls back to the default
+/// with a warning: `Duration::from_secs` would happily accept it, and a
+/// request that can wait a day is worse than one that fails fast.
+const MAX_TIMEOUT_SECS: u64 = 86_400;
+
+/// Which segment the env override targets, and the variable that carries
+/// it — the name travels with the slot so a rejection can say exactly
+/// which setting it refused.
+#[derive(Clone, Copy)]
+enum Slot {
+	Global,
+	Read,
+}
+
+impl Slot {
+	/// The environment variable this slot reads from.
+	fn var(self) -> &'static str {
+		match self {
+			Self::Global => "OAK_AI_TIMEOUT_SECS",
+			Self::Read => "OAK_AI_TIMEOUT_READ_SECS",
+		}
+	}
+
+	/// The default this slot falls back to, from the budget in force.
+	fn fallback(self, timeouts: Timeouts) -> u64 {
+		match self {
+			Self::Global => timeouts.global,
+			Self::Read => timeouts.read,
+		}
+	}
+
+	/// Writes a resolved value back into the budget.
+	fn store(self, timeouts: &mut Timeouts, secs: u64) {
+		match self {
+			Self::Global => timeouts.global = secs,
+			Self::Read => timeouts.read = secs,
+		}
+	}
 }
 
 /// Which segment ran out of time, named as the wire reports it.
@@ -416,7 +556,11 @@ pub fn diagnostic(err: &LlmError) -> String {
 		),
 		LlmError::Parse(message) => format!("AI_BAD_RESPONSE {message}"),
 		LlmError::TooLarge { limit } => format!("AI_RESPONSE_TOO_LARGE limit={limit}"),
-		LlmError::Timeout(phase) => format!("AI_TIMEOUT phase={}", timeout_phase_suffix(*phase)),
+		LlmError::Timeout(phase, secs) => format!(
+			"AI_TIMEOUT phase={} budget={}s",
+			timeout_phase_suffix(*phase),
+			secs
+		),
 	}
 }
 
@@ -437,7 +581,7 @@ impl LlmError {
 			Self::Api { .. } => "AI_API_ERROR",
 			Self::Parse(_) => "AI_BAD_RESPONSE",
 			Self::TooLarge { .. } => "AI_RESPONSE_TOO_LARGE",
-			Self::Timeout(phase) => match phase {
+			Self::Timeout(phase, ..) => match phase {
 				TimeoutPhase::Connect => "AI_TIMEOUT_CONNECT",
 				TimeoutPhase::Read => "AI_TIMEOUT_READ",
 				TimeoutPhase::Total => "AI_TIMEOUT_TOTAL",
@@ -555,6 +699,8 @@ pub struct UreqClient {
 	agent: ureq::Agent,
 	base_url: String,
 	model: String,
+	/// The budgets in force, echoed into every timeout error.
+	timeouts: Timeouts,
 	/// Held only to be read into the Authorization header per request.
 	#[allow(dead_code)]
 	config: AiConfig,
@@ -562,19 +708,27 @@ pub struct UreqClient {
 
 impl UreqClient {
 	pub fn new(config: AiConfig) -> Self {
+		Self::with_timeouts(config, timeouts_from_env())
+	}
+
+	/// [`Self::new`] with the budgets spelled out, so a test — or a caller
+	/// that already resolved them — does not depend on the environment.
+	pub fn with_timeouts(config: AiConfig, timeouts: Timeouts) -> Self {
 		// Explicit budgets per segment: a stuck connect and a stalled
-		// body read must not collapse into one opaque 60s wall, and the
-		// phase that fired is what [`LlmError::Timeout`] reports.
+		// body read must not collapse into one opaque wall, and the phase
+		// that fired (with the budget in force) is what
+		// [`LlmError::Timeout`] reports.
 		let agent_config = Agent::config_builder()
-			.timeout_global(Some(time::Duration::from_secs(60)))
-			.timeout_connect(Some(time::Duration::from_secs(10)))
-			.timeout_per_read(Some(time::Duration::from_secs(30)))
+			.timeout_global(Some(time::Duration::from_secs(timeouts.global)))
+			.timeout_connect(Some(time::Duration::from_secs(timeouts.connect)))
+			.timeout_per_read(Some(time::Duration::from_secs(timeouts.read)))
 			.build();
 		Self {
 			agent: agent_config.into(),
 			base_url: config.base_url.trim_end_matches('/').to_string(),
 			model: config.model.clone(),
 			config,
+			timeouts,
 		}
 	}
 
@@ -615,7 +769,10 @@ impl UreqClient {
 		// redacted — a 401 body may echo the presented bearer token.
 		let key = self.config.api_key.as_str();
 		let transport = |err: ureq::Error| match err {
-			ureq::Error::Timeout(phase) => LlmError::Timeout(timeout_phase(phase)),
+			ureq::Error::Timeout(phase) => {
+				let phase = timeout_phase(phase);
+				LlmError::Timeout(phase, self.timeouts.budget_for(phase))
+			}
 			other => LlmError::Http(cap_field_keyed(&other.to_string(), key)),
 		};
 		let mut response = self
@@ -642,7 +799,8 @@ impl UreqClient {
 				return Err(LlmError::TooLarge { limit });
 			}
 			Err(ureq::Error::Timeout(phase)) => {
-				return Err(LlmError::Timeout(timeout_phase(phase)));
+				let phase = timeout_phase(phase);
+				return Err(LlmError::Timeout(phase, self.timeouts.budget_for(phase)));
 			}
 			Err(e) => return Err(transport(e)),
 		};
@@ -869,24 +1027,172 @@ mod tests {
 		assert_eq!(timeout_phase(ureq::Timeout::PerRead), TimeoutPhase::Read);
 		assert_eq!(timeout_phase(ureq::Timeout::Global), TimeoutPhase::Total);
 		assert_eq!(
-			LlmError::Timeout(TimeoutPhase::Connect).code(),
+			LlmError::Timeout(TimeoutPhase::Connect, 180).code(),
 			"AI_TIMEOUT_CONNECT"
 		);
 		assert_eq!(
-			LlmError::Timeout(TimeoutPhase::Read).code(),
+			LlmError::Timeout(TimeoutPhase::Read, 60).code(),
 			"AI_TIMEOUT_READ"
 		);
 		assert_eq!(
-			LlmError::Timeout(TimeoutPhase::Total).code(),
+			LlmError::Timeout(TimeoutPhase::Total, 180).code(),
 			"AI_TIMEOUT_TOTAL"
 		);
-		let line = diagnostic(&LlmError::Timeout(TimeoutPhase::Read));
+		let line = diagnostic(&LlmError::Timeout(TimeoutPhase::Read, 60));
 		assert!(line.contains("phase=READ"), "{line}");
 		assert!(
-			LlmError::Timeout(TimeoutPhase::Connect)
+			LlmError::Timeout(TimeoutPhase::Connect, 180)
 				.to_string()
 				.contains("connect")
 		);
+	}
+
+	/// A client configured enough to be constructed — the timeouts are the
+	/// only thing these tests care about.
+	fn test_config() -> AiConfig {
+		AiConfig {
+			api_key: "test-key".into(),
+			base_url: "http://127.0.0.1:1".into(),
+			model: "test-model".into(),
+		}
+	}
+
+	/// The defaults a real run asked for: a whole call gets 180s, a single
+	/// read 60s, and a connect stays short so a dead host fails fast.
+	#[test]
+	fn the_default_timeouts_are_180_10_and_60() {
+		let defaults = Timeouts::default();
+		assert_eq!(defaults.global, 180, "whole-call budget");
+		assert_eq!(defaults.connect, 10, "connect budget");
+		assert_eq!(defaults.read, 60, "per-read budget");
+		let client = UreqClient::with_timeouts(test_config(), defaults);
+		assert_eq!(
+			client.timeouts, defaults,
+			"the client keeps what it was given"
+		);
+	}
+
+	/// The environment overrides the defaults, and anything that is not a
+	/// positive number of seconds falls back instead of panicking.
+	#[test]
+	fn env_overrides_the_timeouts_and_bad_values_fall_back() {
+		let set = |global: &str, read: &str| {
+			Timeouts::from_reader(move |name| match name {
+				"OAK_AI_TIMEOUT_SECS" => Some(global.to_string()),
+				"OAK_AI_TIMEOUT_READ_SECS" => Some(read.to_string()),
+				_ => None,
+			})
+		};
+		let overridden = set("300", "90");
+		assert_eq!(overridden.global, 300, "the override must win");
+		assert_eq!(overridden.read, 90, "the read override must win");
+		assert_eq!(overridden.connect, 10, "connect is not overridable");
+
+		for bad in ["abc", "0", "", "  ", "-5", "12.5"] {
+			let fallback = set(bad, bad);
+			assert_eq!(
+				fallback,
+				Timeouts::default(),
+				"{bad:?} must fall back, not panic and not win"
+			);
+		}
+		// An unset variable is the default, too.
+		let unset = Timeouts::from_reader(|_| None);
+		assert_eq!(unset, Timeouts::default());
+	}
+
+	/// The two refusals are different verdicts: an out-of-range value is
+	/// never reported as "not a positive number", and each value produces
+	/// exactly one reason (the log line is built from it once).
+	#[test]
+	fn each_rejected_value_gets_one_accurate_reason() {
+		// A number, but too big: out of range, not "not a positive number".
+		let too_big = parse_timeout_value("86401").expect_err("must be refused");
+		assert!(
+			too_big.contains("out of range") && too_big.contains("86400"),
+			"{too_big}"
+		);
+		assert!(!too_big.contains("positive"), "{too_big}");
+		assert_eq!(
+			parse_timeout_value(&u64::MAX.to_string()).unwrap_err(),
+			too_big
+		);
+
+		// Not a number at all (and zero): the other verdict, once each.
+		for bad in ["abc", "0", "", "  ", "-5", "12.5"] {
+			let reason = parse_timeout_value(bad).expect_err("must be refused");
+			assert!(
+				reason.contains("not a positive number") && !reason.contains("out of range"),
+				"{bad:?} → {reason}"
+			);
+		}
+		// In range resolves, and resolves once.
+		assert_eq!(parse_timeout_value("1"), Ok(1));
+		assert_eq!(parse_timeout_value("86400"), Ok(MAX_TIMEOUT_SECS));
+		assert_eq!(parse_timeout_value("  300  "), Ok(300));
+	}
+
+	/// A budget above the cap is a typo, not a setting: it falls back with
+	/// a warning instead of handing ureq a deadline nobody meant.
+	#[test]
+	fn an_out_of_range_timeout_falls_back_and_the_edges_take_effect() {
+		let one_var = |value: &str| {
+			Timeouts::from_reader(move |name| match name {
+				"OAK_AI_TIMEOUT_SECS" => Some(value.to_string()),
+				_ => None,
+			})
+		};
+		// Over the cap — including the largest number `u64` can hold.
+		for over in [u64::MAX.to_string(), (MAX_TIMEOUT_SECS + 1).to_string()] {
+			let fallback = one_var(&over);
+			assert_eq!(
+				fallback.global,
+				Timeouts::default().global,
+				"{over} must fall back to the default"
+			);
+			assert_eq!(fallback.read, Timeouts::default().read);
+		}
+		// Both edges of the cap are in range and take effect.
+		assert_eq!(one_var("1").global, 1, "1s is legal");
+		assert_eq!(
+			one_var("86400").global,
+			MAX_TIMEOUT_SECS,
+			"the cap itself is legal"
+		);
+		assert_eq!(one_var("86400").global, 86_400);
+
+		// The read budget is held to the same cap.
+		let read_var = |value: &str| {
+			Timeouts::from_reader(move |name| match name {
+				"OAK_AI_TIMEOUT_READ_SECS" => Some(value.to_string()),
+				_ => None,
+			})
+		};
+		assert_eq!(
+			read_var(&u64::MAX.to_string()).read,
+			Timeouts::default().read
+		);
+		assert_eq!(read_var("86401").read, Timeouts::default().read);
+		assert_eq!(read_var("86400").read, MAX_TIMEOUT_SECS);
+	}
+
+	/// A timeout names the budget that was in force, so the log line can
+	/// tell a slow provider from a tight configuration.
+	#[test]
+	fn a_timeout_error_carries_the_phase_and_the_budget_in_force() {
+		let timeouts = Timeouts::default();
+		assert_eq!(timeouts.budget_for(TimeoutPhase::Total), 180);
+		assert_eq!(timeouts.budget_for(TimeoutPhase::Read), 60);
+		assert_eq!(timeouts.budget_for(TimeoutPhase::Connect), 10);
+
+		let err = LlmError::Timeout(TimeoutPhase::Total, timeouts.global);
+		let line = diagnostic(&err);
+		assert!(line.contains("phase=TOTAL"), "{line}");
+		assert!(line.contains("budget=180s"), "{line}");
+		assert!(err.to_string().contains("180s budget"), "{err}");
+		let err = LlmError::Timeout(TimeoutPhase::Read, timeouts.read);
+		assert!(diagnostic(&err).contains("budget=60s"), "{err}");
+		assert_eq!(err.code(), "AI_TIMEOUT_READ", "the code stays stable");
 	}
 
 	/// The real hazard: a provider echoes the key **verbatim**, with no
