@@ -1058,6 +1058,19 @@ async fn panel_commands_cover_transport_edit_and_view(cx: &mut TestAppContext) {
 	// no-ops; delete/split touch its demo tracks).
 	cx.update(|_window, app| {
 		panel.update(app, |panel, cx| {
+			panel.engine.update(cx, |engine, cx| {
+				engine.pause(Monitor::Program, cx);
+				engine.request_frame(Monitor::Program, Frame(250), cx)
+			});
+			assert_eq!(
+				panel.engine.read(cx).clock_frame(Monitor::Program, cx),
+				Frame(250)
+			);
+			assert!(panel.select_after_playhead(cx));
+			let selection = panel.timeline.read(cx).selection();
+			assert!(selection.contains(&ClipId(13)) && selection.contains(&ClipId(14)));
+			assert!(!selection.contains(&ClipId(11)));
+			assert!(panel.deselect_all(cx));
 			assert!(panel.select_all(cx));
 			assert!(panel.deselect_all(cx));
 			assert!(panel.delete_selected(cx), "an empty selection is handled");

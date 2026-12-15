@@ -1720,6 +1720,14 @@ impl<D: TimelineDataSource> Render for TimelineView<D> {
 				cx.listener(|this, event: &MouseDownEvent, _window, cx| {
 					let local = event.position - this.clip_area_origin;
 					match this.tool {
+						TimelineTool::Select => {
+							// A press that reaches the clip area itself hit no clip
+							// (clip handlers stop propagation): clear both the visual
+							// selection and the engine's copy through SelectionChanged.
+							this.state.clear_selection();
+							cx.emit(TimelineEvent::SelectionChanged);
+							cx.notify();
+						}
 						TimelineTool::Zoom => {
 							// Zoom in on the pointed frame; secondary (ctrl/cmd)
 							// zooms out instead. Anchored at the cursor, like
@@ -2107,6 +2115,7 @@ impl<D: TimelineDataSource> Render for TimelineView<D> {
 																);
 																cx.notify();
 															}
+															cx.stop_propagation();
 														}
 														TimelineTool::Razor => {
 															// Split the clip at the clicked frame (only inside the clip;

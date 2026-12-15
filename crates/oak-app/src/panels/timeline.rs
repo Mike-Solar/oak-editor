@@ -965,6 +965,32 @@ impl<E: AppEngine> PanelCommandHandler for TimelinePanel<E> {
 			.update(cx, |engine, cx| engine.set_selected_clips(Vec::new(), cx));
 		true
 	}
+	fn select_after_playhead(&mut self, cx: &mut Context<Self>) -> bool {
+		let playhead = self.engine.read(cx).clock_frame(Monitor::Program, cx);
+		let ids: Vec<ClipId> = {
+			let engine = self.engine.read(cx);
+			let mut ids = Vec::new();
+			for index in 0..engine.track_count() {
+				if let Some(track) = engine.track(index) {
+					ids.extend(
+						track
+							.clips()
+							.iter()
+							.filter(|clip| clip.range().end > playhead)
+							.map(|clip| clip.id()),
+					);
+				}
+			}
+			ids
+		};
+		self.timeline.update(cx, |view, cx| {
+			view.state.select_range(ids.iter().copied());
+			cx.notify();
+		});
+		self.engine
+			.update(cx, |engine, cx| engine.set_selected_clips(ids, cx));
+		true
+	}
 
 	// --- editing ---
 	fn cut_selected(&mut self, cx: &mut Context<Self>) -> bool {

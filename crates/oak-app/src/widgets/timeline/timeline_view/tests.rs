@@ -337,3 +337,49 @@ fn track_toggle_click_emits_request() {
 		"the toggle click must not bubble into a track selection"
 	);
 }
+
+#[test]
+fn empty_clip_area_click_clears_selection() {
+	use gpui_kit::{Modifiers, TestAppContext, VisualTestContext, size};
+	use std::ops::Deref;
+
+	let mut test_app = TestAppContext::single();
+	test_app.update(|cx| cx.init_colors());
+	let window = test_app.open_window(size(px(800.), px(200.)), |window, cx| {
+		let source = cx.new(|_cx| OneTrackSource);
+		let timeline = cx.new(|cx| TimelineView::new(source, window, cx));
+		let host = Host {
+			events: Vec::new(),
+			timeline,
+		};
+		cx.subscribe(
+			&host.timeline,
+			|host: &mut Host,
+			 _t: Entity<TimelineView<OneTrackSource>>,
+			 event: &TimelineEvent,
+			 _cx: &mut Context<Host>| {
+				host.events.push(event.clone());
+			},
+		)
+		.detach();
+		host
+	});
+	let any_window = *window.deref();
+	let host = window.root(&mut test_app).expect("host root");
+	let cx = VisualTestContext::from_window(any_window, &test_app).into_mut();
+	let timeline = cx.read(|app| host.read(app).timeline.clone());
+	cx.update(|_window, cx| {
+		timeline.update(cx, |timeline, _cx| {
+			timeline.state.select_range([ClipId(1), ClipId(2)]);
+		});
+	});
+
+	cx.simulate_click(gpui_kit::point(px(400.0), px(100.0)), Modifiers::none());
+	cx.run_until_parked();
+
+	assert!(cx.read(|app| timeline.read(app).state.selection.is_empty()));
+	assert!(
+		cx.read(|app| host.read(app).events.clone())
+			.contains(&TimelineEvent::SelectionChanged)
+	);
+}

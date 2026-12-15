@@ -2879,7 +2879,7 @@ impl RealEngine {
 	/// (called from the engine tick; the window lets a burst of edits
 	/// coalesce into one serialization + one worker load).
 	fn flush_snapshot_if_due(&mut self, cx: &mut Context<Self>) {
-		let Some(revision) = self.pending_snapshot.take() else {
+		let Some(revision) = self.pending_snapshot else {
 			return;
 		};
 		let due = match self.last_snapshot_push {
@@ -2889,6 +2889,7 @@ impl RealEngine {
 		if !due {
 			return;
 		}
+		self.pending_snapshot = None;
 		let Some(project) = self.project.clone() else {
 			return;
 		};
@@ -3703,11 +3704,11 @@ impl EngineGateway for RealEngine {
 		self.drain_thumbnails();
 		self.drain_proxy_runs(cx);
 		self.drain_multicam_frames(cx);
-		self.schedule_full_res(Monitor::Source, cx);
-		self.schedule_full_res(Monitor::Program, cx);
 		// Debounced snapshot upload: burst edits (multicam switching)
 		// coalesce into one worker load instead of per-edit serialization.
 		self.flush_snapshot_if_due(cx);
+		self.schedule_full_res(Monitor::Source, cx);
+		self.schedule_full_res(Monitor::Program, cx);
 		cx.notify();
 	}
 }
@@ -5020,11 +5021,32 @@ impl AppEngine for RealEngine {
 		if self.clip_track_locked(block) {
 			return;
 		}
-		let result = if ripple {
-			graphops::ripple_delete_clip(&project, block)
-		} else {
-			graphops::delete_clip(&project, block)
-		};
+		// Delete the whole transitive link group, not just the clicked half
+		// of an A/V pair. Gather first because each removal drops its edges.
+		let mut targets = Vec::new();
+		let mut stack = vec![block];
+		let mut seen = BTreeSet::from([block]);
+		while let Some(node) = stack.pop() {
+			if !self.clip_track_locked(node) {
+				targets.push(node);
+			}
+			for other in project.block_links(node) {
+				if project.node_kind(other) == Some(NodeKind::Clip) && seen.insert(other) {
+					stack.push(other);
+				}
+			}
+		}
+		let mut result = Ok(());
+		for target in targets {
+			result = if ripple {
+				graphops::ripple_delete_clip(&project, target)
+			} else {
+				graphops::delete_clip(&project, target)
+			};
+			if result.is_err() {
+				break;
+			}
+		}
 		self.apply_edit(
 			result,
 			if ripple {
@@ -5034,6 +5056,13 @@ impl AppEngine for RealEngine {
 			},
 			cx,
 		);
+		let selected = self.selected_clips.clone();
+		self.selected_clips = selected
+			.into_iter()
+			.filter(|id| self.clip_block(*id).is_some())
+			.collect();
+		self.selected_clip = (self.selected_clips.len() == 1).then(|| self.selected_clips[0]);
+		self.selected_graph_node = self.selected_clip.map(|clip| clip.0);
 	}
 
 	/// Copy the selected clips to the engine clipboard (C++ Copy): the
@@ -7860,6 +7889,7 @@ mod session_smoke_tests {
 	use crate::widgets::project_explorer::ProjectDataSource;
 	use crate::widgets::timeline::{Frame, TimelineDataSource};
 	use gpui_kit::TestAppContext;
+	use std::time::Duration;
 
 	/// Serializes the tests that generate media files and render frames
 	/// (process-global engine state: FFmpeg encode + render manager).
@@ -7969,6 +7999,283 @@ mod session_smoke_tests {
 	/// sequence starts empty, so the picture is black; with a clip of real
 	/// media on the video track the same render produces the decoded
 	/// footage (known content, non-black).
+	#[gpui_kit::test]
+	async fn deleting_a_clip_also_deletes_its_link_group(cx: &mut gpui_kit::TestAppContext) {
+		let _lock = crate::oakui::graphops::test_lock();
+		let engine = cx.update(|cx| cx.new(RealEngine::create));
+		cx.update(|app| engine.update(app, |engine, cx| engine.new_project(cx)));
+		cx.update(|app| {
+			engine.update(app, |engine, cx| {
+				engine.import_footage(test_media(), cx).expect("import")
+			})
+		});
+		let name = test_media()
+			.file_name()
+			.unwrap()
+			.to_string_lossy()
+			.into_owned();
+		let entry = cx
+			.read(|app| {
+				engine
+					.read(app)
+					.roots()
+					.into_iter()
+					.find(|e| e.name.as_ref() == name)
+			})
+			.expect("imported footage is listed")
+			.id;
+		cx.update(|app| {
+			engine.update(app, |engine, cx| {
+				engine.drop_footage(entry, TrackKind::Video, 0, Frame(40), cx)
+			})
+		});
+		let (video, video_idx, audio_idx) = cx.read(|app| {
+			let engine = engine.read(app);
+			let video_idx = engine
+				.tracks
+				.iter()
+				.position(|t| t.kind == TrackKind::Video && !t.clips.is_empty())
+				.expect("video track");
+			let audio_idx = engine
+				.tracks
+				.iter()
+				.position(|t| t.kind == TrackKind::Audio && !t.clips.is_empty())
+				.expect("linked audio track");
+			(engine.tracks[video_idx].clips[0].id, video_idx, audio_idx)
+		});
+		cx.update(|app| {
+			engine.update(app, |engine, cx| {
+				engine.set_selected_clips(vec![video], cx);
+				engine.delete_clip(video, false, cx);
+			})
+		});
+		assert!(cx.read(|app| engine.read(app).tracks[video_idx].clips.is_empty()));
+		assert!(cx.read(|app| engine.read(app).tracks[audio_idx].clips.is_empty()));
+		assert!(cx.read(|app| engine.read(app).selected_clips.is_empty()));
+	}
+
+	#[gpui_kit::test]
+	async fn moving_a_multi_selection_drags_the_whole_group(cx: &mut gpui_kit::TestAppContext) {
+		let _lock = crate::oakui::graphops::test_lock();
+		let engine = cx.update(|cx| cx.new(RealEngine::create));
+		cx.update(|app| engine.update(app, |engine, cx| engine.new_project(cx)));
+		cx.update(|app| {
+			engine.update(app, |engine, cx| {
+				engine.import_footage(test_media(), cx).expect("import")
+			})
+		});
+		let name = test_media()
+			.file_name()
+			.unwrap()
+			.to_string_lossy()
+			.into_owned();
+		let entry = cx
+			.read(|app| {
+				engine
+					.read(app)
+					.roots()
+					.into_iter()
+					.find(|e| e.name.as_ref() == name)
+			})
+			.expect("imported footage is listed")
+			.id;
+		for start in [40, 600] {
+			cx.update(|app| {
+				engine.update(app, |engine, cx| {
+					engine.drop_footage(entry, TrackKind::Video, 0, Frame(start), cx)
+				})
+			});
+		}
+		let (v1, v2, a1, a2, video_idx, audio_idx) = cx.read(|app| {
+			let engine = engine.read(app);
+			let video_idx = engine
+				.tracks
+				.iter()
+				.position(|t| t.kind == TrackKind::Video && t.clips.len() == 2)
+				.expect("video track");
+			let audio_idx = engine
+				.tracks
+				.iter()
+				.position(|t| t.kind == TrackKind::Audio && t.clips.len() == 2)
+				.expect("audio track");
+			let mut videos: Vec<(i64, ClipId)> = engine.tracks[video_idx]
+				.clips
+				.iter()
+				.map(|c| (c.range.start.0, c.id))
+				.collect();
+			videos.sort();
+			let mut audios: Vec<(i64, ClipId)> = engine.tracks[audio_idx]
+				.clips
+				.iter()
+				.map(|c| (c.range.start.0, c.id))
+				.collect();
+			audios.sort();
+			(
+				videos[0].1,
+				videos[1].1,
+				audios[0].1,
+				audios[1].1,
+				video_idx,
+				audio_idx,
+			)
+		});
+		cx.update(|app| {
+			engine.update(app, |engine, cx| {
+				engine.set_selected_clips(vec![v1, v2], cx);
+				engine.apply_timeline_event(
+					&TimelineEvent::ClipMoveRequested {
+						clip: v1,
+						new_track: video_idx,
+						new_start: Frame(80),
+					},
+					cx,
+				);
+			})
+		});
+		let starts = |cx: &mut gpui_kit::TestAppContext, id: ClipId, track: usize| {
+			cx.read(|app| {
+				engine.read(app).tracks[track]
+					.clips
+					.iter()
+					.find(|c| c.id == id)
+					.map(|c| c.range.start.0)
+			})
+		};
+		assert_eq!(starts(cx, v1, video_idx), Some(80));
+		assert_eq!(starts(cx, v2, video_idx), Some(640));
+		assert_eq!(starts(cx, a1, audio_idx), Some(80));
+		assert_eq!(starts(cx, a2, audio_idx), Some(640));
+	}
+
+	#[gpui_kit::test]
+	async fn snapshot_debounce_keeps_the_revision_until_it_is_due(
+		cx: &mut gpui_kit::TestAppContext,
+	) {
+		let engine = cx.update(|cx| cx.new(RealEngine::create));
+		cx.update(|app| {
+			engine.update(app, |engine, cx| {
+				engine.pending_snapshot = Some(7);
+				engine.last_snapshot_push = Some(std::time::Instant::now());
+				engine.flush_snapshot_if_due(cx);
+			})
+		});
+		assert_eq!(
+			cx.read(|app| engine.read(app).pending_snapshot),
+			Some(7),
+			"an edit inside the debounce window must remain queued for a later tick"
+		);
+	}
+
+	#[gpui_kit::test]
+	async fn deleted_and_replaced_clips_update_the_paused_frame(cx: &mut gpui_kit::TestAppContext) {
+		let _engine_lock = crate::oakui::graphops::test_lock();
+		let _media = media_lock();
+		let engine = cx.update(|cx| cx.new(RealEngine::create));
+		cx.update(|app| engine.update(app, |engine, cx| engine.new_project(cx)));
+
+		let media =
+			std::env::temp_dir().join(format!("oakapp_ghostclip_{}.mp4", std::process::id()));
+		crate::testmedia::write_test_clip(&media, 64, 64, 10, 10).expect("test clip");
+		let (clip, footage) = cx.update(|app| {
+			engine.update(app, |engine, _cx| {
+				let project = engine.project.clone().unwrap();
+				let seq = engine.sequence.unwrap();
+				let footage = graphops::import_footage(&project, &media).expect("import");
+				let clip = graphops::place_footage_clip(
+					&project,
+					seq,
+					footage,
+					DomainTrackKind::Video,
+					0,
+					0,
+					10,
+					0,
+				)
+				.expect("place the clip");
+				engine.refresh_sequence_info();
+				engine.rebuild_timeline();
+				(ClipId(clip.raw()), footage)
+			})
+		});
+		cx.update(|app| {
+			engine.update(app, |engine, cx| {
+				engine.push_graph_snapshot();
+				engine.flush_snapshot_if_due(cx);
+			})
+		});
+		let frame_bytes = |cx: &mut gpui_kit::TestAppContext| -> Vec<u8> {
+			cx.read(|app| {
+				engine
+					.read(app)
+					.cpu_frame(Monitor::Program, app)
+					.as_bytes(0)
+					.expect("frame bytes")
+					.to_vec()
+			})
+		};
+		let original = frame_bytes(cx);
+
+		cx.update(|app| {
+			engine.update(app, |engine, cx| {
+				engine.delete_clip(clip, false, cx);
+				engine.last_snapshot_push = Some(std::time::Instant::now());
+			})
+		});
+		let mut pumps = 0usize;
+		loop {
+			pumps += 1;
+			cx.update(|app| engine.update(app, |engine, cx| engine.tick(cx)));
+			if frame_bytes(cx) != original {
+				break;
+			}
+			assert!(
+				pumps < 5000,
+				"deleted clip is still visible after {pumps} ticks"
+			);
+			std::thread::sleep(Duration::from_millis(10));
+		}
+
+		cx.update(|app| {
+			engine.update(app, |engine, cx| {
+				let project = engine.project.clone().unwrap();
+				let seq = engine.sequence.unwrap();
+				graphops::place_footage_clip(
+					&project,
+					seq,
+					footage,
+					DomainTrackKind::Video,
+					0,
+					0,
+					10,
+					0,
+				)
+				.expect("cover the gap with the same clip");
+				engine.apply_edit(Ok(()), "replace clip", cx);
+				engine.last_snapshot_push = Some(std::time::Instant::now());
+			})
+		});
+		let mut pumps = 0usize;
+		loop {
+			pumps += 1;
+			cx.update(|app| engine.update(app, |engine, cx| engine.tick(cx)));
+			let bytes = frame_bytes(cx);
+			if bytes
+				.chunks_exact(4)
+				.any(|px| px[..3].iter().any(|&channel| channel != 0))
+			{
+				break;
+			}
+			assert!(
+				pumps < 5000,
+				"covered gap is still black after {pumps} ticks"
+			);
+			std::thread::sleep(Duration::from_millis(10));
+		}
+
+		quercus_engine_rs::node::undo_clear();
+		let _ = std::fs::remove_file(&media);
+	}
+
 	#[test]
 	fn real_render_frame_e2e() {
 		// The render manager and `create_project` reach the same process-global

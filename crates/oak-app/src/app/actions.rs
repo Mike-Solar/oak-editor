@@ -100,6 +100,7 @@ impl<E: AppEngine> OakApp<E> {
 			A::RippleDelete => self.delete_timeline_selection(true, cx),
 			A::SelectAll => self.select_all_clips(cx),
 			A::DeselectAll => self.deselect_all_clips(cx),
+			A::SelectAfterPlayhead => self.select_after_playhead(cx),
 			A::SplitAtPlayhead => self
 				.engine
 				.update(cx, |engine, cx| engine.split_at_playhead(cx)),
@@ -446,6 +447,33 @@ impl<E: AppEngine> OakApp<E> {
 		});
 		self.engine
 			.update(cx, |engine, cx| engine.set_selected_clips(Vec::new(), cx));
+	}
+
+	/// 编辑 → 选择播放头之后的全部 clip（Shift+A）。
+	pub(crate) fn select_after_playhead(&mut self, cx: &mut Context<Self>) {
+		let playhead = self.engine.read(cx).clock_frame(Monitor::Program, cx);
+		let ids: Vec<ClipId> = {
+			let engine = self.engine.read(cx);
+			let mut ids = Vec::new();
+			for index in 0..engine.track_count() {
+				if let Some(track) = engine.track(index) {
+					ids.extend(
+						track
+							.clips()
+							.iter()
+							.filter(|clip| clip.range().end > playhead)
+							.map(|clip| clip.id()),
+					);
+				}
+			}
+			ids
+		};
+		self.timeline.update(cx, |view, cx| {
+			view.state.select_range(ids.iter().copied());
+			cx.notify();
+		});
+		self.engine
+			.update(cx, |engine, cx| engine.set_selected_clips(ids, cx));
 	}
 
 	/// 视图 → 放大/缩小: scale the timeline zoom by `factor` around its left
