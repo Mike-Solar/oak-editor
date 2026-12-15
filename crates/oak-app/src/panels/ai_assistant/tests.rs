@@ -2430,3 +2430,235 @@ async fn a_successful_run_still_renders_the_report(cx: &mut TestAppContext) {
 		});
 	});
 }
+
+/// Multi-field happy path: updating name, width, height, and fps together in
+/// one transaction mutates the real project settings and a single undo restores
+/// the entire original state.
+#[test]
+fn real_sequence_set_format_multi_field_update_and_single_undo_restores_all() {
+	let _g = crate::oakui::graphops::test_lock();
+	graphops::undo_clear();
+	let (mut adapter, _project, seq_id) = real_tool_fixture();
+
+	let before = adapter
+		.sequence_get_settings(json!({ "sequence": seq_id }))
+		.expect("before");
+	let depth = graphops::undo_count();
+	let index = graphops::undo_index();
+
+	adapter.txn_begin("sequence.set_format").expect("begin");
+	let reply = adapter
+		.sequence_set_format(json!({
+			"sequence": seq_id,
+			"name": "Cinema Master",
+			"width": 3840,
+			"height": 2160,
+			"fps": 24
+		}))
+		.expect("multi-field set_format");
+	adapter.txn_commit().expect("commit");
+
+	assert_eq!(reply["undoable"], json!(true));
+	assert_eq!(graphops::undo_count(), depth + 1);
+	assert_eq!(graphops::undo_index(), index + 1);
+
+	let after = adapter
+		.sequence_get_settings(json!({ "sequence": seq_id }))
+		.expect("after");
+	assert_eq!(after["name"], json!("Cinema Master"));
+	assert_eq!(after["width"], json!(3840));
+	assert_eq!(after["height"], json!(2160));
+	assert_eq!(
+		(after["rate"]["num"].as_i64(), after["rate"]["den"].as_i64()),
+		(Some(24), Some(1))
+	);
+
+	assert!(graphops::undo_undo(), "single undo must step the stack");
+	let reverted = adapter
+		.sequence_get_settings(json!({ "sequence": seq_id }))
+		.expect("reverted");
+	assert_eq!(
+		reverted, before,
+		"single undo must restore name, width, height, fps, and interlaced"
+	);
+}
+
+/// Invalid width of 0 is rejected, leaves project settings unchanged, and does
+/// not touch the undo stack.
+#[test]
+fn real_sequence_set_format_invalid_width_zero_rejected() {
+	let _g = crate::oakui::graphops::test_lock();
+	graphops::undo_clear();
+	let (mut adapter, _project, seq_id) = real_tool_fixture();
+
+	let before = adapter
+		.sequence_get_settings(json!({ "sequence": seq_id }))
+		.expect("before");
+	let depth = graphops::undo_count();
+	let index = graphops::undo_index();
+
+	let err = adapter
+		.sequence_set_format(json!({ "sequence": seq_id, "width": 0 }))
+		.expect_err("width=0 must be rejected");
+	assert!(
+		err.message.contains("positive integer"),
+		"error must say width must be positive: {}",
+		err.message
+	);
+
+	let after = adapter
+		.sequence_get_settings(json!({ "sequence": seq_id }))
+		.expect("after");
+	assert_eq!(
+		before, after,
+		"project must be unchanged after rejected width"
+	);
+	assert_eq!(
+		graphops::undo_count(),
+		depth,
+		"undo stack count must not change"
+	);
+	assert_eq!(
+		graphops::undo_index(),
+		index,
+		"undo stack index must not change"
+	);
+}
+
+/// Invalid height of 0 is rejected, leaves project settings unchanged, and does
+/// not touch the undo stack.
+#[test]
+fn real_sequence_set_format_invalid_height_zero_rejected() {
+	let _g = crate::oakui::graphops::test_lock();
+	graphops::undo_clear();
+	let (mut adapter, _project, seq_id) = real_tool_fixture();
+
+	let before = adapter
+		.sequence_get_settings(json!({ "sequence": seq_id }))
+		.expect("before");
+	let depth = graphops::undo_count();
+	let index = graphops::undo_index();
+
+	let err = adapter
+		.sequence_set_format(json!({ "sequence": seq_id, "height": 0 }))
+		.expect_err("height=0 must be rejected");
+	assert!(
+		err.message.contains("positive integer"),
+		"error must say height must be positive: {}",
+		err.message
+	);
+
+	let after = adapter
+		.sequence_get_settings(json!({ "sequence": seq_id }))
+		.expect("after");
+	assert_eq!(
+		before, after,
+		"project must be unchanged after rejected height"
+	);
+	assert_eq!(
+		graphops::undo_count(),
+		depth,
+		"undo stack count must not change"
+	);
+	assert_eq!(
+		graphops::undo_index(),
+		index,
+		"undo stack index must not change"
+	);
+}
+
+/// Zero frame rate is rejected, leaves project settings unchanged, and does not
+/// touch the undo stack.
+#[test]
+fn real_sequence_set_format_invalid_fps_zero_rejected() {
+	let _g = crate::oakui::graphops::test_lock();
+	graphops::undo_clear();
+	let (mut adapter, _project, seq_id) = real_tool_fixture();
+
+	let before = adapter
+		.sequence_get_settings(json!({ "sequence": seq_id }))
+		.expect("before");
+	let depth = graphops::undo_count();
+	let index = graphops::undo_index();
+
+	let err = adapter
+		.sequence_set_format(json!({ "sequence": seq_id, "fps": 0 }))
+		.expect_err("fps=0 must be rejected");
+	assert!(
+		err.message.contains("positive"),
+		"error must say fps must be positive: {}",
+		err.message
+	);
+
+	let after = adapter
+		.sequence_get_settings(json!({ "sequence": seq_id }))
+		.expect("after");
+	assert_eq!(
+		before, after,
+		"project must be unchanged after rejected fps"
+	);
+	assert_eq!(
+		graphops::undo_count(),
+		depth,
+		"undo stack count must not change"
+	);
+	assert_eq!(
+		graphops::undo_index(),
+		index,
+		"undo stack index must not change"
+	);
+}
+
+/// **Host-level rejection**: a well-formed call naming a sequence that does
+/// not exist passes argument parsing and is refused by `OppHost` itself
+/// (`sequence_of` → `ENTITY_NOT_FOUND`) *inside* the open transaction. The
+/// refusal must leave both the project settings and the undo stack exactly
+/// as they were — the parser-level zero-value cases above never reach the
+/// host, so they cannot prove this leg.
+#[test]
+fn real_sequence_set_format_unknown_sequence_rejected_without_touching_undo() {
+	let _g = crate::oakui::graphops::test_lock();
+	graphops::undo_clear();
+	let (mut adapter, _project, seq_id) = real_tool_fixture();
+
+	let before = adapter
+		.sequence_get_settings(json!({ "sequence": seq_id }))
+		.expect("before");
+	let depth = graphops::undo_count();
+	let index = graphops::undo_index();
+
+	adapter.txn_begin("sequence.set_format").expect("begin");
+	let err = adapter
+		.sequence_set_format(json!({ "sequence": "no-such-sequence", "fps": 24 }))
+		.expect_err("unknown sequence must be rejected by the host");
+	adapter.txn_abort().expect("abort the refused transaction");
+
+	assert_eq!(
+		err.code,
+		oak_ai_tools::error::CODE_NOT_FOUND,
+		"host ENTITY_NOT_FOUND must surface as NOT_FOUND: {err:?}"
+	);
+	assert!(
+		err.message.contains("entity not found"),
+		"error must name the missing entity: {}",
+		err.message
+	);
+
+	let after = adapter
+		.sequence_get_settings(json!({ "sequence": seq_id }))
+		.expect("after");
+	assert_eq!(
+		before, after,
+		"project must be unchanged after host-rejected set_format"
+	);
+	assert_eq!(
+		graphops::undo_count(),
+		depth,
+		"undo stack count must not change"
+	);
+	assert_eq!(
+		graphops::undo_index(),
+		index,
+		"undo stack index must not change"
+	);
+}
