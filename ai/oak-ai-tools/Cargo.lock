@@ -2992,8 +2992,9 @@ dependencies = [
 
 [[package]]
 name = "ocio-rs"
-version = "0.2.1"
-source = "git+https://github.com/Mike-Solar/ocio-rs.git?rev=30338c6a169bbbada862fb3ac256e79b656159cf#30338c6a169bbbada862fb3ac256e79b656159cf"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "618c07d5d666139deb1c3032b9de5f6b4ffb3203e102716ad87cacf6455107e6"
 dependencies = [
  "ocio-sys",
  "thiserror 1.0.69",
@@ -3001,8 +3002,9 @@ dependencies = [
 
 [[package]]
 name = "ocio-sys"
-version = "0.2.1"
-source = "git+https://github.com/Mike-Solar/ocio-rs.git?rev=30338c6a169bbbada862fb3ac256e79b656159cf#30338c6a169bbbada862fb3ac256e79b656159cf"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8eb7fc9fb0d5b255278fc7b6d68dcc85150fc8b86a9deab85d92246b74016b39"
 dependencies = [
  "cc",
  "cmake",
@@ -3288,9 +3290,9 @@ checksum = "d55d956fa96f5ec02be2e13af0e20391a5aa83d6a074e3ad368959d0fab299ea"
 
 [[package]]
 name = "quercus-audio"
-version = "0.7.1"
+version = "0.7.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "157417b5a0e1c0cc5d46fd08f59d7cde901c1dd20cf7d59f5ae42f64ad14b5fd"
+checksum = "54a380fca199b7ea7d55b08b4ffc6a79c2f2513d895b4d157909f2418b743857"
 dependencies = [
  "cpal",
  "ffmpeg-next",
@@ -3301,12 +3303,13 @@ dependencies = [
 
 [[package]]
 name = "quercus-codec"
-version = "0.7.1"
+version = "0.7.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bb2d994cc871af0e2c105c51cef7ffb3324549dabaf4c73bb75c42fc940c83e2"
+checksum = "679bbe3b37599269803c56acd00eff7ccd6c5908717022b5e53ac52634325d1a"
 dependencies = [
  "ffmpeg-next",
  "quercus-core",
+ "quercus-ffmpeg-link",
  "subparse",
  "thiserror 2.0.21",
  "windows",
@@ -3314,9 +3317,9 @@ dependencies = [
 
 [[package]]
 name = "quercus-core"
-version = "0.7.1"
+version = "0.7.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5e471544c5e6bffc71cb13703ea26df5f1227ca7e17b6c97327c29e0ef426eb4"
+checksum = "5b860c04e1b344f115c91943658e706fb42777f7ac2ebaddcc348339c87c34dc"
 dependencies = [
  "ash",
  "half",
@@ -3337,9 +3340,9 @@ dependencies = [
 
 [[package]]
 name = "quercus-engine"
-version = "0.7.1"
+version = "0.7.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9c0392bc7fb28ab5150345fa3d14ca434963565af6a54870660d6601ca215d58"
+checksum = "110bcdd3e392ab2bff07166d1e7da1f1914a2bf6d74438f791af140804fbe991"
 dependencies = [
  "libc",
  "quercus-audio",
@@ -3359,19 +3362,25 @@ dependencies = [
 
 [[package]]
 name = "quercus-engine-rs"
-version = "0.7.1"
+version = "0.7.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "209251fc32bc886bbd9ce4d0b599205aae4718bd1fc05fdf6dac6cb166669bfd"
+checksum = "1a7e4c5d673fb58a71c1a5db3d793e438800d33c752a0c9c56a0fc21d2e6cc5b"
 dependencies = [
  "quercus-engine",
  "thiserror 2.0.21",
 ]
 
 [[package]]
-name = "quercus-node"
-version = "0.7.1"
+name = "quercus-ffmpeg-link"
+version = "0.7.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5e6a6c37a96f91177ae94b3d577ffa3f961dc9e2f0b55a9b55c50a1ca788fce3"
+checksum = "3622e31ab1e255df8a42422c15ec3c801d2e77777e678fc5f56b17e738ac15cb"
+
+[[package]]
+name = "quercus-node"
+version = "0.7.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "db09d48180f17eb6db4baf34c0dd164370d516a7eb9a8aa599736dacc2e3c437"
 dependencies = [
  "quercus-codec",
  "quercus-core",
@@ -3381,9 +3390,9 @@ dependencies = [
 
 [[package]]
 name = "quercus-ofx-plugin"
-version = "0.7.1"
+version = "0.7.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0f340e4f4a1dd7f4e19c59ab22476f52c51195fea9bb48c7a598874619febcf2"
+checksum = "49985d3f9036e07cfa5f06cb4e318cdd3b34d4e51849425d5c9e28c1673ffd22"
 dependencies = [
  "cc",
  "libc",
@@ -3398,9 +3407,9 @@ dependencies = [
 
 [[package]]
 name = "quercus-otio"
-version = "0.7.1"
+version = "0.7.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "485c8a4375b0c8c445df0bb0e76c22454f3b32fdf81846f9eef2d26f38738a52"
+checksum = "9e9e3d2474c97a139d5a3a546397c604dd4b1d754ad9df999de97f00e7f97b75"
 dependencies = [
  "quercus-core",
  "quick-xml",
@@ -3411,9 +3420,9 @@ dependencies = [
 
 [[package]]
 name = "quercus-render"
-version = "0.7.1"
+version = "0.7.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "eec57b946aded5a10751f4f521693dda94c7c47f53ec50e11c5fa9d5c71b842c"
+checksum = "41968ad7fe6937c2a2f486012ff134f899307288f4ceec4fe7a543918839b5aa"
 dependencies = [
  "cosmic-text",
  "libc",
@@ -3430,9 +3439,9 @@ dependencies = [
 
 [[package]]
 name = "quercus-storage"
-version = "0.7.1"
+version = "0.7.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9a9946e8652988f738086671fe45fb9eefb01823ca2d63ccf246b566c014723c"
+checksum = "4536a95f9e269c2d9424eb5a87141b32a99f6313840f75e24a9974b8528430d7"
 dependencies = [
  "chrono",
  "quercus-core",
@@ -3448,9 +3457,9 @@ dependencies = [
 
 [[package]]
 name = "quercus-task"
-version = "0.7.1"
+version = "0.7.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5cd1d06c03852ba5eabe1fd1a1681060394f45e47400cde0c2d91abc7a67b202"
+checksum = "ac2f16fefa1a35ebfc0c9328550cea8d7fe51478d6c3eead24a03b0f2bea08dc"
 dependencies = [
  "quercus-codec",
  "quercus-core",
@@ -3463,9 +3472,9 @@ dependencies = [
 
 [[package]]
 name = "quercus-timeline"
-version = "0.7.1"
+version = "0.7.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8e5c4cf822d4b8a063bef2ac20b04b2555c97d61b761431f5e8da6f085a09072"
+checksum = "5ff40b79efcfe2a49a22ab3373ff231fa90e9900c9e8d596630468686e43c3ad"
 dependencies = [
  "quercus-core",
  "quercus-node",
@@ -3475,9 +3484,9 @@ dependencies = [
 
 [[package]]
 name = "quercus-undo"
-version = "0.7.1"
+version = "0.7.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d4c9bf527e576f4e5c171d8b804e84c62e344a27f2c3d112d3cef8e8d560499e"
+checksum = "9a9d40b2bb8466d07ea6cffd697cd895709caf342ad5370a0fff3578f7e2a0d9"
 dependencies = [
  "thiserror 2.0.21",
 ]

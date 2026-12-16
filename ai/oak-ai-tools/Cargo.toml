@@ -27,18 +27,13 @@ thiserror = "2"
 # The real engine backend. Use the published SDK so Cargo can resolve the
 # default feature set without the retired in-repo SDK or the engine submodule.
 # The alias keeps the existing sdk backend's crate paths unchanged.
-oak-engine-rust-sdk = { package = "quercus-engine-rs", version = "=0.7.1", optional = true, features = ["ffmpeg-static"] }
+oak-engine-rust-sdk = { package = "quercus-engine-rs", version = "=0.7.2", optional = true, features = ["ffmpeg-static"] }
 
 [features]
 default = []
 sdk = ["dep:oak-engine-rust-sdk"]
 
-# This crate is a standalone workspace, so the repository root's
-# `[patch.crates-io]` does not apply here and the sdk feature would pull
-# the crates.io `ocio-rs`/`ocio-sys` release — whose vendored yaml-cpp
-# fails to compile on modern GCC (missing <cstdint>) and misdetects a
-# system zlib-ng. Mirror the root patch (same fork, same rev) so both
-# workspaces build the engine from identical sources; see the root
+# ocio-rs: no patch. Quercus 0.7.2 requires ocio-rs 0.3, whose crates.io
+# release carries the GCC >= 16 (yaml-cpp <cstdint>), zlib-ng and aarch64
+# `c_char` fixes that the old 0.2.1 fork used to backport; see the root
 # Cargo.toml for the full rationale.
-[patch.crates-io]
-ocio-rs = { git = "https://github.com/Mike-Solar/ocio-rs.git", rev = "30338c6a169bbbada862fb3ac256e79b656159cf" }

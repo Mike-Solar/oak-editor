@@ -17,6 +17,7 @@
 //! [`ToolError::unsupported`] with a gap id from [`super::gaps`].
 
 use super::Counters;
+use oak_engine_rust_sdk::audio::analyze_samples;
 use oak_engine_rust_sdk::codec::{Codec, Format, decoder_probe};
 use oak_engine_rust_sdk::effect::{
 	NODE_FLAG_AUDIO_EFFECT, NODE_FLAG_DONT_SHOW_IN_CREATE_MENU, NODE_FLAG_VIDEO_EFFECT,
@@ -31,7 +32,7 @@ use oak_engine_rust_sdk::render::{
 };
 use oak_engine_rust_sdk::task::{self, TaskState};
 use oak_engine_rust_sdk::timeline;
-use oak_engine_rust_sdk::types::PixelFormat;
+use oak_engine_rust_sdk::types::{PixelFormat, TimeRange as SdkTimeRange};
 use serde_json::{Value, json};
 use std::fs;
 
@@ -39,21 +40,29 @@ use crate::backend::EngineBackend;
 use crate::error::{
 	CODE_BACKEND, CODE_INTERNAL, CODE_IO, CODE_NOTHING_TO_UNDO, CODE_STATE, ToolError,
 };
-use crate::render::frame_summary;
+use crate::render::{
+	AUDIO_DECIBEL_FLOOR, DEFAULT_AUDIO_LEVEL_RESOLUTION, MAX_AUDIO_LEVEL_RESOLUTION,
+	analyze_interleaved_audio_levels, deinterleave_sanitized, frame_summary, linear_to_db,
+};
 use crate::timecode::{Rat, TimeContext};
 use crate::tools;
 use crate::tools::render_tools::FrameTarget;
 use crate::tools::timeline::{Side, TransitionType};
 
 use super::{
-	GAP_NODE_INPUT_ENUM, GAP_NODE_STRING_PARAM, GAP_RENDER_AUDIO_SAMPLES, GAP_TIMELINE_MARKERS,
-	GAP_TRACK_INSERT_INDEX, GAP_TRANSITION_SEAM, SdkBackend,
+	GAP_NODE_INPUT_ENUM, GAP_NODE_STRING_PARAM, GAP_TIMELINE_MARKERS, GAP_TRACK_INSERT_INDEX,
+	GAP_TRANSITION_SEAM, SdkBackend,
 };
 
 /// Default frame size when `max_size` is omitted (16:9, like the mock).
 const DEFAULT_FRAME_SIZE: (u32, u32) = (320, 180);
 /// Default thumbnail height when `height` is omitted.
 const DEFAULT_THUMB_HEIGHT: u32 = 90;
+/// Default sequence mix sample rate for `render.get_audio_levels` (Hz).
+const DEFAULT_AUDIO_SAMPLE_RATE: i32 = 48_000;
+/// Default sequence mix channel layout mask for `render.get_audio_levels`
+/// (stereo left + right, matching the engine's sequence default).
+const DEFAULT_AUDIO_CHANNEL_LAYOUT: u64 = 0x3;
 /// The engine's `TrackType` codes (`OakNodeTrackType`).
 const TRACK_TYPE_VIDEO: i32 = 0;
 const TRACK_TYPE_AUDIO: i32 = 1;
@@ -1072,13 +1081,118 @@ impl EngineBackend for SdkBackend {
 		}))
 	}
 
-	fn render_get_audio_levels(&mut self, _args: &Value) -> Result<Value, ToolError> {
-		Err(ToolError::unsupported(
-			GAP_RENDER_AUDIO_SAMPLES,
-			"the engine exports no sequence audio-mix renderer (render_audio_samples has no C \
-			 wrapper), and the SDK's per-file DecoderSession cannot be combined into a \
-			 sequence mix because a block's connected source cannot be read back",
-		))
+	fn render_get_audio_levels(&mut self, args: &Value) -> Result<Value, ToolError> {
+		let parsed = tools::render_tools::parse_get_audio_levels(args)?;
+		let project = self.handle()?;
+		let sequence = self.require_node(&parsed.sequence, NodeKind::Sequence, "sequence")?;
+		let ctx = TimeContext::Sequence(parsed.sequence.clone());
+		let (in_r, in_sdk) = self.resolve_time(ctx.clone(), parsed.range.in_)?;
+		let (out_r, out_sdk) = self.resolve_time(ctx, parsed.range.out)?;
+		if out_r <= in_r {
+			return Err(ToolError::invalid_params(format!(
+				"range out {} must be greater than in {}",
+				parsed.range.out, parsed.range.in_
+			)));
+		}
+		let resolution_u64 = parsed.resolution.unwrap_or(DEFAULT_AUDIO_LEVEL_RESOLUTION);
+		if resolution_u64 > MAX_AUDIO_LEVEL_RESOLUTION {
+			return Err(ToolError::invalid_params(format!(
+				"resolution {resolution_u64} exceeds maximum allowed {MAX_AUDIO_LEVEL_RESOLUTION}"
+			)));
+		}
+		let resolution = resolution_u64 as usize;
+
+		if !manager_is_initialized() && !manager_init(RenderBackend::Threads) {
+			return Err(ToolError::backend(
+				"the engine's render manager could not be initialized (inline backend)",
+			));
+		}
+
+		let handle = task::render_audio(
+			&project,
+			sequence,
+			SdkTimeRange::new(in_sdk, out_sdk),
+			DEFAULT_AUDIO_SAMPLE_RATE,
+			DEFAULT_AUDIO_CHANNEL_LAYOUT,
+		)
+		.ok_or_else(|| ToolError::backend("the engine refused to start the audio render task"))?;
+		let ok = handle.wait();
+		let state = handle.state();
+		if !ok || state != TaskState::Succeeded {
+			return Err(ToolError::backend(format!(
+				"the audio render task finished in state {:?} ({}): {}",
+				state,
+				handle.title(),
+				handle.error()
+			)));
+		}
+		let block = handle.take_audio().ok_or_else(|| {
+			ToolError::backend("the audio render task succeeded but produced no audio block")
+		})?;
+		let info = block.info();
+		let channels = usize::try_from(info.channel_count)
+			.ok()
+			.filter(|&count| count > 0)
+			.ok_or_else(|| {
+				ToolError::backend(format!(
+					"the engine returned an audio block with invalid channel count {}",
+					info.channel_count
+				))
+			})?;
+		let samples = block.samples();
+		let summary = analyze_interleaved_audio_levels(&samples, channels, resolution);
+		let planar = deinterleave_sanitized(&samples, channels);
+		let lanes: Vec<&[f32]> = planar.iter().map(Vec::as_slice).collect();
+		let engine_stats = analyze_samples(&lanes);
+
+		let finite_non_neg = |v: f64| if v.is_finite() && v > 0.0 { v } else { 0.0 };
+		let finite_db = |v: f64| {
+			if v.is_finite() {
+				v.max(AUDIO_DECIBEL_FLOOR)
+			} else {
+				AUDIO_DECIBEL_FLOOR
+			}
+		};
+
+		let peak_linear = finite_non_neg(engine_stats.max_peak_linear);
+		let peak_db = linear_to_db(peak_linear);
+		let integrated_lufs = finite_db(engine_stats.integrated_lufs);
+		let silence = summary.frame_count == 0 || engine_stats.silence;
+		let channel_stats: Vec<Value> = engine_stats
+			.channels
+			.iter()
+			.map(|ch| {
+				json!({
+					"peak_linear": finite_non_neg(ch.peak_linear),
+					"peak_db": finite_db(ch.peak_db),
+					"rms_linear": finite_non_neg(ch.rms_linear),
+					"rms_db": finite_db(ch.rms_db),
+				})
+			})
+			.collect();
+
+		Ok(json!({
+			"sequence": parsed.sequence,
+			"range": {
+				"in": in_r.to_json(),
+				"out": out_r.to_json(),
+			},
+			"resolution": resolution,
+			"sample_rate": info.sample_rate,
+			"channels": channels,
+			"frame_count": summary.frame_count,
+			"levels": summary.levels,
+			"rms": summary.rms,
+			"peaks": summary.peaks_base64(),
+			"peak_linear": peak_linear,
+			"peak_db": peak_db,
+			"rms_linear": summary.rms_linear,
+			"rms_db": summary.rms_db,
+			"integrated_lufs": integrated_lufs,
+			"silence": silence,
+			"channel_stats": channel_stats,
+			"backend": "sdk",
+		}))
 	}
 
 	// --- export / edit -------------------------------------------------

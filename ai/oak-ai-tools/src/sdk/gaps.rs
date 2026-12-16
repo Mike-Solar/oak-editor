@@ -34,17 +34,6 @@ pub const GAP_TIMELINE_MARKERS: &str = "GAP_TIMELINE_MARKERS";
 /// ignore, so this is an explicit gap for the lead to rule on.
 pub const GAP_TRANSITION_SEAM: &str = "GAP_TRANSITION_SEAM";
 
-/// `render.get_audio_levels`: the engine exposes no sequence audio mix.
-///
-/// Verified: `oak_render::eval::render_audio_samples` (the playback/mix
-/// entry point) has no C export — see
-/// `docs/zh/plans/engine-sdk-capability-gaps.md` "音频采样渲染". The SDK's
-/// only audio path is `codec::DecoderSession::retrieve_audio`, i.e. one
-/// media file at a time; it cannot be turned into a sequence mix without
-/// reading each block's connected source, which the SDK cannot do either
-/// ([`GAP_CLIP_SOURCE_QUERY`]).
-pub const GAP_RENDER_AUDIO_SAMPLES: &str = "GAP_RENDER_AUDIO_SAMPLES";
-
 /// Informational: the SDK cannot read a block's connected inputs.
 ///
 /// There is `oak_node_connect` / `oak_node_disconnect` but no edge query, so

@@ -281,6 +281,209 @@ pub fn frame_summary(frame: &Frame, format: &str) -> Value {
 	out
 }
 
+/// Default bucket resolution for `render.get_audio_levels` (OPP/1 section 8.6).
+pub const DEFAULT_AUDIO_LEVEL_RESOLUTION: u64 = 100;
+/// Upper bound on `render.get_audio_levels` bucket resolution to prevent
+/// unbounded allocations from malformed requests.
+pub const MAX_AUDIO_LEVEL_RESOLUTION: u64 = 16_384;
+/// Decibel floor reported for silence, matching `quercus-audio::levelmeter`.
+pub const AUDIO_DECIBEL_FLOOR: f64 = -200.0;
+/// Linear amplitude noise gate matching `quercus-audio::levelmeter` (`1e-12`).
+pub const AUDIO_SILENCE_THRESHOLD: f64 = 1e-12;
+
+/// Replaces non-finite (`NaN` / `±inf`) audio samples with silence (`0.0`).
+#[inline]
+pub fn sanitize_audio_sample(sample: f32) -> f32 {
+	if sample.is_finite() { sample } else { 0.0 }
+}
+
+/// Converts a linear amplitude (`>= 0.0`) to dBFS, clamped to
+/// [`AUDIO_DECIBEL_FLOOR`] (`-200.0`) for silence or non-finite inputs.
+pub fn linear_to_db(linear: f64) -> f64 {
+	if !linear.is_finite() || linear <= 0.0 {
+		return AUDIO_DECIBEL_FLOOR;
+	}
+	let db = 20.0 * linear.log10();
+	if db.is_finite() {
+		db.max(AUDIO_DECIBEL_FLOOR)
+	} else {
+		AUDIO_DECIBEL_FLOOR
+	}
+}
+
+/// De-interleaves an F32 audio buffer into `channels` planar lanes of equal
+/// length (`samples.len() / channels`), replacing non-finite samples with
+/// `0.0`. Trailing samples from an incomplete final frame are ignored.
+pub fn deinterleave_sanitized(samples: &[f32], channels: usize) -> Vec<Vec<f32>> {
+	if channels == 0 {
+		return Vec::new();
+	}
+	let frame_count = samples.len() / channels;
+	let mut planar = vec![Vec::with_capacity(frame_count); channels];
+	for frame in samples.chunks_exact(channels) {
+		for (ch, &sample) in frame.iter().enumerate() {
+			planar[ch].push(sanitize_audio_sample(sample));
+		}
+	}
+	planar
+}
+
+/// Bucketed and aggregate audio level analysis over an interleaved F32 buffer.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AudioLevelsSummary {
+	/// Number of interleaved channels.
+	pub channels: usize,
+	/// Number of time buckets requested.
+	pub resolution: usize,
+	/// Complete audio sample frames per channel.
+	pub frame_count: usize,
+	/// Per-bucket aggregate linear peak across all channels (`len == resolution`).
+	pub levels: Vec<f64>,
+	/// Per-bucket aggregate RMS linear level across all channels (`len == resolution`).
+	pub rms: Vec<f64>,
+	/// Channel-major per-bucket linear peaks (`channels * resolution` values:
+	/// `[ch0_b0..ch0_b{R-1}, ch1_b0..ch1_b{R-1}, ...]`) for OPP/1 section 8.6.
+	pub channel_peaks: Vec<f32>,
+	/// Overall maximum linear peak across all channels and frames.
+	pub peak_linear: f64,
+	/// Overall maximum peak in dBFS ([`AUDIO_DECIBEL_FLOOR`] for silence).
+	pub peak_db: f64,
+	/// Overall RMS across all channels and frames, linear scale.
+	pub rms_linear: f64,
+	/// Overall RMS in dBFS ([`AUDIO_DECIBEL_FLOOR`] for silence).
+	pub rms_db: f64,
+	/// Whether the entire buffer is below [`AUDIO_SILENCE_THRESHOLD`].
+	pub silence: bool,
+}
+
+impl AudioLevelsSummary {
+	/// Encodes [`Self::channel_peaks`] as standard base64 of little-endian
+	/// `f32` values (`channels * resolution * 4` bytes), matching OPP/1 §8.6.
+	pub fn peaks_base64(&self) -> String {
+		let mut bytes = Vec::with_capacity(self.channel_peaks.len() * std::mem::size_of::<f32>());
+		for &peak in &self.channel_peaks {
+			bytes.extend_from_slice(&peak.to_le_bytes());
+		}
+		base64::engine::general_purpose::STANDARD.encode(&bytes)
+	}
+}
+
+/// Aggregates interleaved F32 audio samples into `resolution` time buckets
+/// plus overall peak/RMS/silence metrics.
+///
+/// * Non-finite samples (`NaN` / `±inf`) are treated as `0.0`.
+/// * Incomplete trailing frames (`samples.len() % channels != 0`) are ignored.
+/// * When `0 < frame_count < resolution`, buckets map onto the nearest
+///   enclosing frame so short non-silent ranges never produce artificial zero
+///   gaps between populated buckets.
+pub fn analyze_interleaved_audio_levels(
+	samples: &[f32],
+	channels: usize,
+	resolution: usize,
+) -> AudioLevelsSummary {
+	if channels == 0 || resolution == 0 {
+		return AudioLevelsSummary {
+			channels,
+			resolution,
+			frame_count: 0,
+			levels: vec![0.0; resolution],
+			rms: vec![0.0; resolution],
+			channel_peaks: vec![0.0; channels.saturating_mul(resolution)],
+			peak_linear: 0.0,
+			peak_db: AUDIO_DECIBEL_FLOOR,
+			rms_linear: 0.0,
+			rms_db: AUDIO_DECIBEL_FLOOR,
+			silence: true,
+		};
+	}
+
+	let frame_count = samples.len() / channels;
+	let mut levels = vec![0.0f64; resolution];
+	let mut rms = vec![0.0f64; resolution];
+	let mut channel_peaks = vec![0.0f32; channels * resolution];
+
+	if frame_count == 0 {
+		return AudioLevelsSummary {
+			channels,
+			resolution,
+			frame_count: 0,
+			levels,
+			rms,
+			channel_peaks,
+			peak_linear: 0.0,
+			peak_db: AUDIO_DECIBEL_FLOOR,
+			rms_linear: 0.0,
+			rms_db: AUDIO_DECIBEL_FLOOR,
+			silence: true,
+		};
+	}
+
+	let mut overall_peak = 0.0f64;
+	let mut overall_sq_sum = 0.0f64;
+	for frame in samples.chunks_exact(channels) {
+		for &raw in frame {
+			let s = f64::from(sanitize_audio_sample(raw));
+			let abs = s.abs();
+			if abs > overall_peak {
+				overall_peak = abs;
+			}
+			overall_sq_sum += s * s;
+		}
+	}
+	let total_samples = (frame_count * channels) as f64;
+	let rms_linear = (overall_sq_sum / total_samples).sqrt();
+
+	let frames_u128 = frame_count as u128;
+	let res_u128 = resolution as u128;
+	for bucket in 0..resolution {
+		let start = ((bucket as u128 * frames_u128) / res_u128) as usize;
+		let end = (((bucket as u128 + 1) * frames_u128) / res_u128) as usize;
+		let (start, end) = if end > start {
+			(start, end)
+		} else {
+			let idx = start.min(frame_count - 1);
+			(idx, idx + 1)
+		};
+
+		let mut bucket_peak = 0.0f64;
+		let mut bucket_sq_sum = 0.0f64;
+		for frame_idx in start..end {
+			let base = frame_idx * channels;
+			for ch in 0..channels {
+				let sample = sanitize_audio_sample(samples[base + ch]);
+				let abs = sample.abs();
+				let slot = &mut channel_peaks[ch * resolution + bucket];
+				if abs > *slot {
+					*slot = abs;
+				}
+				let abs_f64 = f64::from(abs);
+				if abs_f64 > bucket_peak {
+					bucket_peak = abs_f64;
+				}
+				let s_f64 = f64::from(sample);
+				bucket_sq_sum += s_f64 * s_f64;
+			}
+		}
+		let bucket_samples = ((end - start) * channels) as f64;
+		levels[bucket] = bucket_peak;
+		rms[bucket] = (bucket_sq_sum / bucket_samples).sqrt();
+	}
+
+	AudioLevelsSummary {
+		channels,
+		resolution,
+		frame_count,
+		levels,
+		rms,
+		channel_peaks,
+		peak_linear: overall_peak,
+		peak_db: linear_to_db(overall_peak),
+		rms_linear,
+		rms_db: linear_to_db(rms_linear),
+		silence: overall_peak < AUDIO_SILENCE_THRESHOLD,
+	}
+}
+
 #[cfg(test)]
 mod tests {
 	use super::*;
@@ -349,5 +552,95 @@ mod tests {
 		let mut frame = Frame::black(1, 1);
 		frame.set_pixel(0, 0, [1.0, 0.0, 0.0, 1.0]);
 		assert_eq!(frame.to_bgra8(), vec![0, 0, 255, 255]);
+	}
+
+	#[test]
+	fn audio_levels_handles_empty_and_silence() {
+		let empty = analyze_interleaved_audio_levels(&[], 2, 10);
+		assert_eq!(empty.frame_count, 0);
+		assert_eq!(empty.levels, vec![0.0; 10]);
+		assert_eq!(empty.rms, vec![0.0; 10]);
+		assert_eq!(empty.channel_peaks, vec![0.0f32; 20]);
+		assert_eq!(empty.peak_linear, 0.0);
+		assert_eq!(empty.peak_db, AUDIO_DECIBEL_FLOOR);
+		assert_eq!(empty.rms_linear, 0.0);
+		assert_eq!(empty.rms_db, AUDIO_DECIBEL_FLOOR);
+		assert!(empty.silence);
+
+		let silent = analyze_interleaved_audio_levels(&vec![0.0f32; 400], 2, 8);
+		assert_eq!(silent.frame_count, 200);
+		assert!(silent.silence);
+		assert!(silent.levels.iter().all(|&v| v == 0.0));
+		assert!(silent.rms.iter().all(|&v| v == 0.0));
+		assert_eq!(silent.peak_db, AUDIO_DECIBEL_FLOOR);
+	}
+
+	#[test]
+	fn audio_levels_buckets_multichannel_and_encodes_opp_peaks() {
+		// 4 frames, 2 channels: first 2 frames silent, last 2 frames L=0.8, R=-0.25.
+		let samples = [0.0f32, 0.0, 0.0, 0.0, 0.8, -0.25, -0.8, 0.25];
+		let summary = analyze_interleaved_audio_levels(&samples, 2, 2);
+		assert_eq!(summary.frame_count, 4);
+		assert_eq!(summary.levels.len(), 2);
+		assert_eq!(summary.rms.len(), 2);
+		assert!(!summary.silence);
+		assert_eq!(summary.levels[0], 0.0);
+		assert_eq!(summary.rms[0], 0.0);
+		assert!((summary.levels[1] - 0.8).abs() < 1e-6);
+		let expected_rms = ((0.8f64 * 0.8 + 0.25 * 0.25) / 2.0).sqrt();
+		assert!((summary.rms[1] - expected_rms).abs() < 1e-6);
+		assert!((summary.peak_linear - 0.8).abs() < 1e-6);
+		assert!((summary.peak_db - 20.0 * 0.8f64.log10()).abs() < 1e-6);
+
+		// Channel-major OPP/1 peaks: [ch0_b0, ch0_b1, ch1_b0, ch1_b1]
+		let decoded = base64::engine::general_purpose::STANDARD
+			.decode(summary.peaks_base64())
+			.expect("valid base64");
+		assert_eq!(decoded.len(), 2 * 2 * 4);
+		let peaks: Vec<f32> = decoded
+			.chunks_exact(4)
+			.map(|chunk| f32::from_le_bytes(chunk.try_into().unwrap()))
+			.collect();
+		assert_eq!(peaks[0], 0.0);
+		assert!((peaks[1] - 0.8).abs() < 1e-6);
+		assert_eq!(peaks[2], 0.0);
+		assert!((peaks[3] - 0.25).abs() < 1e-6);
+	}
+
+	#[test]
+	fn audio_levels_handles_resolution_one_and_resolution_exceeding_frames() {
+		// 4 frames, mono: 2 silent frames then 2 frames at 0.5.
+		let samples = [0.0f32, 0.0, 0.5, -0.5];
+		let single = analyze_interleaved_audio_levels(&samples, 1, 1);
+		assert_eq!(single.levels.len(), 1);
+		assert!((single.levels[0] - 0.5).abs() < 1e-6);
+
+		// resolution > frame_count: no artificial zero gaps inside the active half.
+		let upsampled = analyze_interleaved_audio_levels(&samples, 1, 20);
+		assert_eq!(upsampled.levels.len(), 20);
+		assert!(upsampled.levels[..10].iter().all(|&v| v == 0.0));
+		assert!(
+			upsampled.levels[10..]
+				.iter()
+				.all(|&v| (v - 0.5).abs() < 1e-6)
+		);
+	}
+
+	#[test]
+	fn audio_levels_sanitizes_non_finite_samples_and_partial_frames() {
+		let samples = [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 0.5, 0.99];
+		let summary = analyze_interleaved_audio_levels(&samples, 2, 2);
+		// Trailing 5th sample is ignored; 2 complete stereo frames remain.
+		assert_eq!(summary.frame_count, 2);
+		assert!(summary.peak_linear.is_finite());
+		assert!(summary.peak_db.is_finite());
+		assert!(summary.rms_linear.is_finite());
+		assert!(summary.rms_db.is_finite());
+		assert!((summary.peak_linear - 0.5).abs() < 1e-6);
+		assert_eq!(summary.levels[0], 0.0);
+		assert!((summary.levels[1] - 0.5).abs() < 1e-6);
+
+		let planar = deinterleave_sanitized(&samples, 2);
+		assert_eq!(planar, vec![vec![0.0, 0.0], vec![0.0, 0.5]]);
 	}
 }
