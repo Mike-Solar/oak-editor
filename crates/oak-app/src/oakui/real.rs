@@ -6085,7 +6085,13 @@ impl AppEngine for RealEngine {
 	fn footage_length_frames(&self, id: u64) -> Option<i64> {
 		let project = self.project_ref()?;
 		let node = graphops::id_of(id)?;
-		let seconds = graphops::footage_duration_seconds(project, node)?;
+		let seconds = if graphops::node_type_id(project, node) == graphops::TEXT_FOOTAGE_TYPE_ID {
+			5.0
+		} else if project.node_kind(node) == Some(NodeKind::Sequence) {
+			graphops::sequence_length(project, node).to_f64()
+		} else {
+			graphops::footage_duration_seconds(project, node)?
+		};
 		let fps = self.frame_rate();
 		let fps_f = fps.num as f64 / fps.den.max(1) as f64;
 		Some((seconds * fps_f).round().max(1.0) as i64)
@@ -8311,6 +8317,7 @@ mod session_smoke_tests {
 		});
 		let text_id = text.raw();
 		assert!(cx.read(|app| engine.read(app).entry_is_text(text_id)));
+		assert_eq!(cx.read(|app| engine.read(app).footage_length_frames(text_id)), Some(150));
 		cx.update(|app| {
 			engine.update(app, |engine, cx| {
 				engine.drop_footage(text_id, TrackKind::Video, 1, Frame(0), cx)
