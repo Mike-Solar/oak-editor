@@ -1208,6 +1208,8 @@ async fn finished_drops_route_to_the_engine(cx: &mut TestAppContext) {
 		let drops = panel.read(app).engine.read(app).footage_drops();
 		assert_eq!(drops.len(), 3);
 		assert!(drops[1].time.0 < drops[2].time.0);
+		assert_eq!(drops[1].time, Frame(20));
+		assert_eq!(drops[2].time, Frame(270));
 	});
 
 	let generator = crate::widgets::effect_stack::LibraryEffectDrag {
@@ -1339,6 +1341,21 @@ async fn resolve_drop_point_maps_and_clamps(cx: &mut TestAppContext) {
 		.expect("below the ruler");
 	assert_eq!((kind, index), (TrackKind::Video, 1));
 	assert_eq!(frame, Frame::ZERO);
+
+	cx.update(|_window, app| {
+		panel.update(app, |panel, cx| {
+			panel.timeline.update(cx, |timeline, _| {
+				timeline.state.scroll_offset.y = px(64.0);
+			});
+			let (_, index, _) = panel
+				.resolve_drop_point(gpui_kit::point(px(600.0), px(100.0)), cx)
+				.expect("scrolled clip area");
+			assert_eq!(index, 2, "drop targeting includes the vertical scroll");
+			panel.timeline.update(cx, |timeline, _| {
+				timeline.state.scroll_offset.y = px(0.0);
+			});
+		});
+	});
 
 	// Below every track clamps to the last one.
 	let (kind, index, _) = cx

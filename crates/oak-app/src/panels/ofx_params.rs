@@ -1783,9 +1783,35 @@ fn wire_controls<E: AppEngine>(view: &OfxParamsView<E>, cx: &mut Context<OfxPara
 				TextEditor::Line(state) => {
 					let dirty = dirty_text.clone();
 					let id = input_id.clone();
-					cx.subscribe(state, move |_, _, event: &InputEvent, _cx| {
-						if matches!(event, InputEvent::Change) {
-							dirty.borrow_mut().insert(id.clone());
+					let engine = engine.clone();
+					cx.subscribe(state, move |_, state, event: &InputEvent, cx| {
+						match event {
+							InputEvent::Change => {
+								dirty.borrow_mut().insert(id.clone());
+							}
+							InputEvent::PressEnter { .. } | InputEvent::Blur => {
+								if !dirty.borrow().contains(&id) {
+									return;
+								}
+								let text = state.read(cx).value().to_string();
+								let result = engine.update(cx, |engine, cx| {
+									engine.set_effect_param(effect, &id, NodeValue::Text(text), cx)
+								});
+								if result.is_ok() {
+									dirty.borrow_mut().remove(&id);
+									// Input commits its transaction after PressEnter and can emit
+									// one final Change for that same edit. Clear it after dispatch
+									// so the following Blur does not create a second undo entry.
+									let dirty = dirty.clone();
+									let id = id.clone();
+									cx.defer(move |_| {
+										dirty.borrow_mut().remove(&id);
+									});
+								} else if let Err(err) = &result {
+									eprintln!("[ofx params] set {id:?} failed: {err}");
+								}
+							}
+							_ => {}
 						}
 					})
 					.detach();
@@ -1793,9 +1819,33 @@ fn wire_controls<E: AppEngine>(view: &OfxParamsView<E>, cx: &mut Context<OfxPara
 				TextEditor::Area(state) => {
 					let dirty = dirty_text.clone();
 					let id = input_id.clone();
-					cx.subscribe(state, move |_, _, event: &InputEvent, _cx| {
-						if matches!(event, InputEvent::Change) {
-							dirty.borrow_mut().insert(id.clone());
+					let engine = engine.clone();
+					cx.subscribe(state, move |_, state, event: &InputEvent, cx| {
+						match event {
+							InputEvent::Change => {
+								dirty.borrow_mut().insert(id.clone());
+							}
+							// A multiline Enter inserts a newline; only Blur commits.
+							InputEvent::Blur => {
+								if !dirty.borrow().contains(&id) {
+									return;
+								}
+								let text = state.read(cx).value().to_string();
+								let result = engine.update(cx, |engine, cx| {
+									engine.set_effect_param(effect, &id, NodeValue::Text(text), cx)
+								});
+								if result.is_ok() {
+									dirty.borrow_mut().remove(&id);
+									let dirty = dirty.clone();
+									let id = id.clone();
+									cx.defer(move |_| {
+										dirty.borrow_mut().remove(&id);
+									});
+								} else if let Err(err) = &result {
+									eprintln!("[ofx params] set {id:?} failed: {err}");
+								}
+							}
+							_ => {}
 						}
 					})
 					.detach();
@@ -2338,6 +2388,35 @@ fn render_keyframe_curve_drawer<E: AppEngine>(
 	)
 }
 
+/// A standalone Text-node editor using the exact same parameter controls as
+/// the inspector (opened by double-clicking text in the project browser).
+pub struct TextNodeWindow<E: AppEngine> {
+	params: Entity<OfxParamsView<E>>,
+}
+
+impl<E: AppEngine> TextNodeWindow<E> {
+	/// Opens the parameter set of `effect` without requiring a timeline clip.
+	pub fn new(
+		effect: EffectId,
+		engine: Entity<E>,
+		window: &mut Window,
+		cx: &mut Context<Self>,
+	) -> Self {
+		let params = cx.new(|cx| OfxParamsView::new(effect, engine, window, cx));
+		Self { params }
+	}
+}
+
+impl<E: AppEngine> Render for TextNodeWindow<E> {
+	fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+		div()
+			.size_full()
+			.id("text-node-window")
+			.overflow_y_scroll()
+			.child(self.params.clone())
+	}
+}
+
 impl<E: AppEngine> Render for OfxParamsView<E> {
 	fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
 		let colors = cx.default_colors().clone();
@@ -2592,6 +2671,9 @@ impl<E: AppEngine> Render for OfxParamsView<E> {
 											colors.text,
 										))
 										.on_click(move |_event: &ClickEvent, _window, cx| {
+											if !dirty_text.borrow().contains(&input_id) {
+												return;
+											}
 											let text = editor_commit.value(cx);
 											let result = engine.update(cx, |engine, cx| {
 												let result = engine.set_effect_param(

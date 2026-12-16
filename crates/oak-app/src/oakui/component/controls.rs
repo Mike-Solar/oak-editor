@@ -1117,6 +1117,12 @@ impl Render for ComboBox {
 				}),
 			)
 			.on_key_down(cx.listener(|this, event: &KeyDownEvent, _window, cx| {
+				if event.keystroke.key == "space"
+					&& this.searchable
+					&& this.search.read(cx).focus_handle(cx).is_focused(_window)
+				{
+					return;
+				}
 				match event.keystroke.key.as_str() {
 					"down" | "up" => {
 						let dir = if event.keystroke.key.as_str() == "down" {

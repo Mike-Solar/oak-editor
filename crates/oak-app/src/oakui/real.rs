@@ -4170,13 +4170,21 @@ impl AppEngine for RealEngine {
 		let Some(project) = self.project.clone() else {
 			return Vec::new();
 		};
-		match project.graph_endpoints() {
+		let mut protected = match project.graph_endpoints() {
 			Some((input, output)) => vec![
 				crate::widgets::node_graph::NodeId(input.raw()),
 				crate::widgets::node_graph::NodeId(output.raw()),
 			],
 			None => Vec::new(),
+		};
+		for node in project.node_ids() {
+			if effect_node_is_source(&project, node) {
+				protected.push(crate::widgets::node_graph::NodeId(node.raw()));
+			}
 		}
+		protected.sort_unstable_by_key(|node| node.0);
+		protected.dedup();
+		protected
 	}
 
 	fn addable_effects(&self) -> Vec<crate::oakui::engine::EffectEntry> {
@@ -6307,6 +6315,16 @@ impl AppEngine for RealEngine {
 		project.node_kind(node) == Some(NodeKind::Sequence)
 	}
 
+	fn entry_is_text(&self, id: u64) -> bool {
+		let Some(project) = self.project_ref() else {
+			return false;
+		};
+		let Some(node) = graphops::id_of(id) else {
+			return false;
+		};
+		graphops::node_type_id(project, node) == graphops::TEXT_FOOTAGE_TYPE_ID
+	}
+
 	fn open_sequence_id(&mut self, id: u64, cx: &mut Context<Self>) {
 		let Some(project) = self.project.clone() else {
 			return;
@@ -8292,6 +8310,7 @@ mod session_smoke_tests {
 			graphops::create_text_footage_node(&project).expect("text source")
 		});
 		let text_id = text.raw();
+		assert!(cx.read(|app| engine.read(app).entry_is_text(text_id)));
 		cx.update(|app| {
 			engine.update(app, |engine, cx| {
 				engine.drop_footage(text_id, TrackKind::Video, 1, Frame(0), cx)
@@ -8335,6 +8354,11 @@ mod session_smoke_tests {
 				.iter()
 				.any(|card| card.id() == ordinary)
 		);
+		let protected = cx.read(|app| engine.read(app).protected_graph_nodes());
+		assert!(protected.contains(&crate::widgets::node_graph::NodeId(entry)));
+		assert!(protected.contains(&crate::widgets::node_graph::NodeId(text_id)));
+		assert!(protected.contains(&crate::widgets::node_graph::NodeId(video.0)));
+		assert!(protected.contains(&crate::widgets::node_graph::NodeId(audio.0)));
 	}
 
 	#[gpui_kit::test]

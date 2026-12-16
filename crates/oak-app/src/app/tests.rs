@@ -1973,6 +1973,23 @@ fn mock_shell(
 	(window, root)
 }
 
+#[gpui_kit::test]
+async fn text_edit_request_opens_a_parameter_window(cx: &mut TestAppContext) {
+	let _guard = crate::i18n::lang_test_lock()
+		.lock()
+		.unwrap_or_else(|e| e.into_inner());
+	let (_window, root) = mock_shell(cx);
+	let project = cx.read(|app| root.read(app).panels.project.clone());
+	let before = cx.read(|app| app.windows().len());
+	cx.update(|app| {
+		project.update(app, |_panel, cx| {
+			cx.emit(crate::panels::project_explorer::TextEditRequested(900));
+		});
+	});
+	cx.run_until_parked();
+	assert_eq!(cx.read(|app| app.windows().len()), before + 1);
+}
+
 /// Whether `id`'s panel is open (in the dock; the timeline strip reads
 /// its shell flag).
 fn dock_panel_open(app: &App, root: &Entity<OakApp<MockEngine>>, id: PanelId) -> bool {

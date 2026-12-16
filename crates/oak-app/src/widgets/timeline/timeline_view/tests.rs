@@ -247,6 +247,86 @@ impl TimelineDataSource for OneTrackSource {
 	}
 }
 
+struct ManyTracksSource;
+
+struct ManyTracksHost {
+	timeline: Entity<TimelineView<ManyTracksSource>>,
+}
+
+impl Render for ManyTracksHost {
+	fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+		div().size_full().child(self.timeline.clone())
+	}
+}
+
+impl TimelineDataSource for ManyTracksSource {
+	type Track = StubTrack;
+
+	fn frame_rate(&self) -> FrameRate {
+		FrameRate::new(25, 1)
+	}
+
+	fn sequence_length(&self) -> Frame {
+		Frame(1000)
+	}
+
+	fn track_count(&self) -> usize {
+		10
+	}
+
+	fn track(&self, _index: usize) -> Option<Self::Track> {
+		Some(StubTrack)
+	}
+}
+
+#[test]
+fn scrollbars_are_visible_and_wheel_directions_stay_natural() {
+	use gpui_kit::{Modifiers, TestAppContext, VisualTestContext, size};
+
+	let mut test_app = TestAppContext::single();
+	test_app.update(|cx| cx.init_colors());
+	let window = test_app.open_window(size(px(800.0), px(120.0)), |window, cx| {
+		let source = cx.new(|_cx| ManyTracksSource);
+		let timeline = cx.new(|cx| TimelineView::new(source, window, cx));
+		ManyTracksHost { timeline }
+	});
+	test_app.run_until_parked();
+	let timeline = window.root(&mut test_app).expect("timeline root");
+	let cx = VisualTestContext::from_window(window.into(), &test_app).into_mut();
+	cx.update(|window, cx| {
+		window.draw(cx).clear(cx);
+	});
+	assert!(cx.debug_bounds("timeline-horizontal-scrollbar").is_some());
+	assert!(cx.debug_bounds("timeline-vertical-scrollbar").is_some());
+	let timeline_view = cx.read(|app| timeline.read(app).timeline.clone());
+	cx.update(|_window, app| {
+		timeline_view.update(app, |timeline, _| {
+			timeline.state.scroll_offset.x = px(100.0);
+			timeline.state.scroll_offset.y = px(100.0);
+		});
+	});
+	cx.simulate_event(ScrollWheelEvent {
+		position: gpui_kit::point(px(400.0), px(60.0)),
+		delta: ScrollDelta::Lines(gpui_kit::point(0.0, 1.0)),
+		modifiers: Modifiers::none(),
+		touch_phase: gpui_kit::TouchPhase::Ended,
+	});
+	assert_eq!(
+		cx.read(|app| timeline_view.read(app).state.scroll_offset.x),
+		px(76.0)
+	);
+	cx.simulate_event(ScrollWheelEvent {
+		position: gpui_kit::point(px(400.0), px(60.0)),
+		delta: ScrollDelta::Lines(gpui_kit::point(0.0, 1.0)),
+		modifiers: Modifiers::shift(),
+		touch_phase: gpui_kit::TouchPhase::Ended,
+	});
+	assert_eq!(
+		cx.read(|app| timeline_view.read(app).state.scroll_offset.y),
+		px(76.0)
+	);
+}
+
 /// Clicking a track header's toggle glyph emits a
 /// `TrackToggleRequested` edit request (and does NOT toggle the header's
 /// track selection).

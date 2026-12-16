@@ -1005,6 +1005,13 @@ async fn combobox_search_filters_the_popup_and_selects_the_original_value(cx: &m
 		.expect("font search input");
 	visual.simulate_click(search.center(), Modifiers::none());
 	assert!(visual.read(|app| combo.read(app).open));
+	visual.simulate_keystrokes("space");
+	assert!(visual.read(|app| combo.read(app).open));
+	assert_eq!(
+		visual.read(|app| combo.read(app).search.read(app).value()),
+		" "
+	);
+	assert_eq!(visual.read(|app| combo.read(app).selected()), None);
 	visual.update(|_window, app| {
 		combo.update(app, |combo, cx| {
 			combo.search.update(cx, |search, cx| {

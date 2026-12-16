@@ -344,6 +344,12 @@ impl<E: AppEngine> TimelinePanel<E> {
 					}
 				}
 			}
+			LOCAL_SELECT_BEFORE_PLAYHEAD => {
+				self.select_before_playhead(cx);
+			}
+			LOCAL_SELECT_AFTER_PLAYHEAD => {
+				self.select_after_playhead(cx);
+			}
 			LOCAL_CACHE_ALL | LOCAL_CACHE_IN_OUT | LOCAL_CACHE_DISCARD => {
 				println!("[timeline] cache action {item} (not implemented yet)");
 			}
@@ -438,8 +444,8 @@ impl<E: AppEngine> TimelinePanel<E> {
 			return None;
 		}
 		let clip_x = f32::from(now.x - px(HEADER_WIDTH)).max(0.0);
-		let clip_y = now.y - px(RULER_HEIGHT);
 		let state = self.timeline.read(cx).state.clone();
+		let clip_y = now.y - px(RULER_HEIGHT) + state.scroll_offset.y;
 		// No upper clamp: dropping past the sequence end is how the
 		// timeline extends (the old clamp to the sequence length squashed
 		// every drop onto an empty/near-empty timeline to frame zero).
@@ -1569,7 +1575,7 @@ impl<E: AppEngine> Render for TimelinePanel<E> {
 									let x = px(HEADER_WIDTH) + state.point_at_frame(target.time);
 									let width = px(target.length as f32 * state.zoom).max(px(4.0));
 									let engine = self.engine.read(cx);
-									let mut y = px(RULER_HEIGHT);
+									let mut y = px(RULER_HEIGHT) - state.scroll_offset.y;
 									let mut row_h = px(64.0);
 									for index in 0..=target.track_index {
 										let Some(track) = engine.track(index) else {
@@ -1631,6 +1637,32 @@ pub enum TimelineDialogRequest {
 impl<E: AppEngine> EventEmitter<TimelineDialogRequest> for TimelinePanel<E> {}
 
 impl<E: AppEngine> TimelinePanel<E> {
+	fn select_before_playhead(&mut self, cx: &mut Context<Self>) -> bool {
+		let playhead = self.engine.read(cx).clock_frame(Monitor::Program, cx);
+		let ids: Vec<ClipId> = {
+			let engine = self.engine.read(cx);
+			let mut ids = Vec::new();
+			for index in 0..engine.track_count() {
+				if let Some(track) = engine.track(index) {
+					ids.extend(
+						track
+							.clips()
+							.iter()
+							.filter(|clip| clip.range().start < playhead)
+							.map(|clip| clip.id()),
+					);
+				}
+			}
+			ids
+		};
+		self.timeline.update(cx, |view, cx| {
+			view.state.select_range(ids.iter().copied());
+			cx.notify();
+		});
+		self.engine
+			.update(cx, |engine, cx| engine.set_selected_clips(ids, cx));
+		true
+	}
 	/// Test access to the timeline widget (shell-level regression tests
 	/// drive the selection through it).
 	#[cfg(test)]
@@ -1718,6 +1750,22 @@ const LOCAL_TIMECODE_MILLISECONDS: usize = 2127;
 const LOCAL_ADD_VIDEO_TRACK: usize = 2130;
 const LOCAL_ADD_AUDIO_TRACK: usize = 2131;
 const LOCAL_ADD_ADJUSTMENT_LAYER: usize = 2132;
+const LOCAL_SELECT_BEFORE_PLAYHEAD: usize = 2133;
+const LOCAL_SELECT_AFTER_PLAYHEAD: usize = 2134;
+
+fn playhead_selection_items() -> Vec<MenuItem> {
+	vec![
+		MenuItem::new(
+			LOCAL_SELECT_BEFORE_PLAYHEAD,
+			i18n::tr("timeline.context.select_before_playhead"),
+		),
+		MenuItem::new(
+			LOCAL_SELECT_AFTER_PLAYHEAD,
+			i18n::tr("menu.edit.select_after_playhead"),
+		)
+		.separated(),
+	]
+}
 
 /// A registry-backed item shown under a "Properties" label (the C++ clip
 /// and sequence "Properties" entries open the Speed/Duration and Sequence
@@ -1758,6 +1806,7 @@ pub(crate) fn clip_menu(
 	multicam: Option<MulticamMenuState>,
 ) -> Menu {
 	let mut items = menu::edit_section(true);
+	items.splice(0..0, playhead_selection_items());
 	// The C++ puts a separator between the edit section and the color
 	// labels, and another after them.
 	if let Some(last) = items.last_mut() {
@@ -1905,7 +1954,7 @@ pub(crate) fn empty_area_menu() -> Menu {
 		)
 		.with_checked(false),
 	]);
-	Menu::new(vec![
+	let mut menu = Menu::new(vec![
 		MenuItem::new(
 			LOCAL_USE_AUDIO_TIME_UNITS,
 			i18n::tr("timeline.context.use_audio_time_units"),
@@ -1923,7 +1972,9 @@ pub(crate) fn empty_area_menu() -> Menu {
 		)
 		.separated(),
 		properties_item(ActionId::SequenceSettings),
-	])
+	]);
+	menu.items.splice(0..0, playhead_selection_items());
+	menu
 }
 
 /// The track-header context menu (`TrackViewItem`): delete this track, or
