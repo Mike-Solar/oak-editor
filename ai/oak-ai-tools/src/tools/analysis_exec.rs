@@ -774,14 +774,40 @@ fn strip_verbatim_prefix(path: &str) -> String {
 		.to_string()
 }
 
-/// True for a Windows UNC/device spelling in **any** of the four slash
-/// forms Windows folds into a double separator — `\\server`,
-/// `//server`, `\/server`, `/\server` (rust-lang/rust#154164) — plus
-/// every verbatim fold of them (`\\?\…`, `//?/…`, `\\.\…`, `//./…`).
+/// True for a Windows UNC/device spelling: the four slash forms
+/// Windows folds into a double separator (`\\server`, `//server`,
+/// `\/server`, `/\server` — rust-lang/rust#154164), the device
+/// namespaces `\\.\…`/`//./…`, and every verbatim namespace
+/// `\\?\…`/`//?/…` **except** the local drive form `\\?\C:\…`
+/// (`//?/C:/…` passes as well). The markers are recognised *before*
+/// [`strip_verbatim_prefix`]: that strip removes `\\.\`/`\\?\`, so
+/// testing after it erased the evidence — `\\.\device` passed while
+/// `//./device`, folded to `\\.\device`, was refused (review P2:
+/// one device, two spellings, one let through).
 /// Pure string inspection: no filesystem touch, so callers may run it
 /// *before* the first `exists()` — which is the whole point: probing
 /// `//server/share` on Windows already hits the share (SMB/NTLM).
 fn is_unc_or_device_spelling(path: &str) -> bool {
+	// Device namespace: `\\.\pipe`, `//./device` — never a local file.
+	if path.starts_with(r"\\.\") || path.starts_with("//./") {
+		return true;
+	}
+	// Verbatim is local only for a drive path: `\\?\C:\x`, `//?/C:/x`.
+	// `\\?\UNC\server\…` is a share and `\\?\device\…` a namespace —
+	// neither starts `letter:`, so both are refused right here,
+	// before any strip can fold the marker away.
+	if let Some(rest) = path
+		.strip_prefix(r"\\?\")
+		.or_else(|| path.strip_prefix("//?/"))
+	{
+		let mut chars = rest.chars();
+		let is_drive =
+			matches!(chars.next(), Some(c) if c.is_ascii_alphabetic()) && chars.next() == Some(':');
+		if !is_drive {
+			return true;
+		}
+		// The drive form falls through to the ordinary rules below.
+	}
 	let plain = strip_verbatim_prefix(path);
 	plain.starts_with(r"\\")
 		|| plain.starts_with("//")
@@ -2383,8 +2409,10 @@ mod tests {
 	/// backslash-only check and write over SMB with zero confirmation.
 	/// The mixed first-separator twins `\/server` and `/\server`
 	/// (Windows normalises them to a double separator, i.e. UNC) are
-	/// in the same family. The verbatim drive form `//?/C:/…` folds to
-	/// a local path and is not refused as UNC.
+	/// in the same family, as are the device namespaces `\\.\…` and
+	/// `\\?\…` (non-drive) — recognised before the strip can remove
+	/// the marker (review P2). The verbatim drive form `//?/C:/…`
+	/// folds to a local path and is not refused as UNC.
 	#[test]
 	fn outdir_policy_refuses_forward_slash_unc_spellings() {
 		for bad in [
@@ -2393,6 +2421,8 @@ mod tests {
 			"//./device/out",
 			r"\/server/share/out",
 			r"/\server/share/out",
+			r"\\.\device\out",
+			r"\\?\device\out",
 		] {
 			let err = check_outdir_policy(bad, Path::new(bad))
 				.expect_err("forward-slash UNC/device must be refused");
@@ -2414,6 +2444,12 @@ mod tests {
 			r"\/server/share/out",
 			r"/\server/share/out",
 			"//?/UNC/server/share/out",
+			// Both device spellings — review P2: `\\.\device` used to
+			// pass because the strip removed the marker first, while
+			// `//./device` was refused after the fold.
+			r"\\.\device\out",
+			r"\\?\device\out",
+			"//./device/out",
 		] {
 			FS_PROBED.with(|flag| flag.set(false));
 			let err = resolve_outdir(bad).expect_err("a UNC outdir must be refused by spelling");
@@ -2427,6 +2463,17 @@ mod tests {
 				"refusal for {bad} must precede the first exists() — no filesystem touch"
 			);
 		}
+		// Controls: the verbatim *drive* form and a plain local path
+		// are not UNC — neither may be eaten by the spelling rule.
+		FS_PROBED.with(|flag| flag.set(false));
+		let err = resolve_outdir(r"\\?\C:\clips\out")
+			.expect_err("no such directory on this platform either");
+		assert!(
+			!err.message.contains("UNC/device"),
+			"the verbatim drive form is local, not UNC: {err}"
+		);
+		resolve_outdir("/nonexistent-oak-round3/out")
+			.expect("a local absolute path must never be refused as UNC/device");
 	}
 
 	/// [Data loss] A target that held a file *before* this call is
