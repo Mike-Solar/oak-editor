@@ -160,16 +160,38 @@ pub fn missing_ffmpeg() -> ToolError {
 	)
 }
 
+/// The Windows verbatim/device spellings written with forward slashes:
+/// `//?/UNC/server/share` → `\\server\share`, `//./device` →
+/// `\\.\device`, `//?/C:/x` → `C:/x`. Windows resolves `//server/…`
+/// exactly like `\\server\…` (rust-lang/rust#154164), so both
+/// spellings must reach one decision; the drive-letter form is plain
+/// local and stays as it is.
+fn forward_slash_verbatim(src: &str) -> String {
+	if let Some(rest) = src.strip_prefix("//?/UNC/") {
+		return format!(r"\\{rest}");
+	}
+	if let Some(rest) = src.strip_prefix("//./") {
+		return format!(r"\\.\{rest}");
+	}
+	if let Some(rest) = src.strip_prefix("//?/") {
+		return rest.to_string();
+	}
+	src.to_string()
+}
+
 /// Input-file gate: exists, is a regular file, is readable.
 pub fn check_input(src: &str) -> Result<(), ToolError> {
 	// Windows UNC and device spellings come first: `\\server\share`
-	// (SMB), `\\?\…` verbatim, `\\.\…` device — none of them is a
-	// local file, and on Windows ffmpeg would happily fetch a network
+	// (SMB), `\\?\…` verbatim, `\\.\…` device — and the same three
+	// spelled with forward slashes, which Windows parses as UNC/device
+	// prefixes too (rust-lang/rust#154164). None of them is a local
+	// file, and on Windows ffmpeg would happily fetch a network
 	// share, leaking the user's credentials (NTLM) with zero
 	// confirmation. A plain `Path::exists` check cannot tell these
 	// apart from a missing file, so they are refused by spelling,
 	// before the filesystem is touched.
-	if src.starts_with(r"\\") {
+	let plain = forward_slash_verbatim(src);
+	if plain.starts_with(r"\\") || plain.starts_with("//") {
 		return Err(ToolError::invalid_params(format!(
 			"input is a Windows UNC/device path, not a local file: {src}"
 		)));
@@ -603,6 +625,41 @@ mod tests {
 				"the spelling rule must run before the existence check: {err}"
 			);
 		}
+	}
+
+	/// The forward-slash spellings Windows parses as the same UNC/
+	/// device prefixes (rust-lang/rust#154164) must hit the identical
+	/// refusal — a `//server/share` input used to slip past the
+	/// backslash-only guard and reach `exists()`, which on Windows
+	/// fetches the share and leaks NTLM credentials. The verbatim
+	/// *drive* form `//?/C:/…` is a local file and is not refused as
+	/// UNC (it simply does not exist here).
+	#[test]
+	fn check_input_refuses_forward_slash_unc_spellings() {
+		for src in [
+			"//server/share/clip.mp4",
+			"//?/UNC/server/share/clip.mp4",
+			"//./pipe/ffmpeg",
+		] {
+			let err = check_input(src).expect_err("forward-slash UNC/device must be refused");
+			assert!(
+				err.message.contains("UNC/device"),
+				"the refusal must name the rule for {src}: {err}"
+			);
+			assert!(
+				!err.message.contains("not found"),
+				"the spelling rule must run before the existence check: {err}"
+			);
+		}
+		// `//?/C:/…` normalises to a drive path: refused only as
+		// missing, never as UNC — a guard that ate it would break
+		// legitimate verbatim inputs on Windows.
+		let err = check_input("//?/C:/no/such/file.mp4")
+			.expect_err("no such file on this platform either");
+		assert!(
+			!err.message.contains("UNC/device"),
+			"the verbatim drive form is local, not UNC: {err}"
+		);
 	}
 
 	/// A reader larger than the cap must be drained to EOF: the buffer

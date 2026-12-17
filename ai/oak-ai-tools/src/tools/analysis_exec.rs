@@ -570,8 +570,12 @@ pub fn check_outdir_policy(requested: &str, resolved: &Path) -> Result<(), ToolE
 	// and the `\\?\UNC\…` the strip above turns back into `\\…`) names
 	// the network or a kernel device, not a local directory: writing an
 	// export there would push bytes over SMB and leak the user's
-	// credentials on Windows. Refused by spelling, before any compare.
-	if plain.starts_with(r"\\") {
+	// credentials on Windows. The forward-slash spelling of the same
+	// prefixes (`//server/share`, folded above) must be refused too —
+	// Windows parses it as UNC (rust-lang/rust#154164), so a
+	// backslash-only guard let an export write over the network with
+	// zero confirmation. Refused by spelling, before any compare.
+	if plain.starts_with(r"\\") || plain.starts_with("//") {
 		return Err(outdir_not_allowed(
 			requested,
 			"it is a Windows UNC/device path, not a local directory",
@@ -737,6 +741,21 @@ fn strip_verbatim_prefix(path: &str) -> String {
 	if let Some(rest) = path.strip_prefix(r"\\?\UNC\") {
 		return format!(r"\\{rest}");
 	}
+	// The same spellings with forward slashes: Windows parses
+	// `//server/…` as a UNC prefix exactly like `\\server\…`
+	// (rust-lang/rust#154164), so `//?/UNC/…` folds back to `\\…`
+	// and `//./…` to `\\.\…` — both then hit the guard below. The
+	// verbatim drive form `//?/C:/…` only loses its marker: it is a
+	// local path, not a share.
+	if let Some(rest) = path.strip_prefix("//?/UNC/") {
+		return format!(r"\\{rest}");
+	}
+	if let Some(rest) = path.strip_prefix("//./") {
+		return format!(r"\\.\{rest}");
+	}
+	if let Some(rest) = path.strip_prefix("//?/") {
+		return rest.to_string();
+	}
 	path.strip_prefix(r"\\?\")
 		.or_else(|| path.strip_prefix(r"\\.\"))
 		.unwrap_or(path)
@@ -772,14 +791,14 @@ fn file_state(path: &Path) -> Option<(u64, i64)> {
 /// and sweeps it away, so no half-written frame survives anywhere.
 struct StagingGuard {
 	dir: PathBuf,
-	/// Final names this call has already published, each with whether a
-	/// file was *already* there before this call replaced it. A call
-	/// that never finished removes only the ones this call created: a
-	/// half-finished export is not a result — but a target that held
-	/// the user's own file is left on disk, never deleted by the
-	/// failure (re-review 12-15 #2: "failure must not delete existing
-	/// files").
-	published: Vec<(PathBuf, bool)>,
+	/// Final names this call has already published, each with a backup
+	/// of the bytes that were there before (`None` when this call
+	/// created the file). A call that never finished restores the
+	/// backups and removes what it created: a half-finished export is
+	/// not a result — and a failure may take neither the user's prior
+	/// file nor its *content* with it (re-review P2b: mid-commit
+	/// failure used to leave the new frame where the old bytes were).
+	published: Vec<(PathBuf, Option<PathBuf>)>,
 	/// Set only when the export ran to a *successful* end and every
 	/// published frame is now part of the advertised result. `Drop` then
 	/// keeps them; every other exit (`?`, a panic, the budget cut) finds
@@ -862,17 +881,37 @@ impl StagingGuard {
 		let staged = self.dir.join(format!("oak_{}", name.to_string_lossy()));
 		let from = strip_verbatim_prefix(&staged.to_string_lossy());
 		let to = strip_verbatim_prefix(&dest.to_string_lossy());
-		// Whether a file already sits at the target: recorded *before*
-		// the rename so `Drop` can tell "this call's frame" from "the
-		// user's file this call replaced" and never deletes the latter.
-		let pre_existing = dest.symlink_metadata().is_ok();
+		// A file already sitting at the target is *copied* into the
+		// staging directory first — copied, not moved, so the target
+		// keeps its bytes until the publish rename lands. `Drop` puts
+		// these bytes back on any later failure, so a failed call
+		// leaves the prior file's original content intact, not just a
+		// file-shaped shell (re-review P2b). A directory at the target
+		// fails the copy outright: the commit refuses to replace it.
+		let backup = if dest.symlink_metadata().is_ok() {
+			let bak = self.dir.join(format!("bak_{}", name.to_string_lossy()));
+			let bak_plain = strip_verbatim_prefix(&bak.to_string_lossy());
+			fs::copy(&to, &bak_plain).map_err(|err| {
+				ToolError::new(
+					crate::error::CODE_IO,
+					format!(
+						"cannot back up existing thumbnail {}: {err}",
+						dest.display()
+					),
+				)
+			})?;
+			Some(bak_plain)
+		} else {
+			None
+		};
 		fs::rename(&from, &to).map_err(|err| {
 			ToolError::new(
 				crate::error::CODE_IO,
 				format!("cannot publish thumbnail {}: {err}", dest.display()),
 			)
 		})?;
-		self.published.push((dest.to_path_buf(), pre_existing));
+		self.published
+			.push((dest.to_path_buf(), backup.map(PathBuf::from)));
 		Ok(to)
 	}
 
@@ -885,20 +924,25 @@ impl StagingGuard {
 impl Drop for StagingGuard {
 	fn drop(&mut self) {
 		if !self.finished {
-			// Every exit but a successful end: the frames this call
-			// published are not a result, so they go — including the
-			// ones a `?` return or a panic left on disk after an
-			// earlier point committed. `Drop` runs on all of those.
-			// A target that held a file *before* this call is the one
-			// exception: deleting it would take the user's prior file
-			// with this failure, so the replacement stays on disk.
-			for (path, pre_existing) in std::mem::take(&mut self.published) {
-				if pre_existing {
-					continue;
+			// Every exit but a successful end: put back what this call
+			// displaced and remove what it created. A target that held
+			// a file before this call gets its original bytes back from
+			// the backup — overwriting any frame this call had already
+			// published there — so a mid-commit failure restores the
+			// prior content instead of leaving the new frame behind. A
+			// target this call created is not a result and goes.
+			for (path, backup) in std::mem::take(&mut self.published) {
+				match backup {
+					Some(bak) => {
+						let _ = fs::rename(&bak, &path);
+					}
+					None => {
+						let _ = fs::remove_file(path);
+					}
 				}
-				let _ = fs::remove_file(path);
 			}
 		}
+		// Success discards every backup left in staging with the dir.
 		let _ = fs::remove_dir_all(&self.dir);
 	}
 }
@@ -1184,7 +1228,10 @@ pub fn with_budget(
 		// A point past the end yields an empty output and no file —
 		// reported as absent below, never faked.
 		for (index, t) in seconds.iter().enumerate() {
-			if paths.len() >= MAX_FRAMES {
+			// Frames staged for this call sit in `pending`, not in
+			// `paths` (they publish only after the loop): the ceiling
+			// must count both, or the `times` guard never fired.
+			if paths.len() + pending.len() >= MAX_FRAMES {
 				break;
 			}
 			// Budget gate *before* the next point: an exhausted call
@@ -2271,6 +2318,25 @@ mod tests {
 		let _ = fs::remove_dir_all(&outdir);
 	}
 
+	/// The forward-slash UNC spellings Windows parses as UNC/device
+	/// prefixes (rust-lang/rust#154164) are refused by the outdir
+	/// guard too — `//server/share` used to sail past the
+	/// backslash-only check and write over SMB with zero confirmation.
+	/// The verbatim drive form `//?/C:/…` folds to a local path and is
+	/// not refused as UNC.
+	#[test]
+	fn outdir_policy_refuses_forward_slash_unc_spellings() {
+		for bad in [
+			"//server/share/out",
+			"//?/UNC/server/share/out",
+			"//./device/out",
+		] {
+			let err = check_outdir_policy(bad, Path::new(bad))
+				.expect_err("forward-slash UNC/device must be refused");
+			assert_eq!(err.code, CODE_OUTDIR_NOT_ALLOWED, "got: {err}");
+		}
+	}
+
 	/// [Data loss] A target that held a file *before* this call is
 	/// never deleted by the failure that follows: `Drop` sweeps only
 	/// the frames this call created. The prior bytes are replaced by a
@@ -2296,16 +2362,24 @@ mod tests {
 			dest.is_file(),
 			"a failed call must not delete the file that was there before"
 		);
+		assert_eq!(
+			fs::read(&dest)
+				.expect("the file must be readable")
+				.as_slice(),
+			b"the user's prior frame".as_slice(),
+			"and its original bytes must be restored, not this call's frame"
+		);
 		let _ = fs::remove_dir_all(&outdir);
 	}
 
 	/// [Data loss] A `times` export stages every frame first and only
 	/// publishes after the whole loop ran cleanly: when a commit then
-	/// fails mid-way (here the second target is a directory the rename
-	/// cannot replace), the first target — which held the user's prior
-	/// file — must still be on disk afterwards. Pre-fix each frame
-	/// committed inside the loop, so the failure's `Drop` deleted the
-	/// already-replaced `thumb_0000.jpg` and the prior export was gone.
+	/// fails mid-way (here the second target is a directory the backup
+	/// copy cannot read), the first target — which the publish had
+	/// already replaced — must keep its **original bytes**: `Drop`
+	/// restores the backup, so a failed call leaves the prior file's
+	/// content intact, not this run's frame (re-review P2b:
+	/// content-level, not just a file-shaped shell).
 	#[test]
 	fn a_failed_times_commit_keeps_the_prior_file_at_an_earlier_target() {
 		let Some(()) =
@@ -2318,9 +2392,11 @@ mod tests {
 		let _ = fs::remove_dir_all(&outdir);
 		fs::create_dir_all(&outdir).expect("outdir");
 		let prior = outdir.join("thumb_0000.jpg");
-		fs::write(&prior, b"the user's prior frame").expect("prior frame");
-		// A directory at the second target: `rename` cannot replace it,
-		// so the commit fails after the first frame was published.
+		let prior_bytes = b"the user's prior frame";
+		fs::write(&prior, prior_bytes).expect("prior frame");
+		// A directory at the second target: the backup copy cannot
+		// read it, so the commit fails after the first frame was
+		// published — and that publish must roll back byte-exact.
 		fs::create_dir(outdir.join("thumb_0001.jpg")).expect("blocking dir");
 		let times = json!([0, 1]);
 		let err = match with_budget(
@@ -2338,6 +2414,13 @@ mod tests {
 		assert!(
 			prior.is_file(),
 			"the prior file at the earlier target must survive the failed call"
+		);
+		assert_eq!(
+			fs::read(&prior)
+				.expect("the prior file must be readable")
+				.as_slice(),
+			prior_bytes.as_slice(),
+			"the prior file must keep its original bytes — the failed call's frame must not remain"
 		);
 		let _ = fs::remove_dir_all(&outdir);
 	}
