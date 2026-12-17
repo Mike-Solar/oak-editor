@@ -162,6 +162,18 @@ pub fn missing_ffmpeg() -> ToolError {
 
 /// Input-file gate: exists, is a regular file, is readable.
 pub fn check_input(src: &str) -> Result<(), ToolError> {
+	// Windows UNC and device spellings come first: `\\server\share`
+	// (SMB), `\\?\…` verbatim, `\\.\…` device — none of them is a
+	// local file, and on Windows ffmpeg would happily fetch a network
+	// share, leaking the user's credentials (NTLM) with zero
+	// confirmation. A plain `Path::exists` check cannot tell these
+	// apart from a missing file, so they are refused by spelling,
+	// before the filesystem is touched.
+	if src.starts_with(r"\\") {
+		return Err(ToolError::invalid_params(format!(
+			"input is a Windows UNC/device path, not a local file: {src}"
+		)));
+	}
 	let path = Path::new(src);
 	if !path.exists() {
 		return Err(ToolError::not_found(format!("input file not found: {src}")));
@@ -177,6 +189,27 @@ pub fn check_input(src: &str) -> Result<(), ToolError> {
 		)));
 	}
 	Ok(())
+}
+
+/// `args` with `-protocol_whitelist file` inserted immediately before
+/// every `-i`.
+///
+/// An analysis input is always a local file ([`check_input`]), but the
+/// *content* can name other protocols: a `.m3u8`/`.sdp` passed as the
+/// input makes ffmpeg/ffprobe resolve its URIs, turning a local read
+/// into an outbound request (SSRF) or an SMB fetch (credential leak).
+/// The whitelist is an input option, so it must sit directly before
+/// the `-i` it applies to; outputs are unaffected.
+pub fn local_only_args<'a>(args: &[&'a str]) -> Vec<&'a str> {
+	let mut out: Vec<&str> = Vec::with_capacity(args.len() + 4);
+	for arg in args {
+		if *arg == "-i" {
+			out.push("-protocol_whitelist");
+			out.push("file");
+		}
+		out.push(arg);
+	}
+	out
 }
 
 /// Captured result of one ffmpeg run: exit status, stdout, stderr.
@@ -211,8 +244,11 @@ pub fn run_within(
 ) -> Result<Capture, ToolError> {
 	let mut cmd = Command::new("ffmpeg");
 	// Never `-c`: argv is built entry by entry, paths with spaces or
-	// shell metacharacters stay inert data.
-	for arg in args {
+	// shell metacharacters stay inert data. `-protocol_whitelist file`
+	// is inserted before each `-i` so a playlist-style input cannot
+	// make the child fetch a URL or a network share.
+	let args = local_only_args(args);
+	for arg in &args {
 		cmd.arg(arg);
 	}
 	let child = cmd
@@ -452,8 +488,10 @@ pub fn probe_has_video(src: &str) -> Result<bool, ToolError> {
 fn probe_stream(src: &str, kind: &str) -> Result<bool, ToolError> {
 	// `-i` so a `-`-leading filename cannot be parsed as a flag; the run
 	// is bounded in time and output size like every other subprocess here.
-	let mut cmd = Command::new("ffprobe");
-	cmd.args([
+	// `-protocol_whitelist file` sits directly before `-i` for the same
+	// reason [`run_within`] adds it: a playlist-style input must not
+	// turn this probe into an outbound request.
+	let args: [&str; 10] = [
 		"-v",
 		"error",
 		"-select_streams",
@@ -464,7 +502,9 @@ fn probe_stream(src: &str, kind: &str) -> Result<bool, ToolError> {
 		"csv=p=0",
 		"-i",
 		src,
-	]);
+	];
+	let mut cmd = Command::new("ffprobe");
+	cmd.args(local_only_args(&args));
 	let child = cmd
 		.stdin(Stdio::null())
 		.stdout(Stdio::piped())
@@ -501,6 +541,69 @@ pub fn error_json(err: &ToolError) -> serde_json::Value {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	/// `-protocol_whitelist file` is an *input* option: it must sit
+	/// directly before every `-i`, cover each input of a multi-input
+	/// command, and leave an input-less run untouched (re-review 12-15
+	/// #5: a playlist-style input must not become an outbound request).
+	#[test]
+	fn local_only_args_guards_every_input() {
+		let guarded = local_only_args(&["-y", "-i", "in.m3u8", "-f", "null", "-"]);
+		assert_eq!(
+			guarded,
+			vec![
+				"-y",
+				"-protocol_whitelist",
+				"file",
+				"-i",
+				"in.m3u8",
+				"-f",
+				"null",
+				"-"
+			],
+			"the whitelist belongs directly before the input it applies to"
+		);
+		let two = local_only_args(&["-i", "a.mp4", "-ss", "1", "-i", "b.mp4"]);
+		let inputs: Vec<usize> = two
+			.iter()
+			.enumerate()
+			.filter(|(_, arg)| **arg == "-i")
+			.map(|(ix, _)| ix)
+			.collect();
+		assert_eq!(inputs.len(), 2, "both inputs must be guarded");
+		for ix in inputs {
+			assert_eq!(
+				&two[ix - 2..ix],
+				["-protocol_whitelist", "file"],
+				"each -i is preceded by the whitelist"
+			);
+		}
+		// `-version` has no input: nothing to guard, nothing changed.
+		assert_eq!(local_only_args(&["-version"]), vec!["-version"]);
+	}
+
+	/// Windows UNC and device spellings are refused by spelling alone,
+	/// before the filesystem is consulted — on any platform, and with
+	/// the rule named (not a misleading "not found").
+	#[test]
+	fn check_input_refuses_unc_and_device_paths() {
+		for src in [
+			r"\\server\share\clip.mp4",
+			r"\\?\UNC\server\share\clip.mp4",
+			r"\\?\C:\clips\a.mp4",
+			r"\\.\pipe\ffmpeg",
+		] {
+			let err = check_input(src).expect_err("UNC/device must be refused");
+			assert!(
+				err.message.contains("UNC/device"),
+				"the refusal must name the rule for {src}: {err}"
+			);
+			assert!(
+				!err.message.contains("not found"),
+				"the spelling rule must run before the existence check: {err}"
+			);
+		}
+	}
 
 	/// A reader larger than the cap must be drained to EOF: the buffer
 	/// stops at `MAX_CAPTURE_BYTES` but the read loop does not return
