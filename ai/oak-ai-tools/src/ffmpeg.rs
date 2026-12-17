@@ -161,41 +161,20 @@ pub fn missing_ffmpeg() -> ToolError {
 }
 
 /// The Windows verbatim/device spellings written with forward slashes:
-/// `//?/UNC/server/share` → `\\server\share`, `//./device` →
-/// `\\.\device`, `//?/C:/x` → `C:/x`. Windows resolves `//server/…`
-/// exactly like `\\server\…` (rust-lang/rust#154164), so both
-/// spellings must reach one decision; the drive-letter form is plain
-/// local and stays as it is.
-fn forward_slash_verbatim(src: &str) -> String {
-	if let Some(rest) = src.strip_prefix("//?/UNC/") {
-		return format!(r"\\{rest}");
-	}
-	if let Some(rest) = src.strip_prefix("//./") {
-		return format!(r"\\.\{rest}");
-	}
-	if let Some(rest) = src.strip_prefix("//?/") {
-		return rest.to_string();
-	}
-	src.to_string()
-}
-
 /// Input-file gate: exists, is a regular file, is readable.
 pub fn check_input(src: &str) -> Result<(), ToolError> {
-	// Windows UNC and device spellings come first: `\\server\share`
-	// (SMB), `\\?\…` verbatim, `\\.\…` device — and every slash form
-	// Windows folds into a double separator: `//server\…`, `\/server`,
-	// `/\server` (rust-lang/rust#154164). None of them is a local
-	// file, and on Windows ffmpeg would happily fetch a network
-	// share, leaking the user's credentials (NTLM) with zero
-	// confirmation. A plain `Path::exists` check cannot tell these
-	// apart from a missing file, so they are refused by spelling,
-	// before the filesystem is touched.
-	let plain = forward_slash_verbatim(src);
-	if plain.starts_with(r"\\")
-		|| plain.starts_with("//")
-		|| plain.starts_with(r"\/")
-		|| plain.starts_with("/\\")
-	{
+	// Windows UNC and device spellings come first — one decision
+	// point with the outdir gate: `is_unc_or_device_spelling`
+	// recognises the markers *before* stripping them (`\\server`,
+	// `//server`, `\/server`, `/\server`, `\\.\…`, `//./…`,
+	// `\\?\…`/`//?/…` non-drive), refuses them all before the
+	// filesystem is touched, and allows the verbatim drive form
+	// `\\?\C:\…`/`//?/C:/…` exactly like `check_outdir_policy` does
+	// (review P3① unified the two gates; on Windows ffmpeg would
+	// happily fetch a refused network share, leaking the user's
+	// credentials (NTLM) with zero confirmation, and a plain
+	// `Path::exists` cannot tell a share from a missing file).
+	if crate::tools::analysis_exec::is_unc_or_device_spelling(src) {
 		return Err(ToolError::invalid_params(format!(
 			"input is a Windows UNC/device path, not a local file: {src}"
 		)));
@@ -226,14 +205,76 @@ pub fn check_input(src: &str) -> Result<(), ToolError> {
 /// into an outbound request (SSRF) or an SMB fetch (credential leak).
 /// The whitelist is an input option, so it must sit directly before
 /// the `-i` it applies to; outputs are unaffected.
+///
+/// Options that consume the next argv as their value skip that value
+/// position: it is data (a format name, a filename…), never a marker —
+/// otherwise a literal `-i` as an option value (review P3③, e.g.
+/// `-f -i`) would get a whitelist injected into it. `-i` itself
+/// consumes its filename the same way. Options absent from the list
+/// keep the positional scan they always had.
 pub fn local_only_args<'a>(args: &[&'a str]) -> Vec<&'a str> {
+	/// ffmpeg options whose value is the next argv entry.
+	const VALUE_TAKING: &[&str] = &[
+		"-f",
+		"-c",
+		"-c:v",
+		"-c:a",
+		"-c:s",
+		"-b",
+		"-b:v",
+		"-b:a",
+		"-r",
+		"-s",
+		"-pix_fmt",
+		"-profile_v",
+		"-level",
+		"-t",
+		"-ss",
+		"-to",
+		"-ts",
+		"-q:v",
+		"-q:a",
+		"-metadata",
+		"-map",
+		"-vf",
+		"-af",
+		"-filter",
+		"-filter_complex",
+		"-filter_script",
+		"-attach",
+		"-threads",
+		"-movflags",
+		"-time_base",
+		"-hls_time",
+		"-hls_list_size",
+		"-hls_segment_filename",
+		"-start_number",
+		"-video_track_timescale",
+		"-frames:v",
+		"-frames:a",
+	];
 	let mut out: Vec<&str> = Vec::with_capacity(args.len() + 4);
+	let mut skip_value = false;
 	for arg in args {
+		if skip_value {
+			// This argv is an option's value (or an input filename):
+			// data, not a marker — pass it through untouched.
+			out.push(arg);
+			skip_value = false;
+			continue;
+		}
 		if *arg == "-i" {
 			out.push("-protocol_whitelist");
 			out.push("file");
+			out.push(arg);
+			// The input filename follows and must not be scanned.
+			skip_value = true;
+			continue;
 		}
 		out.push(arg);
+		if VALUE_TAKING.contains(arg) {
+			skip_value = true;
+		}
 	}
 	out
 }
@@ -572,6 +613,34 @@ mod tests {
 	/// directly before every `-i`, cover each input of a multi-input
 	/// command, and leave an input-less run untouched (re-review 12-15
 	/// #5: a playlist-style input must not become an outbound request).
+	/// [Review P3③] An option's value is data, not a marker: with
+	/// `-f -i`, the literal `-i` is the format name and must not get
+	/// a whitelist injected in front of it — only the real input
+	/// marker gets guarded, and `-i`'s own filename slot is skipped
+	/// so a value that happens to be `-i` is passed through too.
+	#[test]
+	fn local_only_args_skips_option_values() {
+		let out = local_only_args(&["-f", "-i", "-i", "clip.mp4"]);
+		assert_eq!(
+			out,
+			vec!["-f", "-i", "-protocol_whitelist", "file", "-i", "clip.mp4"],
+			"the option value must not be treated as an input marker"
+		);
+		assert_eq!(
+			out.iter().filter(|a| **a == "-protocol_whitelist").count(),
+			1,
+			"exactly one whitelist, directly before the real input"
+		);
+		// `-i`'s filename slot: a literal `-i` value passes through,
+		// guarded exactly once.
+		let once = local_only_args(&["-i", "-i"]);
+		assert_eq!(
+			once,
+			vec!["-protocol_whitelist", "file", "-i", "-i"],
+			"the input filename is data, not a second marker"
+		);
+	}
+
 	#[test]
 	fn local_only_args_guards_every_input() {
 		let guarded = local_only_args(&["-y", "-i", "in.m3u8", "-f", "null", "-"]);
@@ -616,8 +685,10 @@ mod tests {
 		for src in [
 			r"\\server\share\clip.mp4",
 			r"\\?\UNC\server\share\clip.mp4",
-			r"\\?\C:\clips\a.mp4",
 			r"\\.\pipe\ffmpeg",
+			// Non-drive verbatim is a namespace, not a local file
+			// (review P3①: refused here exactly like the outdir gate).
+			r"\\?\device\pipe",
 		] {
 			let err = check_input(src).expect_err("UNC/device must be refused");
 			assert!(
@@ -627,6 +698,26 @@ mod tests {
 			assert!(
 				!err.message.contains("not found"),
 				"the spelling rule must run before the existence check: {err}"
+			);
+		}
+	}
+
+	/// [Review P3①] The verbatim *drive* form — upper or lower case,
+	/// backslash or forward slash — is a local path: the input gate
+	/// must allow it exactly like the outdir gate does (it used to be
+	/// refused, fail-closing Windows long-path inputs). Missing here
+	/// is reported as not-found, never as a UNC/device refusal.
+	#[test]
+	fn check_input_allows_verbatim_drive_forms() {
+		for src in [
+			r"\\?\C:\clips\a.mp4",
+			r"\\?\c:\clips\a.mp4",
+			"//?/C:/clips/a.mp4",
+		] {
+			let err = check_input(src).expect_err("no such file on this platform");
+			assert!(
+				!err.message.contains("UNC/device"),
+				"the verbatim drive form is local, not UNC: {src} => {err}"
 			);
 		}
 	}

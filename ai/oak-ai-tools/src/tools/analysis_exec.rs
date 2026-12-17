@@ -747,7 +747,12 @@ fn parse_thumb_index(name: &str) -> Option<usize> {
 	digits.parse::<usize>().ok()
 }
 
-fn strip_verbatim_prefix(path: &str) -> String {
+/// `//?/UNC/server/share` → `\\server\share`, `//./device` →
+/// `\\.\device`, `//?/C:/x` → `C:/x`. Windows resolves `//server/…`
+/// exactly like `\\server\…` (rust-lang/rust#154164), so both
+/// spellings must reach one decision; the drive-letter form is plain
+/// local and stays as it is.
+pub(crate) fn strip_verbatim_prefix(path: &str) -> String {
 	// `\\?\UNC\server\share` must become `\\server\share`, not
 	// `UNC\server\share` — a bare strip would drop the network share.
 	if let Some(rest) = path.strip_prefix(r"\\?\UNC\") {
@@ -787,7 +792,12 @@ fn strip_verbatim_prefix(path: &str) -> String {
 /// Pure string inspection: no filesystem touch, so callers may run it
 /// *before* the first `exists()` — which is the whole point: probing
 /// `//server/share` on Windows already hits the share (SMB/NTLM).
-fn is_unc_or_device_spelling(path: &str) -> bool {
+///
+/// Single decision point for **both** gates: `ffmpeg::check_input`
+/// calls this too (review P3① — the input gate used to refuse the
+/// verbatim drive form the outdir gate allowed; the two now cannot
+/// drift apart).
+pub(crate) fn is_unc_or_device_spelling(path: &str) -> bool {
 	// Device namespace: `\\.\pipe`, `//./device` — never a local file.
 	if path.starts_with(r"\\.\") || path.starts_with("//./") {
 		return true;
@@ -993,6 +1003,12 @@ impl StagingGuard {
 
 impl Drop for StagingGuard {
 	fn drop(&mut self) {
+		// A failed restore leaves the user's only surviving copy of
+		// the prior bytes inside staging: deleting the directory then
+		// would turn one fault into permanent data loss (review P3②,
+		// the double-fault corner). Keep the directory for manual
+		// recovery; clean exits still discard it with the dir.
+		let mut keep_staging = false;
 		if !self.finished {
 			// Every exit but a successful end: put back what this call
 			// displaced and remove what it created. A target that held
@@ -1004,16 +1020,14 @@ impl Drop for StagingGuard {
 			for (path, backup) in std::mem::take(&mut self.published) {
 				match backup {
 					Some(bak) => {
-						// A failed restore means the prior bytes live
-						// only in the backup that this very Drop is
-						// about to discard — say it loudly with both
-						// paths instead of swallowing the error.
 						if let Err(err) = fs::rename(&bak, &path) {
 							eprintln!(
-								"oak: cannot restore prior thumbnail {} from backup {}: {err}",
+								"oak: cannot restore prior thumbnail {} from backup {}: {err} — keeping {} for manual recovery",
 								path.display(),
-								bak.display()
+								bak.display(),
+								self.dir.display()
 							);
+							keep_staging = true;
 						}
 					}
 					None => {
@@ -1027,8 +1041,10 @@ impl Drop for StagingGuard {
 				}
 			}
 		}
-		// Success discards every backup left in staging with the dir.
-		let _ = fs::remove_dir_all(&self.dir);
+		if !keep_staging {
+			// Success discards every backup left in staging with the dir.
+			let _ = fs::remove_dir_all(&self.dir);
+		}
 	}
 }
 
@@ -2508,6 +2524,46 @@ mod tests {
 			b"the user's prior frame".as_slice(),
 			"and its original bytes must be restored, not this call's frame"
 		);
+		let _ = fs::remove_dir_all(&outdir);
+	}
+
+	/// [Review P3②] Double-fault corner: when the restore itself
+	/// fails, the staging directory holds the only surviving copy of
+	/// the user's prior bytes — `Drop` must keep it for manual
+	/// recovery instead of `remove_dir_all` deleting the backup one
+	/// line later. A clean exit still discards staging.
+	#[test]
+	fn a_failed_restore_keeps_the_backup_directory() {
+		let outdir = std::env::temp_dir().join(format!("unit_restore_{}", std::process::id()));
+		let _ = fs::remove_dir_all(&outdir);
+		fs::create_dir_all(&outdir).expect("outdir");
+		let dest = outdir.join("thumb_0000.jpg");
+		fs::write(&dest, b"the user's prior frame").expect("prior frame");
+		let mut guard = StagingGuard::new(&outdir);
+		let staged = guard.stage_path(&dest);
+		fs::write(&staged, b"this call's frame").expect("staged frame");
+		guard.commit(&dest).expect("the commit itself succeeds");
+		let staging_dir = guard.dir.clone();
+		// Break the backup so the restore in `Drop` cannot succeed —
+		// the second half of the double fault.
+		fs::remove_file(staging_dir.join("bak_thumb_0000.jpg")).expect("backup removed");
+		drop(guard);
+		assert!(
+			staging_dir.exists(),
+			"a failed restore must keep the staging directory — deleting it would lose the only copy"
+		);
+		// Clean exit: `finished` set, nothing to restore, staging goes.
+		let mut clean = StagingGuard::new(&outdir);
+		let second = outdir.join("thumb_0001.jpg");
+		let staged = clean.stage_path(&second);
+		fs::write(&staged, b"frame").expect("staged");
+		clean.commit(&second).expect("commit");
+		let clean_dir = clean.dir.clone();
+		clean.finished = true;
+		drop(clean);
+		assert!(!clean_dir.exists(), "a clean guard still discards staging");
+		assert!(second.is_file(), "the published file survives a clean exit");
+		let _ = fs::remove_dir_all(&staging_dir);
 		let _ = fs::remove_dir_all(&outdir);
 	}
 
