@@ -1879,6 +1879,27 @@ impl<E: AppEngine> BasePanel for AiAssistantPanel<E> {
 	fn panel_name(&self) -> &'static str {
 		crate::panels::ids::AI_ASSISTANT
 	}
+
+	/// The tab is closed for good: the confirm channel halves die with
+	/// it. A [`ChannelConfirmer::confirm`](crate::ai::confirm::Confirmer::confirm)
+	/// blocked on the UI then fails closed — its `send`/`recv` sees the
+	/// dropped halves and answers `Deny` — so `txn::run_gated` aborts
+	/// the group it opened and the process-global undo group is closed
+	/// again. Without this the tab could be closed mid-confirmation and
+	/// the group would stay open for the rest of the session, breaking
+	/// (or silently merging into) every edit the user makes elsewhere.
+	fn on_removed(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+		let was_live = self.confirm_tx.is_some() || self.confirm_rx.is_some();
+		// Dropping the only `ans_tx` is what wakes the blocked agent:
+		// its `from_ui.recv()` returns `Err` and `confirm()` answers
+		// Deny ("the confirmation UI closed without answering").
+		self.confirm_rx = None;
+		self.confirm_tx = None;
+		self.pending_confirm = None;
+		if was_live {
+			cx.notify();
+		}
+	}
 }
 
 impl<E: AppEngine> Panel for AiAssistantPanel<E> {

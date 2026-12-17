@@ -450,18 +450,24 @@ fn redact(text: &str) -> String {
 		out.push_str(&rest[..hit.idx]);
 		let tail = &rest[hit.idx + hit.run..];
 		out.push_str(&rest[hit.idx..hit.idx + hit.run]);
+		// The run ends at the first character that is not token-shaped.
+		// `is_alphanumeric()` matches multi-byte UTF-8 (CJK, accented),
+		// so the end is the byte *after* the last kept character
+		// (`pos + c.len_utf8()`), never `pos + 1` — that would land
+		// inside a multi-byte character and panic on the slice below.
 		let stop = tail
 			.char_indices()
-			.map(|(pos, c)| {
-				let keep = c.is_alphanumeric() || matches!(c, '-' | '_');
-				(pos, !keep)
-			})
-			.take_while(|(_, stop)| !stop)
-			.map(|(pos, _)| pos)
+			.take_while(|(_, c)| c.is_alphanumeric() || matches!(c, '-' | '_'))
+			.map(|(pos, c)| pos + c.len_utf8())
 			.last()
-			.map(|pos| pos + 1)
 			.unwrap_or(0);
-		let keep = stop.min(CREDENTIAL_SCAN_MAX);
+		// The scan cap is a byte count: step it back to a char boundary
+		// (the same rule [`truncate`] uses) so capping a run of
+		// multi-byte characters can never slice mid-character.
+		let mut keep = stop.min(CREDENTIAL_SCAN_MAX);
+		while keep > 0 && !tail.is_char_boundary(keep) {
+			keep -= 1;
+		}
 		out.push_str("[REDACTED]");
 		rest = &tail[keep..];
 		continue 'outer;
@@ -1325,6 +1331,42 @@ mod tests {
 		assert!(!redacted.contains("Abc123Def456Ghi789"), "{redacted}");
 		// Text with no credential in it is left alone.
 		assert_eq!(cap_field("rate limited"), "rate limited");
+	}
+
+	/// [Crash] The redactor must never panic on non-ASCII text: the run
+	/// end advances by `c.len_utf8()` (not `pos + 1`) and the 80-byte
+	/// scan cap snaps back to a char boundary — both halves used to
+	/// slice `&tail[keep..]` inside a multi-byte character. Each case
+	/// below panicked before the fix (re-review 12-15 #1), so simply
+	/// surviving is the behavioural assertion, plus keeping its job:
+	/// still redacting.
+	#[test]
+	fn redaction_survives_non_ascii_char_boundaries() {
+		// The run's last kept character is multi-byte: `pos + 1` landed
+		// inside it (the reviewer's own `{"token":"过期"}` shape).
+		for case in [
+			"{\"token\":\"过期\"}",
+			"Bearer 密钥rejected",
+			"sk-日本語のトークン",
+			"?api_key=café-abc123&retry=1",
+		] {
+			let redacted = cap_field(case);
+			assert!(
+				redacted.contains("[REDACTED]"),
+				"must still redact, not just survive: {redacted}"
+			);
+		}
+		// The scan cap (80 bytes) landing inside a multi-byte run: 60
+		// CJK characters are 180 bytes, so `keep = 80` used to be
+		// mid-character and the slice panicked.
+		let long = format!("Bearer {}", "漢".repeat(60));
+		let redacted = cap_field(&long);
+		assert!(redacted.contains("[REDACTED]"), "{redacted}");
+		assert!(
+			redacted.len() <= long.len() + 32,
+			"the marker may only add its own length: {}",
+			redacted.len()
+		);
 	}
 
 	/// The frozen registry converts to a 22-entry openai tools array with

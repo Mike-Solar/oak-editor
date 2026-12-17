@@ -2099,6 +2099,112 @@ async fn answer_confirm_keeps_the_sender_for_consecutive_writes(cx: &mut TestApp
 	drop(req_tx);
 }
 
+/// #4 (undo-group leak): closing the tab while a confirmation is pending
+/// must take the confirm channel halves with it — the blocked
+/// `ChannelConfirmer::confirm()` then fails closed (`Deny`),
+/// `txn::run_gated` aborts the group it opened, and the process-global
+/// undo group is closed again instead of staying open for the rest of
+/// the session (breaking every edit the user makes elsewhere).
+#[gpui_kit::test]
+async fn closing_the_tab_denies_a_pending_confirmation(cx: &mut TestAppContext) {
+	let _env = env_lock();
+	cx.update(|cx| {
+		gpui_kit::init(cx);
+		cx.init_colors();
+	});
+	let window = cx.open_window(size(px(800.0), px(600.0)), |window, cx| {
+		let engine = cx.new(RealEngine::create);
+		AiAssistantPanel::new(engine, window, cx)
+	});
+	cx.run_until_parked();
+	let panel = window.root(cx).expect("panel root");
+
+	// The live confirm channel halves, as a Confirm run installs them.
+	let (confirmer, req_rx, ans_tx) = crate::ai::confirm::ChannelConfirmer::pair();
+	cx.update(|app| {
+		panel.update(app, |panel, _cx| {
+			panel.confirm_rx = Some(req_rx);
+			panel.confirm_tx = Some(ans_tx);
+		});
+	});
+
+	// The agent side blocks in `confirm()`: its request reaches the
+	// panel, then it waits for an answer that never comes. The wait is
+	// bounded — a regression that leaves the channel open must fail the
+	// test, not hang it forever (that hang *is* the open undo group).
+	let (answer_tx, answer_rx) = std::sync::mpsc::channel();
+	std::thread::spawn(move || {
+		use crate::ai::confirm::Confirmer;
+		let mut confirmer = confirmer;
+		let answer = confirmer.confirm(&crate::ai::confirm::ConfirmRequest {
+			tool: "timeline.ripple_delete".into(),
+			class: oak_ai_tools::hooks::OperationClass::Edit,
+			point: oak_ai_tools::hooks::GatePoint::BeforeCommit,
+			args: serde_json::json!({"clip": "c1"}),
+			has_result: false,
+		});
+		let _ = answer_tx.send(answer);
+	});
+
+	// The poller pulls the request into `pending_confirm` (the real
+	// poller does the same every 50 ms).
+	let mut delivered = false;
+	for _ in 0..400 {
+		delivered = cx.update(|app| {
+			panel.update(app, |panel, _cx| {
+				if panel.pending_confirm.is_none()
+					&& let Some(rx) = panel.confirm_rx.as_ref()
+					&& let Ok(request) = rx.try_recv()
+				{
+					panel.pending_confirm = Some(request);
+				}
+				panel.pending_confirm.is_some()
+			})
+		});
+		if delivered {
+			break;
+		}
+		std::thread::sleep(std::time::Duration::from_millis(5));
+	}
+	assert!(delivered, "the agent's request must reach the panel");
+
+	// The tab closes while the confirmation is pending.
+	let window: gpui_kit::AnyWindowHandle = window.into();
+	let visual = VisualTestContext::from_window(window, cx).into_mut();
+	visual.run_until_parked();
+	visual.update(|window, cx| {
+		panel.update(cx, |panel, cx| {
+			panel.on_removed(window, cx);
+			assert!(
+				panel.confirm_tx.is_none(),
+				"the answer half must be dropped with the tab"
+			);
+			assert!(
+				panel.confirm_rx.is_none(),
+				"the request half must be dropped with the tab"
+			);
+			assert!(
+				panel.pending_confirm.is_none(),
+				"no orphan pending bubble may survive the tab"
+			);
+		});
+	});
+
+	// The blocked agent wakes with the *reply-channel* Deny (its
+	// `recv()` saw the dropped half) — the gated transaction then
+	// aborts and the undo group is closed again.
+	let answer = answer_rx
+		.recv_timeout(std::time::Duration::from_secs(5))
+		.expect("the blocked confirm must be woken by the closed tab");
+	match answer {
+		crate::ai::confirm::ConfirmAnswer::Deny { reason } => assert!(
+			reason.contains("closed without answering"),
+			"the reply half's disconnect is what must deny: {reason}"
+		),
+		other => panic!("a closed tab must deny, never approve: {other:?}"),
+	}
+}
+
 /// #3 (blind approve): the confirm bar summary must show the **arguments**,
 /// not just a token count.
 #[test]

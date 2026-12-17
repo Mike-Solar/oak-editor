@@ -158,21 +158,15 @@ impl<H: HostServices> TxnOps for HostAdapter<H> {
 				Ok(())
 			}
 			Err(err) => {
-				// The engine's stack may still hold the previous group's
-				// row (the stale handle was already dropped above, but the
-				// *stack* is the thing being busy). Close that row and
-				// retry exactly once; only a second failure reports.
-				if err.code == oak_extensions::protocol::TRANSACTION_CONFLICT
-					|| err.message.contains("stack busy")
-				{
-					let _ = crate::oakui::graphops::undo_group_end();
-					if self.txn.is_some() {
-						let _ = self.clear_stale(label);
-					}
-					let id = self.host.edit_begin(label).map_err(map_host)?;
-					self.txn = Some(id);
-					return Ok(());
-				}
+				// A conflict means the engine's stack is busy with a
+				// group this adapter does not own — the UI thread's own
+				// open group, or another OPP extension's. The
+				// process-global undo group is not ours to end: closing
+				// it here would cut a concurrent edit in half and
+				// corrupt the undo history (the P2-3 stale-handle case
+				// was already cleared above, before this `edit_begin`).
+				// Report the conflict instead of force-closing and
+				// retrying — the caller decides what to do about it.
 				Err(map_host(err))
 			}
 		}
@@ -807,6 +801,50 @@ mod tests {
 		assert_eq!(err.step.as_deref(), Some("begin"));
 	}
 
+	/// [Undo-Stack] A begin conflict must never touch the process-global
+	/// undo group: the row keeping the stack busy may be the UI thread's
+	/// own open group, so force-closing it corrupts a concurrent edit.
+	/// The conflict surfaces, exactly one begin attempt is made (no
+	/// blind retry), no handle is kept — and the foreign group this test
+	/// opened is still open afterwards, ending only when its owner ends
+	/// it below.
+	#[test]
+	fn a_begin_conflict_never_closes_a_foreign_undo_group() {
+		let _g = crate::oakui::graphops::test_lock();
+		let _ = crate::oakui::graphops::undo_group_end();
+		crate::oakui::graphops::undo_clear();
+		let host = FailCommitHost::new();
+		host.arm_begin_conflict();
+		let mut adapter = HostAdapter::new(host);
+		// The UI thread's own open group — the foreign owner of the row
+		// the adapter is about to conflict with.
+		assert!(
+			crate::oakui::graphops::undo_group_begin("UI drag"),
+			"the test must open the foreign group itself"
+		);
+
+		let err = adapter
+			.txn_begin("analysis.detect_silence")
+			.expect_err("the conflict must surface, not be swallowed");
+		assert!(
+			err.message.contains("transaction already held"),
+			"the conflict's own message must reach the caller: {err}"
+		);
+		assert!(adapter.txn.is_none(), "no handle may be kept");
+		assert_eq!(
+			adapter.host.begin_calls(),
+			1,
+			"one attempt: the conflict path must not retry through the host"
+		);
+		assert!(
+			crate::oakui::graphops::undo_group_end(),
+			"the foreign undo group must still be open — only its owner may end it"
+		);
+		// Leave the process-global undo pristine: the committed "UI drag"
+		// row is this test's, and no other test may inherit it.
+		crate::oakui::graphops::undo_clear();
+	}
+
 	/// The idempotence contract: a closed group is neither committed nor
 	/// aborted twice — no double-undo.
 	#[test]
@@ -847,6 +885,12 @@ mod shared_host {
 		forget: Mutex<bool>,
 		/// Set to refuse `edit_abort` too (P3 stale-cleanup failure).
 		abort_fail: Mutex<bool>,
+		/// Set to make every `edit_begin` report the engine conflict —
+		/// the refusal `txn_begin` must answer without force-closing
+		/// the process-global undo group.
+		begin_conflict: Mutex<bool>,
+		/// How many `edit_begin` attempts reached this host.
+		begin_calls: Mutex<usize>,
 	}
 
 	impl FailCommitHost {
@@ -855,6 +899,8 @@ mod shared_host {
 				host: OppHost::new(),
 				forget: Mutex::new(false),
 				abort_fail: Mutex::new(false),
+				begin_conflict: Mutex::new(false),
+				begin_calls: Mutex::new(0),
 			}))
 		}
 		/// Hide the holder: the next `edit_commit` fails, and the abort
@@ -872,6 +918,18 @@ mod shared_host {
 		pub fn arm_abort_failure(&self) {
 			*self.0.abort_fail.lock().unwrap_or_else(|e| e.into_inner()) = true;
 		}
+		/// Make `edit_begin` report `TRANSACTION_CONFLICT` every time.
+		pub fn arm_begin_conflict(&self) {
+			*self
+				.0
+				.begin_conflict
+				.lock()
+				.unwrap_or_else(|e| e.into_inner()) = true;
+		}
+		/// How many `edit_begin` attempts reached this host.
+		pub fn begin_calls(&self) -> usize {
+			*self.0.begin_calls.lock().unwrap_or_else(|e| e.into_inner())
+		}
 	}
 
 	fn unsupported_stub<T>() -> Result<T, HostError> {
@@ -880,6 +938,15 @@ mod shared_host {
 
 	impl HostServices for FailCommitHost {
 		fn edit_begin(&self, label: &str) -> Result<EntityId, HostError> {
+			*self.0.begin_calls.lock().unwrap_or_else(|e| e.into_inner()) += 1;
+			if *self
+				.0
+				.begin_conflict
+				.lock()
+				.unwrap_or_else(|e| e.into_inner())
+			{
+				return Err(HostError::transaction_conflict());
+			}
 			self.0.host.edit_begin(label)
 		}
 		fn edit_commit(&self, txn: &str) -> Result<(), HostError> {
