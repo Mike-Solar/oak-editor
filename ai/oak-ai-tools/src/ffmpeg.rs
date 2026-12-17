@@ -212,6 +212,14 @@ pub fn check_input(src: &str) -> Result<(), ToolError> {
 /// `-f -i`) would get a whitelist injected into it. `-i` itself
 /// consumes its filename the same way. Options absent from the list
 /// keep the positional scan they always had.
+///
+/// **Extension rule**: whenever the tools start passing a new
+/// value-taking option, add it to `VALUE_TAKING` in the same change —
+/// a missed entry scans the option's value as a position, and a
+/// literal `-i` there would get the whitelist misplaced (the first
+/// version of this table missed `-loglevel`, `-v`, `-of`,
+/// `-select_streams`, `-show_entries`, `-update` — all covered by
+/// `local_only_args_covers_probe_and_log_options`).
 pub fn local_only_args<'a>(args: &[&'a str]) -> Vec<&'a str> {
 	/// ffmpeg options whose value is the next argv entry.
 	const VALUE_TAKING: &[&str] = &[
@@ -252,6 +260,12 @@ pub fn local_only_args<'a>(args: &[&'a str]) -> Vec<&'a str> {
 		"-video_track_timescale",
 		"-frames:v",
 		"-frames:a",
+		"-loglevel",
+		"-v",
+		"-of",
+		"-select_streams",
+		"-show_entries",
+		"-update",
 	];
 	let mut out: Vec<&str> = Vec::with_capacity(args.len() + 4);
 	let mut skip_value = false;
@@ -639,6 +653,31 @@ mod tests {
 			vec!["-protocol_whitelist", "file", "-i", "-i"],
 			"the input filename is data, not a second marker"
 		);
+	}
+
+	/// [P3 table follow-up] Every value-taking option the tools actually pass
+	/// must sit in `VALUE_TAKING`: with its value set to the literal
+	/// `-i`, the whitelist may only land before the real input
+	/// marker. The loop pins each entry the first table missed —
+	/// `-loglevel`, `-v`, `-of`, `-select_streams`, `-show_entries`,
+	/// `-update` — so a future removal fails here.
+	#[test]
+	fn local_only_args_covers_probe_and_log_options() {
+		for opt in [
+			"-loglevel",
+			"-v",
+			"-of",
+			"-select_streams",
+			"-show_entries",
+			"-update",
+		] {
+			let out = local_only_args(&[opt, "-i", "-i", "in.mp4"]);
+			assert_eq!(
+				out,
+				vec![opt, "-i", "-protocol_whitelist", "file", "-i", "in.mp4"],
+				"{opt}: the value slot must not be treated as an input marker"
+			);
+		}
 	}
 
 	#[test]
