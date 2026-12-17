@@ -566,16 +566,15 @@ pub fn check_outdir_policy(requested: &str, resolved: &Path) -> Result<(), ToolE
 	// literally named `C:`, and `\\?\UNC\server\share` must become
 	// `\\server\share` (dropping `UNC` would compare the wrong name).
 	let plain = strip_verbatim_prefix(requested);
-	// A UNC or device spelling (`\\server\share`, `\\?\…`, `\\.\…`,
-	// and the `\\?\UNC\…` the strip above turns back into `\\…`) names
-	// the network or a kernel device, not a local directory: writing an
-	// export there would push bytes over SMB and leak the user's
-	// credentials on Windows. The forward-slash spelling of the same
-	// prefixes (`//server/share`, folded above) must be refused too —
-	// Windows parses it as UNC (rust-lang/rust#154164), so a
-	// backslash-only guard let an export write over the network with
-	// zero confirmation. Refused by spelling, before any compare.
-	if plain.starts_with(r"\\") || plain.starts_with("//") {
+	// A UNC or device spelling names the network or a kernel device,
+	// not a local directory: writing an export there would push bytes
+	// over SMB and leak the user's credentials on Windows. All four
+	// slash forms Windows folds to a double separator are refused
+	// (`\\`, `//`, `\/`, `/\` — rust-lang/rust#154164), with every
+	// verbatim fold normalised first. Refused by spelling, before any
+	// compare — and `resolve_outdir` runs the same rule before its
+	// first `exists()` as well, so no probe ever reaches the share.
+	if is_unc_or_device_spelling(requested) {
 		return Err(outdir_not_allowed(
 			requested,
 			"it is a Windows UNC/device path, not a local directory",
@@ -665,6 +664,19 @@ pub fn check_outdir_policy(requested: &str, resolved: &Path) -> Result<(), ToolE
 /// [`check_outdir_policy`] have already run on the *resolved* path, so a
 /// `..` or a symlink into a protected directory cannot slip through.
 pub fn resolve_outdir(requested: &str) -> Result<String, ToolError> {
+	// Spelling refusal FIRST — before the very first `exists()` below.
+	// On Windows `//server/share/out` (and its `\\`, `\/`, `/\` twins)
+	// IS a UNC path, so probing it already hits the share: SMB fetch
+	// and an NTLM hash leave the machine with zero confirmation
+	// (re-review round 2 P0). Pure string rule, no filesystem touch;
+	// `check_outdir_policy` keeps the same rule further down as a
+	// backstop for any entry that skips this gate.
+	if is_unc_or_device_spelling(requested) {
+		return Err(outdir_not_allowed(
+			requested,
+			"it is a Windows UNC/device path, not a local directory",
+		));
+	}
 	if requested.trim().is_empty() {
 		return Err(outdir_not_allowed(requested, "the path is empty"));
 	}
@@ -673,13 +685,13 @@ pub fn resolve_outdir(requested: &str) -> Result<String, ToolError> {
 	// filesystem allows.
 	let raw = Path::new(requested);
 	let mut existing = raw.to_path_buf();
-	while !existing.exists() {
+	while !path_exists(&existing) {
 		let Some(parent) = existing.parent() else {
 			break;
 		};
 		existing = parent.to_path_buf();
 	}
-	let real = if existing.exists() {
+	let real = if path_exists(&existing) {
 		existing.canonicalize().map_err(|err| {
 			ToolError::new(
 				crate::error::CODE_IO,
@@ -760,6 +772,38 @@ fn strip_verbatim_prefix(path: &str) -> String {
 		.or_else(|| path.strip_prefix(r"\\.\"))
 		.unwrap_or(path)
 		.to_string()
+}
+
+/// True for a Windows UNC/device spelling in **any** of the four slash
+/// forms Windows folds into a double separator — `\\server`,
+/// `//server`, `\/server`, `/\server` (rust-lang/rust#154164) — plus
+/// every verbatim fold of them (`\\?\…`, `//?/…`, `\\.\…`, `//./…`).
+/// Pure string inspection: no filesystem touch, so callers may run it
+/// *before* the first `exists()` — which is the whole point: probing
+/// `//server/share` on Windows already hits the share (SMB/NTLM).
+fn is_unc_or_device_spelling(path: &str) -> bool {
+	let plain = strip_verbatim_prefix(path);
+	plain.starts_with(r"\\")
+		|| plain.starts_with("//")
+		|| plain.starts_with(r"\/")
+		|| plain.starts_with("/\\")
+}
+
+#[cfg(test)]
+std::thread_local! {
+	/// Set by [`path_exists`] the moment the outdir resolution probes
+	/// the filesystem; the ordering test keeps it clear to prove the
+	/// UNC refusal landed before the first `exists()`.
+	static FS_PROBED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// `Path::exists` for the outdir resolution, instrumented in tests so
+/// "refused before any filesystem touch" is an observable fact rather
+/// than a comment. In production it is one wrapper call.
+fn path_exists(path: &Path) -> bool {
+	#[cfg(test)]
+	FS_PROBED.with(|flag| flag.set(true));
+	path.exists()
 }
 
 /// What a file looks like on disk right now: `(size, mtime)` with the
@@ -934,10 +978,25 @@ impl Drop for StagingGuard {
 			for (path, backup) in std::mem::take(&mut self.published) {
 				match backup {
 					Some(bak) => {
-						let _ = fs::rename(&bak, &path);
+						// A failed restore means the prior bytes live
+						// only in the backup that this very Drop is
+						// about to discard — say it loudly with both
+						// paths instead of swallowing the error.
+						if let Err(err) = fs::rename(&bak, &path) {
+							eprintln!(
+								"oak: cannot restore prior thumbnail {} from backup {}: {err}",
+								path.display(),
+								bak.display()
+							);
+						}
 					}
 					None => {
-						let _ = fs::remove_file(path);
+						if let Err(err) = fs::remove_file(&path) {
+							eprintln!(
+								"oak: cannot remove incomplete thumbnail {}: {err}",
+								path.display()
+							);
+						}
 					}
 				}
 			}
@@ -2322,18 +2381,51 @@ mod tests {
 	/// prefixes (rust-lang/rust#154164) are refused by the outdir
 	/// guard too — `//server/share` used to sail past the
 	/// backslash-only check and write over SMB with zero confirmation.
-	/// The verbatim drive form `//?/C:/…` folds to a local path and is
-	/// not refused as UNC.
+	/// The mixed first-separator twins `\/server` and `/\server`
+	/// (Windows normalises them to a double separator, i.e. UNC) are
+	/// in the same family. The verbatim drive form `//?/C:/…` folds to
+	/// a local path and is not refused as UNC.
 	#[test]
 	fn outdir_policy_refuses_forward_slash_unc_spellings() {
 		for bad in [
 			"//server/share/out",
 			"//?/UNC/server/share/out",
 			"//./device/out",
+			r"\/server/share/out",
+			r"/\server/share/out",
 		] {
 			let err = check_outdir_policy(bad, Path::new(bad))
 				.expect_err("forward-slash UNC/device must be refused");
 			assert_eq!(err.code, CODE_OUTDIR_NOT_ALLOWED, "got: {err}");
+		}
+	}
+
+	/// [Re-review round 2 P0] The UNC refusal must land before the
+	/// resolution touches the filesystem at all: on Windows the very
+	/// first `exists()` on `//server/share/out` hits the share (SMB
+	/// fetch, NTLM hash out). The probe flag makes the ordering a
+	/// runtime fact — a refusal with `FS_PROBED` still clear proves no
+	/// `exists()` ever ran, for every slash form.
+	#[test]
+	fn resolve_outdir_refuses_unc_before_touching_the_filesystem() {
+		for bad in [
+			"//server/share/out",
+			r"\\server\share\out",
+			r"\/server/share/out",
+			r"/\server/share/out",
+			"//?/UNC/server/share/out",
+		] {
+			FS_PROBED.with(|flag| flag.set(false));
+			let err = resolve_outdir(bad).expect_err("a UNC outdir must be refused by spelling");
+			assert_eq!(err.code, CODE_OUTDIR_NOT_ALLOWED, "got: {err}");
+			assert!(
+				err.message.contains("UNC/device"),
+				"the spelling rule must name itself: {err}"
+			);
+			assert!(
+				!FS_PROBED.with(|flag| flag.get()),
+				"refusal for {bad} must precede the first exists() — no filesystem touch"
+			);
 		}
 	}
 

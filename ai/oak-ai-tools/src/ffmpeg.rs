@@ -182,16 +182,20 @@ fn forward_slash_verbatim(src: &str) -> String {
 /// Input-file gate: exists, is a regular file, is readable.
 pub fn check_input(src: &str) -> Result<(), ToolError> {
 	// Windows UNC and device spellings come first: `\\server\share`
-	// (SMB), `\\?\…` verbatim, `\\.\…` device — and the same three
-	// spelled with forward slashes, which Windows parses as UNC/device
-	// prefixes too (rust-lang/rust#154164). None of them is a local
+	// (SMB), `\\?\…` verbatim, `\\.\…` device — and every slash form
+	// Windows folds into a double separator: `//server\…`, `\/server`,
+	// `/\server` (rust-lang/rust#154164). None of them is a local
 	// file, and on Windows ffmpeg would happily fetch a network
 	// share, leaking the user's credentials (NTLM) with zero
 	// confirmation. A plain `Path::exists` check cannot tell these
 	// apart from a missing file, so they are refused by spelling,
 	// before the filesystem is touched.
 	let plain = forward_slash_verbatim(src);
-	if plain.starts_with(r"\\") || plain.starts_with("//") {
+	if plain.starts_with(r"\\")
+		|| plain.starts_with("//")
+		|| plain.starts_with(r"\/")
+		|| plain.starts_with("/\\")
+	{
 		return Err(ToolError::invalid_params(format!(
 			"input is a Windows UNC/device path, not a local file: {src}"
 		)));
@@ -616,6 +620,26 @@ mod tests {
 			r"\\.\pipe\ffmpeg",
 		] {
 			let err = check_input(src).expect_err("UNC/device must be refused");
+			assert!(
+				err.message.contains("UNC/device"),
+				"the refusal must name the rule for {src}: {err}"
+			);
+			assert!(
+				!err.message.contains("not found"),
+				"the spelling rule must run before the existence check: {err}"
+			);
+		}
+	}
+
+	/// The mixed first-separator twins `\/server/share` and
+	/// `/\server/share`: Windows normalises either to a double
+	/// separator, i.e. a UNC prefix, so the input gate must refuse
+	/// them exactly like `\\`/`//` (re-review round 2 P1, fail-closed
+	/// family) — before `exists()` can reach for the share.
+	#[test]
+	fn check_input_refuses_mixed_slash_unc_spellings() {
+		for src in [r"\/server/share/clip.mp4", r"/\server/share/clip.mp4"] {
+			let err = check_input(src).expect_err("mixed-slash UNC must be refused");
 			assert!(
 				err.message.contains("UNC/device"),
 				"the refusal must name the rule for {src}: {err}"
