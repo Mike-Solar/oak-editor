@@ -1582,6 +1582,14 @@ pub trait AppEngine:
 		let _ = cx;
 	}
 
+	/// Real projects render a fresh F32 ticket. Synthetic viewers use save_frame.
+	fn program_capture(
+		&self,
+		_cx: &App,
+	) -> Option<Result<super::renderops::ProgramCapture, String>> {
+		None
+	}
+
 	/// Saves `monitor`'s current CPU frame as a BGRA PNG at `path` and
 	/// returns the path on success. The viewer menu's `Save Frame` entry
 	/// falls back to this for engines without a dedicated capture path.

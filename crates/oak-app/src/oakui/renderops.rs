@@ -186,6 +186,85 @@ impl RenderedFrame {
 	}
 }
 
+/// A program-frame capture owns its render ticket and delivery transform.
+/// Encoding and waiting happen off the UI thread.
+pub struct ProgramCapture {
+	ticket: task::Task,
+	working: String,
+	gamut: String,
+	transfer: String,
+}
+impl ProgramCapture {
+	/// Capture the requested frame independently of the monitor cache and zoom.
+	pub fn request(
+		project: &ProjectRef,
+		sequence: NodeId,
+		frame: i64,
+		tb: (i64, i64),
+		pending_revision: Option<u64>,
+	) -> Result<Self, String> {
+		// A saved file cannot be invalidated later like a preview cache entry.
+		// Publish any debounced edit now. The normal tick still invalidates the
+		// old display frames and the manager deduplicates the same revision.
+		if let Some(revision) = pending_revision {
+			if !render::manager_set_graph_snapshot(project, revision) {
+				return Err("Cannot synchronize the latest edit for frame capture".into());
+			}
+		}
+		let (width, height, _) = super::graphops::sequence_video_params(project, sequence)
+			.ok_or("Missing sequence geometry")?;
+		let ticket = submit_video_frame(
+			project,
+			sequence,
+			frame,
+			tb,
+			width,
+			height,
+			Some(PixelFormat::F32),
+		)?;
+		Ok(Self {
+			ticket,
+			working: quercus_engine_rs::state::color_working_space(),
+			gamut: quercus_engine_rs::state::color_output_gamut(),
+			transfer: quercus_engine_rs::state::color_output_transfer(),
+		})
+	}
+	/// Convert the associated working RGBA to straight-alpha, output-referred
+	/// 16-bit PNG. No monitor ICC transform or 8-bit display buffer is involved.
+	pub fn write_png(self, path: &path::Path) -> Result<(), String> {
+		let RenderedFrame::Sdk(frame) = wait_video_frame(self.ticket)?;
+		let info = frame.info();
+		if info.pixel_format != preview_video::VideoPixelFormat::F32Rgba
+			|| info.width <= 0
+			|| info.height <= 0
+		{
+			return Err("Expected a floating-point RGBA frame".into());
+		}
+		let mut pixels = repack_f32_rows(info.width, info.height, info.linesize, &frame.bytes())
+			.ok_or("Invalid frame layout")?;
+		for px in pixels.chunks_exact_mut(4) {
+			let a = px[3];
+			for c in &mut px[..3] {
+				*c = if a > 0. { *c / a } else { 0. };
+			}
+		}
+		utils::working_to_display_target(&mut pixels, &self.working, &self.gamut, &self.transfer);
+		let data: Vec<u16> = pixels
+			.into_iter()
+			.map(|v| (v.clamp(0., 1.) * 65535.).round() as u16)
+			.collect();
+		let image = image::ImageBuffer::<image::Rgba<u16>, _>::from_raw(
+			info.width as u32,
+			info.height as u32,
+			data,
+		)
+		.ok_or("Invalid PNG dimensions")?;
+		image
+			.save_with_format(path, image::ImageFormat::Png)
+			.map_err(|err| err.to_string())
+	}
+}
+
 /// Applies the project's output transform before display-color conversion.
 pub(crate) fn apply_output_node_f32(samples: &mut [f32]) {
 	utils::working_to_display_target(

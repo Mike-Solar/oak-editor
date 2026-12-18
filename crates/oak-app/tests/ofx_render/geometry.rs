@@ -115,29 +115,7 @@ pub(super) fn check(editor: &EditorSession, seq: NodeId, host: NodeId, worker: b
 		}
 		if name == "grid" {
 			use quercus_engine_rs::node::{NodeKind, Project};
-			use std::io::Write;
-			let proxy = Path::new(&std::env::var_os("OAK_TEST_PROJECT").unwrap())
-				.with_extension("grid.y4m");
-			let mut file = std::fs::File::create(&proxy).unwrap();
-			writeln!(file, "YUV4MPEG2 W160 H90 F25:1 Ip A1:1 C420jpeg").unwrap();
-			for _ in 0..32 {
-				writeln!(file, "FRAME").unwrap();
-				for _ in 0..90 {
-					file.write_all(&[16; 80]).unwrap();
-					file.write_all(&[235; 80]).unwrap();
-				}
-				file.write_all(&[128; 160 * 45]).unwrap();
-			}
-			drop(file);
-			let xml = String::from_utf8(p.to_xml_bytes().unwrap()).unwrap();
-			let xml = xml.replacen(
-				"</filename>",
-				&format!(
-					r#"</filename><proxy enabled="1" state="ready" stream="0" preset="1">{}</proxy>"#,
-					proxy.display()
-				),
-				1,
-			);
+			let xml = with_proxy(&p);
 			let reopened = Project::from_xml_bytes(xml.as_bytes()).unwrap().0.unwrap();
 			let viewer = reopened
 				.node_ids()
@@ -168,4 +146,31 @@ pub(super) fn check(editor: &EditorSession, seq: NodeId, host: NodeId, worker: b
 			.execute(EditCommand::EffectRemove { host, effect })
 			.unwrap();
 	}
+}
+
+pub(super) fn with_proxy(p: &quercus_engine_rs::node::Project) -> String {
+	use std::io::Write;
+	let proxy =
+		Path::new(&std::env::var_os("OAK_TEST_PROJECT").unwrap()).with_extension("grid.y4m");
+	let mut file = std::fs::File::create(&proxy).unwrap();
+	writeln!(file, "YUV4MPEG2 W160 H90 F25:1 Ip A1:1 C420jpeg").unwrap();
+	for _ in 0..32 {
+		writeln!(file, "FRAME").unwrap();
+		for _ in 0..90 {
+			file.write_all(&[16; 80]).unwrap();
+			file.write_all(&[235; 80]).unwrap();
+		}
+		file.write_all(&[128; 160 * 45]).unwrap();
+	}
+	drop(file);
+	let xml = String::from_utf8(p.to_xml_bytes().unwrap()).unwrap();
+	let xml = xml.replacen(
+		"</filename>",
+		&format!(
+			r#"</filename><proxy enabled="1" state="ready" stream="0" preset="1">{}</proxy>"#,
+			proxy.display()
+		),
+		1,
+	);
+	xml
 }

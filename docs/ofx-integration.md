@@ -97,3 +97,23 @@ The grid test uses a 640×360 sequence with 5:4 pixels, square source pixels
 and a 160×90 proxy. Inline and worker playback at full, half and quarter
 resolution must match every RGBA component within 0.00001. At sampled cell
 interiors, decoded H.264 black must be below 0.1 and white above 0.9.
+
+### Depth, alpha and frame capture (#41)
+
+Oak keeps the working sequence in associated F32 RGBA. A plugin may negotiate
+Byte, Short, Half or Float. Integer conversion clamps to [0,1] and rounds to
+the nearest code. Half and Float retain HDR headroom. Identity and bypass
+keep the upstream precision. Backend-specific formats still require separate
+GPU negotiation.
+
+Program Viewer → Save Frame requests a fresh frame at the playhead using
+the current preview media policy (active proxies can limit resolution). It
+removes alpha association before the project output transform, skips the
+monitor ICC transform and writes straight RGBA16 PNG. PNG quantization clips
+out-of-range values. This capture uses the viewer pipeline. Movie delivery
+continues to use the export dialog's separate codec and color settings.
+
+The deterministic ramp covers transparent black, half coverage and blue
+at 1.375. Absolute working tolerance is 0.000002 after expected integer
+rounding or 0.0005 for Half. Decoded PNG tolerates two 16-bit codes per
+channel after the project output transform.

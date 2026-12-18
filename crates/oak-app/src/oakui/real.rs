@@ -4054,6 +4054,20 @@ impl AppEngine for RealEngine {
 		self.clock(monitor).read(cx).transport.frame()
 	}
 
+	fn program_capture(
+		&self,
+		cx: &App,
+	) -> Option<Result<super::renderops::ProgramCapture, String>> {
+		Some((|| {
+			super::renderops::ProgramCapture::request(
+				self.project_ref().ok_or("No open project")?,
+				self.sequence.ok_or("No sequence")?,
+				self.clock_frame(Monitor::Program, cx).0,
+				self.time_base().ok_or("Missing frame rate")?,
+				self.pending_snapshot,
+			)
+		})())
+	}
 	fn cpu_frame(&self, monitor: Monitor, cx: &App) -> Arc<RenderImage> {
 		let _t0 = std::time::Instant::now();
 		let frame = self.clock_frame(monitor, cx);
@@ -8228,6 +8242,12 @@ mod session_smoke_tests {
 			engine.update(app, |e, cx| {
 				e.new_project(cx);
 				let monitor = Monitor::Program;
+				let proxy = e.use_proxy_media();
+				let generation = e.preview_generation;
+				e.set_use_proxy_media(!proxy, cx);
+				assert_ne!(generation, e.preview_generation);
+				assert_eq!(e.use_proxy_media(), !proxy);
+				e.set_use_proxy_media(proxy, cx);
 				let old = e.playback_divider();
 				e.set_playback_divider(1, cx);
 				let original = e.proxy_render_size(monitor).unwrap();

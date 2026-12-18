@@ -27,6 +27,8 @@ use quercus_engine_rs::{
 };
 use std::{path::Path, process::Command};
 
+#[path = "ofx_render/depth.rs"]
+mod depth;
 #[path = "ofx_render/geometry.rs"]
 mod geometry;
 #[path = "ofx_render/mask.rs"]
@@ -81,6 +83,8 @@ fn oak_ofx_render() {
 		"mask-worker",
 		"geometry",
 		"geometry-worker",
+		"depth",
+		"depth-worker",
 		"lifecycle",
 		"single",
 		"inline",
@@ -179,13 +183,16 @@ fn run(mode: &str) {
 		(oakapp::oakui::ofx::update_project(&project, sequence).unwrap() - 1001. / 2400.).abs()
 			< 1e-9
 	);
-	if mode.starts_with("geometry")
+	if mode.starts_with("depth")
+		|| mode.starts_with("geometry")
 		|| mode.starts_with("mask")
 		|| mode.starts_with("temporal")
 		|| mode.starts_with("ordered")
 		|| mode.starts_with("retime")
 	{
-		if mode.starts_with("geometry") {
+		if mode.starts_with("depth") {
+			depth::check(&editor, sequence, host, worker);
+		} else if mode.starts_with("geometry") {
 			geometry::check(&editor, sequence, host, worker);
 		} else if mode.starts_with("ordered") {
 			ordered::check(&editor, sequence, host, footage, worker);

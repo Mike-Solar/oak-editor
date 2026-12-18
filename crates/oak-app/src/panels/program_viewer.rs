@@ -334,13 +334,12 @@ impl<E: AppEngine> ProgramViewerPanel<E> {
 
 	/// Saves the current program-monitor frame to a PNG in `$HOME/Pictures`
 	/// (falling back to the working directory), named after the frame number
-	/// and a timestamp. The engine's shared capture path writes the BGRA CPU
-	/// frame; there is no save dialog yet.
+	/// and a timestamp. The program monitor requests a fresh frame for 16-bit PNG delivery.
 	fn save_frame(&mut self, cx: &mut Context<Self>) {
 		let frame = self.engine.read(cx).clock_frame(Monitor::Program, cx).0;
 		let ts = std::time::SystemTime::now()
 			.duration_since(std::time::UNIX_EPOCH)
-			.map(|duration| duration.as_secs())
+			.map(|duration| duration.as_nanos())
 			.unwrap_or(0);
 		let name = format!("oak-frame-program-{frame}-{ts}.png");
 		let dir = std::env::var_os("HOME")
@@ -349,6 +348,18 @@ impl<E: AppEngine> ProgramViewerPanel<E> {
 			.filter(|dir| std::fs::create_dir_all(dir).is_ok())
 			.unwrap_or_else(|| std::path::PathBuf::from("."));
 		let path = dir.join(name);
+		if let Some(capture) = self.engine.read(cx).program_capture(cx) {
+			let result = std::thread::Builder::new()
+				.name("oak-save-frame".into())
+				.spawn(move || match capture.and_then(|c| c.write_png(&path)) {
+					Ok(()) => log::info!("Saved frame to {}", path.display()),
+					Err(err) => log::error!("Save frame failed: {err}"),
+				});
+			if let Err(err) = result {
+				log::error!("Cannot start frame capture: {err}");
+			}
+			return;
+		}
 		match self
 			.engine
 			.read(cx)

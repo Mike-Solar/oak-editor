@@ -1412,9 +1412,84 @@ static const OfxPlugin ordered = { kOfxImageEffectPluginApi, 1, "org.oak.test-pl
 static const OfxPlugin coded = { kOfxImageEffectPluginApi, 1, "org.oak.test-plugin.code", 1, 0, setHost, timeCode };
 static const OfxPlugin temporal = { kOfxImageEffectPluginApi, 1, "org.oak.test-plugin.temporal", 1, 0, setHost, temporalFilter };
 
+/* An F32 ramp followed by depth-only copy effects. Reject unexpected
+ * negotiation before touching any buffer. The identity variant must never
+ * receive a render call. */
+static OfxStatus depthEntry(const char *action,const void *handle,OfxPropertySetHandle in,
+                            OfxPropertySetHandle out,const char *depth,int bytes,int mode)
+{
+    if (!strcmp(action,kOfxActionDescribe) || !strcmp(action,kOfxImageEffectActionDescribeInContext)) {
+        OfxStatus st=describeFilter(handle,0,0);
+        if (st) return st;
+        return propSetString(handle,"OfxImageEffectPropSupportedPixelDepths",0,depth);
+    }
+    if (!strcmp(action,kOfxImageEffectActionGetClipPreferences)) {
+        setClipPref(out,"OfxImageClipPropDepth","Source",depth);
+        setClipPref(out,"OfxImageClipPropDepth","Output",depth);
+        return kOfxStatOK;
+    }
+    if (!strcmp(action,"OfxImageEffectActionIsIdentity") && mode==2) {
+        double t=0;
+        if (propGetDouble(in,kOfxPropTime,0,&t)) return kOfxStatFailed;
+        g_propSuite->propSetDouble(out,kOfxPropTime,0,t);
+        return propSetString(out,"OfxPropName",0,"Source");
+    }
+    if (strcmp(action,kOfxImageEffectActionRender)) return mainEntry(action,handle,in,out);
+    if (mode==2) return kOfxStatFailed;
+    const char *names[]={"Source","Output"};
+    OfxPropertySetHandle img[2]={NULL,NULL};
+    void *data[2]={NULL,NULL};
+    int stride[2]={0},bounds[2][4]={{0}};
+    double t=0;
+    OfxStatus rc=kOfxStatFailed;
+    if (propGetDouble(in,kOfxPropTime,0,&t)) return rc;
+    for (int i=0;i<2;i++) {
+        char *actual=NULL, *comps=NULL;
+        OfxImageClipHandle clip=NULL;
+        if (g_imageEffectSuite->clipGetHandle((OfxImageEffectHandle)handle,names[i],&clip,NULL) ||
+            g_imageEffectSuite->clipGetImage(clip,t,NULL,&img[i]) ||
+            g_propSuite->propGetString(img[i],"OfxImageEffectPropPixelDepth",0,&actual) ||
+            !actual || strcmp(actual,depth) ||
+            g_propSuite->propGetString(img[i],kOfxImageEffectPropComponents,0,&comps) ||
+            !comps || strcmp(comps,kOfxImageComponentRGBA) ||
+            propGetPointer(img[i],kOfxImagePropData,0,&data[i]) || !data[i] ||
+            propGetInt(img[i],kOfxImagePropRowBytes,0,&stride[i]) ||
+            propGetIntN(img[i],kOfxImagePropBounds,4,bounds[i]) ||
+            bounds[i][0] || bounds[i][1] || stride[i]<4*bytes*bounds[i][2]) goto done;
+    }
+    if (memcmp(bounds[0],bounds[1],sizeof(bounds[0]))) goto done;
+    for (int y=0;y<bounds[0][3];y++) {
+        int w=bounds[0][2];
+        char *row=(char *)data[1]+y*stride[1];
+        if (mode==1) {
+            float *dst=(float *)row;
+            for (int x=0;x<w;x++) {
+                dst[4*x]=x<2 ? 0.f : (float)x/(float)w;
+                dst[4*x+1]=x<2 ? 0.f : 0.3333f;
+                dst[4*x+2]=x<2 ? 0.f : 1.375f;
+                dst[4*x+3]=x<2 ? 0.f : (x<w/2 ? 0.5f : 1.f);
+            }
+        } else memcpy(row,(char *)data[0]+y*stride[0],4*w*bytes);
+    }
+    rc=kOfxStatOK;
+done:
+    for (int i=0;i<2;i++) if (img[i]) g_imageEffectSuite->clipReleaseImage(img[i]);
+    return rc;
+}
+#define DEPTH_ENTRY(name,depth,bytes,mode) \
+static OfxStatus name##Entry(const char *a,const void *h,OfxPropertySetHandle i,OfxPropertySetHandle o) \
+{ return depthEntry(a,h,i,o,"OfxBitDepth" #depth,bytes,mode); } \
+static const OfxPlugin name##Plugin={kOfxImageEffectPluginApi,1,"org.oak.test-plugin." #name,1,0,setHost,name##Entry};
+DEPTH_ENTRY(ramp,Float,4,1)
+DEPTH_ENTRY(bytecopy,Byte,1,0)
+DEPTH_ENTRY(shortcopy,Short,2,0)
+DEPTH_ENTRY(halfcopy,Half,2,0)
+DEPTH_ENTRY(floatcopy,Float,4,0)
+DEPTH_ENTRY(byteidentity,Byte,1,2)
+
 OfxExport int OfxGetNumberOfPlugins(void)
 {
-    return 14;
+    return 20;
 }
 
 OfxExport OfxPlugin *OfxGetPlugin(int nth)
@@ -1428,6 +1503,12 @@ OfxExport OfxPlugin *OfxGetPlugin(int nth)
     if (nth == 3)
         return (OfxPlugin *)&test_plugin_interact;
     if (nth == 5) return (OfxPlugin *)&coded;
+    if (nth == 14) return (OfxPlugin *)&rampPlugin;
+    if (nth == 15) return (OfxPlugin *)&bytecopyPlugin;
+    if (nth == 16) return (OfxPlugin *)&shortcopyPlugin;
+    if (nth == 17) return (OfxPlugin *)&halfcopyPlugin;
+    if (nth == 18) return (OfxPlugin *)&floatcopyPlugin;
+    if (nth == 19) return (OfxPlugin *)&byteidentityPlugin;
     if (nth == 12) return (OfxPlugin *)&grid;
     if (nth == 13) return (OfxPlugin *)&native;
     if (nth == 11) return (OfxPlugin *)&badMask;
