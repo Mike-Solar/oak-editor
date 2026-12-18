@@ -475,6 +475,41 @@ pub fn params_from_sdk_at(
 			{
 				properties.push(("multiline".into(), EffectValue::Boolean(true)));
 			}
+			if param.value_type == ParameterValueType::Texture
+				&& properties.iter().any(|(key, _)| key == "ofx_mask")
+			{
+				let selected = param
+					.properties
+					.iter()
+					.find(|v| v.key == "ofx_mask_source")
+					.and_then(|v| v.value.text.as_deref())
+					.and_then(|v| v.parse::<u64>().ok())
+					.map(NodeId::from_raw);
+				let choices = mask_choices(project);
+				let current = choices
+					.iter()
+					.find(|(id, _)| *id == selected)
+					.map(|(_, label)| label.clone())
+					.unwrap_or_else(|| format!("Unavailable mask #{}", selected.unwrap().raw()));
+				properties.extend(
+					choices
+						.into_iter()
+						.map(|(_, label)| ("combo_option".into(), EffectValue::Text(label))),
+				);
+				return super::engine::EffectParam {
+					input_id: param.input_id.clone(),
+					display_name: if display_name == param.input_id {
+						display_name
+					} else {
+						format!("{} ({})", display_name, param.input_id)
+					},
+					value_type: super::engine::EffectValueType::StrCombo,
+					value: EffectValue::StrCombo(current),
+					flags: param.flags,
+					properties,
+					keyframes: vec![],
+				};
+			}
 			let keyframes: Vec<EffectKeyframe> = param
 				.track(-1)
 				.unwrap_or(&[])
@@ -560,6 +595,31 @@ pub(super) fn resolve_key_time_for_frame(
 	default_time
 }
 
+// Include the generation-bearing ID so duplicate filenames never alias.
+fn mask_choices(
+	project: Option<&quercus_engine_rs::node::Project>,
+) -> Vec<(Option<NodeId>, String)> {
+	let mut choices = vec![(None, crate::i18n::tr_or("ofx.mask.none", "Disconnected"))];
+	if let Some(p) = project {
+		for id in p.node_ids() {
+			if p.node_kind(id) != Some(quercus_engine_rs::node::NodeKind::Footage)
+				|| p.footage_video_stream_count(id) == 0
+			{
+				continue;
+			}
+			let Some(path) = p.footage_filename(id) else {
+				continue;
+			};
+			let label = std::path::Path::new(&path)
+				.file_name()
+				.and_then(|s| s.to_str())
+				.unwrap_or(&path);
+			choices.push((Some(id), format!("{label} [#{}]", id.raw())));
+		}
+	}
+	choices
+}
+
 /// Writes one app parameter value through the session's native command ABI.
 ///
 /// Static parameters update their standard value; animated parameters update
@@ -573,6 +633,42 @@ pub fn set_sdk_input_value_at_time(
 	value: super::engine::EffectValue,
 ) -> Result<(), String> {
 	use super::engine::EffectValue as In;
+	if let In::StrCombo(ref choice) = value {
+		if session.parameters(node).is_some_and(|snapshot| {
+			snapshot.params.iter().any(|p| {
+				p.input_id == input_id && p.properties.iter().any(|prop| prop.key == "ofx_mask")
+			})
+		}) {
+			let project = session.project();
+			let (source, _) = mask_choices(Some(&project))
+				.into_iter()
+				.find(|(_, label)| label == choice)
+				.ok_or(
+					"The selected mask is no longer available. Choose a video or still image.",
+				)?;
+			let command = if let Some(from) = source {
+				if !project
+					.footage_filename(from)
+					.is_some_and(|path| std::path::Path::new(&path).is_file())
+				{
+					return Err(
+						"Mask media is missing. Relink the file or choose another source.".into(),
+					);
+				}
+				EditCommand::Connect {
+					from,
+					to: node,
+					input_id: input_id.into(),
+				}
+			} else {
+				EditCommand::Disconnect {
+					to: node,
+					input_id: input_id.into(),
+				}
+			};
+			return session.execute(command).map(|_| ());
+		}
+	}
 	let command = match value {
 		In::Text(text) | In::StrCombo(text) => EditCommand::SetNodeTextValue {
 			node,

@@ -27,6 +27,8 @@ use quercus_engine_rs::{
 };
 use std::{path::Path, process::Command};
 
+#[path = "ofx_render/mask.rs"]
+mod mask;
 #[path = "ofx_render/ordered.rs"]
 mod ordered;
 #[path = "ofx_render/retimer.rs"]
@@ -73,6 +75,8 @@ fn oak_ofx_render() {
 		"ordered-worker",
 		"retime",
 		"retime-worker",
+		"mask",
+		"mask-worker",
 		"lifecycle",
 		"single",
 		"inline",
@@ -92,6 +96,9 @@ fn oak_ofx_render() {
 		}
 		if mode == "single" {
 			command.env("OAK_TEST_SINGLE", "1");
+		}
+		if mode.starts_with("mask") {
+			command.env("OAK_TEST_PLUGIN_INTERACT_MARKER", root.join("masklog"));
 		}
 		if mode.starts_with("ordered") {
 			command
@@ -168,9 +175,15 @@ fn run(mode: &str) {
 		(oakapp::oakui::ofx::update_project(&project, sequence).unwrap() - 1001. / 2400.).abs()
 			< 1e-9
 	);
-	if mode.starts_with("temporal") || mode.starts_with("ordered") || mode.starts_with("retime") {
+	if mode.starts_with("mask")
+		|| mode.starts_with("temporal")
+		|| mode.starts_with("ordered")
+		|| mode.starts_with("retime")
+	{
 		if mode.starts_with("ordered") {
 			ordered::check(&editor, sequence, host, footage, worker);
+		} else if mode.starts_with("mask") {
+			mask::check(&editor, sequence, host, worker);
 		} else if mode.starts_with("retime") {
 			retimer::check(&editor, sequence, host, worker);
 		} else {

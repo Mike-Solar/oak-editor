@@ -1079,7 +1079,38 @@ static OfxStatus codedRender(OfxImageEffectHandle inst, OfxPropertySetHandle arg
     if (propGetDouble(args, kOfxPropTime, 0, &t))
         return kOfxStatFailed;
     float rgb[3] = {0};
-    if (temporal == 1 || temporal == 3) {
+    if (temporal == 4) {
+        OfxImageClipHandle matte = NULL;
+        OfxPropertySetHandle props = NULL, image = NULL;
+        int connected = 0;
+        if (g_imageEffectSuite->clipGetHandle(inst, "MatteA", &matte, &props) ||
+            propGetInt(props, "OfxImageClipPropConnected", 0, &connected)) return kOfxStatFailed;
+        if (connected) {
+            if (t > 6.99 && t < 7.01) {
+                interact_record("mask active\n");
+                slow_sleep_ms(150);
+            }
+            double par = 0.;
+            if (propGetDouble(props, kOfxImagePropPixelAspectRatio, 0, &par) || par != 1.25)
+                return kOfxStatFailed;
+            if (g_imageEffectSuite->clipGetImage(matte, t, NULL, &image)) return kOfxStatFailed;
+            int rect[4] = {0}, stride = 0;
+            void *data = NULL;
+            char *components = NULL;
+            propGetPointer(image, kOfxImagePropData, 0, &data);
+            propGetIntN(image, kOfxImagePropBounds, 4, rect);
+            propGetInt(image, kOfxImagePropRowBytes, 0, &stride);
+            g_propSuite->propGetString(image, kOfxImageEffectPropComponents, 0, &components);
+            if (data && components && !strcmp(components, kOfxImageComponentAlpha) && rect[2]>rect[0] && rect[3]>rect[1]) {
+                const float *row = (const float *)((const char *)data + ((rect[3]-rect[1])/2)*stride);
+                rgb[0] = row[(rect[2]-rect[0])/2];
+                rgb[1] = row[0];
+                rgb[2] = 1.f;
+            }
+            g_imageEffectSuite->clipReleaseImage(image);
+            if (!rgb[2]) return kOfxStatFailed;
+        }
+    } else if (temporal == 1 || temporal == 3) {
         double target = t;
         if (temporal == 3) {
             OfxParamHandle param = NULL;
@@ -1247,6 +1278,35 @@ static OfxStatus legacyFilter(const char *action, const void *handle, OfxPropert
     }
     return retimerFilter(action, handle, in, out);
 }
+static OfxStatus maskFilter(const char *action, const void *handle, OfxPropertySetHandle in, OfxPropertySetHandle out)
+{
+    if (!strcmp(action,kOfxActionDescribe) || !strcmp(action,kOfxImageEffectActionDescribeInContext)) {
+        OfxPropertySetHandle props = NULL;
+        OfxStatus st = describeFilter(handle, 0, 0);
+        if (st) return st;
+        if (g_imageEffectSuite->clipDefine((OfxImageEffectHandle)handle, "MatteA", &props)) return kOfxStatFailed;
+        g_propSuite->propSetInt(props, "OfxImageClipPropOptional", 0, 1);
+        g_propSuite->propSetInt(props, "OfxImageClipPropIsMask", 0, 1);
+        return propSetString(props, kOfxImageEffectPropSupportedComponents, 0, kOfxImageComponentAlpha);
+    }
+    if (!strcmp(action,kOfxImageEffectActionRender))
+        return codedRender((OfxImageEffectHandle)handle, in, 4);
+    return mainEntry(action, handle, in, out);
+}
+static OfxStatus badMaskFilter(const char *action, const void *handle, OfxPropertySetHandle in, OfxPropertySetHandle out)
+{
+    if (!strcmp(action, kOfxImageEffectActionGetFramesNeeded)) {
+        const double range[] = { 0., 1000000. };
+        return propSetDoubleN(out, "OfxImageClipPropFrameRange_MatteA", 2, range);
+    }
+    OfxStatus st = maskFilter(action, handle, in, out);
+    if (!strcmp(action,kOfxActionDescribe) || !strcmp(action,kOfxImageEffectActionDescribeInContext))
+        g_propSuite->propSetInt((OfxPropertySetHandle)handle, kOfxImageEffectPropTemporalClipAccess, 0, 1);
+    return st;
+}
+static const OfxPlugin badMask = { kOfxImageEffectPluginApi, 1, "org.oak.test-plugin.badmask", 1, 0, setHost, badMaskFilter };
+static const OfxPlugin maskPlugin = { kOfxImageEffectPluginApi, 1, "org.oak.test-plugin.mask", 1, 0, setHost, maskFilter };
+
 static const OfxPlugin legacy = { kOfxImageEffectPluginApi, 1, "org.oak.test-plugin.legacy", 1, 0, setHost, legacyFilter };
 static const OfxPlugin retimer = { kOfxImageEffectPluginApi, 1, "org.oak.test-plugin.retime", 1, 0, setHost, retimerFilter };
 
@@ -1257,7 +1317,7 @@ static const OfxPlugin temporal = { kOfxImageEffectPluginApi, 1, "org.oak.test-p
 
 OfxExport int OfxGetNumberOfPlugins(void)
 {
-    return 10;
+    return 12;
 }
 
 OfxExport OfxPlugin *OfxGetPlugin(int nth)
@@ -1271,6 +1331,8 @@ OfxExport OfxPlugin *OfxGetPlugin(int nth)
     if (nth == 3)
         return (OfxPlugin *)&test_plugin_interact;
     if (nth == 5) return (OfxPlugin *)&coded;
+    if (nth == 11) return (OfxPlugin *)&badMask;
+    if (nth == 10) return (OfxPlugin *)&maskPlugin;
     if (nth == 9) return (OfxPlugin *)&legacy;
     if (nth == 8) return (OfxPlugin *)&retimer;
     if (nth == 7) return (OfxPlugin *)&ordered;

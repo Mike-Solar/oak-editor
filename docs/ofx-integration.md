@@ -63,3 +63,21 @@ seek replays from the start of the span, including transition handles,
 up to 240 frames. For longer spans export a range with a suitable start
 point. An isolated OFX host cannot share this state. A failed or cancelled
 job ends its sequence before another job can use the same instance.
+
+### Optional masks
+
+In an effect's Inspector, open the drop-down for the optional mask clip.
+Its label includes the plug-in clip ID. Choose a video or still image from
+the project bin, choose another to replace it, or select **Disconnected**.
+The number after the filename distinguishes project items with the same
+name. Each change is one undo step. Removing a bin item disconnects its
+edge and undo restores it.
+
+The mask follows the effect's source clock, including the host clip's
+media offset and speed. The file supplies its own pixel aspect ratio.
+For an Alpha input, use media with an alpha channel. A transparent mask
+remains connected and has zero coverage. The plug-in decides what to do
+when no mask is connected. A plug-in requesting RGBA receives color and
+alpha. This picker selects footage, so it cannot create a feedback loop
+with a downstream effect. Relink missing media or choose another source
+if the mask cannot be read.

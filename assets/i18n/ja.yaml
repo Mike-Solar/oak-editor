@@ -754,6 +754,7 @@
 "inspector.add_effect": "エフェクトを追加"
 "inspector.badge.openfx": "OpenFX"
 "ofx.source_time": "SourceTime（シーケンスのフレーム）"
+"ofx.mask.none": "未接続"
 "ofx.progress.title": "OpenFX プラグインの進捗"
 "ofx.color.hex": "16進"
 "ofx.color.ok": "決定"

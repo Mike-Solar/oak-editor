@@ -754,6 +754,7 @@
 "inspector.add_effect": "Ajouter un effet"
 "inspector.badge.openfx": "OpenFX"
 "ofx.source_time": "SourceTime (images de la séquence)"
+"ofx.mask.none": "Déconnecté"
 "ofx.progress.title": "Progression du plugin OpenFX"
 "ofx.color.hex": "Hexadécimal"
 "ofx.color.ok": "Valider"

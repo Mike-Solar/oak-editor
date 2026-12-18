@@ -959,6 +959,29 @@ impl ComboBox {
 		self.selected
 	}
 
+	/// Lookup the label the user actually saw, even if project choices changed.
+	pub(crate) fn option_label(&self, index: usize) -> Option<&str> {
+		self.options.get(index).map(|o| o.label.as_ref())
+	}
+	/// Refresh dynamic choices without closing an unchanged popup on every tick.
+	pub(crate) fn sync_labels(&mut self, labels: Vec<String>, cx: &mut Context<Self>) {
+		if self.options.len() != labels.len()
+			|| labels
+				.iter()
+				.enumerate()
+				.any(|(i, label)| self.option_label(i) != Some(label.as_str()))
+		{
+			self.set_options(
+				labels
+					.into_iter()
+					.enumerate()
+					.map(|(i, label)| ComboBoxOption::new(i, label))
+					.collect(),
+				cx,
+			);
+		}
+	}
+
 	/// Replaces the option list and clears the selection.
 	///
 	/// Used when a container/format switch rebuilds the compatible codec list.

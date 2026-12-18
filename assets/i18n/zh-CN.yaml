@@ -752,6 +752,7 @@
 "inspector.add_effect": "添加效果"
 "inspector.badge.openfx": "OpenFX"
 "ofx.source_time": "SourceTime（序列帧）"
+"ofx.mask.none": "未连接"
 "ofx.progress.title": "OpenFX 插件进度"
 "ofx.color.hex": "十六进制"
 "ofx.color.ok": "确定"

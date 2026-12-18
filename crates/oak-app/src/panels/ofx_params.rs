@@ -423,6 +423,9 @@ impl<E: AppEngine> OfxParamsView<E> {
 					let index = combo_index_for(param);
 					let combo = combo.clone();
 					combo.update(cx, |combo, cx| {
+						if param.properties.iter().any(|(k, _)| k == "ofx_mask") {
+							combo.sync_labels(combo_haystack(param), cx);
+						}
 						combo.set_selected(Some(index), cx);
 					});
 				}
@@ -1655,7 +1658,7 @@ fn wire_controls<E: AppEngine>(view: &OfxParamsView<E>, cx: &mut Context<OfxPara
 			}
 			ControlKind::Combo(combo) => {
 				let combo = combo.clone();
-				cx.subscribe(&combo, move |_, _, event: &ComboBoxEvent, cx| {
+				cx.subscribe(&combo, move |_, control, event: &ComboBoxEvent, cx| {
 					let ComboBoxEvent::Selected { value, .. } = event;
 					// Integer combos carry the index; string combos map
 					// the picked option back to its string value.
@@ -1668,6 +1671,12 @@ fn wire_controls<E: AppEngine>(view: &OfxParamsView<E>, cx: &mut Context<OfxPara
 							.find(|p| p.input_id == input_id)
 					});
 					let nv = match &param {
+						Some(p) if p.properties.iter().any(|(k, _)| k == "ofx_mask") => {
+							let Some(label) = control.read(cx).option_label(*value) else {
+								return;
+							};
+							NodeValue::StrCombo(label.to_owned())
+						}
 						Some(p) if p.value_type == ValueType::StrCombo => {
 							let haystack = combo_haystack(p);
 							NodeValue::StrCombo(haystack.get(*value).cloned().unwrap_or_default())
