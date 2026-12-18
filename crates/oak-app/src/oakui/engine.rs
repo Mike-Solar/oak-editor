@@ -747,6 +747,11 @@ pub trait AppEngine:
 	/// Mirrors actual dock and floating-window membership, including
 	/// retained panels that are currently closed.
 	fn set_ofx_viewer_attached(&mut self, _attached: bool) {}
+	/// Canonical width and height of the program picture.
+	fn program_extent(&self) -> Option<(f32, f32)> {
+		self.current_sequence()
+			.map(|seq| (seq.format.width as f32, seq.format.height as f32))
+	}
 
 	/// The plugin instance handle (the oakplugin registry key) of the OFX
 	/// effect the program viewer's interact should target — the inspector's

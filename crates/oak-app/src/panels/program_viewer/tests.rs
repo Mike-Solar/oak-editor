@@ -337,7 +337,7 @@ async fn sync_frame_debug_and_interact_noops(cx: &mut TestAppContext) {
 			// `displayed_frame` returns the raw frame without an
 			// overlay.
 			let frame = panel.engine.read(cx).cpu_frame(Monitor::Program, cx);
-			let displayed = panel.displayed_frame(&frame, cx);
+			let displayed = panel.displayed_frame(&frame, 1., cx);
 			assert!(std::sync::Arc::ptr_eq(&displayed, &frame));
 		});
 	});

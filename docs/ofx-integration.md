@@ -15,3 +15,18 @@ client can retry with Pipeline. An explicit worker path can be supplied through
 Run `cargo test --locked -p oak-app --test ofx_render` for the isolated
 empty-directory, inline, worker and missing-worker checks. The test uses the
 bundled C fixture and asserts frame origin as well as output pixels.
+
+### Program viewer overlays
+
+Click the picture for keyboard focus. Space, J/K/L and Control or Command
+shortcuts stay with Oak. At fixed zoom, drag with the middle button to pan.
+The Program viewer draws over the display image only. Export and scopes use
+the original frame. Canonical sequence width includes pixel aspect. A reduced
+preview is resampled to the display grid, so the overlay keeps full canonical
+coordinates. Offscreen buffers are limited to 4096 pixels per side and about
+8 megapixels. The hit test uses that same grid.
+
+DrawSuite text requires an offscreen GL context. Quercus supports opaque
+UTF-8 labels up to 1024 bytes with masks up to 8192 by 512 pixels. Transparent
+labels are empty and partial opacity is unsupported. If GL or drawing fails
+Oak shows the underlying picture and disables overlay hit testing.

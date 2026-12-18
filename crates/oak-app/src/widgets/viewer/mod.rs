@@ -101,6 +101,10 @@ pub fn clear_gpu_frames() {
 /// A request emitted by the viewer.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ViewerEvent {
+	/// Picture focus changed. Release held plugin input when focus leaves.
+	InteractFocus(bool),
+	/// Picture scale or position changed.
+	PictureChanged,
 	/// Start playback.
 	PlayRequested {
 		/// The viewer's stable id.
@@ -198,6 +202,47 @@ pub enum ViewerZoom {
 	/// A fixed multiple of the native resolution (index into
 	/// [`VIEWER_ZOOM_LEVELS`]).
 	Level(usize),
+}
+
+/// Logical coordinates relative to the picture area. Both hit testing
+/// and the image element use this exact rectangle.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PictureRect {
+	pub left: f32,
+	pub top: f32,
+	pub width: f32,
+	pub height: f32,
+}
+impl PictureRect {
+	pub fn new(
+		area: (f32, f32),
+		canonical: (f32, f32),
+		zoom: ViewerZoom,
+		pan: (f32, f32),
+	) -> Option<Self> {
+		let (w, h) = canonical;
+		if [w, h, area.0, area.1]
+			.iter()
+			.any(|n| !n.is_finite() || *n <= 0.)
+		{
+			return None;
+		}
+		let (scale, (x, y)) = match zoom {
+			ViewerZoom::Fit => ((area.0 / w).min(area.1 / h), (0., 0.)),
+			ViewerZoom::Level(i) => (*VIEWER_ZOOM_LEVELS.get(i)?, pan),
+		};
+		let (width, height) = (w * scale, h * scale);
+		Some(Self {
+			left: (area.0 - width) * 0.5 + x,
+			top: (area.1 - height) * 0.5 + y,
+			width,
+			height,
+		})
+	}
+	pub fn uv(self, x: f32, y: f32) -> Option<(f32, f32)> {
+		let (u, v) = ((x - self.left) / self.width, (y - self.top) / self.height);
+		((0.0..1.).contains(&u) && (0.0..1.).contains(&v)).then_some((u, v))
+	}
 }
 
 impl ViewerZoom {
@@ -371,6 +416,9 @@ pub struct ViewerWidget<C: PlaybackClock> {
 	focus_handle: FocusHandle,
 	safe_margins: SafeMargins,
 	zoom: ViewerZoom,
+	canonical: Option<(f32, f32)>,
+	pan: (f32, f32),
+	pan_start: Option<Point<Pixels>>,
 	show_fps: bool,
 	fps: FpsCounter,
 	/// The picture area's bounds in window pixels, captured each render
@@ -410,6 +458,16 @@ impl<C: PlaybackClock> ViewerWidget<C> {
 		cx: &mut Context<Self>,
 	) -> Self {
 		let frame_rate = clock.read(cx).frame_rate();
+		let focus_handle = cx.focus_handle();
+		cx.on_focus(&focus_handle, window, |_, _, cx| {
+			cx.emit(ViewerEvent::InteractFocus(true))
+		})
+		.detach();
+		cx.on_blur(&focus_handle, window, |this, _, cx| {
+			this.pan_start = None;
+			cx.emit(ViewerEvent::InteractFocus(false));
+		})
+		.detach();
 
 		// Poll the engine clock on a timer and reflect it locally.
 		let this = cx.weak_entity();
@@ -435,9 +493,12 @@ impl<C: PlaybackClock> ViewerWidget<C> {
 			transport: TransportState::new(),
 			frame_source: None,
 			cpu_image: None,
-			focus_handle: cx.focus_handle(),
+			focus_handle,
 			safe_margins: SafeMargins::Off,
 			zoom: ViewerZoom::Fit,
+			canonical: None,
+			pan: (0., 0.),
+			pan_start: None,
 			show_fps: false,
 			fps: FpsCounter::new(),
 			picture_bounds: Rc::new(Cell::new(None)),
@@ -570,6 +631,25 @@ impl<C: PlaybackClock> ViewerWidget<C> {
 		cx.notify();
 	}
 
+	/// Native canonical dimensions remain stable when the preview switches proxies.
+	pub fn set_canonical_size(&mut self, size: Option<(f32, f32)>, cx: &mut Context<Self>) {
+		if self.canonical != size {
+			self.canonical = size;
+			self.pan = (0., 0.);
+			cx.notify();
+		}
+	}
+
+	pub fn picture_rect(&self) -> Option<PictureRect> {
+		let b = self.picture_bounds.get()?;
+		PictureRect::new(
+			(f32::from(b.size.width), f32::from(b.size.height)),
+			self.canonical?,
+			self.zoom,
+			self.pan,
+		)
+	}
+
 	/// The current zoom state.
 	pub fn zoom(&self) -> ViewerZoom {
 		self.zoom
@@ -585,6 +665,8 @@ impl<C: PlaybackClock> ViewerWidget<C> {
 	/// * `cx` - Context notified after the change.
 	pub fn set_zoom(&mut self, zoom: ViewerZoom, cx: &mut Context<Self>) {
 		self.zoom = zoom;
+		self.pan = (0., 0.);
+		cx.emit(ViewerEvent::PictureChanged);
 		cx.notify();
 	}
 
@@ -670,7 +752,12 @@ impl<C: PlaybackClock> ViewerWidget<C> {
 		let (box_w, box_h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
 		let u = f32::from(local.x) / box_w;
 		let v = f32::from(local.y) / box_h;
-		let Some((uu, vv)) = contain_uv(w, h, box_w, box_h, u, v) else {
+		let mapped = if let Some(rect) = self.picture_rect() {
+			rect.uv(f32::from(local.x), f32::from(local.y))
+		} else {
+			contain_uv(w, h, box_w, box_h, u, v)
+		};
+		let Some((uu, vv)) = mapped else {
 			return;
 		};
 		let Some(color) = sample_bgra8(bytes, w, h, uu, vv) else {
@@ -793,8 +880,30 @@ impl<C: PlaybackClock> Render for ViewerWidget<C> {
 			// The picture is focusable so keyboard events reach the OFX
 			// interact forwarding while the user is interacting with the
 			// picture (the panel decides what an active interact consumes).
-			.focusable()
+			.track_focus(&self.focus_handle)
+			.on_mouse_down(
+				MouseButton::Middle,
+				cx.listener(|this, event: &gpui_kit::MouseDownEvent, _, _| {
+					if this.canonical.is_some() && this.zoom != ViewerZoom::Fit {
+						this.pan_start = Some(event.position);
+					}
+				}),
+			)
+			.on_mouse_up(
+				MouseButton::Middle,
+				cx.listener(|this, _: &gpui_kit::MouseUpEvent, _, _| this.pan_start = None),
+			)
 			.on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _window, cx| {
+				if let Some(previous) = this.pan_start.take() {
+					if event.pressed_button == Some(MouseButton::Middle) {
+						let d = event.position - previous;
+						this.pan.0 += f32::from(d.x);
+						this.pan.1 += f32::from(d.y);
+						this.pan_start = Some(event.position);
+						this.emit(ViewerEvent::PictureChanged, cx);
+						return;
+					}
+				}
 				if this.video_fullscreen {
 					this.controls_visible = true;
 					this.last_pointer_move = Some(std::time::Instant::now());
@@ -817,7 +926,8 @@ impl<C: PlaybackClock> Render for ViewerWidget<C> {
 			}))
 			.on_mouse_down(
 				MouseButton::Left,
-				cx.listener(|this, event: &gpui_kit::MouseDownEvent, _window, cx| {
+				cx.listener(|this, event: &gpui_kit::MouseDownEvent, window, cx| {
+					this.focus_handle.focus(window, cx);
 					if this.eyedropper_armed {
 						this.sample_eyedropper(event.position, cx);
 						return;
@@ -868,54 +978,77 @@ impl<C: PlaybackClock> Render for ViewerWidget<C> {
 		}
 
 		if let Some(source) = &self.frame_source {
-			let picture_element: AnyElement = match self.zoom {
-				// Fit renders the whole frame, contained inside the area.
-				ViewerZoom::Fit => match source {
+			let picture_element: AnyElement = if let Some(rect) = self.picture_rect() {
+				let image: AnyElement = match source {
 					ViewerFrameSource::Surface(surface_source) => {
 						gpui_kit::surface(surface_source.clone())
 							.size_full()
-							.object_fit(ObjectFit::Contain)
+							.object_fit(ObjectFit::Fill)
 							.into_any()
 					}
 					ViewerFrameSource::CpuFrame(image) => img(image.clone())
 						.size_full()
-						.min_w_0()
-						.min_h_0()
-						.object_fit(ObjectFit::Contain)
+						.object_fit(ObjectFit::Fill)
 						.into_any(),
-				},
-				// A zoom level renders at a fixed multiple of the native
-				// resolution. Only a CPU frame carries its pixel size; a
-				// platform surface has no resolution here, so it falls back
-				// to fit.
-				ViewerZoom::Level(i) => match source {
-					ViewerFrameSource::Surface(surface_source) => {
-						gpui_kit::surface(surface_source.clone())
+				};
+				div()
+					.absolute()
+					.left(px(rect.left))
+					.top(px(rect.top))
+					.w(px(rect.width))
+					.h(px(rect.height))
+					.child(image)
+					.into_any()
+			} else {
+				match self.zoom {
+					// Fit renders the whole frame, contained inside the area.
+					ViewerZoom::Fit => match source {
+						ViewerFrameSource::Surface(surface_source) => {
+							gpui_kit::surface(surface_source.clone())
+								.size_full()
+								.object_fit(ObjectFit::Contain)
+								.into_any()
+						}
+						ViewerFrameSource::CpuFrame(image) => img(image.clone())
 							.size_full()
+							.min_w_0()
+							.min_h_0()
 							.object_fit(ObjectFit::Contain)
-							.into_any()
-					}
-					ViewerFrameSource::CpuFrame(image) => {
-						let scale = VIEWER_ZOOM_LEVELS[i];
-						let size = image.size(0);
-						div()
-							.absolute()
-							.left_0()
-							.right_0()
-							.top_0()
-							.bottom_0()
-							.flex()
-							.items_center()
-							.justify_center()
-							.child(
-								img(image.clone())
-									.w(px(size.width.0 as f32 * scale))
-									.h(px(size.height.0 as f32 * scale))
-									.object_fit(ObjectFit::Fill),
-							)
-							.into_any()
-					}
-				},
+							.into_any(),
+					},
+					// A zoom level renders at a fixed multiple of the native
+					// resolution. Only a CPU frame carries its pixel size; a
+					// platform surface has no resolution here, so it falls back
+					// to fit.
+					ViewerZoom::Level(i) => match source {
+						ViewerFrameSource::Surface(surface_source) => {
+							gpui_kit::surface(surface_source.clone())
+								.size_full()
+								.object_fit(ObjectFit::Contain)
+								.into_any()
+						}
+						ViewerFrameSource::CpuFrame(image) => {
+							let scale = VIEWER_ZOOM_LEVELS[i];
+							let size = image.size(0);
+							div()
+								.absolute()
+								.left_0()
+								.right_0()
+								.top_0()
+								.bottom_0()
+								.flex()
+								.items_center()
+								.justify_center()
+								.child(
+									img(image.clone())
+										.w(px(size.width.0 as f32 * scale))
+										.h(px(size.height.0 as f32 * scale))
+										.object_fit(ObjectFit::Fill),
+								)
+								.into_any()
+						}
+					},
+				}
 			};
 			picture = picture.child(picture_element);
 		} else {
@@ -976,10 +1109,17 @@ impl<C: PlaybackClock> Render for ViewerWidget<C> {
 		// handlers above can map window coordinates to picture-local
 		// pixels. The canvas paints nothing; it only records bounds.
 		let picture_bounds = self.picture_bounds.clone();
+		let viewer = cx.weak_entity();
 		picture = picture.child(
 			canvas(
 				move |bounds, _window, _cx| {
-					picture_bounds.set(Some(bounds));
+					if picture_bounds.replace(Some(bounds)).map(|b| b.size) != Some(bounds.size) {
+						_cx.defer(move |cx| {
+							let _ = viewer.update(cx, |viewer, cx| {
+								viewer.emit(ViewerEvent::PictureChanged, cx)
+							});
+						});
+					}
 				},
 				|_bounds, (), _window, _cx| {},
 			)
@@ -1143,7 +1283,7 @@ impl<C: PlaybackClock> Render for ViewerWidget<C> {
 				crate::widgets::i18n::tr("viewer.zoom", "缩放"),
 				&colors,
 				cx.listener(|this, _event: &ClickEvent, _window, cx| {
-					this.zoom = this.zoom.next();
+					this.set_zoom(this.zoom.next(), cx);
 					this.emit(
 						ViewerEvent::ToggleZoomRequested {
 							control: this.control,

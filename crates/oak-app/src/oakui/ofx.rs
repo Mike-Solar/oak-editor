@@ -91,9 +91,15 @@ pub fn update_project(
 	project: &quercus_engine_rs::node::Project,
 	sequence: quercus_engine_rs::node::NodeId,
 ) -> Option<f64> {
+	publish_project(project, sequence).map(|m| m.effect_duration)
+}
+pub fn publish_project(
+	project: &quercus_engine_rs::node::Project,
+	sequence: quercus_engine_rs::node::NodeId,
+) -> Option<quercus_engine_rs::ofx::OfxProjectMetadata> {
 	let metadata = quercus_engine_rs::ofx::sequence_metadata(project, sequence, true);
 	quercus_engine_rs::ofx::set_project_metadata(metadata.unwrap_or_default());
-	metadata.map(|m| m.effect_duration)
+	metadata
 }
 
 /// Forget the previous project's extent, frame rate and duration together.
@@ -162,6 +168,8 @@ pub fn shutdown() {
 /// 1:1, the offscreen buffer's scale).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct InteractViewport {
+	/// Rendered raster divided by native raster, before display zoom.
+	pub render_scale: (f64, f64),
 	/// Viewport width in pixels.
 	pub width: f64,
 	/// Viewport height in pixels.
@@ -171,12 +179,41 @@ pub struct InteractViewport {
 }
 
 impl InteractViewport {
+	pub fn displayed(
+		rect: crate::widgets::viewer::PictureRect,
+		extent: (f32, f32),
+		device: f32,
+	) -> Option<Self> {
+		let (w, h) = (
+			(rect.width * device).round(),
+			(rect.height * device).round(),
+		);
+		if !(w >= 1. && h >= 1. && extent.0 > 0. && extent.1 > 0.) {
+			return None;
+		}
+		// Bound offscreen allocations even at maximum zoom. Use the same grid for input.
+		let scale = (4096. / w.max(h))
+			.min((8_388_608. / (w * h)).sqrt())
+			.min(1.);
+		let (width, height) = ((w * scale).round() as f64, (h * scale).round() as f64);
+		if !(width >= 1. && height >= 1.) {
+			return None;
+		}
+		Some(Self {
+			width,
+			height,
+			render_scale: (1., 1.),
+			pixel_scale: (width / extent.0 as f64, height / extent.1 as f64),
+		})
+	}
+
 	/// The 1:1 viewport matching a frame of `width`×`height` pixels.
 	pub fn at_frame_size(width: u32, height: u32) -> Self {
 		Self {
 			width: width as f64,
 			height: height as f64,
 			pixel_scale: (1.0, 1.0),
+			render_scale: (1., 1.),
 		}
 	}
 }
@@ -184,6 +221,9 @@ impl InteractViewport {
 /// The app-side holder of the selected effect's SDK interact, distinct from
 /// worker-process render instances.
 struct ActiveInteract {
+	held: std::collections::HashMap<String, (i32, String)>,
+	focused: bool,
+	last_time: f64,
 	/// The oakplugin instance registry key (the plugin node's
 	/// `plugin_instance_handle`).
 	instance: u64,
@@ -230,6 +270,9 @@ pub fn sync_active_interact(instance: Option<u64>) {
 		// must never re-enter this slot.
 		if let Some(active) = slot.take() {
 			drop(slot);
+			if active.focused {
+				active.interact.lose_focus(active.last_time);
+			}
 			active.interact.destroy();
 		}
 	}
@@ -245,11 +288,15 @@ pub fn sync_active_interact(instance: Option<u64>) {
 		.unwrap_or_else(|e| e.into_inner());
 	*slot = Some(ActiveInteract {
 		instance: id,
+		held: Default::default(),
+		focused: false,
+		last_time: 0.,
 		interact: Arc::new(interact),
 		viewport: InteractViewport {
 			width: 0.0,
 			height: 0.0,
 			pixel_scale: (1.0, 1.0),
+			render_scale: (1., 1.),
 		},
 	});
 }
@@ -286,6 +333,7 @@ fn note_interact_viewport(instance: u64, viewport: InteractViewport) {
 /// Converts the viewer's BGRA8 [`RenderImage`] (the engine's display
 /// format) into tightly packed F32 RGBA `(width, height, samples)` for the
 /// compositing path. Returns `None` when the image has no CPU bytes.
+#[cfg(test)]
 fn bgra_image_to_f32_rgba(img: &RenderImage) -> Option<(u32, u32, Vec<f32>)> {
 	let bytes = img.as_bytes(0)?;
 	let size = img.size(0);
@@ -358,7 +406,7 @@ pub fn composite_overlay(overlay: &[f32], base: &[f32]) -> Option<Vec<f32>> {
 /// The app holds one guard across the whole sequence so the readback stays
 /// on the plugin's context; `Interact::draw` re-enters the guard per its
 /// own contract (gl_bridge nesting avoids the deadlock). Returns `None`
-/// when the interact is inert — no GL, a viewport/frame mismatch, the
+/// when the interact is inert — no GL, an invalid viewport, the
 /// plugin failed, or draw returned a non-OK status — in which case the
 /// caller shows the base frame unchanged.
 pub fn draw_interact_composite(
@@ -368,16 +416,31 @@ pub fn draw_interact_composite(
 	time: f64,
 	base: &RenderImage,
 ) -> Option<Arc<RenderImage>> {
+	composite_with_context(
+		instance,
+		interact,
+		viewport,
+		time,
+		base,
+		quercus_engine_rs::ofx::gl::acquire,
+	)
+}
+
+fn composite_with_context(
+	instance: u64,
+	interact: &Interact,
+	viewport: &InteractViewport,
+	time: f64,
+	base: &RenderImage,
+	acquire: impl FnOnce() -> Option<quercus_engine_rs::ofx::gl::GlGuard>,
+) -> Option<Arc<RenderImage>> {
+	base.as_bytes(0)?;
 	let (w, h) = (viewport.width as i32, viewport.height as i32);
-	if w <= 0 || h <= 0 {
-		return None;
-	}
-	let (bw, bh, base_f32) = bgra_image_to_f32_rgba(base)?;
-	if bw != w as u32 || bh != h as u32 {
+	if !(1..=4096).contains(&w) || !(1..=4096).contains(&h) || w * h > 8_400_000 {
 		return None;
 	}
 	use quercus_engine_rs::ofx::gl;
-	let _guard = gl::acquire()?;
+	let _guard = acquire()?;
 	let tex = gl::create_output_texture(w, h)?;
 	let fbo = match gl::create_fbo(tex, w, h) {
 		Some(fbo) => fbo,
@@ -394,23 +457,45 @@ pub fn draw_interact_composite(
 	gl::clear_color(0.0, 0.0, 0.0, 0.0);
 	gl::clear();
 
-	let st = interact.draw(
+	let st = interact.draw_scaled(
 		(viewport.width, viewport.height),
 		viewport.pixel_scale,
 		time,
+		viewport.render_scale,
 	);
 	let mut overlay = vec![0.0f32; (w * h * 4) as usize];
 	let read = gl::read_pixels_f32(w, h, &mut overlay);
 	gl::delete_fbo(fbo);
 	gl::delete_texture(tex);
+	drop(_guard);
 	if st != status::OK || read.is_none() {
 		return None;
 	}
-	let merged = composite_overlay(&overlay, &base_f32)?;
+	let (bw, bh) = (w as u32, h as u32);
+	let size = base.size(0);
+	let input = image::ImageBuffer::<image::Rgba<u8>, _>::from_raw(
+		size.width.0 as u32,
+		size.height.0 as u32,
+		base.as_bytes(0)?,
+	)?;
+	let mut output = if input.dimensions() == (bw, bh) {
+		image::RgbaImage::from_raw(bw, bh, input.into_raw().to_vec())?
+	} else {
+		image::imageops::resize(&input, bw, bh, image::imageops::FilterType::Triangle)
+	};
+	for (pixel, over) in output.pixels_mut().zip(overlay.chunks_exact(4)) {
+		let a = over[3].clamp(0., 1.);
+		if a == 0. {
+			continue;
+		}
+		for (out, src) in pixel.0.iter_mut().zip([over[2], over[1], over[0], 1.]) {
+			*out = (src * 255. * a + *out as f32 * (1. - a)).round() as u8;
+		}
+	}
 	note_interact_viewport(instance, *viewport);
-	Some(Arc::new(super::frames::f32_rgba_to_bgra_image(
-		bw, bh, &merged,
-	)))
+	Some(Arc::new(RenderImage::new(smallvec::smallvec![
+		image::Frame::new(output)
+	])))
 }
 
 // ---------------------------------------------------------------------------
@@ -484,10 +569,79 @@ pub fn key_symbol(keystroke: &Keystroke) -> (i32, String) {
 	// Printable single-character keys (letters/digits/punctuation): the
 	// symbol is the ASCII code (ofxKeySyms maps printable ASCII 1:1;
 	// KEY_A=0x61 … KEY_Z=0x7a, KEY_SPACE=0x20), the string is the char.
-	if key.len() == 1 && key.is_ascii() {
-		return (key.as_bytes()[0] as i32, key.to_string());
+	let text = keystroke
+		.key_char
+		.as_deref()
+		.filter(|s| !s.is_empty())
+		.unwrap_or(key);
+	if text.chars().any(char::is_control)
+		|| (keystroke.key_char.is_none() && text.chars().count() != 1)
+	{
+		return (ofx_key::UNKNOWN, String::new());
 	}
-	(ofx_key::UNKNOWN, String::new())
+	let sym = if text.is_ascii() && text.len() == 1 {
+		text.as_bytes()[0] as i32
+	} else {
+		ofx_key::UNKNOWN
+	};
+	(sym, text.to_owned())
+}
+
+pub fn set_interact_focus(focused: bool, time: f64) {
+	let mut slot = active_interact_slot()
+		.lock()
+		.unwrap_or_else(|e| e.into_inner());
+	let Some(a) = slot.as_mut() else { return };
+	a.last_time = time;
+	if a.focused == focused {
+		return;
+	}
+	a.focused = focused;
+	a.held.clear();
+	let interact = a.interact.clone();
+	drop(slot);
+	if focused {
+		interact.gain_focus(time);
+	} else {
+		interact.lose_focus(time);
+	}
+}
+
+pub fn forward_key(down: bool, k: &Keystroke, time: f64) {
+	if down
+		&& (k.modifiers.control
+			|| k.modifiers.platform
+			|| matches!(k.key.as_str(), "space" | "j" | "k" | "l"))
+	{
+		return;
+	}
+	if down {
+		set_interact_focus(true, time);
+	}
+	let mut slot = active_interact_slot()
+		.lock()
+		.unwrap_or_else(|e| e.into_inner());
+	let Some(a) = slot.as_mut() else { return };
+	a.last_time = time;
+	let (sym, text) = if down {
+		let pair = key_symbol(k);
+		if pair.0 == 0 && pair.1.is_empty() {
+			return;
+		}
+		a.held.entry(k.key.clone()).or_insert(pair).clone()
+	} else {
+		let Some(pair) = a.held.remove(&k.key) else {
+			return;
+		};
+		pair
+	};
+	let interact = a.interact.clone();
+	drop(slot);
+	if down {
+		interact.key_down(sym, &text, time);
+	} else {
+		interact.key_up(sym, &text, time);
+	}
 }
 
 /// The idle pump for the active interact. The program viewer calls this

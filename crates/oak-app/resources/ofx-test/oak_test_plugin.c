@@ -859,6 +859,13 @@ static OfxStatus actionInteractDraw(OfxPropertySetHandle inArgs)
     (void)0;
 #endif
 
+    if (g_drawSuite && drawCtx && t == 0.0 && vp[0] >= 96) {
+        double rs[2] = {0};
+        g_propSuite->propGetDoubleN(inArgs, kOfxImageEffectPropRenderScale, 2, rs);
+        interact_record("preview %gx%g\n", rs[0], rs[1]);
+        OfxPointD pos = { 32., 20. };
+        interact_record("label %d\n", g_drawSuite->drawText(drawCtx, "Oak", &pos, 0));
+    }
     interact_record("draw vp=%gx%g scale=%gx%g t=%g bg=%p setcol_st=%d setcol=%g,%g,%g,%g "
                     "getcol_st=%d getcol=%g,%g,%g,%g draw_st=%d\n",
                     vp[0], vp[1], scale[0], scale[1], t, bg, setcol_st, setcol[0], setcol[1],
@@ -924,6 +931,14 @@ static OfxStatus mainEntryInteract(const char *action, const void *handle,
          * 可交视图中的其他对象）。 */
         if (sym == kOfxKey_Escape)
             return kOfxStatReplyDefault;
+        return kOfxStatOK;
+    }
+    if (strcmp(action, kOfxInteractActionKeyRepeat) == 0) {
+        record_key("key_repeat", inArgs);
+        return kOfxStatOK;
+    }
+    if (strcmp(action, kOfxInteractActionLoseFocus) == 0) {
+        interact_record("blur\n");
         return kOfxStatOK;
     }
     if (strcmp(action, kOfxInteractActionKeyUp) == 0) {

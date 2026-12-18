@@ -1147,6 +1147,7 @@ pub struct RealEngine {
 	/// The program monitor's clock.
 	pub program_clock: Entity<RealClock>,
 	ofx_attached: bool,
+	program_extent: Option<(f32, f32)>,
 	/// The timeline snapshot (rebuilt on open/edit).
 	tracks: Vec<RealTrack>,
 	/// Timeline waveform cache (M12 P4), created lazily at the current
@@ -1522,6 +1523,7 @@ impl RealEngine {
 			source_clock: cx.new(|_cx| RealClock::new(rate)),
 			program_clock: cx.new(|_cx| RealClock::new(rate)),
 			ofx_attached: false,
+			program_extent: None,
 			tracks: Vec::new(),
 			waveforms: Mutex::new(None),
 			selected_item: None,
@@ -3126,7 +3128,9 @@ impl RealEngine {
 			.map(|(w, h, _)| (w.max(1) as u32, h.max(1) as u32))
 			.unwrap_or((1920, 1080));
 		// The OFX snapshot uses the exact frame rate, independent of the worker budget.
-		let seconds = crate::oakui::ofx::update_project(&project, seq).unwrap_or_else(|| {
+		let metadata = crate::oakui::ofx::publish_project(&project, seq);
+		self.program_extent = metadata.as_ref().map(|m| (m.width as f32, m.height as f32));
+		let seconds = metadata.map(|m| m.effect_duration).unwrap_or_else(|| {
 			let length = graphops::sequence_length(&project, seq);
 			length.num as f64 / length.den.max(1) as f64
 		});
@@ -4463,6 +4467,9 @@ impl AppEngine for RealEngine {
 		Ok(())
 	}
 
+	fn program_extent(&self) -> Option<(f32, f32)> {
+		self.sequence_info.as_ref().and(self.program_extent)
+	}
 	fn set_ofx_viewer_attached(&mut self, attached: bool) {
 		if self.ofx_attached != attached {
 			self.ofx_attached = attached;

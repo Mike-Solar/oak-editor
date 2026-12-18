@@ -31,7 +31,7 @@ use gpui_kit::colors::DefaultColors;
 use gpui_kit::component::dock::{BasePanel, Panel, PanelEvent};
 use gpui_kit::{
 	AnyElement, App, ClickEvent, Context, Entity, EventEmitter, MouseButton, Point, Render, Window,
-	div, prelude::*, px, size,
+	div, prelude::*, px,
 };
 use gpui_kit::{FocusHandle, Focusable};
 
@@ -152,6 +152,8 @@ impl<E: AppEngine> ProgramViewerPanel<E> {
 		window: &mut Window,
 		cx: &mut Context<Self>,
 	) -> Self {
+		cx.on_release(|_, _| crate::oakui::ofx::sync_active_interact(None))
+			.detach();
 		let viewer = cx.new(|cx| ViewerWidget::new(3, clock.clone(), window, cx));
 		// Route every transport request to the engine's program monitor, and
 		// forward the picture's pointer/key events to the active OFX interact
@@ -159,6 +161,10 @@ impl<E: AppEngine> ProgramViewerPanel<E> {
 		cx.subscribe(
 			&viewer,
 			|this, _viewer, event: &ViewerEvent, cx| match event {
+				ViewerEvent::InteractFocus(focused) => {
+					crate::oakui::ofx::set_interact_focus(*focused, this.playhead_seconds(cx))
+				}
+				ViewerEvent::PictureChanged => cx.notify(),
 				ViewerEvent::InteractPointer {
 					kind,
 					position,
@@ -170,8 +176,8 @@ impl<E: AppEngine> ProgramViewerPanel<E> {
 				}
 				// The widget already toggled its own overlay state; nothing to
 				// forward to the engine.
-				ViewerEvent::ToggleSafeFramesRequested { .. }
-				| ViewerEvent::ToggleZoomRequested { .. } => {}
+				ViewerEvent::ToggleSafeFramesRequested { .. } => {}
+				ViewerEvent::ToggleZoomRequested { .. } => cx.notify(),
 				// The loop in/out range is the shell-owned program workarea, so
 				// the panel re-emits the request.
 				ViewerEvent::InPointRequested { .. } => cx.emit(menu::ViewerPanelEvent::SetInPoint),
@@ -376,7 +382,7 @@ impl<E: AppEngine> ProgramViewerPanel<E> {
 	/// composite is cached and only redrawn when the frame / playhead /
 	/// viewport changed or the plugin requested a repaint (so a paused
 	/// viewer stays inert).
-	fn sync_frame(&mut self, cx: &mut Context<Self>) {
+	fn sync_frame(&mut self, device: f32, cx: &mut Context<Self>) {
 		// Mirror the OFX color picker's eyedropper arm state into the viewer
 		// widget; while armed, clicking the frame samples the pixel under the
 		// cursor (the setter no-ops when the state is unchanged, so a paused
@@ -414,7 +420,10 @@ impl<E: AppEngine> ProgramViewerPanel<E> {
 
 		// The picture actually shown: the raw frame, or the overlay
 		// composite while an interact is live.
-		let displayed = self.displayed_frame(&frame, cx);
+		let extent = self.engine.read(cx).program_extent();
+		self.viewer
+			.update(cx, |viewer, cx| viewer.set_canonical_size(extent, cx));
+		let displayed = self.displayed_frame(&frame, device, cx);
 
 		if self
 			.last_cpu_frame
@@ -448,15 +457,31 @@ impl<E: AppEngine> ProgramViewerPanel<E> {
 	fn displayed_frame(
 		&mut self,
 		frame: &std::sync::Arc<gpui_kit::RenderImage>,
+		device: f32,
 		cx: &mut Context<Self>,
 	) -> std::sync::Arc<gpui_kit::RenderImage> {
 		let Some((instance, interact, _)) = crate::oakui::ofx::active_interact() else {
 			self.overlay = None;
 			return frame.clone();
 		};
-		let frame_size = frame.size(0);
-		let viewport =
-			InteractViewport::at_frame_size(frame_size.width.0 as u32, frame_size.height.0 as u32);
+		if self.tab == ProgramViewTab::Scopes || !quercus_engine_rs::ofx::gl::available() {
+			self.overlay = None;
+			return frame.clone();
+		}
+		let Some(viewport) = self.viewer.read(cx).picture_rect().and_then(|rect| {
+			let engine = self.engine.read(cx);
+			let native = &engine.current_sequence()?.format;
+			let raster = frame.size(0);
+			let mut v = InteractViewport::displayed(rect, engine.program_extent()?, device)?;
+			v.render_scale = (
+				raster.width.0 as f64 / native.width as f64,
+				raster.height.0 as f64 / native.height as f64,
+			);
+			Some(v)
+		}) else {
+			self.overlay = None;
+			return frame.clone();
+		};
 		let time = self.playhead_seconds(cx);
 
 		// Redraw when the base frame, the target instance, the playhead, or
@@ -515,19 +540,25 @@ impl<E: AppEngine> ProgramViewerPanel<E> {
 		pressed: bool,
 		cx: &mut Context<Self>,
 	) {
-		let Some((_, interact, _)) = crate::oakui::ofx::active_interact() else {
+		let Some((id, interact, v)) = crate::oakui::ofx::active_interact() else {
 			return;
 		};
-		let Some(bounds) = self.viewer.read(cx).picture_bounds() else {
+		if !self
+			.overlay
+			.as_ref()
+			.is_some_and(|o| o.instance == id && o.viewport == v)
+		{
+			return;
+		}
+		let Some((u, y)) = self
+			.viewer
+			.read(cx)
+			.picture_rect()
+			.and_then(|r| r.uv(position.x, position.y))
+		else {
 			return;
 		};
-		let area = size(f32::from(bounds.size.width), f32::from(bounds.size.height));
-		let frame_size = self.engine.read(cx).cpu_frame(Monitor::Program, cx).size(0);
-		let frame = size(frame_size.width.0 as f32, frame_size.height.0 as f32);
-		let Some((px, py)) = crate::oakui::ofx::viewport_pixel_to_pen(position, area, frame) else {
-			// The pointer is in the letterbox (outside the frame rect).
-			return;
-		};
+		let (px, py) = (u as f64 * v.width, y as f64 * v.height);
 		let time = self.playhead_seconds(cx);
 		match kind {
 			InteractPointerKind::Move => {
@@ -566,16 +597,8 @@ impl<E: AppEngine> ProgramViewerPanel<E> {
 		keystroke: &gpui_kit::Keystroke,
 		cx: &mut Context<Self>,
 	) {
-		let Some((_, interact, _)) = crate::oakui::ofx::active_interact() else {
-			return;
-		};
-		let (sym, key_string) = crate::oakui::ofx::key_symbol(keystroke);
-		let time = self.playhead_seconds(cx);
-		if down {
-			let _ = interact.key_down(sym, &key_string, time);
-		} else {
-			let _ = interact.key_up(sym, &key_string, time);
-		}
+		crate::oakui::ofx::forward_key(down, keystroke, self.playhead_seconds(cx));
+		cx.notify();
 	}
 
 	/// Builds one viewer header tab button (picture / scopes).
@@ -625,7 +648,7 @@ impl<E: AppEngine> ProgramViewerPanel<E> {
 
 impl<E: AppEngine> Render for ProgramViewerPanel<E> {
 	fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-		self.sync_frame(cx);
+		self.sync_frame(_window.scale_factor(), cx);
 
 		let colors = cx.default_colors().clone();
 		let format = self

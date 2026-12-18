@@ -82,7 +82,10 @@ impl<E: AppEngine> SourceViewerPanel<E> {
 				// The source monitor hosts no OFX interact: the picture's
 				// pointer/key events are not forwarded here (the program
 				// viewer's panel forwards them when an interact is live).
-				ViewerEvent::InteractPointer { .. } | ViewerEvent::InteractKey { .. } => {}
+				ViewerEvent::InteractPointer { .. }
+				| ViewerEvent::InteractKey { .. }
+				| ViewerEvent::InteractFocus(_)
+				| ViewerEvent::PictureChanged => {}
 				// The widget already toggled its own overlay state.
 				ViewerEvent::ToggleSafeFramesRequested { .. }
 				| ViewerEvent::ToggleZoomRequested { .. } => {}
