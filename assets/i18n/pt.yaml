@@ -752,6 +752,7 @@
 "effect_stack.add": "+ Adicionar efeito"
 "inspector.params": "Nenhum parâmetro editável"
 "inspector.add_effect": "Adicionar efeito"
+"viewer.ofxError": "Falha na interação OpenFX no visualizador"
 "inspector.badge.openfx": "OpenFX"
 "ofx.source_time": "SourceTime (quadros da sequência)"
 "ofx.mask.none": "Desconectado"

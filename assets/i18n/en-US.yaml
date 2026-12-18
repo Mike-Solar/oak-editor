@@ -750,6 +750,7 @@
 "effect_stack.add": "+ Add Effect"
 "inspector.params": "No editable parameters"
 "inspector.add_effect": "Add Effect"
+"viewer.ofxError": "OpenFX viewer interaction failed"
 "inspector.badge.openfx": "OpenFX"
 "ofx.source_time": "SourceTime (sequence frames)"
 "ofx.mask.none": "Disconnected"

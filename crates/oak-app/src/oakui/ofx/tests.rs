@@ -756,3 +756,54 @@ fn interact_label_uses_display_grid() {
 	drop(inst);
 	quercus_engine_rs::ofx::shutdown();
 }
+
+#[test]
+fn ofx_operations_use_display_geometry_and_node_time() {
+	if std::env::var_os("OAK_GPU_TESTS").is_none() {
+		return;
+	}
+	use crate::widgets::viewer::{PictureRect, ViewerZoom};
+	use quercus_engine_rs::ofx::{Instance, OfxProjectMetadata, set_project_metadata};
+	let _guard = HOST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+	assert!(scan_interact_plugin());
+	let marker = marker_path("operations");
+	let _ = std::fs::remove_file(&marker);
+	let _env = MarkerEnvGuard::set(&marker);
+	set_project_metadata(OfxProjectMetadata {
+		width: 96.,
+		height: 64.,
+		extent_width: 96.,
+		extent_height: 64.,
+		pixel_aspect_ratio: 1.5,
+		offset_x: 3.,
+		offset_y: 4.,
+		frame_rate: 25.,
+		effect_duration: 10.,
+		interactive: true,
+	});
+	for kind in ["tracker", "paint"] {
+		let instance = Instance::create(&format!("org.quercus.test-plugin.{kind}"), None).unwrap();
+		sync_active_interact(Some(instance.id()));
+		let (id, ui, _) = active_interact().unwrap();
+		let base = super::super::frames::f32_rgba_to_bgra_image(32, 32, &vec![0.; 32 * 32 * 4]);
+		for (zoom, device, time) in [(ViewerZoom::Fit, 1., 1.), (ViewerZoom::Level(7), 2., 2.)] {
+			let rect = PictureRect::new((96., 80.), (96., 64.), zoom, (3., -5.)).unwrap();
+			let mut vp = InteractViewport::displayed(rect, (96., 64.), device).unwrap();
+			vp.render_scale = (0.5, 0.5);
+			assert!(draw_interact_composite(id, &ui, &vp, time, &base).is_some());
+			let (u, y) = rect
+				.uv(rect.left + rect.width / 2., rect.top + rect.height * 0.75)
+				.unwrap();
+			let point = (u as f64 * vp.width, y as f64 * vp.height);
+			assert_eq!(ui.pen_down(point, time), 0);
+			assert_eq!(ui.pen_up(point, time), 0);
+			let lines = read_marker(&marker);
+			assert!(
+				lines.contains(&format!("operation 51 20 {}", (time * 25.) as i32)),
+				"{kind} {lines:?}"
+			);
+		}
+		sync_active_interact(None);
+	}
+	clear_project();
+}

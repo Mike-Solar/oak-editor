@@ -902,6 +902,11 @@ static OfxStatus mainEntryInteract(const char *action, const void *handle,
     (void)outArgs;
     if (strcmp(action, kOfxActionDescribe) == 0) {
         interact_record("describe\n");
+        const char *reject = getenv("OAK_TEST_OVERLAY_REJECT");
+        if (reject) {
+            FILE *file = fopen(reject, "rb");
+            if (file) { fclose(file); return kOfxStatFailed; }
+        }
         return kOfxStatOK;
     }
     if (strcmp(action, kOfxActionCreateInstance) == 0) {
@@ -1498,9 +1503,30 @@ DEPTH_ENTRY(byteidentity,Byte,1,2)
 
 #include "backend.h"
 #include "intent.h"
+static OfxParamHandle animation_param(const void *handle, const char *name)
+{
+    OfxParamHandle param = NULL;
+    if (g_paramSuite->paramGetHandle((OfxParamSetHandle)handle, name, &param, NULL) != kOfxStatOK)
+        return NULL;
+    return param;
+}
+static OfxStatus getClipPixels(OfxImageClipHandle clip, double time, OfxPropertySetHandle *image,
+                               float **data, int *rowBytes, int bounds[4])
+{
+    void *ptr = NULL;
+    OfxStatus st = g_imageEffectSuite->clipGetImage(clip, time, NULL, image);
+    if (st != kOfxStatOK)
+        return st;
+    propGetPointer(*image, kOfxImagePropData, 0, &ptr);
+    propGetInt(*image, kOfxImagePropRowBytes, 0, rowBytes);
+    propGetIntN(*image, kOfxImagePropBounds, 4, bounds);
+    *data = (float *)ptr;
+    return kOfxStatOK;
+}
+#include "../../../../quercus-engine/crates/quercus-ofx-plugin/cbits/interactive_fixtures.h"
 OfxExport int OfxGetNumberOfPlugins(void)
 {
-    return 25;
+    return 27;
 }
 
 OfxExport OfxPlugin *OfxGetPlugin(int nth)
@@ -1514,6 +1540,8 @@ OfxExport OfxPlugin *OfxGetPlugin(int nth)
     if (nth == 3)
         return (OfxPlugin *)&test_plugin_interact;
     if (nth == 5) return (OfxPlugin *)&coded;
+    if (nth == 25) return (OfxPlugin *)&tracker;
+    if (nth == 26) return (OfxPlugin *)&paint;
     if (nth == 24) return (OfxPlugin *)&intentPlugin;
     if (nth == 20) return (OfxPlugin *)&clcopyPlugin;
     if (nth == 21) return (OfxPlugin *)&clonlyPlugin;

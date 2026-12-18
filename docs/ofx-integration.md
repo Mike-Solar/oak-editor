@@ -182,3 +182,27 @@ The intent-p, intent-t and intent-b integration cases compare alternating
 lines at two sizes, change quality at the same timestamp, reject odd-height
 fielded requests, and decode ten H.264 frames to check order, render flags
 and motion. Each case runs inline and through the worker.
+
+## Tracker and Paint (#11)
+
+Choose Tracker or Paint in the OpenFX library and expand that card on
+the selected video clip. If several cards are expanded, the first enabled
+OpenFX card owns the Program viewer. Collapse the other cards to switch
+tools. The Inspector title identifies the selected context. Projects save
+that context explicitly even for plugins also supporting General.
+
+Use the left mouse button in the picture. The plugin receives canonical
+points and local clip time, including the media in point and retiming.
+One stroke is an undoable edit. Losing focus ends the gesture. The viewer
+reports interaction failures and OFX status codes. The overlay requires a
+working OpenGL context. Unsupported contexts are omitted from the library.
+
+Tracking and painting are plugin algorithms. Oak supplies the controls,
+reference images, gestures and history. Quercus's test Tracker locates a
+moving pixel by its seed color and marks it green. Test Paint stores one
+red segment. Drag to replace it, edit its endpoints in the Inspector, or
+set active to zero to remove it. Vendor capabilities vary.
+
+Run the ofx_render test for inline and worker replay with generated media,
+and run the oak-app library tests matching ofx_operations with OAK_GPU_TESTS=1
+on a GL display for overlay geometry.

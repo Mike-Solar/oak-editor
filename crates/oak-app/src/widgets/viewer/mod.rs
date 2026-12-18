@@ -919,7 +919,7 @@ impl<C: PlaybackClock> Render for ViewerWidget<C> {
 						InteractPointerKind::Move,
 						event.position - bounds.origin,
 						None,
-						event.pressed_button.is_some(),
+						event.pressed_button == Some(MouseButton::Left),
 						cx,
 					);
 				}
@@ -944,6 +944,23 @@ impl<C: PlaybackClock> Render for ViewerWidget<C> {
 				}),
 			)
 			.on_mouse_up(
+				MouseButton::Left,
+				cx.listener(|this, event: &gpui_kit::MouseUpEvent, _window, cx| {
+					if this.eyedropper_armed {
+						return;
+					}
+					if let Some(bounds) = this.picture_bounds.get() {
+						this.emit_interact_pointer(
+							InteractPointerKind::Up,
+							event.position - bounds.origin,
+							Some(event.button),
+							false,
+							cx,
+						);
+					}
+				}),
+			)
+			.on_mouse_up_out(
 				MouseButton::Left,
 				cx.listener(|this, event: &gpui_kit::MouseUpEvent, _window, cx| {
 					if this.eyedropper_armed {

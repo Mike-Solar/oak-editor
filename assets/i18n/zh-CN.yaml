@@ -750,6 +750,7 @@
 "effect_stack.add": "+ 添加效果"
 "inspector.params": "没有可编辑的参数"
 "inspector.add_effect": "添加效果"
+"viewer.ofxError": "OpenFX 查看器交互失败"
 "inspector.badge.openfx": "OpenFX"
 "ofx.source_time": "SourceTime（序列帧）"
 "ofx.mask.none": "未连接"

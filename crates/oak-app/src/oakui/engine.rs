@@ -758,14 +758,19 @@ pub trait AppEngine:
 			.map(|seq| (seq.format.width as f32, seq.format.height as f32))
 	}
 
-	/// The plugin instance handle (the oakplugin registry key) of the OFX
+	/// Is the picture the actual frame at the current playhead?
+	fn ofx_frame_current(&self, _image: &Arc<RenderImage>, _cx: &App) -> bool {
+		false
+	}
+
+	/// The plugin instance handle and node-local time in seconds of the OFX
 	/// effect the program viewer's interact should target — the inspector's
 	/// current selection, i.e. the first expanded OFX plugin card in the
 	/// selected clip's chain. `None` when there is no candidate (no
 	/// project, no selected clip, no expanded plugin card). The program
 	/// viewer feeds this to `oakui::ofx::sync_active_interact`; the default
 	/// keeps engines without a plugin selection inert.
-	fn ofx_interact_target(&self, _cx: &App) -> Option<u64> {
+	fn ofx_interact_target(&self, _cx: &App) -> Option<(u64, f64)> {
 		None
 	}
 

@@ -752,6 +752,7 @@
 "effect_stack.add": "+ Effekt hinzufügen"
 "inspector.params": "Keine bearbeitbaren Parameter"
 "inspector.add_effect": "Effekt hinzufügen"
+"viewer.ofxError": "OpenFX-Interaktion im Monitor fehlgeschlagen"
 "inspector.badge.openfx": "OpenFX"
 "ofx.source_time": "SourceTime (Sequenzbilder)"
 "ofx.mask.none": "Nicht verbunden"

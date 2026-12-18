@@ -270,6 +270,10 @@ fn active_interact_slot() -> &'static Mutex<Option<ActiveInteract>> {
 /// and stays inert — a normal no-op), and destroys the previous one when
 /// the target changed. No-op while the target is unchanged.
 pub fn sync_active_interact(instance: Option<u64>) {
+	let _ = try_sync_active_interact(instance);
+}
+/// Returns plugin lifecycle errors separately from an absent overlay.
+pub fn try_sync_active_interact(instance: Option<u64>) -> Result<(), i32> {
 	// Unchanged target: nothing to do.
 	{
 		let mut slot = active_interact_slot()
@@ -279,7 +283,7 @@ pub fn sync_active_interact(instance: Option<u64>) {
 			.as_ref()
 			.is_some_and(|active| Some(active.instance) == instance)
 		{
-			return;
+			return Ok(());
 		}
 		// Target changed or cleared: destroy the old interact first (the
 		// kOfxActionDestroyInstanceInteract notification; idempotent). The
@@ -294,11 +298,11 @@ pub fn sync_active_interact(instance: Option<u64>) {
 		}
 	}
 	let Some(id) = instance else {
-		return;
+		return Ok(());
 	};
-	let Some(interact) = quercus_engine_rs::ofx::create_interact(id) else {
+	let Some(interact) = quercus_engine_rs::ofx::try_create_interact(id)? else {
 		// The plugin has no interact: normal no-op.
-		return;
+		return Ok(());
 	};
 	let mut slot = active_interact_slot()
 		.lock()
@@ -316,6 +320,7 @@ pub fn sync_active_interact(instance: Option<u64>) {
 			render_scale: (1., 1.),
 		},
 	});
+	Ok(())
 }
 
 /// The active interact: `(instance, interact, viewport)`, or `None` when
@@ -623,60 +628,74 @@ pub fn key_symbol(keystroke: &Keystroke) -> (i32, String) {
 	(sym, text.to_owned())
 }
 
-pub fn set_interact_focus(focused: bool, time: f64) {
+pub fn set_interact_focus(focused: bool, time: f64) -> i32 {
 	let mut slot = active_interact_slot()
 		.lock()
 		.unwrap_or_else(|e| e.into_inner());
-	let Some(a) = slot.as_mut() else { return };
+	let Some(a) = slot.as_mut() else { return 0 };
 	a.last_time = time;
 	if a.focused == focused {
-		return;
+		return 0;
 	}
 	a.focused = focused;
 	a.held.clear();
 	let interact = a.interact.clone();
 	drop(slot);
 	if focused {
-		interact.gain_focus(time);
+		let status = interact.gain_focus(time);
+		if !matches!(status, 0 | 14) {
+			if let Some(a) = active_interact_slot()
+				.lock()
+				.unwrap_or_else(|e| e.into_inner())
+				.as_mut()
+				.filter(|a| Arc::ptr_eq(&a.interact, &interact))
+			{
+				a.focused = false;
+			}
+		}
+		status
 	} else {
-		interact.lose_focus(time);
+		interact.lose_focus(time)
 	}
 }
 
-pub fn forward_key(down: bool, k: &Keystroke, time: f64) {
+pub fn forward_key(down: bool, k: &Keystroke, time: f64) -> i32 {
 	if down
 		&& (k.modifiers.control
 			|| k.modifiers.platform
 			|| matches!(k.key.as_str(), "space" | "j" | "k" | "l"))
 	{
-		return;
+		return 0;
 	}
 	if down {
-		set_interact_focus(true, time);
+		let code = set_interact_focus(true, time);
+		if !matches!(code, 0 | 14) {
+			return code;
+		}
 	}
 	let mut slot = active_interact_slot()
 		.lock()
 		.unwrap_or_else(|e| e.into_inner());
-	let Some(a) = slot.as_mut() else { return };
+	let Some(a) = slot.as_mut() else { return 0 };
 	a.last_time = time;
 	let (sym, text) = if down {
 		let pair = key_symbol(k);
 		if pair.0 == 0 && pair.1.is_empty() {
-			return;
+			return 0;
 		}
 		a.held.entry(k.key.clone()).or_insert(pair).clone()
 	} else {
 		let Some(pair) = a.held.remove(&k.key) else {
-			return;
+			return 0;
 		};
 		pair
 	};
 	let interact = a.interact.clone();
 	drop(slot);
 	if down {
-		interact.key_down(sym, &text, time);
+		interact.key_down(sym, &text, time)
 	} else {
-		interact.key_up(sym, &text, time);
+		interact.key_up(sym, &text, time)
 	}
 }
 

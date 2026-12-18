@@ -752,6 +752,7 @@
 "effect_stack.add": "+ Добавить эффект"
 "inspector.params": "Нет редактируемых параметров"
 "inspector.add_effect": "Добавить эффект"
+"viewer.ofxError": "Ошибка взаимодействия OpenFX в окне просмотра"
 "inspector.badge.openfx": "OpenFX"
 "ofx.source_time": "SourceTime (кадры секвенции)"
 "ofx.mask.none": "Отключено"

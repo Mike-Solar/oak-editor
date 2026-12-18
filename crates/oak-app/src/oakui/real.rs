@@ -230,6 +230,15 @@ impl Drop for CancelFill {
 }
 
 impl MonitorFrameCache {
+	fn matches_display(&self, frame: i64, image: &Arc<RenderImage>) -> bool {
+		self.proxy
+			.as_ref()
+			.is_some_and(|p| p.frame == frame && Arc::ptr_eq(&p.image, image))
+			|| self
+				.full
+				.as_ref()
+				.is_some_and(|p| p.frame == frame && Arc::ptr_eq(&p.image, image))
+	}
 	/// The image to display for `frame`: the full-resolution fill when the
 	/// worker has landed it, else the proxy frame, else None.
 	fn image_for(&self, frame: i64) -> Option<&Arc<RenderImage>> {
@@ -3610,9 +3619,19 @@ impl RealEngine {
 			let type_id = graphops::node_type_id(project, node);
 			// `name_of` covers both static (built-in) and dynamic (OpenFX
 			// plugin) factory entries.
+			let context = if type_id.starts_with("ofx:tracker:") {
+				Some("Tracker")
+			} else if type_id.starts_with("ofx:paint:") {
+				Some("Paint")
+			} else {
+				None
+			};
 			let title = quercus_engine_rs::effect::factory_name(&type_id)
 				.filter(|n| !n.is_empty())
 				.unwrap_or(type_id);
+			let title = context
+				.map(|kind| format!("{title} · {kind}"))
+				.unwrap_or(title);
 			let plugin_handle = super::effectchain::plugin_instance_handle(project, node);
 			// The OpenFX plugin badge: the persistent-message count (the
 			// simplified 徽标/计数 of stage 6b). Built-in effects show none.
@@ -4698,7 +4717,15 @@ impl AppEngine for RealEngine {
 			cx.notify();
 		}
 	}
-	fn ofx_interact_target(&self, _cx: &App) -> Option<u64> {
+	fn ofx_frame_current(&self, image: &Arc<RenderImage>, cx: &App) -> bool {
+		let frame = self.clock_frame(Monitor::Program, cx).0;
+		self.cpu_frame_cache
+			.lock()
+			.unwrap()
+			.get(&Monitor::Program)
+			.is_some_and(|c| c.matches_display(frame, image))
+	}
+	fn ofx_interact_target(&self, cx: &App) -> Option<(u64, f64)> {
 		let Some(session) = self.editor_session() else {
 			return None;
 		};
@@ -4718,9 +4745,9 @@ impl AppEngine for RealEngine {
 				continue;
 			}
 			if super::effectchain::is_enabled(project, node)
-				&& let Some(handle) = super::effectchain::plugin_instance_handle(project, node)
+				&& let Some(target) = self.ofx_control_target(EffectId(node.raw()), cx)
 			{
-				return Some(handle);
+				return Some(target);
 			}
 		}
 		None
@@ -8274,6 +8301,25 @@ mod session_smoke_tests {
 				let old = e.playback_divider();
 				e.set_playback_divider(1, cx);
 				let original = e.proxy_render_size(monitor).unwrap();
+				let mut delayed = MonitorFrameCache::default();
+				let image = || Arc::new(f32_rgba_to_bgra_image(2, 2, &[0.; 16]));
+				let prior = image();
+				delayed.proxy = Some(ProxyEntry {
+					frame: 0,
+					image: prior.clone(),
+					scope: None,
+					scope_source: None,
+				});
+				assert!(delayed.matches_display(0, &prior));
+				assert!(!delayed.matches_display(8, &prior));
+				let fresh = image();
+				delayed.full = Some(FullResEntry {
+					frame: 8,
+					image: fresh.clone(),
+				});
+				assert!(!delayed.matches_display(8, &prior));
+				assert!(delayed.matches_display(8, &fresh));
+
 				e.update_preview_window(monitor, cx);
 				let generation = e.preview_generation;
 				{
@@ -8484,6 +8530,7 @@ mod session_smoke_tests {
 				let params = e.effect_params_at(effect, Frame(0)).unwrap();
 				assert!(params.iter().any(|p| p.input_id == "shape"), "{params:?}");
 				assert_eq!(e.ofx_control_target(effect, cx), Some((handle, 1.)));
+				assert_eq!(e.ofx_interact_target(cx), Some((handle, 1.)));
 				(effect, handle)
 			})
 		});

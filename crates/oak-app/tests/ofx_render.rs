@@ -37,6 +37,8 @@ mod geometry;
 mod intent;
 #[path = "ofx_render/mask.rs"]
 mod mask;
+#[path = "ofx_render/operations.rs"]
+mod operations;
 #[path = "ofx_render/ordered.rs"]
 mod ordered;
 #[path = "ofx_render/retimer.rs"]
@@ -89,6 +91,10 @@ fn oak_ofx_render() {
 		"geometry-worker",
 		"depth",
 		"depth-worker",
+		"tracker",
+		"tracker-worker",
+		"paint",
+		"paint-worker",
 		"intent-p",
 		"intent-t",
 		"intent-b",
@@ -118,6 +124,10 @@ fn oak_ofx_render() {
 			env!("CARGO_BIN_EXE_quercus-worker").into()
 		};
 		let mut command = Command::new(std::env::current_exe().unwrap());
+		command.env(
+			"OAK_TEST_OVERLAY_REJECT",
+			root.join(format!("{mode}.reject")),
+		);
 		if mode.starts_with("policy") {
 			command.env_remove("QUERCUS_OFX_OPENCL");
 		}
@@ -134,7 +144,7 @@ fn oak_ofx_render() {
 					.unwrap(),
 			);
 		}
-		if mode.starts_with("device") {
+		if mode.starts_with("device") || mode.starts_with("tracker") || mode.starts_with("paint") {
 			command.env(
 				"OAK_TEST_PLUGIN_INTERACT_MARKER",
 				root.join(format!("{mode}.log")),
@@ -210,7 +220,10 @@ fn run(mode: &str) {
 	let sequence = editor.create_sequence("Smoke").unwrap();
 	let project = editor.project();
 	assert!(project.sequence_set_video_params(sequence, 640, 360, 24000, 1001));
-	let media = if mode.starts_with("intent-") {
+	let operation = mode.starts_with("tracker") || mode.starts_with("paint");
+	let media = if operation {
+		operations::media()
+	} else if mode.starts_with("intent-") {
 		intent::media(mode)
 	} else {
 		concat!(env!("CARGO_MANIFEST_DIR"), "/tests/demo.mp4").into()
@@ -232,7 +245,8 @@ fn run(mode: &str) {
 		(oakapp::oakui::ofx::update_project(&project, sequence).unwrap() - 1001. / 2400.).abs()
 			< 1e-9
 	);
-	if mode.starts_with("intent-")
+	if operation
+		|| mode.starts_with("intent-")
 		|| backend::mode(mode)
 		|| mode.starts_with("depth")
 		|| mode.starts_with("geometry")
@@ -243,6 +257,8 @@ fn run(mode: &str) {
 	{
 		if mode.starts_with("intent-") {
 			intent::check(&editor, sequence, host, worker, mode);
+		} else if operation {
+			operations::check(&editor, sequence, host, worker, mode);
 		} else if backend::mode(mode) {
 			backend::check(&editor, sequence, host, worker, mode);
 		} else if mode.starts_with("depth") {
