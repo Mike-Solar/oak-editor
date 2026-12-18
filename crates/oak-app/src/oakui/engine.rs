@@ -747,6 +747,11 @@ pub trait AppEngine:
 	/// Mirrors actual dock and floating-window membership, including
 	/// retained panels that are currently closed.
 	fn set_ofx_viewer_attached(&mut self, _attached: bool) {}
+	/// Render or worker errors for the current Program frame.
+	fn program_render_error(&self, _cx: &App) -> Option<String> {
+		None
+	}
+
 	/// Canonical width and height of the program picture.
 	fn program_extent(&self) -> Option<(f32, f32)> {
 		self.current_sequence()

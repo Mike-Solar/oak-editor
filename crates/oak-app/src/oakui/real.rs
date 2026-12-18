@@ -212,10 +212,20 @@ struct MonitorFrameCache {
 	/// one job runs per monitor; the drain re-schedules when the playhead
 	/// moves while a job is in flight.
 	pending: Option<(i64, u64)>,
+	failed: Option<(i64, String)>,
+	cancellation: Option<CancelFill>,
 	/// Last successfully displayed image. A transient preview-slot miss
 	/// (prefetch gap, loop wrap) must not flash the synthetic color bars;
 	/// keep showing the previous frame until the next one lands.
 	last: Option<Arc<RenderImage>>,
+}
+
+/// Dropping a monitor cache or retiring its pending frame never joins the SDK task.
+struct CancelFill(quercus_engine_rs::task::TaskCancellation);
+impl Drop for CancelFill {
+	fn drop(&mut self) {
+		self.0.cancel();
+	}
 }
 
 impl MonitorFrameCache {
@@ -242,7 +252,10 @@ impl MonitorFrameCache {
 		// Proxy stays primary while playing (a full-res render would fight
 		// the moving playhead); a cached fill or an in-flight job mean no
 		// new job (the drain re-schedules once the job lands).
-		!playing && self.pending.is_none() && !self.full.as_ref().is_some_and(|f| f.frame == frame)
+		!playing
+			&& self.failed.as_ref().is_none_or(|(f, _)| *f != frame)
+			&& self.pending.is_none()
+			&& !self.full.as_ref().is_some_and(|f| f.frame == frame)
 	}
 
 	/// Installs a completed full-res frame. Returns false — and keeps the
@@ -254,6 +267,7 @@ impl MonitorFrameCache {
 			return false;
 		}
 		self.pending = None;
+		self.failed = None;
 		self.full = Some(FullResEntry { frame, image });
 		true
 	}
@@ -302,6 +316,8 @@ const LOOP_CACHE_FRAMES: i64 = 24;
 /// thread, but all rendering and waiting stays on engine workers.
 #[derive(Default)]
 struct PreviewWindow {
+	/// Terminal errors stay submitted until seek, eviction or invalidation.
+	failures: BTreeMap<i64, String>,
 	/// The node identity the window renders (sequence / footage).
 	sequence: u64,
 	/// The render-params generation the window was built for (bumped on
@@ -570,8 +586,8 @@ struct FullResEvent {
 	frame: i64,
 	/// The job's generation (see [`FullResRequest`]).
 	generation: u64,
-	/// The rendered viewer image.
-	image: Arc<RenderImage>,
+	/// Always report terminal outcomes to retire the matching request.
+	image: Result<Arc<RenderImage>, String>,
 }
 
 // ---------------------------------------------------------------------------
@@ -1269,7 +1285,10 @@ pub struct RealEngine {
 	/// (without it a resync retriggers every tick while the fresh chunks
 	/// are still rendering).
 	last_audio_resync: Option<std::time::Instant>,
-	/// Debounced graph-snapshot upload: the last undo revision the workers
+	/// Independent of undo position, which can repeat across undo branches.
+	snapshot_revision: u64,
+	snapshot_failed: bool,
+	/// Debounced graph-snapshot upload: the pending revision the workers
 	/// were told about, and the time the latest push was requested. Rapid
 	/// edits (multicam switching) coalesce into ONE serialization + worker
 	/// load instead of blocking the UI tick on every edit (the "switch
@@ -1563,6 +1582,8 @@ impl RealEngine {
 			audio_playback: None,
 			last_audio_resync: None,
 			pending_snapshot: None,
+			snapshot_revision: 0,
+			snapshot_failed: false,
 			last_snapshot_push: None,
 		}
 	}
@@ -1739,60 +1760,14 @@ impl RealEngine {
 		})
 	}
 
-	/// Runs one background full-resolution render (the worker thread of
-	/// the full-res path) and reports the finished frame through `tx`. The
-	/// request owns a project `Arc`, so the render stays valid even when
-	/// the engine's project is dropped mid-flight (the drain discards the
-	/// stale completion).
-	fn full_res_worker(request: FullResRequest, tx: mpsc::Sender<FullResEvent>) {
-		let FullResRequest {
-			monitor,
-			frame,
-			generation,
-			project,
-			target,
-			width,
-			height,
-			tb,
-		} = request;
-		let mut event = None;
-		if super::renderops::ensure_render_manager() {
-			let rendered = match target {
-				FullResTarget::Sequence(seq) => super::renderops::render_sequence_frame(
-					&project,
-					seq,
-					frame,
-					tb,
-					width,
-					height,
-					Some(quercus_engine_rs::types::PixelFormat::F32),
-				),
-				FullResTarget::Footage(node) => super::renderops::render_footage_frame(
-					&project,
-					node,
-					frame,
-					tb,
-					width,
-					height,
-					Some(quercus_engine_rs::types::PixelFormat::F32),
-				),
-			};
-			if let Ok(rendered) = rendered {
-				// The SDK owns and releases backend resources; the app only
-				// converts the owned pixels for its long-lived display cache.
-				let image = rendered_to_owned_image(&rendered);
-				if let Some(image) = image {
-					event = Some(FullResEvent {
-						monitor,
-						frame,
-						generation,
-						image,
-					});
-				}
-			}
-		}
-		if let Some(event) = event {
-			let _ = tx.send(event);
+	/// Cancel this monitor without waiting and reject late results, even after
+	/// a rapid seek away from and back to the same frame.
+	fn retire_full_res(&mut self, monitor: Monitor) {
+		self.full_res_generation = self.full_res_generation.wrapping_add(1);
+		if let Some(entry) = self.cpu_frame_cache.lock().unwrap().get_mut(&monitor) {
+			entry.cancellation = None;
+			entry.pending = None;
+			entry.failed = None;
 		}
 	}
 
@@ -1820,14 +1795,50 @@ impl RealEngine {
 		let Some(request) = self.build_full_res_request(monitor, frame) else {
 			return;
 		};
-		self.cpu_frame_cache
-			.lock()
-			.unwrap()
-			.entry(monitor)
-			.or_default()
-			.pending = Some((frame, request.generation));
+		let FullResRequest {
+			monitor,
+			frame,
+			generation,
+			project,
+			target,
+			width,
+			height,
+			tb,
+		} = request;
+		let viewer = match target {
+			FullResTarget::Sequence(id) | FullResTarget::Footage(id) => id,
+		};
+		let task = super::renderops::submit_video_frame(
+			&project,
+			viewer,
+			frame,
+			tb,
+			width,
+			height,
+			Some(quercus_engine_rs::types::PixelFormat::F32),
+		);
+		{
+			let mut cache = self.cpu_frame_cache.lock().unwrap();
+			let entry = cache.entry(monitor).or_default();
+			entry.failed = None;
+			entry.pending = Some((frame, generation));
+			entry.cancellation = task.as_ref().ok().map(|t| CancelFill(t.cancellation()));
+		}
 		let tx = self.full_res_tx.lock().unwrap().clone();
-		std::thread::spawn(move || Self::full_res_worker(request, tx));
+		std::thread::spawn(move || {
+			let image = task
+				.and_then(super::renderops::wait_video_frame)
+				.and_then(|rendered| {
+					rendered_to_owned_image(&rendered)
+						.ok_or_else(|| "Failed to read the rendered image".to_string())
+				});
+			let _ = tx.send(FullResEvent {
+				monitor,
+				frame,
+				generation,
+				image,
+			});
+		});
 	}
 
 	/// Installs completed full-res frames into the cache, discarding stale
@@ -1837,11 +1848,20 @@ impl RealEngine {
 		let mut cache = self.cpu_frame_cache.lock().unwrap();
 		let rx = self.full_res_rx.lock().unwrap();
 		while let Ok(event) = rx.try_recv() {
-			cache.entry(event.monitor).or_default().install_full_res(
-				event.frame,
-				event.generation,
-				event.image,
-			);
+			let entry = cache.entry(event.monitor).or_default();
+			if entry.pending == Some((event.frame, event.generation)) {
+				entry.cancellation = None;
+			}
+			match event.image {
+				Ok(image) => {
+					entry.install_full_res(event.frame, event.generation, image);
+				}
+				Err(error) if entry.pending == Some((event.frame, event.generation)) => {
+					entry.pending = None;
+					entry.failed = Some((event.frame, error));
+				}
+				Err(_) => {}
+			}
 		}
 	}
 
@@ -2095,6 +2115,7 @@ impl RealEngine {
 			}
 			stale_slots.extend(std::mem::take(&mut window.slots).into_values());
 			window.submitted.clear();
+			window.failures.clear();
 			if window.sequence != node_id || window.generation != self.preview_generation {
 				window.loop_cache.clear();
 			}
@@ -2120,6 +2141,7 @@ impl RealEngine {
 		// being displayed); the just-displayed frame was already consumed by
 		// `cpu_frame`. Prune the submitted set the same way.
 		let keep_from = (playhead - 2).max(0);
+		window.failures.retain(|&f, _| f >= keep_from);
 		let stale: Vec<i64> = window
 			.slots
 			.keys()
@@ -2149,14 +2171,25 @@ impl RealEngine {
 			let Some(task) = window.requests.remove(&frame) else {
 				continue;
 			};
-			if task.state() == quercus_engine_rs::task::TaskState::Succeeded {
-				if let Some(frame_data) = task.take_video() {
-					window.slots.insert(frame, frame_data);
-				} else {
-					window.submitted.remove(&frame);
-				}
-			} else {
+			use quercus_engine_rs::task::TaskState;
+			if frame < keep_from || frame >= end || task.state() == TaskState::Cancelled {
 				window.submitted.remove(&frame);
+				continue;
+			}
+			if task.state() == TaskState::Succeeded
+				&& let Some(data) = task.take_video()
+			{
+				window.slots.insert(frame, data);
+			} else {
+				let error = task.error();
+				window.failures.insert(
+					frame,
+					if error.is_empty() {
+						"Preview task returned no frame".into()
+					} else {
+						error
+					},
+				);
 			}
 		}
 		// Hard cap on the number of live preview tasks. The forward window
@@ -2175,7 +2208,7 @@ impl RealEngine {
 		drop(stale_slots);
 
 		for frame in new_frames {
-			let Ok(task) = super::renderops::submit_playback_video_frame(
+			let task = super::renderops::submit_playback_video_frame(
 				&project,
 				node,
 				frame,
@@ -2185,15 +2218,20 @@ impl RealEngine {
 				Some(quercus_engine_rs::types::PixelFormat::F32),
 				playhead,
 				self.preview_generation,
-			) else {
-				continue;
-			};
+			);
 			let mut windows = self
 				.preview_windows
 				.lock()
 				.unwrap_or_else(|e| e.into_inner());
 			let window = windows.entry(monitor).or_default();
-			window.requests.insert(frame, task);
+			match task {
+				Ok(task) => {
+					window.requests.insert(frame, task);
+				}
+				Err(error) => {
+					window.failures.insert(frame, error);
+				}
+			}
 			window.submitted.insert(frame);
 		}
 	}
@@ -2201,7 +2239,7 @@ impl RealEngine {
 	/// Converts a cached SDK frame into the viewer image and matching scopes.
 	///
 	/// `monitor` selects the program sequence or the source monitor's selected
-	/// footage, and `frame` is the requested timeline frame; the nearest ready
+	/// footage. A paused viewer accepts only the requested frame. During playback the nearest ready
 	/// slot in that monitor's pre-render window is consumed (removed from the
 	/// window) and converted through `RenderedFrame::to_display`. For the
 	/// program monitor, consumed frames inside the first `LOOP_CACHE_FRAMES`
@@ -2214,7 +2252,9 @@ impl RealEngine {
 		&self,
 		monitor: Monitor,
 		frame: Frame,
+		playing: bool,
 	) -> Option<(
+		i64,
 		Arc<RenderImage>,
 		Option<ScopeData>,
 		Option<quercus_engine_rs::preview_video::VideoFrame>,
@@ -2233,7 +2273,16 @@ impl RealEngine {
 		if window.sequence != node_id || window.generation != self.preview_generation {
 			return None;
 		}
-		let slot_frame = nearest_ready_preview_frame(&window.slots, frame.0)?;
+		if window.failures.contains_key(&frame.0)
+			|| window.seek_generation != self.preview_seek_generation
+		{
+			return None;
+		}
+		let slot_frame = if playing {
+			nearest_ready_preview_frame(&window.slots, frame.0)?
+		} else {
+			frame.0
+		};
 		if monitor == Monitor::Program && slot_frame >= 0 && slot_frame < LOOP_CACHE_FRAMES {
 			if let Some(slot) = window.slots.get(&slot_frame) {
 				window.loop_cache.insert(slot_frame, slot.clone());
@@ -2246,7 +2295,12 @@ impl RealEngine {
 		};
 		let scope_source = Some(slot.clone());
 		let rendered = super::renderops::RenderedFrame::Sdk(slot);
-		let (image, scope, samples) = rendered.to_display()?;
+		let Some((image, scope, samples)) = rendered.to_display() else {
+			window
+				.failures
+				.insert(slot_frame, "Could not read preview pixels".into());
+			return None;
+		};
 		if std::env::var_os("OAK_DEBUG_PREVIEW").is_some() {
 			let ms = _t0.elapsed().as_millis();
 			if ms > 20 {
@@ -2256,7 +2310,7 @@ impl RealEngine {
 		if let Some(samples) = samples {
 			super::gpu::register_display_frame(image.id.0, width, height, &samples);
 		}
-		Some((Arc::new(image), scope, scope_source))
+		Some((slot_frame, Arc::new(image), scope, scope_source))
 	}
 
 	/// Cancels every monitor's pre-render window and drops its owned frames.
@@ -2271,7 +2325,9 @@ impl RealEngine {
 				window.retired.push(task);
 			}
 			window.submitted.clear();
+			window.failures.clear();
 			window.slots.clear();
+			window.loop_cache.clear();
 		}
 	}
 
@@ -2291,6 +2347,7 @@ impl RealEngine {
 			window.retired.push(task);
 		}
 		window.submitted.clear();
+		window.failures.clear();
 		window.slots.clear();
 	}
 
@@ -2889,22 +2946,22 @@ impl RealEngine {
 	}
 
 	/// M16 S1 graph mode: pushes the current project state to the worker
-	/// pool (snapshot serialized once per undo-stack revision; the worker
+	/// pool (snapshot serialized once per edit burst; the worker
 	/// renders node-graph tickets from it).
 	fn push_graph_snapshot(&mut self) {
 		// Debounced: record the wanted revision, flush on the next tick
 		// after the debounce window (or immediately when no edit raced
 		// recently). Rapid edits coalesce instead of serializing +
 		// uploading the whole project snapshot on every keystroke.
-		let revision = quercus_engine_rs::node::undo_index().max(0) as u64;
-		self.pending_snapshot = Some(revision);
+		self.snapshot_revision = self.snapshot_revision.wrapping_add(1);
+		self.pending_snapshot = Some(self.snapshot_revision);
 	}
 
 	/// Flushes the pending snapshot upload when the debounce window passed
 	/// (called from the engine tick; the window lets a burst of edits
 	/// coalesce into one serialization + one worker load).
 	fn flush_snapshot_if_due(&mut self, cx: &mut Context<Self>) {
-		let Some(revision) = self.pending_snapshot.take() else {
+		let Some(revision) = self.pending_snapshot else {
 			return;
 		};
 		let due = match self.last_snapshot_push {
@@ -2917,17 +2974,18 @@ impl RealEngine {
 		let Some(project) = self.project.clone() else {
 			return;
 		};
-		if quercus_engine_rs::render::manager_set_graph_snapshot(&project, revision) {
-			{
-				// Every frame rendered since the edit went through workers
-				// holding the STALE snapshot (the debounce window — the
-				// proxy that just landed in the cache, a full-res fill,
-				// the pre-render window). Drop them so the next paint
-				// re-renders from the fresh snapshot; otherwise a paused
-				// viewer keeps the pre-edit picture until the playhead
-				// moves (the "edits only show during playback" report).
-				self.invalidate_rendered_frames();
-			}
+		self.snapshot_failed =
+			!quercus_engine_rs::render::manager_set_graph_snapshot(&project, revision);
+		if !self.snapshot_failed {
+			self.pending_snapshot = None;
+			// Every frame rendered since the edit went through workers
+			// holding the STALE snapshot (the debounce window — the
+			// proxy that just landed in the cache, a full-res fill,
+			// the pre-render window). Drop them so the next paint
+			// re-renders from the fresh snapshot; otherwise a paused
+			// viewer keeps the pre-edit picture until the playhead
+			// moves (the "edits only show during playback" report).
+			self.invalidate_rendered_frames();
 		}
 		self.last_snapshot_push = Some(std::time::Instant::now());
 		cx.notify();
@@ -2983,7 +3041,9 @@ impl RealEngine {
 		// The inline (test) render backend's node-graph source: the live
 		// project, so preview frames evaluate through the traverser just
 		// like the worker pool's process snapshot does.
-		let _ = quercus_engine_rs::render::manager_set_inline_project(&project);
+		if super::renderops::ensure_render_manager() {
+			let _ = quercus_engine_rs::render::manager_set_inline_project(&project);
+		}
 
 		// Footage loaded from a file may lack stream metadata (C++ projects
 		// have no `<streams>` segment; older Rust saves predate the probe
@@ -3022,6 +3082,13 @@ impl RealEngine {
 	/// cleared FIRST: its commands reference the marker/workarea
 	/// auxiliaries, so they must be gone before those handles release.
 	fn drop_project(&mut self) {
+		self.pending_snapshot = None;
+		self.snapshot_failed = false;
+		self.last_snapshot_push = None;
+		self.last_display
+			.lock()
+			.unwrap_or_else(|e| e.into_inner())
+			.clear();
 		self.detach_effects();
 		self.clipboard.clear();
 		crate::oakui::ofx::clear_project();
@@ -3099,6 +3166,11 @@ impl RealEngine {
 	}
 	fn activate_sequence(&mut self, seq: NodeId) {
 		if self.sequence != Some(seq) {
+			self.last_display
+				.lock()
+				.unwrap_or_else(|e| e.into_inner())
+				.remove(&Monitor::Program);
+			self.invalidate_rendered_frames();
 			self.detach_effects();
 		}
 		self.sequence = Some(seq);
@@ -3604,6 +3676,7 @@ impl EngineGateway for RealEngine {
 			let _ = quercus_engine_rs::ofx::take_viewer_seek();
 		}
 
+		self.retire_full_res(monitor);
 		self.preview_seek_generation = self.preview_seek_generation.wrapping_add(1);
 		let length = self.sequence_length();
 		let clock = self.clock(monitor).clone();
@@ -3646,6 +3719,7 @@ impl EngineGateway for RealEngine {
 	}
 
 	fn pause(&mut self, monitor: Monitor, cx: &mut Context<Self>) {
+		self.retire_full_res(monitor);
 		self.preview_seek_generation = self.preview_seek_generation.wrapping_add(1);
 		self.cancel_preview_window(monitor);
 		let clock = self.clock(monitor).clone();
@@ -3664,6 +3738,8 @@ impl EngineGateway for RealEngine {
 			let _ = quercus_engine_rs::ofx::take_viewer_seek();
 		}
 
+		self.retire_full_res(monitor);
+		self.preview_seek_generation = self.preview_seek_generation.wrapping_add(1);
 		let length = self.sequence_length();
 		let clock = self.clock(monitor).clone();
 		clock.update(cx, |clock, cx| {
@@ -4000,11 +4076,15 @@ impl AppEngine for RealEngine {
 		// Land the current proxy first, even when its full-res fill won the
 		// race: scopes are tied to this proxy pass and must not starve behind
 		// the full-resolution cache hit.
-		let presented = self.preview_slot_frame(monitor, frame);
-		if let Some((image, scope, scope_source)) = presented {
+		let presented = self.preview_slot_frame(
+			monitor,
+			frame,
+			self.clock(monitor).read(cx).transport.is_playing(),
+		);
+		if let Some((slot_frame, image, scope, scope_source)) = presented {
 			let entry = cache.entry(monitor).or_default();
 			entry.proxy = Some(ProxyEntry {
-				frame: frame.0,
+				frame: slot_frame,
 				image: image.clone(),
 				scope,
 				scope_source,
@@ -4516,6 +4596,37 @@ impl AppEngine for RealEngine {
 		Ok(())
 	}
 
+	fn program_render_error(&self, cx: &App) -> Option<String> {
+		if self.snapshot_failed {
+			return Some("Could not refresh the preview project. Retrying…".into());
+		}
+		let frame = self.clock_frame(Monitor::Program, cx).0;
+		let cache = self.cpu_frame_cache.lock().unwrap();
+		if let Some(entry) = cache.get(&Monitor::Program) {
+			if let Some((failed, why)) = &entry.failed
+				&& *failed == frame
+			{
+				return Some(format!("Frame {frame}: {why}"));
+			}
+			if entry.full.as_ref().is_some_and(|v| v.frame == frame) {
+				return None;
+			}
+		}
+		let windows = self
+			.preview_windows
+			.lock()
+			.unwrap_or_else(|e| e.into_inner());
+		let w = windows.get(&Monitor::Program)?;
+		if w.generation != self.preview_generation
+			|| w.seek_generation != self.preview_seek_generation
+			|| w.sequence != self.sequence?.raw()
+		{
+			return None;
+		}
+		w.failures
+			.get(&frame)
+			.map(|why| format!("Frame {frame}: {why}"))
+	}
 	fn program_extent(&self) -> Option<(f32, f32)> {
 		self.sequence_info.as_ref().and(self.program_extent)
 	}
@@ -6435,8 +6546,9 @@ impl AppEngine for RealEngine {
 		// revision (the manager dedups re-uploads on it), so push an explicit
 		// resync — the workers re-deserialize the rewritten snapshot, adopt
 		// the new working space/output spec and drop their cached frames.
-		let revision = quercus_engine_rs::node::undo_index().max(0) as u64;
-		let _ = quercus_engine_rs::render::manager_resync_graph_snapshot(&project, revision);
+		self.push_graph_snapshot();
+		self.last_snapshot_push = None;
+		self.flush_snapshot_if_due(cx);
 		// The pipeline colorspace changed: every cached frame (CPU image,
 		// GPU texture, preview slot) was rendered under the old space.
 		super::displaycolor::invalidate();
@@ -8107,6 +8219,103 @@ mod session_smoke_tests {
 
 	fn test_media() -> std::path::PathBuf {
 		std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/demo.mp4")
+	}
+
+	#[gpui_kit::test]
+	async fn ofx_preview_retires_failures_and_keeps_latest_snapshot(cx: &mut TestAppContext) {
+		let _lock = crate::oakui::graphops::test_lock();
+		assert!(crate::oakui::renderops::ensure_render_manager());
+		let engine = cx.update(|cx| cx.new(RealEngine::create));
+		cx.update(|app| {
+			engine.update(app, |e, cx| {
+				e.new_project(cx);
+				e.last_snapshot_push = Some(std::time::Instant::now());
+				e.push_graph_snapshot();
+				let first = e.pending_snapshot;
+				e.push_graph_snapshot();
+				let latest = e.pending_snapshot;
+				assert_ne!(latest, first);
+				e.flush_snapshot_if_due(cx);
+				assert_eq!(e.pending_snapshot, latest);
+				e.last_snapshot_push = None;
+				e.flush_snapshot_if_due(cx);
+				assert_eq!(e.pending_snapshot, None);
+				let monitor = Monitor::Program;
+				let generation = e.full_res_generation;
+				let frame = e.clock_frame(monitor, cx).0;
+				{
+					let mut windows = e.preview_windows.lock().unwrap();
+					let w = windows.entry(monitor).or_default();
+					w.sequence = e.sequence.unwrap().raw();
+					w.generation = e.preview_generation;
+					w.seek_generation = e.preview_seek_generation;
+					w.failures.insert(frame, "missing temporal input".into());
+					w.submitted.insert(frame);
+				}
+				assert!(
+					e.program_render_error(cx)
+						.unwrap()
+						.contains("missing temporal")
+				);
+				e.preview_seek_generation += 1;
+				assert!(e.program_render_error(cx).is_none());
+				e.cancel_preview_windows();
+
+				e.cpu_frame_cache
+					.lock()
+					.unwrap()
+					.entry(monitor)
+					.or_default()
+					.pending = Some((frame, generation));
+				for g in [generation.wrapping_sub(1), generation] {
+					e.full_res_tx
+						.lock()
+						.unwrap()
+						.send(FullResEvent {
+							monitor,
+							generation: g,
+							frame,
+							image: Err("missing neighbor".into()),
+						})
+						.unwrap();
+					e.drain_full_res();
+					assert_eq!(e.program_render_error(cx).is_some(), g == generation);
+				}
+				e.request_frame(monitor, Frame(frame + 1), cx);
+				e.request_frame(monitor, Frame(frame), cx);
+				assert!(e.program_render_error(cx).is_none());
+				let fresh = e.full_res_generation;
+				assert_ne!(generation, fresh);
+				e.cpu_frame_cache
+					.lock()
+					.unwrap()
+					.entry(monitor)
+					.or_default()
+					.pending = Some((frame, fresh));
+				e.full_res_tx
+					.lock()
+					.unwrap()
+					.send(FullResEvent {
+						monitor,
+						frame,
+						generation,
+						image: Err("late A".into()),
+					})
+					.unwrap();
+				e.drain_full_res();
+				assert!(e.program_render_error(cx).is_none());
+				assert_eq!(
+					e.cpu_frame_cache.lock().unwrap()[&monitor].pending,
+					Some((frame, fresh))
+				);
+				let _ = e.cpu_frame(monitor, cx);
+				e.push_graph_snapshot();
+				e.drop_project();
+				assert!(e.pending_snapshot.is_none());
+				assert!(e.last_display.lock().unwrap().is_empty());
+				assert!(e.program_render_error(cx).is_none());
+			})
+		});
 	}
 
 	#[gpui_kit::test]

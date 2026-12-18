@@ -194,8 +194,10 @@ static void setHost(OfxHost *host)
 
 /* ---------- action 实现 ---------- */
 
-static OfxStatus actionDescribe(const void *handle, int is_gl)
+static OfxStatus describeFilter(const void *handle, int is_gl, int temporal)
 {
+    if (temporal)
+        g_propSuite->propSetInt(handle, kOfxImageEffectPropTemporalClipAccess, 0, 1);
     const char *comps[] = { kOfxImageComponentRGBA, kOfxImageComponentRGB, kOfxImageComponentAlpha };
 
     g_propSuite->propSetInt((OfxPropertySetHandle)handle, kOfxImageEffectPropSupportsMultipleClipPARs, 0, 1);
@@ -275,12 +277,19 @@ static OfxStatus actionDescribe(const void *handle, int is_gl)
         return st;
     propSetStringN(clipProps, kOfxImageEffectPropSupportedComponents, 3, comps);
     propSetString(clipProps, kOfxPropLabel, 0, "Source");
+    if (temporal)
+        g_propSuite->propSetInt(clipProps, kOfxImageEffectPropTemporalClipAccess, 0, 1);
 
     st = g_imageEffectSuite->clipDefine((OfxImageEffectHandle)handle, "Output", &clipProps);
     if (st != kOfxStatOK)
         return st;
     propSetStringN(clipProps, kOfxImageEffectPropSupportedComponents, 3, comps);
     return kOfxStatOK;
+}
+
+static OfxStatus actionDescribe(const void *handle, int is_gl)
+{
+    return describeFilter(handle, is_gl, 0);
 }
 
 static OfxStatus actionGetClipPreferences(OfxPropertySetHandle outArgs)
@@ -1062,9 +1071,108 @@ static const OfxPlugin test_plugin_slow = {
     /* mainEntry */ mainEntrySlow,
 };
 
+/* Time code source and a three-tap temporal filter. Read a different source
+ * image for each channel so accidental current-frame substitution is visible. */
+static OfxStatus codedRender(OfxImageEffectHandle inst, OfxPropertySetHandle args, int temporal)
+{
+    double t = 0.;
+    if (propGetDouble(args, kOfxPropTime, 0, &t))
+        return kOfxStatFailed;
+    float rgb[3] = {0};
+    if (temporal) {
+        OfxImageClipHandle source = NULL;
+        OfxPropertySetHandle props = NULL;
+        if (g_imageEffectSuite->clipGetHandle(inst, "Source", &source, &props))
+            return kOfxStatFailed;
+        for (int i = 0; i < 3; ++i) {
+            OfxPropertySetHandle sample = NULL;
+            if (g_imageEffectSuite->clipGetImage(source, t + i - 1., NULL, &sample))
+                return kOfxStatFailed;
+            void *data = NULL;
+            propGetPointer(sample, kOfxImagePropData, 0, &data);
+            int rect[4] = {0}, step = 0;
+            propGetIntN(sample, kOfxImagePropBounds, 4, rect);
+            propGetInt(sample, kOfxImagePropRowBytes, 0, &step);
+            if (data && rect[2] > rect[0] && rect[3] > rect[1]) {
+                double sum = 0.;
+                for (int y = 0; y < rect[3]-rect[1]; ++y) {
+                    const float *row = (const float *)((const char *)data + y * step);
+                    for (int x = 0; x < rect[2]-rect[0]; ++x)
+                        sum += row[4*x];
+                }
+                rgb[i] = (float)(sum / ((rect[2]-rect[0]) * (rect[3]-rect[1])));
+            }
+            g_imageEffectSuite->clipReleaseImage(sample);
+            if (!data)
+                return kOfxStatFailed;
+        }
+    } else {
+        double gain = 0.;
+        OfxParamHandle p = NULL;
+        if (g_paramSuite->paramGetHandle((OfxParamSetHandle)inst, "gain", &p, NULL) ||
+            g_paramSuite->paramGetValueAtTime(p, t, &gain))
+            return kOfxStatFailed;
+        rgb[0] = rgb[1] = rgb[2] = (float)(t / 32. + gain);
+    }
+    OfxImageClipHandle out = NULL;
+    OfxPropertySetHandle props = NULL, image = NULL;
+    if (g_imageEffectSuite->clipGetHandle(inst, "Output", &out, &props) ||
+        g_imageEffectSuite->clipGetImage(out, t, NULL, &image))
+        return kOfxStatFailed;
+    int bounds[4] = {0}, stride = 0;
+    void *data = NULL;
+    propGetPointer(image, kOfxImagePropData, 0, &data);
+    propGetInt(image, kOfxImagePropRowBytes, 0, &stride);
+    propGetIntN(image, kOfxImagePropBounds, 4, bounds);
+    for (int y = 0; data && y < bounds[3] - bounds[1]; ++y) {
+        float *row = (float *)((char *)data + y * stride);
+        for (int x = 0; x < bounds[2] - bounds[0]; ++x) {
+            /* On delivery frames, encode six bits per sample in monochrome
+             * stripes so transfer functions and chroma subsampling cannot
+             * hide a one-frame error. Keep the lower half as the RGB probe. */
+            if (temporal && y < (bounds[3] - bounds[1]) / 2 && bounds[2] - bounds[0] >= 180) {
+                int bit = 18 * x / (bounds[2] - bounds[0]);
+                int id = (int)(rgb[bit / 6] * 32.f + 0.5f);
+                float on = (float)((id >> (bit % 6)) & 1);
+                row[4*x] = row[4*x+1] = row[4*x+2] = on;
+            } else {
+                memcpy(row + 4*x, rgb, sizeof(rgb));
+            }
+            row[4*x + 3] = 1.f;
+        }
+    }
+    g_imageEffectSuite->clipReleaseImage(image);
+    return data ? kOfxStatOK : kOfxStatFailed;
+}
+
+static OfxStatus timeCode(const char *action, const void *handle, OfxPropertySetHandle in, OfxPropertySetHandle out)
+{
+    if (!strcmp(action, kOfxImageEffectActionRender))
+        return codedRender((OfxImageEffectHandle)handle, in, 0);
+    return mainEntry(action, handle, in, out);
+}
+
+static OfxStatus temporalFilter(const char *action, const void *handle, OfxPropertySetHandle in, OfxPropertySetHandle out)
+{
+    if (!strcmp(action, kOfxImageEffectActionDescribeInContext))
+        return describeFilter(handle, 0, 1);
+    if (!strcmp(action, kOfxImageEffectActionGetFramesNeeded)) {
+        double t = 0.;
+        propGetDouble(in, kOfxPropTime, 0, &t);
+        const double range[] = { t - 1., t + 1. };
+        return propSetDoubleN(out, "OfxImageClipPropFrameRange_Source", 2, range);
+    }
+    if (!strcmp(action, kOfxImageEffectActionRender))
+        return codedRender((OfxImageEffectHandle)handle, in, 1);
+    return mainEntry(action, handle, in, out);
+}
+
+static const OfxPlugin coded = { kOfxImageEffectPluginApi, 1, "org.oak.test-plugin.code", 1, 0, setHost, timeCode };
+static const OfxPlugin temporal = { kOfxImageEffectPluginApi, 1, "org.oak.test-plugin.temporal", 1, 0, setHost, temporalFilter };
+
 OfxExport int OfxGetNumberOfPlugins(void)
 {
-    return 5;
+    return 7;
 }
 
 OfxExport OfxPlugin *OfxGetPlugin(int nth)
@@ -1077,6 +1185,8 @@ OfxExport OfxPlugin *OfxGetPlugin(int nth)
         return (OfxPlugin *)&test_plugin_id;
     if (nth == 3)
         return (OfxPlugin *)&test_plugin_interact;
+    if (nth == 5) return (OfxPlugin *)&coded;
+    if (nth == 6) return (OfxPlugin *)&temporal;
     if (nth == 4)
         return (OfxPlugin *)&test_plugin_slow;
     return NULL;

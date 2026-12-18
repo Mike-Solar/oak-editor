@@ -785,6 +785,12 @@ impl<E: AppEngine> Render for ProgramViewerPanel<E> {
 						cx,
 					)),
 			)
+			.when_some(
+				self.engine.read(cx).program_render_error(cx),
+				|panel, error| {
+					panel.child(div().px_2().text_xs().text_color(colors.text).child(error))
+				},
+			)
 			.child(body)
 			// The right-click popup renders anchored above the panel.
 			.child(self.context_menu.widget())

@@ -360,7 +360,7 @@ fn submit_video_frame_scheduled(
 	playback: Option<(i64, u64)>,
 ) -> Result<task::Task, String> {
 	validate_geometry(width, height, tb)?;
-	let session = real::editor_session_for_project(p)?;
+	// Use the supplied graph even if the UI switched projects since submission.
 	let pixel_format = if format == Some(PixelFormat::F32) {
 		preview_video::VideoPixelFormat::F32Rgba
 	} else {
@@ -371,7 +371,7 @@ fn submit_video_frame_scheduled(
 	let size = (width as u32, height as u32);
 	if let Some((playhead, generation)) = playback {
 		task::render_playback_video(
-			&session.project(),
+			p,
 			viewer,
 			time,
 			size,
@@ -381,7 +381,7 @@ fn submit_video_frame_scheduled(
 			generation,
 		)
 	} else {
-		task::render_video(&session.project(), viewer, time, size, pixel_format)
+		task::render_video(p, viewer, time, size, pixel_format)
 	}
 	.ok_or_else(|| "failed to start the video render task".to_string())
 }
@@ -399,7 +399,7 @@ fn submit_video_frame_scheduled(
 /// # Errors
 ///
 /// Returns an error string when the task fails/cancels or produces no frame.
-fn wait_video_frame(task: task::Task) -> Result<RenderedFrame, String> {
+pub(super) fn wait_video_frame(task: task::Task) -> Result<RenderedFrame, String> {
 	if !task.wait() {
 		let error = task.error();
 		return Err(if error.is_empty() {

@@ -27,6 +27,8 @@ use quercus_engine_rs::{
 };
 use std::{path::Path, process::Command};
 
+#[path = "ofx_render/temporal.rs"]
+mod temporal;
 const ID: &str = "org.oak.test-plugin";
 
 #[test]
@@ -61,6 +63,8 @@ fn oak_ofx_render() {
 	for mode in [
 		"empty",
 		"controls",
+		"temporal",
+		"temporal-worker",
 		"lifecycle",
 		"single",
 		"inline",
@@ -122,7 +126,7 @@ fn run(mode: &str) {
 	assert!(ofx::plugins().iter().any(|p| p.identifier == ID));
 	ofx::register_plugin_nodes();
 	ofx::install_render_executor();
-	let worker = mode == "worker";
+	let worker = mode.ends_with("worker");
 	assert!(render::manager_init(if worker {
 		RenderBackend::Processes
 	} else {
@@ -151,6 +155,15 @@ fn run(mode: &str) {
 		(oakapp::oakui::ofx::update_project(&project, sequence).unwrap() - 1001. / 2400.).abs()
 			< 1e-9
 	);
+	if mode.starts_with("temporal") {
+		temporal::check(&editor, sequence, host, worker);
+		drop(project);
+		editor.close();
+		drop(editor);
+		render::manager_shutdown();
+		ofx::shutdown();
+		return;
+	}
 	if mode == "controls" {
 		check_controls(&editor, host);
 		drop(project);
