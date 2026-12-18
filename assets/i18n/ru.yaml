@@ -753,6 +753,7 @@
 "inspector.params": "Нет редактируемых параметров"
 "inspector.add_effect": "Добавить эффект"
 "inspector.badge.openfx": "OpenFX"
+"ofx.source_time": "SourceTime (кадры секвенции)"
 "ofx.progress.title": "Выполнение плагина OpenFX"
 "ofx.color.hex": "Шестнадцатеричный"
 "ofx.color.ok": "ОК"

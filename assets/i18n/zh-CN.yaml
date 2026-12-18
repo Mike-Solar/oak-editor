@@ -751,6 +751,7 @@
 "inspector.params": "没有可编辑的参数"
 "inspector.add_effect": "添加效果"
 "inspector.badge.openfx": "OpenFX"
+"ofx.source_time": "SourceTime（序列帧）"
 "ofx.progress.title": "OpenFX 插件进度"
 "ofx.color.hex": "十六进制"
 "ofx.color.ok": "确定"

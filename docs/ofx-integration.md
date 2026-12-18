@@ -39,3 +39,27 @@ the widget or loss of focus ends the current gesture. Inspector keys are shown
 in sequence time and mapped into source time for plugin edits, including trim,
 speed and reversal. The ordinary editor remains usable if GL drawing fails.
 Custom-only values without a usable widget show an unavailable message.
+
+### Retiming a clip
+
+Choose the plug-in in the **Retimer** group. The same plug-in may also offer
+a General effect with different controls. The project stores the chosen
+context. Set **SourceTime** in sequence-rate frames. Fractional values let
+the plug-in interpolate adjacent samples. Give two keys the same value to
+freeze a frame, or make the later value smaller to play backwards.
+
+Key positions use the timeline. The native clip trim and speed map those
+positions to the effect clock once. For example, with a three-frame trim
+and 2× speed, a key two frames after the cut is evaluated at effect frame
+seven. Its SourceTime value of 8.5 still requests source samples eight and
+nine. At 24 fps those samples are at 8/24 and 9/24 seconds, even with
+25 fps footage. A source error stops the frame. Check the available media
+range and geometry, and any effects before the Retimer.
+
+### Sequential effects
+
+Quercus evaluates required ordered spans on one task thread. A preview
+seek replays from the start of the span, including transition handles,
+up to 240 frames. For longer spans export a range with a suitable start
+point. An isolated OFX host cannot share this state. A failed or cancelled
+job ends its sequence before another job can use the same instance.

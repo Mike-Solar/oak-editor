@@ -204,9 +204,19 @@ pub(super) fn check(editor: &EditorSession, seq: NodeId, host: NodeId, worker: b
 }
 
 fn check_export(p: &quercus_engine_rs::node::Project, seq: NodeId, gain: f32) {
+	export_ids(p, seq, &gain.to_string(), |f| {
+		[f + 2, f + 3, f + 4].map(|n| if n == 7 { n + (gain * 32.) as i64 } else { n })
+	});
+}
+pub(super) fn export_ids(
+	p: &quercus_engine_rs::node::Project,
+	seq: NodeId,
+	name: &str,
+	expected: impl Fn(i64) -> [i64; 3],
+) {
 	use quercus_engine_rs::codec::{Codec, Format};
 	let path = Path::new(&std::env::var_os("OAK_TEST_PROJECT").unwrap())
-		.with_extension(format!("{gain}.mp4"));
+		.with_extension(format!("{name}.mp4"));
 	let file = path.to_str().unwrap();
 	let params = task::EncodingParams {
 		format: Format::MPEG4Video as i32,
@@ -223,9 +233,7 @@ fn check_export(p: &quercus_engine_rs::node::Project, seq: NodeId, gain: f32) {
 	let job = task::export(p, seq, file, &params).unwrap();
 	assert!(job.wait(), "{}", job.error());
 	drop(job);
-	check_ids(file, order(), |f| {
-		[f + 2, f + 3, f + 4].map(|n| if n == 7 { n + (gain * 32.) as i64 } else { n })
-	});
+	check_ids(file, order(), expected);
 }
 pub(super) fn check_ids(
 	file: &str,

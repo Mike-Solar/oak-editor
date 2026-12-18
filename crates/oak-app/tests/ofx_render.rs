@@ -29,6 +29,8 @@ use std::{path::Path, process::Command};
 
 #[path = "ofx_render/ordered.rs"]
 mod ordered;
+#[path = "ofx_render/retimer.rs"]
+mod retimer;
 #[path = "ofx_render/temporal.rs"]
 mod temporal;
 const ID: &str = "org.oak.test-plugin";
@@ -69,6 +71,8 @@ fn oak_ofx_render() {
 		"temporal-worker",
 		"ordered",
 		"ordered-worker",
+		"retime",
+		"retime-worker",
 		"lifecycle",
 		"single",
 		"inline",
@@ -164,9 +168,11 @@ fn run(mode: &str) {
 		(oakapp::oakui::ofx::update_project(&project, sequence).unwrap() - 1001. / 2400.).abs()
 			< 1e-9
 	);
-	if mode.starts_with("temporal") || mode.starts_with("ordered") {
+	if mode.starts_with("temporal") || mode.starts_with("ordered") || mode.starts_with("retime") {
 		if mode.starts_with("ordered") {
 			ordered::check(&editor, sequence, host, footage, worker);
+		} else if mode.starts_with("retime") {
+			retimer::check(&editor, sequence, host, worker);
 		} else {
 			temporal::check(&editor, sequence, host, worker);
 		}

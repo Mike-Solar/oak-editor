@@ -753,6 +753,7 @@
 "inspector.params": "No hay parámetros editables"
 "inspector.add_effect": "Añadir efecto"
 "inspector.badge.openfx": "OpenFX"
+"ofx.source_time": "SourceTime (fotogramas de secuencia)"
 "ofx.progress.title": "Progreso del complemento OpenFX"
 "ofx.color.hex": "Hexadecimal"
 "ofx.color.ok": "Aceptar"

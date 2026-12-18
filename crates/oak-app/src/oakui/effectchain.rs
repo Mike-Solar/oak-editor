@@ -444,7 +444,13 @@ pub fn params_from_sdk_at(
 				|| param.properties.iter().any(|p| p.key == "ofx_custom")
 		})
 		.map(|param| {
-			let display_name = if builtin {
+			let display_name = if param.input_id == "SourceTime"
+				&& param.properties.iter().any(|p| p.key == "ofx_source_time")
+			{
+				// Project-rate OFX frame numbers. Key positions already pass through
+				// EffectTime, so the source sample must not be scaled by clip speed.
+				crate::i18n::tr_or("ofx.source_time", "SourceTime (sequence frames)")
+			} else if builtin {
 				crate::i18n::tr_or(&input_name_key(type_id, &param.input_id), &param.label)
 			} else {
 				param.label.clone()

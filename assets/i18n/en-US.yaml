@@ -751,6 +751,7 @@
 "inspector.params": "No editable parameters"
 "inspector.add_effect": "Add Effect"
 "inspector.badge.openfx": "OpenFX"
+"ofx.source_time": "SourceTime (sequence frames)"
 "ofx.progress.title": "OpenFX Plugin Progress"
 "ofx.color.hex": "Hex"
 "ofx.color.ok": "OK"

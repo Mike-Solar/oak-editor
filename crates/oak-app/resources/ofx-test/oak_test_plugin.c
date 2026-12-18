@@ -1079,14 +1079,26 @@ static OfxStatus codedRender(OfxImageEffectHandle inst, OfxPropertySetHandle arg
     if (propGetDouble(args, kOfxPropTime, 0, &t))
         return kOfxStatFailed;
     float rgb[3] = {0};
-    if (temporal == 1) {
+    if (temporal == 1 || temporal == 3) {
+        double target = t;
+        if (temporal == 3) {
+            OfxParamHandle param = NULL;
+            if (g_paramSuite->paramGetHandle((OfxParamSetHandle)inst, "SourceTime", &param, NULL) ||
+                g_paramSuite->paramGetValueAtTime(param, t, &target) || !(target >= 0. && target < 10000.))
+                return kOfxStatFailed;
+        }
         OfxImageClipHandle source = NULL;
         OfxPropertySetHandle props = NULL;
         if (g_imageEffectSuite->clipGetHandle(inst, "Source", &source, &props))
             return kOfxStatFailed;
         for (int i = 0; i < 3; ++i) {
             OfxPropertySetHandle sample = NULL;
-            if (g_imageEffectSuite->clipGetImage(source, t + i - 1., NULL, &sample))
+            double at = t + i - 1.;
+            if (temporal == 3) {
+                if (i == 1) continue;
+                at = (int)target + (i == 2 && target > (int)target);
+            }
+            if (g_imageEffectSuite->clipGetImage(source, at, NULL, &sample))
                 return kOfxStatFailed;
             void *data = NULL;
             propGetPointer(sample, kOfxImagePropData, 0, &data);
@@ -1106,12 +1118,15 @@ static OfxStatus codedRender(OfxImageEffectHandle inst, OfxPropertySetHandle arg
             if (!data)
                 return kOfxStatFailed;
         }
+        if (temporal == 3)
+            rgb[1] = (float)(rgb[0] + (target - (int)target) * (rgb[2] - rgb[0]));
     } else {
         double gain = 0.;
         OfxParamHandle p = NULL;
         if (g_paramSuite->paramGetHandle((OfxParamSetHandle)inst, "gain", &p, NULL) ||
             g_paramSuite->paramGetValueAtTime(p, t, &gain))
             return kOfxStatFailed;
+        if (gain > .7) return kOfxStatFailed;
         rgb[0] = rgb[1] = rgb[2] = (float)(t / 32. + gain);
     }
     OfxImageClipHandle out = NULL;
@@ -1132,7 +1147,7 @@ static OfxStatus codedRender(OfxImageEffectHandle inst, OfxPropertySetHandle arg
              * hide a one-frame error. Keep the lower half as the RGB probe. */
             if (temporal && y < (bounds[3] - bounds[1]) / 2 && bounds[2] - bounds[0] >= 180) {
                 int bit = 18 * x / (bounds[2] - bounds[0]);
-                int id = (int)(rgb[bit / 6] * 32.f + 0.5f);
+                int id = (int)(rgb[bit / 6] * (temporal == 3 ? 128.f : 32.f) + 0.5f);
                 float on = (float)((id >> (bit % 6)) & 1);
                 row[4*x] = row[4*x+1] = row[4*x+2] = on;
             } else {
@@ -1209,6 +1224,32 @@ static OfxStatus orderedFilter(const char *action, const void *handle, OfxProper
     return mainEntry(action, handle, in, out);
 }
 
+/* General is preferred for the bare ID. Only Retimer has SourceTime. */
+static OfxStatus retimerFilter(const char *action, const void *handle, OfxPropertySetHandle in, OfxPropertySetHandle out)
+{
+    if (!strcmp(action, kOfxActionDescribe) || !strcmp(action, kOfxImageEffectActionDescribeInContext)) {
+        const char *contexts[] = { "OfxImageEffectContextGeneral", "OfxImageEffectContextRetimer" };
+        OfxStatus st = describeFilter(handle, 0, 1);
+        if (st) return st;
+        return propSetStringN(handle, kOfxImageEffectPropSupportedContexts, 2, contexts);
+    }
+    if (!strcmp(action, kOfxImageEffectActionGetFramesNeeded)) return kOfxStatReplyDefault;
+    if (!strcmp(action, kOfxImageEffectActionRender))
+        return codedRender((OfxImageEffectHandle)handle, in, 3);
+    return mainEntry(action, handle, in, out);
+}
+static OfxStatus legacyFilter(const char *action, const void *handle, OfxPropertySetHandle in, OfxPropertySetHandle out)
+{
+    if (!strcmp(action, kOfxActionDescribe) || !strcmp(action, kOfxImageEffectActionDescribeInContext)) {
+        OfxStatus st = describeFilter(handle, 0, 1);
+        if (st) return st;
+        return propSetString(handle, kOfxImageEffectPropSupportedContexts, 0, "OfxImageEffectContextRetimer");
+    }
+    return retimerFilter(action, handle, in, out);
+}
+static const OfxPlugin legacy = { kOfxImageEffectPluginApi, 1, "org.oak.test-plugin.legacy", 1, 0, setHost, legacyFilter };
+static const OfxPlugin retimer = { kOfxImageEffectPluginApi, 1, "org.oak.test-plugin.retime", 1, 0, setHost, retimerFilter };
+
 static const OfxPlugin ordered = { kOfxImageEffectPluginApi, 1, "org.oak.test-plugin.ordered", 1, 0, setHost, orderedFilter };
 
 static const OfxPlugin coded = { kOfxImageEffectPluginApi, 1, "org.oak.test-plugin.code", 1, 0, setHost, timeCode };
@@ -1216,7 +1257,7 @@ static const OfxPlugin temporal = { kOfxImageEffectPluginApi, 1, "org.oak.test-p
 
 OfxExport int OfxGetNumberOfPlugins(void)
 {
-    return 8;
+    return 10;
 }
 
 OfxExport OfxPlugin *OfxGetPlugin(int nth)
@@ -1230,6 +1271,8 @@ OfxExport OfxPlugin *OfxGetPlugin(int nth)
     if (nth == 3)
         return (OfxPlugin *)&test_plugin_interact;
     if (nth == 5) return (OfxPlugin *)&coded;
+    if (nth == 9) return (OfxPlugin *)&legacy;
+    if (nth == 8) return (OfxPlugin *)&retimer;
     if (nth == 7) return (OfxPlugin *)&ordered;
     if (nth == 6) return (OfxPlugin *)&temporal;
     if (nth == 4)
