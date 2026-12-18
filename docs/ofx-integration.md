@@ -30,3 +30,12 @@ DrawSuite text requires an offscreen GL context. Quercus supports opaque
 UTF-8 labels up to 1024 bytes with masks up to 8192 by 512 pixels. Transparent
 labels are empty and partial opacity is unsupported. If GL or drawing fails
 Oak shows the underlying picture and disables overlay hit testing.
+
+### Inspector controls
+
+Expanded effects may provide a parameter interact alongside standard controls.
+These widgets share the selected node and its undo history. A release outside
+the widget or loss of focus ends the current gesture. Inspector keys are shown
+in sequence time and mapped into source time for plugin edits, including trim,
+speed and reversal. The ordinary editor remains usable if GL drawing fails.
+Custom-only values without a usable widget show an unavailable message.

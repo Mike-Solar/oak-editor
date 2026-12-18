@@ -60,6 +60,7 @@ fn oak_ofx_render() {
 	std::fs::create_dir(&empty).unwrap();
 	for mode in [
 		"empty",
+		"controls",
 		"lifecycle",
 		"single",
 		"inline",
@@ -150,6 +151,15 @@ fn run(mode: &str) {
 		(oakapp::oakui::ofx::update_project(&project, sequence).unwrap() - 1001. / 2400.).abs()
 			< 1e-9
 	);
+	if mode == "controls" {
+		check_controls(&editor, host);
+		drop(project);
+		editor.close();
+		drop(editor);
+		render::manager_shutdown();
+		ofx::shutdown();
+		return;
+	}
 	if lifecycle {
 		let single = mode == "single";
 		let handle = check_lifecycle(&editor, host, single);
@@ -514,4 +524,80 @@ fn check_lifecycle(
 	let log = marker();
 	assert!(log.contains("OfxActionSyncPrivateData"), "{log}");
 	handle
+}
+
+fn check_controls(editor: &EditorSession, host: quercus_engine_rs::node::NodeId) {
+	use quercus_engine_rs::node::{Project, redo, undo, undo_index};
+	let p = editor.project();
+	for _ in 0..2 {
+		editor
+			.execute(EditCommand::EffectInsert {
+				host,
+				index: 0,
+				type_id: format!("{ID}.interact"),
+			})
+			.unwrap();
+	}
+	let nodes = p
+		.effect_chain(host)
+		.into_iter()
+		.filter(|&n| p.plugin_instance_handle(n).is_some())
+		.collect::<Vec<_>>();
+	assert_eq!(nodes.len(), 2);
+	let handles = nodes
+		.iter()
+		.map(|&n| p.plugin_instance_handle(n).unwrap())
+		.collect::<Vec<_>>();
+	let gain = |i: usize| p.standard_value(nodes[i], "gain", -1).unwrap().f[0];
+	let count = ofx::instance_count();
+	let overlay = ofx::create_interact(handles[0]).unwrap();
+	let a = ofx::create_parameter_interact(handles[0], "gain").unwrap();
+	let b = ofx::create_parameter_interact(handles[1], "gain").unwrap();
+	assert_eq!(ofx::instance_count(), count);
+	assert!(ofx::create_parameter_interact(handles[0], "label").is_none());
+	assert_eq!(a.parameter_size(), Some((120., 60.)));
+	assert!(overlay.parameter_size().is_none());
+	if std::env::var_os("OAK_GPU_TESTS").is_some() {
+		assert!(oakapp::oakui::ofx::draw_control(&a, 240, 120, 2., 0.).is_some());
+		assert_eq!(a.parameter_size(), Some((240., 120.)));
+		assert_eq!(b.parameter_size(), Some((120., 60.)));
+	}
+	let before = undo_index();
+	assert_eq!(a.idle_at(1.), 0);
+	assert_ne!(a.idle_at(f64::NAN), 0);
+	a.gain_focus(0.);
+	let scale = a.parameter_size().unwrap().0 / 120.;
+	assert_eq!(a.pen_down((20. * scale, 20.), 0.), 0);
+	assert!(a.take_redraw());
+	assert_eq!(a.pen_motion((80. * scale, 20.), true, 0.), 0);
+	assert_eq!(a.pen_up((80. * scale, 20.), 0.), 0);
+	assert_eq!(undo_index(), before + 1);
+	assert_eq!((gain(0), gain(1)), (0.8, 0.));
+	assert!(undo());
+	assert_eq!(gain(0), 0.);
+	assert!(redo());
+	assert_eq!(gain(0), 0.8);
+	assert_eq!(b.pen_down((25., 20.), 0.), 0);
+	b.lose_focus(0.);
+	b.destroy();
+	assert_eq!(undo_index(), before + 2);
+	assert!(undo());
+	assert_eq!(gain(1), 0.);
+	let other = ofx::create_parameter_interact(handles[1], "gain").unwrap();
+	assert_eq!(other.pen_down((55., 20.), 0.), 0);
+	other.destroy();
+	assert_eq!(gain(1), 0.55);
+	assert!(undo());
+	assert_eq!(gain(1), 0.);
+	let path = Path::new(&std::env::var_os("OAK_TEST_PROJECT").unwrap()).with_extension("ove");
+	let path = path.to_str().unwrap();
+	assert!(p.save(Some(path)));
+	let loaded = Project::load(path).unwrap();
+	let mut gains = loaded
+		.node_ids()
+		.into_iter()
+		.filter_map(|n| loaded.standard_value(n, "gain", -1).map(|v| v.f[0]))
+		.collect::<Vec<_>>();
+	gains.sort_by(f64::total_cmp);
+	assert_eq!(gains, vec![0., 0.8]);
 }

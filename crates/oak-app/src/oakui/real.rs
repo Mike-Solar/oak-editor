@@ -1278,6 +1278,7 @@ pub struct RealEngine {
 	last_snapshot_push: Option<std::time::Instant>,
 }
 
+mod effect_time;
 impl RealEngine {
 	/// Render one tick's worth of audio at the program playhead and queue
 	/// it for playback (each chunk is mixed on an SDK engine worker — see
@@ -3082,6 +3083,7 @@ impl RealEngine {
 		Ok(())
 	}
 	fn cancel_effect_edit(&mut self) {
+		crate::panels::ofx_params::release_controls();
 		super::ofx::sync_active_interact(None);
 		if std::mem::take(&mut self.param_drag_open) {
 			quercus_engine_rs::node::undo_group_abort();
@@ -4301,14 +4303,21 @@ impl AppEngine for RealEngine {
 				}
 			})
 			.unwrap_or_else(|| quercus_engine_rs::types::Rational::new(0, 1));
-		Some(super::effectchain::params_from_sdk_at(
+		let clock = self.effect_clock(node);
+		let mut params = super::effectchain::params_from_sdk_at(
 			&snapshot,
 			&type_id,
 			Some(&project),
 			node,
-			Some(time),
+			Some(clock.map_or(time, |c| c.local(time))),
 			tb,
-		))
+		);
+		if let Some(c) = clock {
+			for p in &mut params {
+				c.keys(&mut p.keyframes, tb, false);
+			}
+		}
+		Some(params)
 	}
 
 	fn effect_params_at(
@@ -4324,14 +4333,21 @@ impl AppEngine for RealEngine {
 		let type_id = project.node_type_id(node).unwrap_or_default();
 		let tb = self.effective_time_base();
 		let time = self.frame_to_sdk_time(frame);
-		Some(super::effectchain::params_from_sdk_at(
+		let clock = self.effect_clock(node);
+		let mut params = super::effectchain::params_from_sdk_at(
 			&snapshot,
 			&type_id,
 			Some(&project),
 			node,
-			Some(time),
+			Some(clock.map_or(time, |c| c.local(time))),
 			tb,
-		))
+		);
+		if let Some(c) = clock {
+			for p in &mut params {
+				c.keys(&mut p.keyframes, tb, false);
+			}
+		}
+		Some(params)
 	}
 
 	fn set_effect_param(
@@ -4351,9 +4367,18 @@ impl AppEngine for RealEngine {
 		let frame = self.clock_frame(Monitor::Program, cx);
 		let tb = self.effective_time_base();
 		let time = self.frame_to_sdk_time(frame);
-		let result = super::effectchain::set_sdk_input_value_at_time(
-			&session, node, input_id, time, frame, tb, value,
+		let clock = self.effect_clock(node);
+		let time = super::effectchain::resolve_key_time_for_frame(
+			|t| clock.map_or(t, |c| c.display(t)),
+			&session,
+			node,
+			input_id,
+			clock.map_or(time, |c| c.local(time)),
+			frame,
+			tb,
 		);
+		let result =
+			super::effectchain::set_sdk_input_value_at_time(&session, node, input_id, time, value);
 		self.apply_edit(result.clone(), "set parameter", cx);
 		result
 	}
@@ -4378,13 +4403,24 @@ impl AppEngine for RealEngine {
 		let node = quercus_engine_rs::node::NodeId::from_raw(node.raw());
 		let tb = self.effective_time_base();
 		let time = self.frame_to_sdk_time(frame);
+		let clock = self.effect_clock(node);
+		let time = super::effectchain::resolve_key_time_for_frame(
+			|t| clock.map_or(t, |c| c.display(t)),
+			&session,
+			node,
+			input_id,
+			clock.map_or(time, |c| c.local(time)),
+			frame,
+			tb,
+		);
+		let (bezier_in, bezier_out) = clock.map_or((bezier_in, bezier_out), |c| {
+			c.handles(bezier_in, bezier_out, true)
+		});
 		let result = super::effectchain::upsert_sdk_keyframe(
 			&session,
 			node,
 			input_id,
 			time,
-			frame,
-			tb,
 			value,
 			interpolation,
 			bezier_in,
@@ -4412,8 +4448,17 @@ impl AppEngine for RealEngine {
 		let node = quercus_engine_rs::node::NodeId::from_raw(node.raw());
 		let tb = self.effective_time_base();
 		let time = self.frame_to_sdk_time(frame);
-		let result =
-			super::effectchain::remove_sdk_keyframe(&session, node, input_id, time, frame, tb);
+		let clock = self.effect_clock(node);
+		let time = super::effectchain::resolve_key_time_for_frame(
+			|t| clock.map_or(t, |c| c.display(t)),
+			&session,
+			node,
+			input_id,
+			clock.map_or(time, |c| c.local(time)),
+			frame,
+			tb,
+		);
+		let result = super::effectchain::remove_sdk_keyframe(&session, node, input_id, time);
 		if result.is_ok() {
 			self.apply_edit(Ok(()), "remove keyframe", cx);
 		}
@@ -4435,6 +4480,10 @@ impl AppEngine for RealEngine {
 		};
 		let node = quercus_engine_rs::node::NodeId::from_raw(node.raw());
 		let tb = self.effective_time_base();
+		let mut keyframes = keyframes;
+		if let Some(c) = self.effect_clock(node) {
+			c.keys(&mut keyframes, tb, true);
+		}
 		let result =
 			super::effectchain::replace_sdk_keyframes(&session, node, input_id, &keyframes, tb);
 		if result.is_ok() {
@@ -4477,6 +4526,35 @@ impl AppEngine for RealEngine {
 			if !attached {
 				super::ofx::sync_active_interact(None);
 			}
+		}
+	}
+	fn ofx_control_target(&self, effect: EffectId, cx: &App) -> Option<(u64, f64)> {
+		let node = graphops::id_of(effect.0)?;
+		if !self.expanded_effects.contains(&node.raw())
+			|| !super::effectchain::is_enabled(self.project_ref()?, node)
+		{
+			return None;
+		}
+		let host = quercus_engine_rs::node::NodeId::from_raw(self.selected_clip_node()?.raw());
+		let p = self.editor_session()?.project();
+		let id = quercus_engine_rs::node::NodeId::from_raw(node.raw());
+		if !p.effect_chain(host).contains(&id) {
+			return None;
+		}
+		let time = self
+			.effect_clock(id)?
+			.local(self.frame_to_sdk_time(self.clock_frame(Monitor::Program, cx)))
+			.to_f64();
+		time.is_finite()
+			.then_some((p.plugin_instance_handle(id)?, time))
+	}
+	fn ofx_control_changed(&mut self, finished: bool, cx: &mut Context<Self>) {
+		if finished {
+			self.apply_stack_change(cx);
+		} else {
+			self.invalidate_rendered_frames();
+			self.push_graph_snapshot();
+			cx.notify();
 		}
 	}
 	fn ofx_interact_target(&self, _cx: &App) -> Option<u64> {
@@ -8031,6 +8109,182 @@ mod session_smoke_tests {
 		std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/demo.mp4")
 	}
 
+	#[gpui_kit::test]
+	async fn ofx_live_custom_inspector(cx: &mut TestAppContext) {
+		use crate::oakui::ofx::tests::{HOST_LOCK, INTERACT_PLUGIN_ID, scan_interact_plugin};
+		use crate::panels::ofx_params::OfxParamsView;
+		use gpui_kit::{Modifiers, MouseButton, point, size};
+		let _lock = crate::oakui::graphops::test_lock();
+		let _host = HOST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+		assert!(scan_interact_plugin());
+		assert!(crate::oakui::renderops::ensure_render_manager());
+		cx.update(|cx| {
+			gpui_kit::init(cx);
+			cx.init_colors();
+		});
+		let engine = cx.update(|cx| cx.new(RealEngine::create));
+		let (effect, handle) = cx.update(|app| {
+			engine.update(app, |e, cx| {
+				e.new_project(cx);
+				let p = e.project.clone().unwrap();
+				let seq = e.sequence.unwrap();
+				assert!(p.sequence_set_video_params(seq, 640, 360, 25, 1));
+				let footage = p.import_footage(test_media().to_str().unwrap()).unwrap();
+				let s = e.session.as_ref().unwrap();
+				let host = s
+					.execute(EditCommand::PlaceFootageClip {
+						footage,
+						kind: DomainTrackKind::Video,
+						track_index: 0,
+						in_ts: 0,
+						out_ts: 100,
+						media_in_ts: 25,
+					})
+					.unwrap()
+					.primary
+					.unwrap();
+				s.execute(EditCommand::EffectInsert {
+					host,
+					index: 0,
+					type_id: INTERACT_PLUGIN_ID.into(),
+				})
+				.unwrap();
+				let node = p
+					.effect_chain(host)
+					.into_iter()
+					.find(|n| p.plugin_instance_handle(*n).is_some())
+					.unwrap();
+				let effect = EffectId(node.raw());
+				e.apply_stack_change(cx);
+				e.set_selected_clips(vec![ClipId(host.raw())], cx);
+				e.expanded_effects.insert(node.raw());
+				let handle = p.plugin_instance_handle(node).unwrap();
+				let params = e.effect_params_at(effect, Frame(0)).unwrap();
+				assert!(params.iter().any(|p| p.input_id == "shape"), "{params:?}");
+				assert_eq!(e.ofx_control_target(effect, cx), Some((handle, 1.)));
+				(effect, handle)
+			})
+		});
+		let window = cx.open_window(size(px(500.), px(860.)), |window, cx| {
+			OfxParamsView::new(effect, engine.clone(), window, cx)
+		});
+		cx.run_until_parked();
+		let view = window.root(cx).unwrap();
+		let visual = gpui_kit::VisualTestContext::from_window(window.into(), cx).into_mut();
+		visual.update(|w, cx| {
+			w.draw(cx).clear(cx);
+		});
+		let bounds = visual.update(|_, cx| {
+			assert!(view.read(cx).has_control("shape"));
+			assert!(view.read(cx).has_control("gain"));
+			assert!(!view.read(cx).has_control("label"));
+			view.read(cx).control_bounds("gain", cx)
+		});
+		if std::env::var_os("OAK_GPU_TESTS").is_some() {
+			let b = bounds.unwrap();
+			let pos = |x| b.origin + point(px(x), px(15.));
+			let before = quercus_engine_rs::node::undo_index();
+			visual.simulate_mouse_down(pos(22.), MouseButton::Left, Modifiers::default());
+			visual.simulate_mouse_move(pos(73.), MouseButton::Left, Modifiers::default());
+			visual.simulate_mouse_up(pos(150.), MouseButton::Left, Modifiers::default());
+			visual.run_until_parked();
+			assert_eq!(quercus_engine_rs::node::undo_index(), before + 1);
+			visual.update(|_, cx| {
+				let params = engine.read(cx).effect_params_at(effect, Frame(0)).unwrap();
+				let gain = params.iter().find(|p| p.input_id == "gain").unwrap();
+				assert!(
+					matches!(gain.value,super::super::engine::EffectValue::Float(v) if (v-0.73).abs()<0.001)
+				);
+			});
+		}
+		visual.update(|_, cx| {
+			engine.update(cx, |e, cx| {
+				use crate::oakui::engine::{EffectKeyframeInterpolation, EffectValue};
+				for (frame, value) in [(0, 0.1), (10, 0.9)] {
+					e.upsert_effect_keyframe(
+						effect,
+						"gain",
+						Frame(frame),
+						EffectValue::Float(value),
+						EffectKeyframeInterpolation::Linear,
+						(0., 0.),
+						(0., 0.),
+						cx,
+					)
+					.unwrap();
+				}
+				let params = e.effect_params_at(effect, Frame(5)).unwrap();
+				let gain = params.iter().find(|p| p.input_id == "gain").unwrap();
+				assert_eq!(gain.keyframes[0].frame, Frame(0));
+				assert_eq!(gain.keyframes[1].frame, Frame(10));
+				assert!(
+					matches!(gain.value,EffectValue::Float(v) if (v-0.5).abs()<0.001),
+					"{gain:?}"
+				);
+				let snapshot = e
+					.session
+					.as_ref()
+					.unwrap()
+					.parameters(NodeId::from_raw(effect.0))
+					.unwrap();
+				assert_eq!(
+					snapshot.get("gain").unwrap().track(-1).unwrap()[0]
+						.time
+						.to_f64(),
+					1.
+				);
+				let host = NodeId::from_raw(e.selected_clip_node().unwrap().raw());
+				e.session
+					.as_ref()
+					.unwrap()
+					.execute(EditCommand::SetClipsSpeed {
+						clips: vec![host],
+						speed: 0.25,
+					})
+					.unwrap();
+				e.upsert_effect_keyframe(
+					effect,
+					"gain",
+					Frame(1),
+					EffectValue::Float(0.2),
+					EffectKeyframeInterpolation::Bezier,
+					(-0.01, 0.),
+					(0.01, 0.),
+					cx,
+				)
+				.unwrap();
+				let params = e.effect_params_at(effect, Frame(1)).unwrap();
+				let keys = &params
+					.iter()
+					.find(|p| p.input_id == "gain")
+					.unwrap()
+					.keyframes;
+				assert_eq!(
+					keys.iter().map(|k| k.frame.0).collect::<Vec<_>>(),
+					vec![0, 1, 40]
+				);
+				assert!((keys[1].bezier_out.0 - 0.01).abs() < 1e-6);
+				e.remove_effect_keyframe(effect, "gain", Frame(1), cx)
+					.unwrap();
+				let params = e.effect_params_at(effect, Frame(0)).unwrap();
+				assert_eq!(
+					params
+						.iter()
+						.find(|p| p.input_id == "gain")
+						.unwrap()
+						.keyframes[0]
+						.frame,
+					Frame(0)
+				);
+				e.expanded_effects.clear();
+				cx.notify();
+			})
+		});
+		visual.run_until_parked();
+		visual.update(|_, cx| assert!(!view.read(cx).has_control("shape")));
+		assert!(quercus_engine_rs::ofx::create_parameter_interact(handle, "gain").is_some());
+		visual.update(|_, cx| engine.update(cx, |e, cx| e.new_project(cx)));
+	}
 	#[gpui_kit::test]
 	async fn ofx_timeline_requests_drive_only_the_attached_program_clock(cx: &mut TestAppContext) {
 		use crate::oakui::ofx::tests::{HOST_LOCK, INTERACT_PLUGIN_ID, scan_interact_plugin};

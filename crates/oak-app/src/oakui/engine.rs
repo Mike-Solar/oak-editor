@@ -764,6 +764,15 @@ pub trait AppEngine:
 		None
 	}
 
+	/// Live instance and local seconds for an expanded, selected effect.
+	fn ofx_control_target(&self, _effect: EffectId, _cx: &App) -> Option<(u64, f64)> {
+		None
+	}
+	/// Refresh a plugin write-back already recorded by Quercus.
+	fn ofx_control_changed(&mut self, _finished: bool, cx: &mut Context<Self>) {
+		cx.notify()
+	}
+
 	/// Applies a node-editor edit request to the engine's model.
 	fn apply_node_graph_event(&mut self, event: &NodeGraphEvent, cx: &mut Context<Self>);
 

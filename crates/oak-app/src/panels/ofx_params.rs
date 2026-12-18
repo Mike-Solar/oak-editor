@@ -45,7 +45,9 @@
 //! in-progress slider drags); the view observes the engine and re-syncs
 //! the widget values from the engine snapshot on every render.
 
+mod interact;
 use crate::oakui::component::text_input;
+pub(crate) use interact::release_controls;
 use std::sync::Arc;
 
 use crate::oakui::component::controls::{CheckBox, CheckBoxEvent, CheckState};
@@ -222,6 +224,7 @@ pub struct OfxParamsView<E: AppEngine> {
 	engine: Entity<E>,
 	effect: EffectId,
 	controls: Vec<ParamControl>,
+	custom: interact::Controls<E>,
 }
 
 impl<E: AppEngine> OfxParamsView<E> {
@@ -294,6 +297,7 @@ impl<E: AppEngine> OfxParamsView<E> {
 
 		let program_clock = engine.read(cx).program_clock().clone();
 		let this = Self {
+			custom: Default::default(),
 			engine,
 			effect,
 			controls,
@@ -303,8 +307,11 @@ impl<E: AppEngine> OfxParamsView<E> {
 		// lives across edits: re-render (and thereby `sync_values`, which
 		// silently reapplies the engine snapshot) whenever the engine or
 		// program playhead changes — scrubbing, playback, undo/redo, external edits.
-		cx.observe(&this.engine, |_this, _engine, cx| cx.notify())
-			.detach();
+		cx.observe(&this.engine, |this, engine, cx| {
+			this.custom.prune(engine.read(cx), this.effect, cx);
+			cx.notify()
+		})
+		.detach();
 		cx.observe(&program_clock, |_this, _clock, cx| cx.notify())
 			.detach();
 		this
@@ -2298,6 +2305,7 @@ impl<E: AppEngine> Render for OfxParamsView<E> {
 		self.sync_values(window, cx);
 		let current_frame = self.engine.read(cx).clock_frame(Monitor::Program, cx);
 
+		self.custom.sync(&self.engine, self.effect, window, cx);
 		let mut body = div().flex().flex_col().gap_1().p_2();
 		let mut last_section: Option<(String, String)> = None;
 		for index in 0..self.controls.len() {
@@ -2612,6 +2620,14 @@ impl<E: AppEngine> Render for OfxParamsView<E> {
 					row.into_any_element()
 				};
 			body = body.child(row_element);
+			if let Some(view) = self.custom.get(&control.input_id) {
+				body = body.child(view);
+			} else if control.value_type == ValueType::Binary {
+				body = body.child(div().text_xs().child(crate::i18n::tr_or(
+					"inspector.custom_unavailable",
+					"Custom control unavailable",
+				)));
+			}
 			let control = &self.controls[index];
 			if let Some(drawer) = render_keyframe_curve_drawer(
 				control,
@@ -3851,3 +3867,17 @@ fn paint_hue_bar(bounds: Bounds<Pixels>, window: &mut Window, _cx: &mut App) {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+impl<E: AppEngine> OfxParamsView<E> {
+	pub(crate) fn control_bounds(
+		&self,
+		name: &str,
+		cx: &gpui_kit::App,
+	) -> Option<gpui_kit::Bounds<gpui_kit::Pixels>> {
+		self.custom.get(name)?.read(cx).bounds.get()
+	}
+	pub(crate) fn has_control(&self, name: &str) -> bool {
+		self.custom.get(name).is_some()
+	}
+}

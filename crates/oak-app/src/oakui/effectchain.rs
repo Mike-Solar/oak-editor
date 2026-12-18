@@ -439,7 +439,10 @@ pub fn params_from_sdk_at(
 	snapshot
 		.params
 		.iter()
-		.filter(|param| param.value_type != ParameterValueType::Binary)
+		.filter(|param| {
+			param.value_type != ParameterValueType::Binary
+				|| param.properties.iter().any(|p| p.key == "ofx_custom")
+		})
 		.map(|param| {
 			let display_name = if builtin {
 				crate::i18n::tr_or(&input_name_key(type_id, &param.input_id), &param.label)
@@ -521,7 +524,8 @@ fn sdk_param_is_keyframable(param: &quercus_engine_rs::editor::Parameter) -> boo
 
 /// Resolves the rational timestamp stored on `param` for `frame`, falling
 /// back to `default_time` when no existing keyframe matches `frame`.
-fn resolve_key_time_for_frame(
+pub(super) fn resolve_key_time_for_frame(
+	display: impl Fn(quercus_engine_rs::types::Rational) -> quercus_engine_rs::types::Rational,
 	session: &quercus_engine_rs::editor::EditorSession,
 	node: quercus_engine_rs::node::NodeId,
 	input_id: &str,
@@ -543,7 +547,7 @@ fn resolve_key_time_for_frame(
 	}
 	if let Some(nearest) = track
 		.iter()
-		.find(|k| rational_to_frame_nearest(k.time, tb) == frame)
+		.find(|k| rational_to_frame_nearest(display(k.time), tb) == frame)
 	{
 		return nearest.time;
 	}
@@ -559,8 +563,7 @@ pub fn set_sdk_input_value_at_time(
 	node: quercus_engine_rs::node::NodeId,
 	input_id: &str,
 	time: quercus_engine_rs::types::Rational,
-	frame: crate::widgets::timeline::Frame,
-	tb: (i64, i64),
+
 	value: super::engine::EffectValue,
 ) -> Result<(), String> {
 	use super::engine::EffectValue as In;
@@ -577,12 +580,12 @@ pub fn set_sdk_input_value_at_time(
 		},
 		other => {
 			let pod = pod_from_effect_value(&other)?;
-			let target_time = resolve_key_time_for_frame(session, node, input_id, time, frame, tb);
+
 			EditCommand::SetNodeValueAtTime {
 				node,
 				input_id: input_id.into(),
 				element: -1,
-				time: target_time,
+				time,
 				value: pod,
 			}
 		}
@@ -597,8 +600,7 @@ pub fn upsert_sdk_keyframe(
 	node: quercus_engine_rs::node::NodeId,
 	input_id: &str,
 	time: quercus_engine_rs::types::Rational,
-	frame: crate::widgets::timeline::Frame,
-	tb: (i64, i64),
+
 	value: super::engine::EffectValue,
 	interpolation: super::engine::EffectKeyframeInterpolation,
 	bezier_in: (f64, f64),
@@ -616,13 +618,13 @@ pub fn upsert_sdk_keyframe(
 		));
 	}
 	let pod = pod_from_effect_value(&value)?;
-	let target_time = resolve_key_time_for_frame(session, node, input_id, time, frame, tb);
+
 	session
 		.execute(EditCommand::UpsertNodeKeyframe {
 			node,
 			input_id: input_id.into(),
 			element: -1,
-			time: target_time,
+			time,
 			value: pod,
 			interpolation: interpolation.into(),
 			bezier_in,
@@ -637,8 +639,6 @@ pub fn remove_sdk_keyframe(
 	node: quercus_engine_rs::node::NodeId,
 	input_id: &str,
 	time: quercus_engine_rs::types::Rational,
-	frame: crate::widgets::timeline::Frame,
-	tb: (i64, i64),
 ) -> Result<(), String> {
 	let snapshot = session
 		.parameters(node)
@@ -651,13 +651,13 @@ pub fn remove_sdk_keyframe(
 			"keyframe: parameter \"{input_id}\" is not keyframable"
 		));
 	}
-	let target_time = resolve_key_time_for_frame(session, node, input_id, time, frame, tb);
+
 	session
 		.execute(EditCommand::RemoveNodeKeyframe {
 			node,
 			input_id: input_id.into(),
 			element: -1,
-			time: target_time,
+			time,
 		})
 		.map(|_| ())
 }

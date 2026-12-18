@@ -385,6 +385,25 @@ pub fn composite_overlay(overlay: &[f32], base: &[f32]) -> Option<Vec<f32>> {
 	Some(out)
 }
 
+/// Draw a parameter control on its own opaque background without publishing a viewer viewport.
+pub fn draw_control(
+	interact: &Interact,
+	width: u32,
+	height: u32,
+	scale: f64,
+	time: f64,
+) -> Option<Arc<RenderImage>> {
+	if !(1..=2048).contains(&width) || !(1..=2048).contains(&height) {
+		return None;
+	}
+	let base = RenderImage::new(smallvec::smallvec![image::Frame::new(
+		image::RgbaImage::from_pixel(width, height, image::Rgba([40, 40, 40, 255]))
+	)]);
+	let mut viewport = InteractViewport::at_frame_size(width, height);
+	viewport.pixel_scale = (scale, scale);
+	draw_interact_composite(0, interact, &viewport, time, &base)
+}
+
 /// Renders the interact's overlay into a fresh offscreen FBO (RGBA32F) and
 /// returns the frame composited over `base` as a BGRA8 [`RenderImage`] for
 /// the viewer.

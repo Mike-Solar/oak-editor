@@ -2081,6 +2081,7 @@ fn add_and_wire_in_view(
 				.map(|p| build_control(p, &mut control_id, window, cx))
 				.collect::<Vec<_>>();
 			let temp = OfxParamsView {
+				custom: Default::default(),
 				engine: view.engine.clone(),
 				effect: view.effect,
 				controls,

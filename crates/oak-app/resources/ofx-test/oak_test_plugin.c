@@ -953,6 +953,31 @@ static OfxStatus mainEntryInteract(const char *action, const void *handle,
     return kOfxStatReplyDefault;
 }
 
+static OfxStatus gainControl(const char *action, const void *handle,
+                             OfxPropertySetHandle inArgs, OfxPropertySetHandle outArgs)
+{
+    if (!strcmp(action, kOfxInteractActionIdle)) {
+        double t = 0.;
+        return propGetDouble(inArgs, kOfxPropTime, 0, &t) == kOfxStatOK && t > 0.
+            ? kOfxStatOK : kOfxStatFailed;
+    }
+    if (!strcmp(action, kOfxInteractActionPenDown) || !strcmp(action, kOfxInteractActionPenMotion)) {
+        void *effect = NULL;
+        OfxParamHandle param = NULL;
+        double x = 0., pressure = 0.;
+        g_propSuite->propGetDouble(inArgs, kOfxInteractPropPenPressure, 0, &pressure);
+        if (pressure <= 0.)
+            return kOfxStatReplyDefault;
+        if (propGetPointer(inArgs, kOfxPropEffectInstance, 0, &effect) ||
+            g_paramSuite->paramGetHandle((OfxParamSetHandle)effect, "gain", &param, NULL) ||
+            g_propSuite->propGetDouble(inArgs, kOfxInteractPropPenPosition, 0, &x))
+            return kOfxStatFailed;
+        g_interactSuite->interactRedraw((OfxInteractHandle)handle);
+        return g_paramSuite->paramSetValue(param, x / 100.);
+    }
+    return mainEntryInteract(action, handle, inArgs, outArgs);
+}
+
 /* interact 变体的效果侧 main entry：describe 建参数/clip 并声明 overlay
  * interact V2 入口（指向 mainEntryInteract）；其余效果 action 委托 base
  * mainEntry。 */
@@ -964,6 +989,20 @@ static OfxStatus mainEntryInteractEffect(const char *action, const void *handle,
         OfxStatus st = actionDescribe(handle, 0);
         if (st != kOfxStatOK)
             return st;
+        OfxParamHandle gain = NULL;
+        OfxPropertySetHandle props = NULL;
+        if (g_paramSuite->paramGetHandle((OfxParamSetHandle)handle, "gain", &gain, &props))
+            return kOfxStatFailed;
+        propSetPointer(props, kOfxParamPropInteractV1, 0, (void *)gainControl);
+        g_propSuite->propSetDouble(props, kOfxParamPropInteractSizeAspect, 0, 2.);
+        g_propSuite->propSetInt(props, kOfxParamPropInteractPreferedSize, 0, 120);
+        g_propSuite->propSetInt(props, kOfxParamPropInteractPreferedSize, 1, 60);
+        if (g_paramSuite->paramDefine((OfxParamSetHandle)handle, kOfxParamTypeCustom, "shape", &props))
+            return kOfxStatFailed;
+        propSetString(props, kOfxParamPropDefault, 0, "square");
+        propSetPointer(props, kOfxParamPropInteractV1, 0, (void *)mainEntryInteract);
+        g_propSuite->propSetInt(props, kOfxParamPropInteractPreferedSize, 0, 120);
+        g_propSuite->propSetInt(props, kOfxParamPropInteractPreferedSize, 1, 60);
         return propSetPointer(handle, kOfxImageEffectPluginPropOverlayInteractV2, 0,
                               (void *)mainEntryInteract);
     }
