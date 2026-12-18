@@ -16,7 +16,8 @@
 
 # Root manifest: the Cargo workspace only. The editor app lives in
 # crates/oak-app, the CLI in oak-cli and the extension host in
-# oak-extensions. Rendering runs in-process (no worker binary). The engine and the Rust SDK are
+# oak-extensions. Rendering defaults to in-process. oak-app also builds
+# the optional quercus-worker. The engine and the Rust SDK are
 # external: consumers depend on `quercus-engine-rs` with BOTH a pinned
 # version and a path into the `quercus-engine` git submodule (the Cargo
 # "version + path" form: the path wins locally, the version is what a
