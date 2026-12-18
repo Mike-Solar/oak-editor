@@ -27,6 +27,8 @@ use quercus_engine_rs::{
 };
 use std::{path::Path, process::Command};
 
+#[path = "ofx_render/animation.rs"]
+mod animation;
 #[path = "ofx_render/backend.rs"]
 mod backend;
 #[path = "ofx_render/depth.rs"]
@@ -91,6 +93,8 @@ fn oak_ofx_render() {
 		"geometry-worker",
 		"depth",
 		"depth-worker",
+		"animation",
+		"animation-worker",
 		"tracker",
 		"tracker-worker",
 		"paint",
@@ -246,6 +250,7 @@ fn run(mode: &str) {
 			< 1e-9
 	);
 	if operation
+		|| mode.starts_with("animation")
 		|| mode.starts_with("intent-")
 		|| backend::mode(mode)
 		|| mode.starts_with("depth")
@@ -257,6 +262,8 @@ fn run(mode: &str) {
 	{
 		if mode.starts_with("intent-") {
 			intent::check(&editor, sequence, host, worker, mode);
+		} else if mode.starts_with("animation") {
+			animation::check(&editor, sequence, host, worker, mode);
 		} else if operation {
 			operations::check(&editor, sequence, host, worker, mode);
 		} else if backend::mode(mode) {

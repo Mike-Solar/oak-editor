@@ -216,7 +216,7 @@ impl Slider {
 	/// engine-snapshot re-sync while it is — otherwise the read-back value
 	/// fights the pointer and the thumb stops following).
 	pub fn is_dragging(&self) -> bool {
-		self.dragging
+		self.dragging || self.edit.is_some()
 	}
 
 	fn emit_changed(&mut self, cx: &mut Context<Self>) {

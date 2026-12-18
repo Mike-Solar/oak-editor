@@ -687,6 +687,27 @@ pub trait AppEngine:
 		Err("effect params not supported".into())
 	}
 
+	/// Set both endpoint modes on the selected animation track.
+	fn set_extrapolation(
+		&mut self,
+		_effect: EffectId,
+		_id: &str,
+		_pre: quercus_engine_rs::edit::Extrapolation,
+		_post: quercus_engine_rs::edit::Extrapolation,
+		_cx: &mut Context<Self>,
+	) {
+	}
+	fn can_copy_animation(&self) -> bool {
+		false
+	}
+	fn copy_animation(
+		&mut self,
+		_effect: EffectId,
+		_input: &str,
+		_frame: Frame,
+		_cx: &mut Context<Self>,
+	) {
+	}
 	/// Inserts or updates a keyframe on `input_id` at `frame` (undoable).
 	/// Default: unsupported.
 	#[allow(clippy::too_many_arguments)]

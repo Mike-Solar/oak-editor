@@ -754,30 +754,45 @@ pub fn remove_sdk_keyframe(
 		));
 	}
 
-	session
-		.execute(EditCommand::RemoveNodeKeyframe {
+	let last = param
+		.track(-1)
+		.filter(|keys| keys.len() == 1)
+		.and_then(|keys| keys[0].value.pod);
+	let group = last
+		.map(|_| UndoGroupGuard::begin("Disable animation"))
+		.transpose()?;
+	session.execute(EditCommand::RemoveNodeKeyframe {
+		node,
+		input_id: input_id.into(),
+		element: -1,
+		time,
+	})?;
+	if let (Some(value), Some(group)) = (last, group) {
+		session.execute(EditCommand::SetNodeStandardValue {
 			node,
 			input_id: input_id.into(),
 			element: -1,
-			time,
-		})
-		.map(|_| ())
+			value,
+		})?;
+		group.commit()?;
+	}
+	Ok(())
 }
 
 /// Rolls back a multi-command keyframe edit unless explicitly committed.
-struct UndoGroupGuard {
+pub(super) struct UndoGroupGuard {
 	pending: bool,
 }
 
 impl UndoGroupGuard {
-	fn begin(name: &str) -> Result<Self, String> {
+	pub(super) fn begin(name: &str) -> Result<Self, String> {
 		if !quercus_engine_rs::node::undo_group_begin(name) {
 			return Err("keyframe: could not begin undo group".into());
 		}
 		Ok(Self { pending: true })
 	}
 
-	fn commit(mut self) -> Result<(), String> {
+	pub(super) fn commit(mut self) -> Result<(), String> {
 		self.pending = false;
 		quercus_engine_rs::node::undo_group_end()
 			.then_some(())
@@ -807,6 +822,19 @@ pub fn replace_sdk_keyframes(
 }
 
 fn replace_sdk_keyframes_with(
+	session: &quercus_engine_rs::editor::EditorSession,
+	node: NodeId,
+	input_id: &str,
+	keyframes: &[super::engine::EffectKeyframe],
+	tb: (i64, i64),
+	execute: impl FnMut(EditCommand) -> Result<(), String>,
+) -> Result<(), String> {
+	let group = UndoGroupGuard::begin("Edit Keyframes")?;
+	replace_ungrouped(session, node, input_id, keyframes, tb, execute)?;
+	group.commit()
+}
+
+pub(super) fn replace_ungrouped(
 	session: &quercus_engine_rs::editor::EditorSession,
 	node: NodeId,
 	input_id: &str,
@@ -843,7 +871,6 @@ fn replace_sdk_keyframes_with(
 		encoded.push((time, pod, kf.interpolation, kf.bezier_in, kf.bezier_out));
 	}
 
-	let group = UndoGroupGuard::begin("Edit Keyframes")?;
 	for old_time in old_times {
 		execute(EditCommand::RemoveNodeKeyframe {
 			node,
@@ -864,7 +891,7 @@ fn replace_sdk_keyframes_with(
 			bezier_out,
 		})?;
 	}
-	group.commit()
+	Ok(())
 }
 
 /// Returns the `combo_option` text properties of a parameter.

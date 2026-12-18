@@ -206,3 +206,27 @@ set active to zero to remove it. Vendor capabilities vary.
 Run the ofx_render test for inline and worker replay with generated media,
 and run the oak-app library tests matching ofx_operations with OAK_GPU_TESTS=1
 on a GL display for overlay geometry.
+
+## Parameter animation (#12)
+
+The diamond adds or deletes a complete key at the playhead. Auto Key
+starts a track on the first numeric, vector or color edit in that card.
+Turning it off still edits existing tracks at the playhead. Removing
+the final key keeps its value as the static setting. Navigation and
+scrubbing are read-only.
+
+Open the curve drawer and choose a component. Each point owns the
+whole value, time, interpolation and a shared pair of Bezier handles.
+Changing one component preserves the other values. New points sample
+the other components at their destination time. Click a key's
+interpolation or ease controls at the playhead. Click Before and After
+to cycle through hold, loop, ping-pong and relative repeat. Parametric
+controls have a separate domain and do not use these time curves.
+
+Select the source clip first, then additional clips. Copy keys to
+selected clips replaces the matching parameter on the same occurrence
+of that plugin in each chain. The operation uses sequence time and
+maps each destination's trim and speed independently. Locked tracks,
+missing effects and frozen destinations abort the copy. Undo reverts
+the group. The Inspector refreshes dynamic property changes after
+active gestures end without replacing the effect node.

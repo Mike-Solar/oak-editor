@@ -45,8 +45,12 @@
 //! in-progress slider drags); the view observes the engine and re-syncs
 //! the widget values from the engine snapshot on every render.
 
+mod animation;
+#[cfg(test)]
+pub(crate) use animation::write as test_auto_key;
 mod interact;
 use crate::oakui::component::text_input;
+use animation::*;
 pub(crate) use interact::release_controls;
 use std::sync::Arc;
 
@@ -81,6 +85,7 @@ use crate::oakui::{AppEngine, EffectParam};
 
 /// One editable parameter row of the view.
 struct ParamControl {
+	channel: usize,
 	/// The input id (the OFX param name).
 	input_id: String,
 	/// The display name (the OFX param label).
@@ -95,16 +100,16 @@ struct ParamControl {
 	curve_domain: Option<(f64, f64, f64, f64)>,
 	/// Whether this ordinary parameter supports timeline keyframes.
 	keyframable: bool,
-	/// Whether this ordinary parameter supports the inline scalar animation
+	/// Whether this ordinary parameter supports the inline component animation
 	/// curve drawer (distinct from parametric curves).
-	scalar_curve_keyframable: bool,
+	curve_keyframable: bool,
 	/// Declared engine value type.
 	value_type: ValueType,
 	/// Cached keyframe track from the most recent engine snapshot.
 	cached_keyframes: Vec<EffectKeyframe>,
 	/// Whether the inline ordinary animation-curve drawer is expanded.
 	keyframe_curve_open: bool,
-	/// Reused curve editor for ordinary scalar keyframes, if animatable.
+	/// Reused curve editor for ordinary time keyframes, if animatable.
 	keyframe_curve_editor: Option<Entity<crate::widgets::curve_editor::CurveEditor>>,
 	/// Active normalization domain `(frame_lo, frame_hi, val_min, val_max)`
 	/// for `keyframe_curve_editor`.
@@ -225,6 +230,8 @@ pub struct OfxParamsView<E: AppEngine> {
 	effect: EffectId,
 	controls: Vec<ParamControl>,
 	custom: interact::Controls<E>,
+	schema: Vec<Shape>,
+	auto_key: bool,
 }
 
 impl<E: AppEngine> OfxParamsView<E> {
@@ -251,6 +258,39 @@ impl<E: AppEngine> OfxParamsView<E> {
 			.read(cx)
 			.effect_params_at(effect, frame)
 			.unwrap_or_default();
+		let controls = Self::build_rows(effect, &params, window, cx);
+		let program_clock = engine.read(cx).program_clock().clone();
+		let this = Self {
+			custom: Default::default(),
+			schema: shape(&params),
+			auto_key: false,
+			engine,
+			effect,
+			controls,
+		};
+		wire_controls(&this, cx);
+		// The stack view caches one params view per effect, so the view
+		// lives across edits: re-render (and thereby `sync_values`, which
+		// silently reapplies the engine snapshot) whenever the engine or
+		// program playhead changes — scrubbing, playback, undo/redo, external edits.
+		cx.observe(&this.engine, |this, engine, cx| {
+			this.custom.prune(engine.read(cx), this.effect, cx);
+			cx.notify()
+		})
+		.detach();
+		cx.observe(&program_clock, |_this, _clock, cx| cx.notify())
+			.detach();
+		this
+	}
+
+	/// Applies the engine's current values to every control (called each
+	/// render so scrubbing / playback / undo / redo land on the controls).
+	fn build_rows(
+		effect: EffectId,
+		params: &[EffectParam],
+		window: &mut Window,
+		cx: &mut Context<Self>,
+	) -> Vec<ParamControl> {
 		let mut control_id = 0usize;
 		// The three-way corrector's colour params get the grading wheels
 		// instead of three swatch pickers (the structural signature is the
@@ -295,31 +335,9 @@ impl<E: AppEngine> OfxParamsView<E> {
 			}
 		}
 
-		let program_clock = engine.read(cx).program_clock().clone();
-		let this = Self {
-			custom: Default::default(),
-			engine,
-			effect,
-			controls,
-		};
-		wire_controls(&this, cx);
-		// The stack view caches one params view per effect, so the view
-		// lives across edits: re-render (and thereby `sync_values`, which
-		// silently reapplies the engine snapshot) whenever the engine or
-		// program playhead changes — scrubbing, playback, undo/redo, external edits.
-		cx.observe(&this.engine, |this, engine, cx| {
-			this.custom.prune(engine.read(cx), this.effect, cx);
-			cx.notify()
-		})
-		.detach();
-		cx.observe(&program_clock, |_this, _clock, cx| cx.notify())
-			.detach();
-		this
+		controls
 	}
-
-	/// Applies the engine's current values to every control (called each
-	/// render so scrubbing / playback / undo / redo land on the controls).
-	fn sync_values(&mut self, window: &Window, cx: &mut Context<Self>) {
+	fn sync_values(&mut self, window: &mut Window, cx: &mut Context<Self>) {
 		let (frame, tb, params) = {
 			let engine = self.engine.read(cx);
 			let frame = engine.clock_frame(Monitor::Program, cx);
@@ -329,6 +347,26 @@ impl<E: AppEngine> OfxParamsView<E> {
 				.unwrap_or_default();
 			(frame, tb, params)
 		};
+		let fresh = shape(&params);
+		if self.schema != fresh
+			&& !self.custom.dragging(cx)
+			&& !self.controls.iter().any(|c| busy(c, window, cx))
+		{
+			let mut rows = Self::build_rows(self.effect, &params, window, cx);
+			for row in &mut rows {
+				if let Some(old) = self
+					.controls
+					.iter()
+					.find(|o| o.input_id == row.input_id && o.value_type == row.value_type)
+				{
+					row.channel = old.channel;
+					row.keyframe_curve_open = old.keyframe_curve_open;
+				}
+			}
+			self.controls = rows;
+			self.schema = fresh;
+			wire_controls(self, cx);
+		}
 		for control in &mut self.controls {
 			// The wheel group's members each sync from their own param (the
 			// group's row-level input id matches only the first band).
@@ -361,14 +399,14 @@ impl<E: AppEngine> OfxParamsView<E> {
 			if control.keyframe_curve_open {
 				if let Some(editor) = &control.keyframe_curve_editor {
 					if !editor.read(cx).is_dragging() {
+						let projected = project_keys(&control.cached_keyframes, control.channel);
 						let domain = keyframes_domain(
-							&control.cached_keyframes,
+							&projected,
 							frame,
 							range_property(param, "min"),
 							range_property(param, "max"),
 						);
-						let fresh =
-							keyframes_to_editor_points(&control.cached_keyframes, domain, tb);
+						let fresh = keyframes_to_editor_points(&projected, domain, tb);
 						let changed = (control.keyframe_curve_domain.0 - domain.0).abs() > 1e-9
 							|| (control.keyframe_curve_domain.1 - domain.1).abs() > 1e-9
 							|| (control.keyframe_curve_domain.2 - domain.2).abs() > 1e-9
@@ -807,7 +845,12 @@ fn keyframes_to_editor_points(
 	let fps = tb.1 as f64 / tb.0.max(1) as f64;
 	keys.iter()
 		.map(|k| {
-			let x = ((k.frame.0 as f64 - f_lo) / sx).clamp(0.0, 1.0);
+			let position = if k.time_den > 0 {
+				k.time_num as f64 * fps / k.time_den as f64
+			} else {
+				k.frame.0 as f64
+			};
+			let x = ((position - f_lo) / sx).clamp(0.0, 1.0);
 			let y = ((k.value.to_double() - v_min) / sy).clamp(0.0, 1.0);
 			let (handle_in, handle_out) = if k.interpolation == EffectKeyframeInterpolation::Bezier
 			{
@@ -900,6 +943,15 @@ fn editor_points_to_keyframes(
 		.collect();
 	out.sort_by_key(|k| k.frame);
 	for i in 1..out.len() {
+		// Retiming can project several distinct media keys onto one display frame.
+		if out[i].frame == out[i - 1].frame
+			&& same_len
+			&& [i - 1, i]
+				.iter()
+				.all(|&j| existing[j].frame == out[j].frame && existing[j].time_den > 0)
+		{
+			continue;
+		}
 		if out[i].frame <= out[i - 1].frame {
 			let bumped = Frame(out[i - 1].frame.0 + 1);
 			let r = crate::oakui::graphops::ts_to_rational(bumped.0, tb);
@@ -1309,13 +1361,14 @@ fn build_wheel_group<E: AppEngine>(
 		});
 	}
 	ParamControl {
+		channel: 0,
 		input_id: ids[0].0.clone(),
 		display_name: ids[0].1.clone(),
 		section,
 		kind: ControlKind::WheelGroup(wheels),
 		curve_domain: None,
 		keyframable: false,
-		scalar_curve_keyframable: false,
+		curve_keyframable: false,
 		value_type: ValueType::Color,
 		cached_keyframes: Vec::new(),
 		keyframe_curve_open: false,
@@ -1466,7 +1519,11 @@ fn build_control<E: AppEngine>(
 				b: components.get(2).copied().unwrap_or(0.0) as f32,
 				a: components.get(3).copied().unwrap_or(1.0) as f32,
 			};
-			let picker = cx.new(|cx| OfxColorPicker::new(*next_id, color, window, cx));
+			let picker = cx.new(|cx| {
+				let mut picker = OfxColorPicker::new(*next_id, color, window, cx);
+				picker.rgb_only = param.properties.iter().any(|(k, _)| k == "ofx_rgb");
+				picker
+			});
 			*next_id += 1;
 			ControlKind::Color(picker)
 		}
@@ -1495,13 +1552,14 @@ fn build_control<E: AppEngine>(
 				editors.push(editor);
 			}
 			return ParamControl {
+				channel: 0,
 				input_id: param.input_id.clone(),
 				display_name: param.display_name.clone(),
 				section: crate::oakui::effectchain::ui_section_of(param),
 				kind: ControlKind::Curve(editors),
 				curve_domain: Some(domain),
 				keyframable: false,
-				scalar_curve_keyframable: false,
+				curve_keyframable: false,
 				value_type: param.value_type,
 				cached_keyframes: Vec::new(),
 				keyframe_curve_open: false,
@@ -1519,9 +1577,8 @@ fn build_control<E: AppEngine>(
 			kind,
 			ControlKind::Slider(_) | ControlKind::Spin(_) | ControlKind::Color(_)
 		);
-	let scalar_curve_keyframable =
-		param.is_scalar_curve_keyframable() && matches!(kind, ControlKind::Slider(_));
-	let (keyframe_curve_editor, keyframe_curve_domain) = if scalar_curve_keyframable {
+	let curve_keyframable = keyframable;
+	let (keyframe_curve_editor, keyframe_curve_domain) = if curve_keyframable {
 		let domain = keyframes_domain(
 			&param.keyframes,
 			Frame(0),
@@ -1538,13 +1595,14 @@ fn build_control<E: AppEngine>(
 	};
 
 	ParamControl {
+		channel: 0,
 		input_id: param.input_id.clone(),
 		display_name: param.display_name.clone(),
 		section: crate::oakui::effectchain::ui_section_of(param),
 		kind,
 		curve_domain: None,
 		keyframable,
-		scalar_curve_keyframable,
+		curve_keyframable,
 		value_type: param.value_type,
 		cached_keyframes: param.keyframes.clone(),
 		keyframe_curve_open: false,
@@ -1583,7 +1641,7 @@ fn wire_controls<E: AppEngine>(view: &OfxParamsView<E>, cx: &mut Context<OfxPara
 					let engine = engine.clone();
 					cx.subscribe(
 						&wheel,
-						move |_, _, event: &ColorWheelEvent, cx| match event {
+						move |this, _, event: &ColorWheelEvent, cx| match event {
 							// A wheel drag is ONE undo entry: the group
 							// opens on DragStarted and closes on
 							// DragFinished, with every move's write in it.
@@ -1595,7 +1653,8 @@ fn wire_controls<E: AppEngine>(view: &OfxParamsView<E>, cx: &mut Context<OfxPara
 							ColorWheelEvent::Changed { color, .. } => {
 								let (color, input_id) = (*color, input_id.clone());
 								engine.update(cx, |engine, cx| {
-									if let Err(err) = engine.set_effect_param(
+									if let Err(err) = write(
+										engine,
 										effect,
 										&input_id,
 										NodeValue::Color([
@@ -1604,6 +1663,7 @@ fn wire_controls<E: AppEngine>(view: &OfxParamsView<E>, cx: &mut Context<OfxPara
 											color.b as f64,
 											color.a as f64,
 										]),
+										this.auto_key,
 										cx,
 									) {
 										eprintln!("[ofx params] set {input_id:?} failed: {err}");
@@ -1622,7 +1682,7 @@ fn wire_controls<E: AppEngine>(view: &OfxParamsView<E>, cx: &mut Context<OfxPara
 				let slider = slider.clone();
 				cx.subscribe(
 					&slider,
-					move |_, _, event: &crate::oakui::component::controls::SliderEvent, cx| {
+					move |this, _, event: &crate::oakui::component::controls::SliderEvent, cx| {
 						if let crate::oakui::component::controls::SliderEvent::ValueChanged {
 							value,
 							..
@@ -1633,7 +1693,8 @@ fn wire_controls<E: AppEngine>(view: &OfxParamsView<E>, cx: &mut Context<OfxPara
 								_ => NodeValue::Float(value.to_f64()),
 							};
 							engine.update(cx, |engine, cx| {
-								if let Err(err) = engine.set_effect_param(effect, &input_id, nv, cx)
+								if let Err(err) =
+									write(engine, effect, &input_id, nv, this.auto_key, cx)
 								{
 									eprintln!("[ofx params] set {input_id:?} failed: {err}");
 								}
@@ -1645,11 +1706,11 @@ fn wire_controls<E: AppEngine>(view: &OfxParamsView<E>, cx: &mut Context<OfxPara
 			}
 			ControlKind::CheckBox(check) => {
 				let check = check.clone();
-				cx.subscribe(&check, move |_, _, event: &CheckBoxEvent, cx| {
+				cx.subscribe(&check, move |this, _, event: &CheckBoxEvent, cx| {
 					let CheckBoxEvent::Toggled { state, .. } = event;
 					let nv = NodeValue::Boolean(*state == CheckState::Checked);
 					engine.update(cx, |engine, cx| {
-						if let Err(err) = engine.set_effect_param(effect, &input_id, nv, cx) {
+						if let Err(err) = write(engine, effect, &input_id, nv, this.auto_key, cx) {
 							eprintln!("[ofx params] set {input_id:?} failed: {err}");
 						}
 					});
@@ -1658,7 +1719,7 @@ fn wire_controls<E: AppEngine>(view: &OfxParamsView<E>, cx: &mut Context<OfxPara
 			}
 			ControlKind::Combo(combo) => {
 				let combo = combo.clone();
-				cx.subscribe(&combo, move |_, control, event: &ComboBoxEvent, cx| {
+				cx.subscribe(&combo, move |this, control, event: &ComboBoxEvent, cx| {
 					let ComboBoxEvent::Selected { value, .. } = event;
 					// Integer combos carry the index; string combos map
 					// the picked option back to its string value.
@@ -1684,7 +1745,7 @@ fn wire_controls<E: AppEngine>(view: &OfxParamsView<E>, cx: &mut Context<OfxPara
 						_ => NodeValue::Combo(*value as i64),
 					};
 					engine.update(cx, |engine, cx| {
-						if let Err(err) = engine.set_effect_param(effect, &input_id, nv, cx) {
+						if let Err(err) = write(engine, effect, &input_id, nv, this.auto_key, cx) {
 							eprintln!("[ofx params] set {input_id:?} failed: {err}");
 						}
 					});
@@ -1700,7 +1761,7 @@ fn wire_controls<E: AppEngine>(view: &OfxParamsView<E>, cx: &mut Context<OfxPara
 					// own engine / input id.
 					let engine = engine.clone();
 					let input_id = input_id.clone();
-					cx.subscribe(&spin, move |_, _, event: &SpinBoxEvent, cx| {
+					cx.subscribe(&spin, move |this, _, event: &SpinBoxEvent, cx| {
 						if let SpinBoxEvent::ValueChanged { value, .. } = event {
 							// Re-read the current value, patch the changed
 							// component, and write the whole value back.
@@ -1714,9 +1775,7 @@ fn wire_controls<E: AppEngine>(view: &OfxParamsView<E>, cx: &mut Context<OfxPara
 									.map(|p| p.value.clone())
 									.unwrap_or(NodeValue::None);
 								let patched = patch_component(&current, channel, value.to_f64());
-								engine
-									.set_effect_param(effect, &input_id, patched, cx)
-									.is_ok()
+								write(engine, effect, &input_id, patched, this.auto_key, cx).is_ok()
 							});
 							let _ = patched;
 						}
@@ -1728,7 +1787,7 @@ fn wire_controls<E: AppEngine>(view: &OfxParamsView<E>, cx: &mut Context<OfxPara
 				let picker = picker.clone();
 				cx.subscribe(
 					&picker,
-					move |_, _, event: &OfxColorEvent, cx| match event {
+					move |this, _, event: &OfxColorEvent, cx| match event {
 						// Only OK commits; slider drags update the draft inside
 						// the picker, so a drag session is one undo row.
 						OfxColorEvent::Committed(color) => {
@@ -1739,7 +1798,8 @@ fn wire_controls<E: AppEngine>(view: &OfxParamsView<E>, cx: &mut Context<OfxPara
 								color.a as f64,
 							]);
 							engine.update(cx, |engine, cx| {
-								if let Err(err) = engine.set_effect_param(effect, &input_id, nv, cx)
+								if let Err(err) =
+									write(engine, effect, &input_id, nv, this.auto_key, cx)
 								{
 									// A failed set is the only path that snaps the
 									// swatch back to the old engine value (the value
@@ -1829,6 +1889,7 @@ fn wire_controls<E: AppEngine>(view: &OfxParamsView<E>, cx: &mut Context<OfxPara
 					else {
 						return;
 					};
+					let channel = this.controls[ctrl_idx].channel;
 					let domain = this.controls[ctrl_idx].keyframe_curve_domain;
 					let value_type = this.controls[ctrl_idx].value_type;
 					let frame = engine.read(cx).clock_frame(Monitor::Program, cx);
@@ -1845,10 +1906,19 @@ fn wire_controls<E: AppEngine>(view: &OfxParamsView<E>, cx: &mut Context<OfxPara
 							let raw_frame = ((domain.0 + point.x * (domain.1 - domain.0)).round()
 								as i64)
 								.max(min_frame);
-							let val = scalar_effect_value(
-								value_type,
-								domain.2 + point.y * (domain.3 - domain.2),
-							);
+							let raw = domain.2 + point.y * (domain.3 - domain.2);
+							let val = if components(value_type) > 1 {
+								let Some(p) = engine
+									.read(cx)
+									.effect_params_at(effect, Frame(raw_frame))
+									.and_then(|ps| ps.into_iter().find(|p| p.input_id == input_id))
+								else {
+									return;
+								};
+								patch_component(&p.value, channel, raw)
+							} else {
+								scalar_effect_value(value_type, raw)
+							};
 							engine.update(cx, |engine, cx| {
 								if let Err(err) = engine.upsert_effect_keyframe(
 									effect,
@@ -1878,9 +1948,8 @@ fn wire_controls<E: AppEngine>(view: &OfxParamsView<E>, cx: &mut Context<OfxPara
 						E::DragFinished { .. } | E::PointMoved { .. } | E::HandleMoved { .. } => {
 							let points = editor.read(cx).points().to_vec();
 							let tb = engine.read(cx).sequence_time_base();
-							let new_keys = editor_points_to_keyframes(
-								&points, &existing, domain, value_type, tb,
-							);
+							let new_keys =
+								merge_points(&points, &existing, domain, value_type, tb, channel);
 							if new_keys != existing {
 								engine.update(cx, |engine, cx| {
 									if let Err(err) = engine
@@ -2152,7 +2221,7 @@ fn render_keyframe_strip<E: AppEngine>(
 			colors,
 		));
 
-	if control.scalar_curve_keyframable && !control.cached_keyframes.is_empty() {
+	if control.curve_keyframable && !control.cached_keyframes.is_empty() {
 		let toggle_id = format!("ofx-kf-curve-toggle-{}-{}", effect.0, control.input_id);
 		let toggle_debug = format!("ofx-kf-curve-toggle-{}", control.input_id);
 		let open = control.keyframe_curve_open;
@@ -2327,9 +2396,41 @@ impl<E: AppEngine> Render for OfxParamsView<E> {
 					.child(format!("OFX · {policy}\nLast local action · {last}")),
 			);
 		}
+		if self.controls.iter().any(|c| c.keyframable) {
+			body = body.child(
+				div()
+					.id(SharedString::from(format!("autokey-{}", self.effect.0)))
+					.cursor_pointer()
+					.text_xs()
+					.px_1()
+					.bg(if self.auto_key {
+						colors.selected
+					} else {
+						colors.background
+					})
+					.child(crate::i18n::tr("ofx.autokey"))
+					.on_click(cx.listener(|this, _, _, cx| {
+						this.auto_key = !this.auto_key;
+						cx.notify();
+					})),
+			);
+		}
 		let mut last_section: Option<(String, String)> = None;
 		for index in 0..self.controls.len() {
 			let control = &self.controls[index];
+			if let Some(shape) = self.schema.iter().find(|s| s.id == control.input_id) {
+				if let Some(hint) = shape.hint() {
+					body = body.child(div().text_xs().text_color(colors.disabled).child(hint));
+				}
+				if !shape.enabled() {
+					body = body.child(div().text_xs().text_color(colors.disabled).child(format!(
+						"{} · {}",
+						control.display_name,
+						crate::i18n::tr("ofx.disabled")
+					)));
+					continue;
+				}
+			}
 			if control.section != last_section {
 				last_section = control.section.clone();
 				if let Some((group, page)) = &last_section {
@@ -2649,6 +2750,9 @@ impl<E: AppEngine> Render for OfxParamsView<E> {
 				)));
 			}
 			let control = &self.controls[index];
+			if control.keyframe_curve_open && !control.cached_keyframes.is_empty() {
+				body = body.child(animation_tools(self, index, colors.as_ref(), cx));
+			}
 			if let Some(drawer) = render_keyframe_curve_drawer(
 				control,
 				self.effect,
@@ -2709,6 +2813,7 @@ pub enum OfxColorEvent {
 /// state across frames; [`OfxColorPicker::set_committed`] re-syncs it from
 /// the engine each frame (undo / redo / external edits land on the swatch).
 pub struct OfxColorPicker {
+	rgb_only: bool,
 	/// Stable control id (element ids / slider ids).
 	control: usize,
 	/// Whether the popup is open.
@@ -2776,6 +2881,7 @@ impl OfxColorPicker {
 			control,
 			open: false,
 			position: Point::default(),
+			rgb_only: false,
 			committed: color,
 			draft: color,
 			hex_error: false,
@@ -2974,7 +3080,10 @@ impl OfxColorPicker {
 			return;
 		}
 		match parse_hex(&text) {
-			Some(color) => {
+			Some(mut color) => {
+				if self.rgb_only {
+					color.a = 1.;
+				}
 				self.hex_error = false;
 				if color != self.draft {
 					self.draft = color;
@@ -3376,7 +3485,11 @@ impl OfxColorPicker {
 			ColorMode::Hsv => ["H", "S", "V", "A"],
 		};
 		let mut slider_rows = div().flex().flex_col().gap_1();
-		for (label, slider) in labels.iter().zip([&self.c0, &self.c1, &self.c2, &self.a]) {
+		for (label, slider) in labels
+			.iter()
+			.zip([&self.c0, &self.c1, &self.c2, &self.a])
+			.take(if self.rgb_only { 3 } else { 4 })
+		{
 			slider_rows = slider_rows.child(
 				div()
 					.flex()
@@ -3896,6 +4009,16 @@ impl<E: AppEngine> OfxParamsView<E> {
 		cx: &gpui_kit::App,
 	) -> Option<gpui_kit::Bounds<gpui_kit::Pixels>> {
 		self.custom.get(name)?.read(cx).bounds.get()
+	}
+	pub(crate) fn animation_metadata_updated(&self) -> bool {
+		self.schema
+			.iter()
+			.any(|s| s.id == "gain" && s.hint().as_deref() == Some("New limits"))
+			&& self.schema.iter().any(|s| s.id == "debug" && !s.enabled())
+			&& self
+				.controls
+				.iter()
+				.any(|c| c.input_id == "gain" && c.display_name == "Dynamic gain")
 	}
 	pub(crate) fn has_control(&self, name: &str) -> bool {
 		self.custom.get(name).is_some()

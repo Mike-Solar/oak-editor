@@ -31,7 +31,12 @@ pub(super) struct Clock {
 impl RealEngine {
 	pub(super) fn effect_clock(&self, node: NodeId) -> Option<Clock> {
 		let p = self.editor_session()?.project();
-		let host = NodeId::from_raw(self.selected_clip_node()?.raw());
+		let host = self
+			.selected_clip_node()
+			.map(|n| NodeId::from_raw(n.raw()))
+			.into_iter()
+			.chain(self.selected_clips.iter().map(|id| NodeId::from_raw(id.0)))
+			.find(|host| p.effect_chain(*host).contains(&node))?;
 		if p.plugin_instance_handle(node).is_none() || !p.effect_chain(host).contains(&node) {
 			return None;
 		}
@@ -51,6 +56,31 @@ impl RealEngine {
 }
 
 impl Clock {
+	pub(super) fn reversed(self) -> bool {
+		self.speed < 0.
+	}
+	pub(super) fn present(self, p: &mut crate::oakui::engine::EffectParam, tb: (i64, i64)) {
+		self.keys(&mut p.keyframes, tb, false);
+		if self.reversed() {
+			for (key, _) in &mut p.properties {
+				match key.as_str() {
+					"pre_extrapolation" => *key = "post_extrapolation".into(),
+					"post_extrapolation" => *key = "pre_extrapolation".into(),
+					_ => {}
+				}
+			}
+		}
+	}
+	pub(super) fn check_copy(self, dest: Self, hold: bool) -> Result<(), String> {
+		if self.speed.abs() < 1e-12 || dest.speed.abs() < 1e-12 {
+			return Err("Cannot copy animation to or from frozen media".into());
+		}
+		if self.reversed() != dest.reversed() && hold {
+			return Err("Hold interpolation requires the same playback direction".into());
+		}
+		Ok(())
+	}
+
 	pub(super) fn local(self, t: Rational) -> Rational {
 		let delta = t - self.start;
 		self.origin
@@ -106,7 +136,7 @@ impl Clock {
 			key.time_den = mapped.den;
 			(key.bezier_in, key.bezier_out) = self.handles(key.bezier_in, key.bezier_out, to_media);
 		}
-		keys.sort_by_key(|k| k.frame.0);
+		keys.sort_by_key(|k| Rational::new(k.time_num, k.time_den));
 	}
 }
 
@@ -118,6 +148,13 @@ fn trimmed_reversed_and_frozen() {
 		origin: r(2),
 		speed: 2.,
 	};
+	let freeze = Clock { speed: 0., ..c };
+	let reverse = Clock { speed: -1., ..c };
+	assert!(freeze.check_copy(c, false).is_err());
+	assert!(c.check_copy(freeze, false).is_err());
+	assert!(reverse.check_copy(c, true).is_err());
+	assert!(c.check_copy(reverse, false).is_ok());
+	assert!(reverse.check_copy(reverse, true).is_ok());
 	assert_eq!(c.local(r(11)), r(4));
 	assert_eq!(
 		Clock {
@@ -146,5 +183,103 @@ fn subframe_keys_and_handles_round_trip() {
 		let handles = ((-0.3, 0.1), (0.5, 0.2));
 		let (a, b) = c.handles(handles.0, handles.1, true);
 		assert_eq!(c.handles(a, b, false), handles);
+	}
+}
+
+impl RealEngine {
+	/// Replace the same occurrence of this effect on each selected clip.
+	/// Translate sequence keys separately, including the direction of handles.
+	pub(super) fn copy_animation_to_selection(
+		&self,
+		effect: crate::widgets::effect_stack::EffectId,
+		input: &str,
+		frame: crate::widgets::timeline::Frame,
+	) -> Result<(), String> {
+		use crate::oakui::{AppEngine, effectchain};
+		use quercus_engine_rs::edit::{EditCommand, Extrapolation};
+		let session = self.editor_session().ok_or("No project")?;
+		let p = session.project();
+		let source = NodeId::from_raw(effect.0);
+		let kind = p.node_type_id(source).ok_or("Missing effect")?;
+		let host = self.selected_clip_node().ok_or("No selected clip")?;
+		let matching = |node| {
+			p.effect_chain(node)
+				.into_iter()
+				.filter(|&n| p.node_type_id(n).as_deref() == Some(&kind))
+				.collect::<Vec<_>>()
+		};
+		let ordinal = matching(NodeId::from_raw(host.raw()))
+			.iter()
+			.position(|n| *n == source)
+			.ok_or("Effect missing from selection")?;
+		let param = self
+			.effect_params_at(effect, frame)
+			.and_then(|ps| ps.into_iter().find(|p| p.input_id == input))
+			.filter(|p| !p.keyframes.is_empty())
+			.ok_or("No animation")?;
+		let behavior = |key: &str| match param
+			.properties
+			.iter()
+			.find(|(k, _)| k == key)
+			.map(|(_, v)| v.to_double() as i32)
+		{
+			Some(1) => Extrapolation::Loop,
+			Some(2) => Extrapolation::PingPong,
+			Some(3) => Extrapolation::Relative,
+			_ => Extrapolation::Hold,
+		};
+		let pre = behavior("pre_extrapolation");
+		let post = behavior("post_extrapolation");
+		let tb = self.effective_time_base();
+		let mut targets = Vec::new();
+		for clip in &self.selected_clips {
+			if clip.0 == host.raw() {
+				continue;
+			}
+			let block = self.clip_block(*clip).ok_or("Missing clip")?;
+			if self.clip_track_locked(block) {
+				return Err("Locked track".into());
+			}
+			let dest = *matching(NodeId::from_raw(clip.0))
+				.get(ordinal)
+				.ok_or("Selected clip lacks matching effect")?;
+			let mut keys = param.keyframes.clone();
+			let from = self
+				.effect_clock(source)
+				.ok_or("Missing source time mapping")?;
+			let clock = self
+				.effect_clock(dest)
+				.ok_or("Missing destination time mapping")?;
+			from.check_copy(
+				clock,
+				keys.iter().any(|k| {
+					k.interpolation == crate::oakui::engine::EffectKeyframeInterpolation::Hold
+				}),
+			)?;
+			clock.keys(&mut keys, tb, true);
+			let modes = if clock.reversed() {
+				(post, pre)
+			} else {
+				(pre, post)
+			};
+			targets.push((dest, keys, modes));
+		}
+		if targets.is_empty() {
+			return Err("Select another matching clip".into());
+		}
+		let group = effectchain::UndoGroupGuard::begin("Copy animation")?;
+		for (node, keys, (pre, post)) in targets {
+			effectchain::replace_ungrouped(&session, node, input, &keys, tb, |cmd| {
+				session.execute(cmd).map(|_| ())
+			})?;
+			session.execute(EditCommand::SetNodeExtrapolation {
+				node,
+				input_id: input.into(),
+				element: -1,
+				pre,
+				post,
+			})?;
+		}
+		group.commit()
 	}
 }

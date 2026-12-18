@@ -59,6 +59,7 @@ fn main() {
 	println!("cargo:rerun-if-changed=resources/ofx-test/oak_test_plugin.c");
 	println!("cargo:rerun-if-changed=resources/ofx-test/backend.h");
 	println!("cargo:rerun-if-changed=resources/ofx-test/intent.h");
+	println!("cargo:rerun-if-changed=resources/ofx-test/animation.h");
 	println!(
 		"cargo:rerun-if-changed=../../quercus-engine/crates/quercus-ofx-plugin/cbits/interactive_fixtures.h"
 	);

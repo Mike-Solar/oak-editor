@@ -1524,9 +1524,10 @@ static OfxStatus getClipPixels(OfxImageClipHandle clip, double time, OfxProperty
     return kOfxStatOK;
 }
 #include "../../../../quercus-engine/crates/quercus-ofx-plugin/cbits/interactive_fixtures.h"
+#include "animation.h"
 OfxExport int OfxGetNumberOfPlugins(void)
 {
-    return 27;
+    return 28;
 }
 
 OfxExport OfxPlugin *OfxGetPlugin(int nth)
@@ -1542,6 +1543,7 @@ OfxExport OfxPlugin *OfxGetPlugin(int nth)
     if (nth == 5) return (OfxPlugin *)&coded;
     if (nth == 25) return (OfxPlugin *)&tracker;
     if (nth == 26) return (OfxPlugin *)&paint;
+    if (nth == 27) return (OfxPlugin *)&animationPlugin;
     if (nth == 24) return (OfxPlugin *)&intentPlugin;
     if (nth == 20) return (OfxPlugin *)&clcopyPlugin;
     if (nth == 21) return (OfxPlugin *)&clonlyPlugin;

@@ -3526,6 +3526,19 @@ impl RealEngine {
 	/// card. Without a node-graph selection the timeline-selected clip
 	/// (the existing behavior) is the target.
 	fn inspector_selection(&self) -> (Option<ClipId>, Option<EffectId>) {
+		// Keep the primary OFX card available for the explicit copy-keys action.
+		// Other edits still target just the named clip.
+		if self.selected_graph_node.is_none()
+			&& self.selected_clips.len() > 1
+			&& let Some(first) = self.selected_clips.first()
+			&& let Some(s) = self.editor_session()
+			&& s.project()
+				.effect_chain(quercus_engine_rs::node::NodeId::from_raw(first.0))
+				.iter()
+				.any(|n| s.project().plugin_instance_handle(*n).is_some())
+		{
+			return (Some(*first), None);
+		}
 		let Some(project) = self.project_ref() else {
 			return (self.selected_clip, None);
 		};
@@ -4317,9 +4330,14 @@ impl AppEngine for RealEngine {
 	}
 
 	fn set_selected_clips(&mut self, clips: Vec<ClipId>, cx: &mut Context<Self>) {
-		// The effect stack targets exactly one clip: an empty or
-		// multi-clip selection keeps the empty state (see
-		// `EffectStackDataSource::target_label`). The node graph follows:
+		// Timeline sends a sorted set. Keep the original inspector source when extending it.
+		let mut clips = clips;
+		if let Some(first) = self.selected_clips.first()
+			&& let Some(index) = clips.iter().position(|c| c == first)
+		{
+			clips[..=index].rotate_right(1);
+		}
+		// The node graph follows a single selected clip.
 		// while one clip is selected it shows (and highlights) that clip's
 		// context chain, so its block node becomes the graph selection.
 		if self.selected_clips != clips {
@@ -4443,7 +4461,7 @@ impl AppEngine for RealEngine {
 		);
 		if let Some(c) = clock {
 			for p in &mut params {
-				c.keys(&mut p.keyframes, tb, false);
+				c.present(p, tb);
 			}
 		}
 		Some(params)
@@ -4473,7 +4491,7 @@ impl AppEngine for RealEngine {
 		);
 		if let Some(c) = clock {
 			for p in &mut params {
-				c.keys(&mut p.keyframes, tb, false);
+				c.present(p, tb);
 			}
 		}
 		Some(params)
@@ -4512,6 +4530,49 @@ impl AppEngine for RealEngine {
 		result
 	}
 
+	fn set_extrapolation(
+		&mut self,
+		effect: EffectId,
+		id: &str,
+		pre: quercus_engine_rs::edit::Extrapolation,
+		post: quercus_engine_rs::edit::Extrapolation,
+		cx: &mut Context<Self>,
+	) {
+		let Some(s) = self.editor_session() else {
+			return;
+		};
+		let (pre, post) = if self
+			.effect_clock(quercus_engine_rs::node::NodeId::from_raw(effect.0))
+			.is_some_and(|c| c.reversed())
+		{
+			(post, pre)
+		} else {
+			(pre, post)
+		};
+		let result = s
+			.execute(EditCommand::SetNodeExtrapolation {
+				node: quercus_engine_rs::node::NodeId::from_raw(effect.0),
+				input_id: id.into(),
+				element: -1,
+				pre,
+				post,
+			})
+			.map(|_| ());
+		self.apply_edit(result, "animation", cx);
+	}
+	fn can_copy_animation(&self) -> bool {
+		self.selected_clips.len() > 1
+	}
+	fn copy_animation(
+		&mut self,
+		effect: EffectId,
+		input: &str,
+		frame: Frame,
+		cx: &mut Context<Self>,
+	) {
+		let result = self.copy_animation_to_selection(effect, input, frame);
+		self.apply_edit(result, "animation", cx);
+	}
 	fn upsert_effect_keyframe(
 		&mut self,
 		effect: EffectId,
@@ -4611,6 +4672,7 @@ impl AppEngine for RealEngine {
 		let tb = self.effective_time_base();
 		let mut keyframes = keyframes;
 		if let Some(c) = self.effect_clock(node) {
+			c.check_copy(c, false)?;
 			c.keys(&mut keyframes, tb, true);
 		}
 		let result =
@@ -4639,9 +4701,7 @@ impl AppEngine for RealEngine {
 				input_id: input_id.to_string(),
 			})
 			.map_err(|error| format!("push button \"{input_id}\" failed: {error}"))?;
-		// A button press can change the plugin's other parameters; refresh
-		// the snapshots and repaint.
-		cx.notify();
+		self.apply_stack_change(cx);
 		Ok(())
 	}
 
@@ -8474,6 +8534,182 @@ mod session_smoke_tests {
 				assert!(e.last_display.lock().unwrap().is_empty());
 				assert!(e.program_render_error(cx).is_none());
 			})
+		});
+	}
+
+	#[gpui_kit::test]
+	async fn ofx_animation_controls_and_copy(cx: &mut TestAppContext) {
+		use crate::oakui::ofx::tests::{HOST_LOCK, scan_interact_plugin};
+		use crate::panels::ofx_params::OfxParamsView;
+		use gpui_kit::size;
+		let _lock = crate::oakui::graphops::test_lock();
+		let _host = HOST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+		assert!(scan_interact_plugin());
+		assert!(crate::oakui::renderops::ensure_render_manager());
+		cx.update(|cx| {
+			gpui_kit::init(cx);
+			cx.init_colors();
+		});
+		let engine = cx.update(|cx| cx.new(RealEngine::create));
+		let (effect, other) = cx.update(|app| {
+			engine.update(app, |e, cx| {
+				e.new_project(cx);
+				let p = e.project.clone().unwrap();
+				let seq = e.sequence.unwrap();
+				assert!(p.sequence_set_video_params(seq, 640, 360, 25, 1));
+				let footage = p.import_footage(test_media().to_str().unwrap()).unwrap();
+				let s = e.session.as_ref().unwrap();
+				let host = s
+					.execute(EditCommand::PlaceFootageClip {
+						footage,
+						kind: DomainTrackKind::Video,
+						track_index: 0,
+						in_ts: 0,
+						out_ts: 100,
+						media_in_ts: 25,
+					})
+					.unwrap()
+					.primary
+					.unwrap();
+				s.execute(EditCommand::EffectInsert {
+					host,
+					index: 0,
+					type_id: "org.oak.test-plugin.animation".into(),
+				})
+				.unwrap();
+				let other = s
+					.execute(EditCommand::PlaceFootageClip {
+						footage,
+						kind: DomainTrackKind::Video,
+						track_index: 1,
+						in_ts: 0,
+						out_ts: 50,
+						media_in_ts: 50,
+					})
+					.unwrap()
+					.primary
+					.unwrap();
+				let dest = s
+					.execute(EditCommand::EffectInsert {
+						host: other,
+						index: 0,
+						type_id: "org.oak.test-plugin.animation".into(),
+					})
+					.unwrap()
+					.primary
+					.unwrap();
+				s.execute(EditCommand::SetClipsSpeed {
+					clips: vec![other],
+					speed: 2.,
+				})
+				.unwrap();
+				let node = p
+					.effect_chain(host)
+					.into_iter()
+					.find(|n| p.plugin_instance_handle(*n).is_some())
+					.unwrap();
+				let effect = EffectId(node.raw());
+				e.apply_stack_change(cx);
+				e.set_selected_clips(vec![ClipId(other.raw())], cx);
+				e.set_selected_clips(vec![ClipId(host.raw()), ClipId(other.raw())], cx);
+				assert_eq!(e.selected_clip_node().unwrap().raw(), other.raw());
+				e.set_selected_clips(vec![ClipId(host.raw())], cx);
+				e.set_selected_clips(vec![ClipId(host.raw()), ClipId(other.raw())], cx);
+				assert_eq!(e.selected_clip_node().unwrap().raw(), host.raw());
+				e.expanded_effects.insert(node.raw());
+				use crate::oakui::engine::{EffectKeyframeInterpolation, EffectValue};
+				let gain = |e: &RealEngine| {
+					e.effect_params_at(effect, Frame(0))
+						.unwrap()
+						.into_iter()
+						.find(|p| p.input_id == "gain")
+						.unwrap()
+				};
+				use crate::panels::ofx_params::test_auto_key;
+				test_auto_key(e, effect, "gain", EffectValue::Float(0.5), true, cx).unwrap();
+				assert_eq!(gain(e).keyframes.len(), 1);
+				test_auto_key(e, effect, "gain", EffectValue::Float(0.75), false, cx).unwrap();
+				assert_eq!(gain(e).keyframes.len(), 1);
+				e.remove_effect_keyframe(effect, "gain", Frame(0), cx)
+					.unwrap();
+				assert!(gain(e).keyframes.is_empty());
+				assert_eq!(gain(e).value.to_double(), 0.75);
+				assert!(quercus_engine_rs::node::undo());
+				assert_eq!(gain(e).keyframes.len(), 1);
+				assert!(quercus_engine_rs::node::redo());
+				for f in [0, 10] {
+					e.upsert_effect_keyframe(
+						effect,
+						"position",
+						Frame(f),
+						EffectValue::Vec2([2., f as f64]),
+						EffectKeyframeInterpolation::Linear,
+						(0., 0.),
+						(0., 0.),
+						cx,
+					)
+					.unwrap();
+				}
+				use quercus_engine_rs::edit::Extrapolation as Mode;
+				e.set_extrapolation(effect, "position", Mode::Loop, Mode::PingPong, cx);
+				let before = quercus_engine_rs::node::undo_index();
+				e.copy_animation_to_selection(effect, "position", Frame(0))
+					.unwrap();
+				assert_eq!(quercus_engine_rs::node::undo_index(), before + 1);
+				assert_eq!(
+					p.value_at_time(
+						dest,
+						"position",
+						-1,
+						quercus_engine_rs::types::Rational::new(60, 25)
+					)
+					.unwrap()
+					.f[1],
+					5.
+				);
+				assert!(quercus_engine_rs::node::undo());
+				assert!(
+					e.session
+						.as_ref()
+						.unwrap()
+						.parameters(dest)
+						.unwrap()
+						.get("position")
+						.unwrap()
+						.track(-1)
+						.is_none_or(|t| t.is_empty())
+				);
+				assert!(quercus_engine_rs::node::redo());
+				(effect, EffectId(dest.raw()))
+			})
+		});
+		let window = cx.open_window(size(px(600.), px(900.)), |w, cx| {
+			OfxParamsView::new(effect, engine.clone(), w, cx)
+		});
+		cx.run_until_parked();
+		let view = window.root(cx).unwrap();
+		let visual = gpui_kit::VisualTestContext::from_window(window.into(), cx).into_mut();
+		visual.update(|w, cx| {
+			w.draw(cx).clear(cx);
+			assert!(!view.read(cx).animation_metadata_updated());
+			engine.update(cx, |e, cx| {
+				e.effect_push_button(effect, "configure", cx).unwrap()
+			});
+		});
+		visual.run_until_parked();
+		visual.update(|w, cx| {
+			let before = quercus_engine_rs::node::undo_index();
+			w.draw(cx).clear(cx);
+			assert!(view.read(cx).animation_metadata_updated());
+			assert_eq!(quercus_engine_rs::node::undo_index(), before);
+			assert!(
+				engine
+					.read(cx)
+					.effect_params_at(other, Frame(0))
+					.unwrap()
+					.iter()
+					.all(|p| p.input_id != "debug")
+			);
 		});
 	}
 

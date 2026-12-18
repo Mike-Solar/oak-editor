@@ -56,6 +56,9 @@ impl<E: AppEngine> Default for Controls<E> {
 }
 
 impl<E: AppEngine> Controls<E> {
+	pub(super) fn dragging(&self, cx: &App) -> bool {
+		self.views.values().flatten().any(|v| v.read(cx).drag)
+	}
 	pub(super) fn get(&self, key: &str) -> Option<Entity<Control<E>>> {
 		self.views.get(key)?.clone()
 	}
@@ -72,6 +75,9 @@ impl<E: AppEngine> Controls<E> {
 			.effect_params_at(effect, engine.clock_frame(Monitor::Program, cx))
 			.unwrap_or_default();
 		self.views.retain(|key, v| {
+			if v.as_ref().is_some_and(|v| v.read(cx).drag) {
+				return true;
+			}
 			params.iter().any(|p| {
 				p.input_id == *key && p.flags & crate::oakui::engine::input_flags::HIDDEN == 0
 			}) && v
