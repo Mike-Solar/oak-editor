@@ -204,7 +204,7 @@ pub(super) fn check(editor: &EditorSession, seq: NodeId, host: NodeId, worker: b
 }
 
 fn check_export(p: &quercus_engine_rs::node::Project, seq: NodeId, gain: f32) {
-	use quercus_engine_rs::codec::{Codec, DecoderSession, Format, RetrieveParams};
+	use quercus_engine_rs::codec::{Codec, Format};
 	let path = Path::new(&std::env::var_os("OAK_TEST_PROJECT").unwrap())
 		.with_extension(format!("{gain}.mp4"));
 	let file = path.to_str().unwrap();
@@ -223,8 +223,18 @@ fn check_export(p: &quercus_engine_rs::node::Project, seq: NodeId, gain: f32) {
 	let job = task::export(p, seq, file, &params).unwrap();
 	assert!(job.wait(), "{}", job.error());
 	drop(job);
+	check_ids(file, order(), |f| {
+		[f + 2, f + 3, f + 4].map(|n| if n == 7 { n + (gain * 32.) as i64 } else { n })
+	});
+}
+pub(super) fn check_ids(
+	file: &str,
+	frames: impl Iterator<Item = i64>,
+	expected: impl Fn(i64) -> [i64; 3],
+) {
+	use quercus_engine_rs::codec::{DecoderSession, RetrieveParams};
 	let decoder = DecoderSession::open(None, file, 0).unwrap();
-	for f in order() {
+	for f in frames {
 		let mut frame = decoder
 			.retrieve_video_frame(
 				&RetrieveParams::new()
@@ -246,11 +256,7 @@ fn check_export(p: &quercus_engine_rs::node::Project, seq: NodeId, gain: f32) {
 			assert!(value < 0.1 || value > 0.9, "decoded {f} bit {bit}: {value}");
 			ids[bit / 6] |= i64::from(value > 0.5) << (bit % 6);
 		}
-		assert_eq!(
-			ids,
-			[f + 2, f + 3, f + 4].map(|n| if n == 7 { n + (gain * 32.) as i64 } else { n }),
-			"decoded frame {f}"
-		);
+		assert_eq!(ids, expected(f), "decoded frame {f}");
 	}
 }
 

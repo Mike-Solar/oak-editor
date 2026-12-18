@@ -51,6 +51,16 @@ pub struct PluginProgressEvent {
 	pub fraction: f64,
 }
 
+impl PluginProgressEvent {
+	/// End of a progress bracket, including aborted or failed actions.
+	pub(crate) fn end() -> Self {
+		Self {
+			fraction: 1.,
+			..Default::default()
+		}
+	}
+}
+
 /// The app's progress-event channel (registered by [`set_progress_tx`]).
 static PROGRESS_TX: OnceLock<Mutex<Option<std::sync::mpsc::Sender<PluginProgressEvent>>>> =
 	OnceLock::new();
@@ -144,7 +154,11 @@ pub fn init() -> usize {
 			}
 			true
 		},
-		|| {},
+		|| {
+			if let Some(tx) = progress_tx() {
+				let _ = tx.send(PluginProgressEvent::end());
+			}
+		},
 	);
 	clear_project();
 	registered

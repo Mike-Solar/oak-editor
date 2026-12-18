@@ -27,6 +27,8 @@ use quercus_engine_rs::{
 };
 use std::{path::Path, process::Command};
 
+#[path = "ofx_render/ordered.rs"]
+mod ordered;
 #[path = "ofx_render/temporal.rs"]
 mod temporal;
 const ID: &str = "org.oak.test-plugin";
@@ -65,6 +67,8 @@ fn oak_ofx_render() {
 		"controls",
 		"temporal",
 		"temporal-worker",
+		"ordered",
+		"ordered-worker",
 		"lifecycle",
 		"single",
 		"inline",
@@ -84,6 +88,11 @@ fn oak_ofx_render() {
 		}
 		if mode == "single" {
 			command.env("OAK_TEST_SINGLE", "1");
+		}
+		if mode.starts_with("ordered") {
+			command
+				.env("OAK_TEST_PLUGIN_INTERACT_MARKER", root.join("trace"))
+				.env("OAK_TEST_REFUSE", root.join("flag"));
 		}
 		let result = command
 			.args(["--exact", "oak_ofx_render", "--nocapture"])
@@ -155,8 +164,12 @@ fn run(mode: &str) {
 		(oakapp::oakui::ofx::update_project(&project, sequence).unwrap() - 1001. / 2400.).abs()
 			< 1e-9
 	);
-	if mode.starts_with("temporal") {
-		temporal::check(&editor, sequence, host, worker);
+	if mode.starts_with("temporal") || mode.starts_with("ordered") {
+		if mode.starts_with("ordered") {
+			ordered::check(&editor, sequence, host, footage, worker);
+		} else {
+			temporal::check(&editor, sequence, host, worker);
+		}
 		drop(project);
 		editor.close();
 		drop(editor);

@@ -2565,6 +2565,13 @@ async fn plugin_progress_channel_drives_the_progress_modal(cx: &mut TestAppConte
 	// An empty drain is a no-op.
 	tick(cx);
 
+	// A bracket completed between UI ticks must not spawn a stale dialog.
+	tx.send(event(0.2)).unwrap();
+	tx.send(crate::oakui::ofx::PluginProgressEvent::end())
+		.unwrap();
+	tick(cx);
+	assert!(cx.read(|app| matches!(root.read(app).modal, ModalState::None)));
+	assert!(!cx.read(|app| root.read(app).plugin_progress_open));
 	// The first event opens the progress dialog.
 	tx.send(event(0.25)).unwrap();
 	tick(cx);

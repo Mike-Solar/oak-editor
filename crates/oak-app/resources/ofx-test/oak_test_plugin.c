@@ -1079,7 +1079,7 @@ static OfxStatus codedRender(OfxImageEffectHandle inst, OfxPropertySetHandle arg
     if (propGetDouble(args, kOfxPropTime, 0, &t))
         return kOfxStatFailed;
     float rgb[3] = {0};
-    if (temporal) {
+    if (temporal == 1) {
         OfxImageClipHandle source = NULL;
         OfxPropertySetHandle props = NULL;
         if (g_imageEffectSuite->clipGetHandle(inst, "Source", &source, &props))
@@ -1167,12 +1167,56 @@ static OfxStatus temporalFilter(const char *action, const void *handle, OfxPrope
     return mainEntry(action, handle, in, out);
 }
 
+/* One stateful effect in each isolated ordered-render test process. */
+static OfxStatus orderedFilter(const char *action, const void *handle, OfxPropertySetHandle in, OfxPropertySetHandle out)
+{
+    static int active, next;
+    double t = 0., last = 0.;
+    if (!strcmp(action, kOfxActionDescribe) || !strcmp(action, kOfxImageEffectActionDescribeInContext)) {
+        OfxStatus s = mainEntry(action, handle, in, out);
+        g_propSuite->propSetInt((OfxPropertySetHandle)handle, "OfxImageEffectInstancePropSequentialRender", 0, 1);
+        return s;
+    }
+    if (!strcmp(action, kOfxImageEffectActionBeginSequenceRender)) {
+        if (active || propGetDouble(in, kOfxImageEffectPropFrameRange, 0, &t) ||
+            propGetDouble(in, kOfxImageEffectPropFrameRange, 1, &last)) return kOfxStatFailed;
+        active = 1;
+        next = (int)(t + .5);
+        interact_record("B %g %g\n", t, last);
+        return kOfxStatOK;
+    }
+    if (!strcmp(action, kOfxImageEffectActionEndSequenceRender)) {
+        interact_record("E\n");
+        active = 0;
+        return kOfxStatOK;
+    }
+    if (!strcmp(action, kOfxImageEffectActionRender)) {
+        int sequential = 0;
+        propGetDouble(in, kOfxPropTime, 0, &t);
+        propGetInt(in, "OfxImageEffectPropSequentialRenderStatus", 0, &sequential);
+        interact_record("F %g %d\n", t, sequential);
+        if (!active || (int)(t + .5) != next++) return kOfxStatFailed;
+        const char *path = marker_env("OAK_TEST_REFUSE");
+        FILE *flag = path ? fopen(path, "r") : NULL;
+        if (flag) {
+            int mode = fgetc(flag);
+            fclose(flag);
+            if (mode == 'f' && t > 5.5) return kOfxStatFailed;
+            if (mode == 'c') slow_sleep_ms(100);
+        }
+        return codedRender((OfxImageEffectHandle)handle, in, 2);
+    }
+    return mainEntry(action, handle, in, out);
+}
+
+static const OfxPlugin ordered = { kOfxImageEffectPluginApi, 1, "org.oak.test-plugin.ordered", 1, 0, setHost, orderedFilter };
+
 static const OfxPlugin coded = { kOfxImageEffectPluginApi, 1, "org.oak.test-plugin.code", 1, 0, setHost, timeCode };
 static const OfxPlugin temporal = { kOfxImageEffectPluginApi, 1, "org.oak.test-plugin.temporal", 1, 0, setHost, temporalFilter };
 
 OfxExport int OfxGetNumberOfPlugins(void)
 {
-    return 7;
+    return 8;
 }
 
 OfxExport OfxPlugin *OfxGetPlugin(int nth)
@@ -1186,6 +1230,7 @@ OfxExport OfxPlugin *OfxGetPlugin(int nth)
     if (nth == 3)
         return (OfxPlugin *)&test_plugin_interact;
     if (nth == 5) return (OfxPlugin *)&coded;
+    if (nth == 7) return (OfxPlugin *)&ordered;
     if (nth == 6) return (OfxPlugin *)&temporal;
     if (nth == 4)
         return (OfxPlugin *)&test_plugin_slow;

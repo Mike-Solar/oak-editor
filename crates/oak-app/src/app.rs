@@ -714,6 +714,9 @@ impl<E: AppEngine> OakApp<E> {
 			return;
 		}
 		let last = events.last().cloned().unwrap_or_default();
+		if !self.plugin_progress_open && last.fraction >= 1.0 {
+			return;
+		}
 		// Ensure the plugin progress dialog is on screen. If another modal
 		// is already up (e.g. export progress), leave it alone.
 		if !self.plugin_progress_open && matches!(self.modal, ModalState::None) {
