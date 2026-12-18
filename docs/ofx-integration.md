@@ -81,3 +81,19 @@ when no mask is connected. A plug-in requesting RGBA receives color and
 alpha. This picker selects footage, so it cannot create a feedback loop
 with a downstream effect. Relink missing media or choose another source
 if the mask cannot be read.
+
+### Preview raster and framing (#40)
+
+Playback requests the sequence raster divided by the selected resolution. The
+engine can clamp that request for active proxies. Viewer magnification and pan
+are display transforms and never modify the ticket or the export size. The
+preview window discards stale frames and loop entries on a raster change.
+OFX receives the effective X/Y scales, canonical source region and per-input
+pixel aspect. Oak requests complete windows. Effects declaring no
+multi-resolution support run at the native sequence size before bilinear
+resampling. Direct SDK tile requests remain separate.
+
+The grid test uses a 640×360 sequence with 5:4 pixels, square source pixels
+and a 160×90 proxy. Inline and worker playback at full, half and quarter
+resolution must match every RGBA component within 0.00001. At sampled cell
+interiors, decoded H.264 black must be below 0.1 and white above 0.9.

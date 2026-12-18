@@ -316,6 +316,7 @@ const LOOP_CACHE_FRAMES: i64 = 24;
 /// thread, but all rendering and waiting stays on engine workers.
 #[derive(Default)]
 struct PreviewWindow {
+	raster: (i32, i32),
 	/// Terminal errors stay submitted until seek, eviction or invalidation.
 	failures: BTreeMap<i64, String>,
 	/// The node identity the window renders (sequence / footage).
@@ -1673,51 +1674,35 @@ impl RealEngine {
 		graphops::sequence_set_playhead(project, seq, graphops::ts_to_rational(frame, tb));
 	}
 
-	/// Ready proxies determine the preview size; without one, the sequence
-	/// determines it.
+	/// Request a sequence-relative raster. The SDK clamps it against the
+	/// proxies actually covering this frame. A bin selection or viewer zoom
+	/// must never choose the program monitor's render resolution.
 	fn proxy_render_size(&self, monitor: Monitor) -> Option<(i32, i32)> {
-		if super::renderops::use_proxy_media() {
-			let session = self.editor_session()?;
-			let candidates: Vec<u64> = match monitor {
-				Monitor::Source => vec![self.selected_footage_node()?.raw()],
-				Monitor::Program => session
-					.snapshot()
-					.footages
-					.into_iter()
-					.map(|footage| footage.id.raw())
-					.collect(),
-			};
-			for id in candidates {
-				if self.proxy_state(id) != Some(super::engine::ProxyMediaState::Ready) {
-					continue;
-				}
+		let info = self.sequence_info.as_ref()?;
+		let mut size = (info.format.width.max(1), info.format.height.max(1));
+		if matches!(monitor, Monitor::Source) && super::renderops::use_proxy_media() {
+			let id = self.selected_footage_node()?.raw();
+			if self.proxy_state(id) == Some(super::engine::ProxyMediaState::Ready) {
 				let params = self.proxy_effective_params(id);
 				if params.width > 0 && params.height > 0 {
-					return Some((params.width, params.height));
+					size = (params.width as u32, params.height as u32);
+				} else if let Some(media) = self
+					.editor_session()?
+					.project()
+					.footage_video_params(self.selected_footage_node()?, 0)
+				{
+					let d = params.divider.max(1);
+					size = (
+						(media.width / d).max(2) as u32,
+						(media.height / d).max(2) as u32,
+					);
 				}
-				let divider = params.divider.max(1);
-				let (width, height) = if let Some(node) = self.selected_footage_node() {
-					session
-						.project()
-						.footage_video_params(node, 0)
-						.map(|params| (params.width, params.height))
-						.unwrap_or((
-							self.sequence_info.as_ref()?.format.width as i32,
-							self.sequence_info.as_ref()?.format.height as i32,
-						))
-				} else {
-					(
-						self.sequence_info.as_ref()?.format.width as i32,
-						self.sequence_info.as_ref()?.format.height as i32,
-					)
-				};
-				return Some(((width / divider).max(2), (height / divider).max(2)));
 			}
 		}
-		let info = self.sequence_info.as_ref()?;
-		Some((
-			info.format.width.max(1) as i32,
-			info.format.height.max(1) as i32,
+		Some(super::renderops::full_res_render_size(
+			size.0,
+			size.1,
+			self.playback_divider().max(1) as u32,
 		))
 	}
 
@@ -2108,7 +2093,10 @@ impl RealEngine {
 		);
 		window.last_playhead = Some(playhead);
 		window.seek_generation = self.preview_seek_generation;
-		if window.sequence != node_id || window.generation != self.preview_generation || jumped {
+		let changed = window.sequence != node_id
+			|| window.generation != self.preview_generation
+			|| window.raster != (width, height);
+		if changed || jumped {
 			for (_, task) in std::mem::take(&mut window.requests) {
 				task.cancel();
 				window.retired.push(task);
@@ -2116,7 +2104,8 @@ impl RealEngine {
 			stale_slots.extend(std::mem::take(&mut window.slots).into_values());
 			window.submitted.clear();
 			window.failures.clear();
-			if window.sequence != node_id || window.generation != self.preview_generation {
+			if changed {
+				window.raster = (width, height);
 				window.loop_cache.clear();
 			}
 			window.sequence = node_id;
@@ -2265,12 +2254,16 @@ impl RealEngine {
 			Monitor::Source => self.selected_footage_node()?,
 		};
 		let node_id = node.raw();
+		let raster = self.proxy_render_size(monitor)?;
 		let mut windows = self
 			.preview_windows
 			.lock()
 			.unwrap_or_else(|e| e.into_inner());
 		let window = windows.get_mut(&monitor)?;
-		if window.sequence != node_id || window.generation != self.preview_generation {
+		if window.sequence != node_id
+			|| window.generation != self.preview_generation
+			|| window.raster != raster
+		{
 			return None;
 		}
 		if window.failures.contains_key(&frame.0)
@@ -8221,6 +8214,75 @@ mod session_smoke_tests {
 		std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/demo.mp4")
 	}
 
+	#[gpui_kit::test]
+	async fn ofx_preview_raster_switch_and_viewer_zoom(cx: &mut TestAppContext) {
+		use crate::widgets::viewer::{ViewerWidget, ViewerZoom};
+		let _lock = crate::oakui::graphops::test_lock();
+		assert!(crate::oakui::renderops::ensure_render_manager());
+		cx.update(|cx| {
+			gpui_kit::init(cx);
+			cx.init_colors();
+		});
+		let engine = cx.update(|cx| cx.new(RealEngine::create));
+		let clock = cx.update(|app| {
+			engine.update(app, |e, cx| {
+				e.new_project(cx);
+				let monitor = Monitor::Program;
+				let old = e.playback_divider();
+				e.set_playback_divider(1, cx);
+				let original = e.proxy_render_size(monitor).unwrap();
+				e.update_preview_window(monitor, cx);
+				let generation = e.preview_generation;
+				{
+					let mut windows = e.preview_windows.lock().unwrap();
+					let window = windows.get_mut(&monitor).unwrap();
+					assert_eq!(window.raster, original);
+					window.failures.insert(0, "obsolete".into());
+				}
+				e.set_playback_divider(2, cx);
+				assert_ne!(generation, e.preview_generation);
+				assert!(e.preview_slot_frame(monitor, Frame(0), true).is_none());
+				e.update_preview_window(monitor, cx);
+				{
+					let windows = e.preview_windows.lock().unwrap();
+					let window = &windows[&monitor];
+					assert_ne!(window.raster, original);
+					assert!(window.loop_cache.is_empty());
+					assert!(window.failures.values().all(|v| v != "obsolete"));
+				}
+				e.set_playback_divider(old, cx);
+				e.program_clock.clone()
+			})
+		});
+		let window = cx.open_window(gpui_kit::size(px(480.), px(270.)), |window, cx| {
+			ViewerWidget::new(1, clock, window, cx)
+		});
+		let view = window.root(cx).unwrap();
+		let mut reference = None;
+		for zoom in [ViewerZoom::Fit, ViewerZoom::Level(4)] {
+			cx.update(|cx| {
+				view.update(cx, |v, cx| v.set_zoom(zoom, cx));
+				assert_eq!(view.read(cx).zoom(), zoom);
+				let e = engine.read(cx);
+				let params = crate::oakui::renderops::encoding_params(
+					e.project.as_ref().unwrap(),
+					e.sequence.unwrap(),
+					quercus_engine_rs::codec::Format::MPEG4Video as i32,
+					std::path::Path::new("zoom.mp4"),
+					None,
+					10,
+				)
+				.unwrap();
+				let geometry = (
+					params.video_width,
+					params.video_height,
+					e.proxy_render_size(Monitor::Program),
+					e.preview_generation,
+				);
+				assert_eq!(*reference.get_or_insert(geometry), geometry);
+			});
+		}
+	}
 	#[gpui_kit::test]
 	async fn ofx_preview_retires_failures_and_keeps_latest_snapshot(cx: &mut TestAppContext) {
 		let _lock = crate::oakui::graphops::test_lock();

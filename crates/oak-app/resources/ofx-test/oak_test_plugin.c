@@ -1304,6 +1304,103 @@ static OfxStatus badMaskFilter(const char *action, const void *handle, OfxProper
         g_propSuite->propSetInt((OfxPropertySetHandle)handle, kOfxImageEffectPropTemporalClipAccess, 0, 1);
     return st;
 }
+#include "ofxMultiThread.h"
+typedef struct {
+    OfxImageClipHandle clip;
+    double t;
+    int w, h, ok[2];
+} GridWorker;
+static void gridWorker(unsigned int i, unsigned int n, void *arg) {
+    GridWorker *job=(GridWorker *)arg;
+    OfxPropertySetHandle img=NULL;
+    int b[4]={0};
+    if (i>=2 || n!=2 || g_imageEffectSuite->clipGetImage(job->clip,job->t,NULL,&img)) return;
+    propGetIntN(img,kOfxImagePropBounds,4,b);
+    job->ok[i]=b[2]==job->w && b[3]==job->h;
+    g_imageEffectSuite->clipReleaseImage(img);
+}
+static OfxStatus gridEntry(const char *action, const void *handle, OfxPropertySetHandle in, OfxPropertySetHandle out, int nativeOnly)
+{
+    if (!strcmp(action,kOfxActionDescribe) || !strcmp(action,kOfxImageEffectActionDescribeInContext)) {
+        OfxStatus st = nativeOnly ? maskFilter(action,handle,in,out) : describeFilter(handle, 0, 0);
+        g_propSuite->propSetInt(handle, "OfxImageEffectPropSupportsMultiResolution", 0, !nativeOnly);
+        g_propSuite->propSetInt(handle, "OfxImageEffectPropSupportsTiles", 0, 0);
+        return st;
+    }
+    if (strcmp(action,kOfxImageEffectActionRender)) return mainEntry(action, handle, in, out);
+    OfxImageEffectHandle inst = (OfxImageEffectHandle)handle;
+    OfxImageClipHandle source = NULL, dest = NULL;
+    OfxPropertySetHandle src = NULL, dst = NULL;
+    int window[4]={0}, bounds[4]={0}, stride=0;
+    double scale[2]={0}, t=0, par=0, sx=0;
+    OfxRectD region={40.5,20.5,681.,401.}, rod={0};
+    if (propGetDouble(in,kOfxPropTime,0,&t) ||
+        g_propSuite->propGetDoubleN(in,kOfxImageEffectPropRenderScale,2,scale) ||
+        propGetIntN(in,"OfxImageEffectPropRenderWindow",4,window) ||
+        g_imageEffectSuite->clipGetHandle(inst,"Source",&source,NULL) ||
+        g_imageEffectSuite->clipGetHandle(inst,"Output",&dest,NULL) ||
+        g_imageEffectSuite->clipGetRegionOfDefinition(source,t,&rod) ||
+        g_imageEffectSuite->clipGetImage(source,t,&region,&src)) return kOfxStatFailed;
+    propGetIntN(src,kOfxImagePropBounds,4,bounds);
+    propGetDouble(src,kOfxImagePropPixelAspectRatio,0,&par);
+    propGetDouble(src,kOfxImageEffectPropRenderScale,0,&sx);
+    int correct=1;
+    if (!nativeOnly && window[2]==160 && t>7.99 && t<8.01) {
+        float *data=NULL;
+        propGetPointer(src,kOfxImagePropData,0,(void **)&data);
+        correct=data && bounds[2]>=160 && data[4*40]<0.1f && data[4*120]>0.9f;
+    }
+    g_imageEffectSuite->clipReleaseImage(src);
+    if (!correct) return kOfxStatFailed;
+    GridWorker job={source,t,window[2],window[3],{0,0}};
+    const OfxMultiThreadSuiteV1 *threads=(const OfxMultiThreadSuiteV1 *)g_host->fetchSuite(g_host->host,kOfxMultiThreadSuite,1);
+    if (!threads || threads->multiThread(gridWorker,2,&job) || !job.ok[0] || !job.ok[1]) return kOfxStatFailed;
+    if (nativeOnly) {
+        OfxImageClipHandle mask=NULL;
+        OfxPropertySetHandle matte=NULL;
+        double aspect=0;
+        int b[4]={0};
+        float *alpha=NULL;
+        if (g_imageEffectSuite->clipGetHandle(inst,"MatteA",&mask,NULL) ||
+            g_imageEffectSuite->clipGetImage(mask,t,&region,&matte)) return kOfxStatFailed;
+        propGetDouble(matte,kOfxImagePropPixelAspectRatio,0,&aspect);
+        propGetIntN(matte,kOfxImagePropBounds,4,b);
+        propGetPointer(matte,kOfxImagePropData,0,(void **)&alpha);
+        correct=alpha && aspect==1.25 && b[2]==640 && b[3]==360 && alpha[100]<0.01f && alpha[140]>0.99f && alpha[500]>0.99f && alpha[540]<0.01f;
+        g_imageEffectSuite->clipReleaseImage(matte);
+        if (!correct) return kOfxStatFailed;
+    }
+    int w=window[2], h=window[3];
+    if (window[0] || window[1] || w<=0 || h<=0 || scale[0]*640!=w || scale[1]*360!=h ||
+        (nativeOnly && (w!=640 || h!=360)) || memcmp(bounds,window,sizeof(bounds)) ||
+        sx!=scale[0] || par!=1. || rod.x2!=640. || rod.y2!=360.) {
+        fprintf(stderr,"grid %d %d %d scale %g %g sx %g PAR %g rod %g %g bounds %d %d\n",
+                nativeOnly,w,h,scale[0],scale[1],sx,par,rod.x2,rod.y2,bounds[2],bounds[3]);
+        return kOfxStatFailed;
+    }
+    if (g_imageEffectSuite->clipGetImage(dest,t,NULL,&dst)) return kOfxStatFailed;
+    void *data=NULL;
+    propGetPointer(dst,kOfxImagePropData,0,&data);
+    propGetInt(dst,kOfxImagePropRowBytes,0,&stride);
+    propGetIntN(dst,kOfxImagePropBounds,4,bounds);
+    propGetDouble(dst,kOfxImagePropPixelAspectRatio,0,&par);
+    int valid=data && !memcmp(window,bounds,sizeof(bounds)) && par==1.25 && stride>=16*w;
+    for (int y=0; valid && y<h; y++) {
+        float *row=(float *)((char *)data+y*stride);
+        for (int x=0; x<w; x++) {
+            row[4*x]=row[4*x+1]=row[4*x+2]=(float)((x*8/w+y*6/h)%2);
+            row[4*x+3]=1.f;
+        }
+    }
+    g_imageEffectSuite->clipReleaseImage(dst);
+    return valid ? kOfxStatOK : kOfxStatFailed;
+}
+static OfxStatus gridFilter(const char *a,const void *h,OfxPropertySetHandle i,OfxPropertySetHandle o)
+{ return gridEntry(a,h,i,o,0); }
+static OfxStatus nativeFilter(const char *a,const void *h,OfxPropertySetHandle i,OfxPropertySetHandle o)
+{ return gridEntry(a,h,i,o,1); }
+static const OfxPlugin grid = { kOfxImageEffectPluginApi, 1, "org.oak.test-plugin.grid", 1, 0, setHost, gridFilter };
+static const OfxPlugin native = { kOfxImageEffectPluginApi, 1, "org.oak.test-plugin.native", 1, 0, setHost, nativeFilter };
 static const OfxPlugin badMask = { kOfxImageEffectPluginApi, 1, "org.oak.test-plugin.badmask", 1, 0, setHost, badMaskFilter };
 static const OfxPlugin maskPlugin = { kOfxImageEffectPluginApi, 1, "org.oak.test-plugin.mask", 1, 0, setHost, maskFilter };
 
@@ -1317,7 +1414,7 @@ static const OfxPlugin temporal = { kOfxImageEffectPluginApi, 1, "org.oak.test-p
 
 OfxExport int OfxGetNumberOfPlugins(void)
 {
-    return 12;
+    return 14;
 }
 
 OfxExport OfxPlugin *OfxGetPlugin(int nth)
@@ -1331,6 +1428,8 @@ OfxExport OfxPlugin *OfxGetPlugin(int nth)
     if (nth == 3)
         return (OfxPlugin *)&test_plugin_interact;
     if (nth == 5) return (OfxPlugin *)&coded;
+    if (nth == 12) return (OfxPlugin *)&grid;
+    if (nth == 13) return (OfxPlugin *)&native;
     if (nth == 11) return (OfxPlugin *)&badMask;
     if (nth == 10) return (OfxPlugin *)&maskPlugin;
     if (nth == 9) return (OfxPlugin *)&legacy;

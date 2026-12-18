@@ -24,7 +24,7 @@ use std::io::Write;
 
 // 25 fps alpha with transparent margins. The host's three-frame trim
 // places sequence zero at source frame three.
-fn media(name: &str, animated: bool) -> String {
+pub(super) fn media(name: &str, animated: bool) -> String {
 	let path = Path::new(&std::env::var_os("OAK_TEST_PROJECT").unwrap())
 		.with_extension(format!("{name}.y4m"));
 	let mut file = std::fs::File::create(&path).unwrap();
