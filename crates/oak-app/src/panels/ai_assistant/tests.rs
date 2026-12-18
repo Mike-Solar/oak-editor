@@ -436,6 +436,8 @@ async fn new_session_resets_a_blank_session_without_asking(cx: &mut TestAppConte
 #[gpui_kit::test]
 async fn a_confirmed_new_session_can_converse_again(cx: &mut TestAppContext) {
 	let _env = env_lock();
+	// Opening a project clears the process-wide SDK undo stack.
+	let _g = crate::oakui::graphops::test_lock();
 	cx.update(|cx| {
 		gpui_kit::init(cx);
 		cx.init_colors();

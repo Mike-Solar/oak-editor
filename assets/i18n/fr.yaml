@@ -929,6 +929,7 @@
 "export.path": "Chemin de sortie"
 "export.sequence": "Séquence"
 "export.run": "Exporter"
+"export.png_hint": "Séquence PNG 16 bits sans audio à partir de _00000.png. Un fichier existant arrête l’export."
 "export.hint": "La séquence est exportée via le chemin d'exportation oaktask ; la progression s'affiche dans la boîte de dialogue."
 "export.progress.title": "Exportation"
 "export.progress.label": "Rendu des images…"

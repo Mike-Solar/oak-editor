@@ -929,6 +929,7 @@
 "export.path": "Ausgabepfad"
 "export.sequence": "Sequenz"
 "export.run": "Exportieren"
+"export.png_hint": "16-Bit-PNG-Sequenz ohne Ton. Beginn bei _00000.png. Vorhandene Dateien stoppen den Export."
 "export.hint": "Die Sequenz wird über den oaktask-Exportpfad exportiert; der Fortschritt wird im Dialog angezeigt."
 "export.progress.title": "Exportieren"
 "export.progress.label": "Frames werden gerendert…"

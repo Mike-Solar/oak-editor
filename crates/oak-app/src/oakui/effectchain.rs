@@ -308,7 +308,7 @@ fn decode_pod_value(value: quercus_engine_rs::node::NodeValue) -> super::engine:
 		6 => EffectValue::Vec2([value.f[0], value.f[1]]),
 		7 => EffectValue::Vec3([value.f[0], value.f[1], value.f[2]]),
 		8 => EffectValue::Vec4(value.f),
-		16 => EffectValue::Combo(value.num),
+		9 => EffectValue::Combo(value.num),
 		kind => EffectValue::Unsupported(format!("POD kind {kind}")),
 	}
 }
@@ -358,7 +358,7 @@ fn pod_from_effect_value(
 		In::Vec2(v) => Ok(pod(6, 0, v)),
 		In::Vec3(v) => Ok(pod(7, 0, v)),
 		In::Vec4(v) => Ok(pod(8, 0, v)),
-		In::Combo(v) => Ok(pod(16, *v, &[])),
+		In::Combo(v) => Ok(pod(9, *v, &[])),
 		In::Text(_) | In::StrCombo(_) => Err("text parameters do not use POD values".into()),
 		In::PushButton => Err("push-button parameters have no value".into()),
 		In::None => Err("a null parameter value is not writable".into()),
@@ -1137,6 +1137,14 @@ mod tests {
 	use crate::widgets::timeline::Frame;
 	use quercus_engine_rs::editor::EditorSession;
 	use quercus_engine_rs::node::{Project, undo_count};
+
+	#[test]
+	fn ofx_choice_pod_uses_wire_tag_not_parameter_type() {
+		let v = EffectValue::Combo(2);
+		let pod = pod_from_effect_value(&v).unwrap();
+		assert_eq!(pod.kind, 9);
+		assert_eq!(decode_pod_value(pod), v);
+	}
 
 	#[test]
 	fn failed_keyframe_replacement_restores_track_and_leaves_no_history_entry() {

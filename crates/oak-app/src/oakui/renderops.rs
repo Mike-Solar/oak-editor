@@ -946,7 +946,8 @@ pub fn encoding_params(
 /// Unlike [`encoding_params`], the container and codecs must match the user's
 /// selection, and size/frame rate/range/bit depth/color come from `settings`
 /// when set. A positive `settings.frame_rate` replaces the sequence rate with
-/// that integer rate (denominator 1); `settings.range` (seconds) wins over
+/// that integer rate except for PNG sequences, which preserve source timing.
+/// Explicit `settings.range` (seconds) wins over
 /// `workarea`; a 10-bit setting maps to pixel format code 1, otherwise 0.
 ///
 /// # Arguments
@@ -957,7 +958,7 @@ pub fn encoding_params(
 ///   frame rate, range in seconds, bit depth, bitrates and color metadata.
 /// * `_path` - reserved for per-output-path overrides; currently unused.
 /// * `workarea` - optional `(in_ts, out_ts)` frame range used when
-///   `settings.range` is absent or invalid.
+///   the dialog selects In/Out via the zero-length range sentinel.
 /// * `length_frames` - fallback length when neither range applies.
 ///
 /// # Errors
@@ -984,16 +985,21 @@ pub fn encoding_params_with_settings(
 				settings.video_codec
 			)
 		})?;
-	let audio_codec = container
-		.audio_codecs()
-		.iter()
-		.find(|c| *c == settings.audio_codec)
-		.ok_or_else(|| {
-			format!(
-				"audio codec {} not supported by {container:?}",
-				settings.audio_codec
-			)
-		})?;
+	let png = container == codec::Format::PNG;
+	let audio_codec = if png {
+		-1
+	} else {
+		container
+			.audio_codecs()
+			.iter()
+			.find(|c| *c == settings.audio_codec)
+			.ok_or_else(|| {
+				format!(
+					"audio codec {} not supported by {container:?}",
+					settings.audio_codec
+				)
+			})?
+	};
 	let (mut width, mut height, rate) = super::graphops::sequence_video_params(p, seq)
 		.ok_or_else(|| "the sequence has no video parameters".to_string())?;
 	if settings.size.0 > 0 && settings.size.1 > 0 {
@@ -1002,7 +1008,7 @@ pub fn encoding_params_with_settings(
 	}
 	let mut rate_num = rate.num.max(1) as i32;
 	let mut rate_den = rate.den.max(1) as i32;
-	if settings.frame_rate > 0.0 {
+	if !png && settings.frame_rate > 0.0 {
 		rate_num = settings.frame_rate.round().max(1.0) as i32;
 		rate_den = 1;
 	}
@@ -1016,7 +1022,7 @@ pub fn encoding_params_with_settings(
 				Rational::new(((out_s - in_s) * fps as f64).round().max(0.0) as i64, fps),
 			)
 		}
-		_ => match workarea.filter(|(s, e)| e > s) {
+		_ => match workarea.filter(|(s, e)| settings.range.is_some() && e > s) {
 			Some((in_ts, out_ts)) => (
 				true,
 				Rational::new(
@@ -1053,7 +1059,7 @@ pub fn encoding_params_with_settings(
 		video_time_base_num: rate_den.max(1),
 		video_time_base_den: rate_num.max(1),
 		video_pixel_format: pixel_format,
-		audio_enabled: true,
+		audio_enabled: !png,
 		audio_codec,
 		audio_sample_rate: EXPORT_SAMPLE_RATE,
 		audio_channel_layout: EXPORT_CHANNEL_LAYOUT,
@@ -1160,7 +1166,44 @@ mod tests {
 	}
 
 	#[test]
+	fn export_png_respects_sequence_rate_and_range() {
+		let _lock = super::super::graphops::test_lock();
+		let p = super::super::graphops::create_project();
+		let seq = super::super::graphops::create_sequence(&p, "PNG");
+		assert!(p.sequence_set_video_params(seq, 64, 36, 25, 1));
+		let build = |range| {
+			encoding_params_with_settings(
+				&p,
+				seq,
+				&oakui::engine::ExportSettings {
+					format: 5,
+					video_codec: 5,
+					range,
+					frame_rate: 50.,
+					..Default::default()
+				},
+				path::Path::new("out.png"),
+				Some((10, 20)),
+				100,
+			)
+			.unwrap()
+		};
+		let all = build(None);
+		assert!(!all.has_custom_range && !all.audio_enabled);
+		assert_eq!(all.video_time_base_den, 25);
+		assert_eq!(all.export_length_num, 4 * all.export_length_den);
+		let part = build(Some((0., 0.)));
+		assert!(part.has_custom_range);
+		assert_eq!(part.custom_range_in_num * 25, 10 * part.custom_range_in_den);
+		assert_eq!(
+			part.custom_range_out_num * 25,
+			20 * part.custom_range_out_den
+		);
+	}
+
+	#[test]
 	fn encoding_params_with_settings_forwards_rate_control_and_quality() {
+		let _lock = super::super::graphops::test_lock();
 		let project = super::super::graphops::create_project();
 		let seq = super::super::graphops::create_sequence(&project, "ExportRateControlSeq");
 		let out_path = path::Path::new("out.mp4");

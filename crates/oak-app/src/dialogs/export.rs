@@ -538,7 +538,12 @@ impl ExportDialogContent {
 		let w = self.resolution_w.read(cx).value().to_f64().round() as i32;
 		let h = self.resolution_h.read(cx).value().to_f64().round() as i32;
 		let size = if w > 0 && h > 0 { (w, h) } else { (0, 0) };
-		let frame_rate = self.frame_rate.read(cx).value().to_f64();
+		let png = self.active_format == quercus_engine_rs::codec::Format::PNG as i32;
+		let frame_rate = if png {
+			0.
+		} else {
+			self.frame_rate.read(cx).value().to_f64()
+		};
 		let video_bitrate = self.bitrate.read(cx).value().to_f64().round() as i64;
 		let rate_control = if codec_supports_quality_control(video_codec) {
 			self.rate_control.read(cx).selected().unwrap_or(0).min(2) as i32
@@ -558,7 +563,13 @@ impl ExportDialogContent {
 			rate_control,
 			video_quality,
 			audio_bitrate: 0,
-			bit_depth: if hdr { 10 } else { 8 },
+			bit_depth: if png {
+				16
+			} else if hdr {
+				10
+			} else {
+				8
+			},
 			color_primaries: if hdr { 9 } else { 1 },
 			color_transfer: if hdr { 16 } else { 1 },
 			color_space: if hdr { 9 } else { 1 },
@@ -594,6 +605,7 @@ impl Render for ExportDialogContent {
 	fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
 		let colors = cx.default_colors().clone();
 		let video_codec = self.active_video_codec(cx);
+		let png = self.active_format == quercus_engine_rs::codec::Format::PNG as i32;
 		let supports_quality = codec_supports_quality_control(video_codec);
 		let rate_control = if supports_quality {
 			self.rate_control.read(cx).selected().unwrap_or(0)
@@ -631,16 +643,23 @@ impl Render for ExportDialogContent {
 				i18n::tr("export.video_codec").into(),
 				self.video_codec.clone(),
 			))
-			.child(form_row(
-				&colors,
-				i18n::tr("export.audio_codec").into(),
-				self.audio_codec.clone(),
-			))
-			.child(form_row(
-				&colors,
-				i18n::tr("export.color").into(),
-				self.color.clone(),
-			))
+			.children((!png).then(|| {
+				div()
+					.flex()
+					.flex_col()
+					.gap_3()
+					.w_full()
+					.child(form_row(
+						&colors,
+						i18n::tr("export.audio_codec").into(),
+						self.audio_codec.clone(),
+					))
+					.child(form_row(
+						&colors,
+						i18n::tr("export.color").into(),
+						self.color.clone(),
+					))
+			}))
 			.child(form_row(
 				&colors,
 				i18n::tr("export.range").into(),
@@ -656,17 +675,26 @@ impl Render for ExportDialogContent {
 					.child(div().text_color(colors.disabled).text_xs().child("×"))
 					.child(self.resolution_h.clone()),
 			))
-			.child(form_row(
-				&colors,
-				i18n::tr("export.framerate").into(),
-				self.frame_rate.clone(),
-			))
-			.child(form_row(
-				&colors,
-				i18n::tr("export.rate_control").into(),
-				self.rate_control.clone(),
-			))
-			.child(quality_row)
+			.children((!png).then(|| {
+				form_row(
+					&colors,
+					i18n::tr("export.framerate").into(),
+					self.frame_rate.clone(),
+				)
+			}))
+			.children((!png).then(|| {
+				div()
+					.flex()
+					.flex_col()
+					.gap_3()
+					.w_full()
+					.child(form_row(
+						&colors,
+						i18n::tr("export.rate_control").into(),
+						self.rate_control.clone(),
+					))
+					.child(quality_row)
+			}))
 			.child(form_row(
 				&colors,
 				i18n::tr("export.path").into(),
@@ -676,7 +704,11 @@ impl Render for ExportDialogContent {
 				div()
 					.text_color(colors.disabled)
 					.text_xs()
-					.child(i18n::tr("export.hint")),
+					.child(i18n::tr(if png {
+						"export.png_hint"
+					} else {
+						"export.hint"
+					})),
 			)
 	}
 }

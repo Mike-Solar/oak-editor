@@ -929,6 +929,7 @@
 "export.path": "出力先"
 "export.sequence": "シーケンス"
 "export.run": "書き出し"
+"export.png_hint": "音声なしの16ビットPNG連番。_00000.png から開始し、既存のファイルがあれば停止します。"
 "export.hint": "シーケンスはoaktaskの書き出しパスを通じて書き出されます。進捗はダイアログに表示されます。"
 "export.progress.title": "書き出し中"
 "export.progress.label": "フレームをレンダリング中…"

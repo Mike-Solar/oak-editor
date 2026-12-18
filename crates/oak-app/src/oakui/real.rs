@@ -8942,24 +8942,25 @@ mod session_smoke_tests {
 					assert_eq!(engine.clock_frame(Monitor::Program, cx), Frame(expected));
 					assert_eq!(engine.program_playhead_ts(), expected);
 					// Wait for the same worker and display cache used by the panel.
-					engine.schedule_full_res(Monitor::Program, cx);
 					let start = std::time::Instant::now();
-					let image = loop {
+					loop {
 						engine.drain_full_res();
-						if let Some(image) = engine
+						// Reading the viewer can invalidate an old display transform or
+						// present a newly ready proxy. Check the image actually presented.
+						let displayed = engine.cpu_frame(Monitor::Program, cx);
+						if engine
 							.cpu_frame_cache
 							.lock()
 							.unwrap()
 							.get(&Monitor::Program)
-							.and_then(|entry| entry.image_for(expected))
-							.cloned()
+							.is_some_and(|entry| entry.matches_display(expected, &displayed))
 						{
-							break image;
+							break;
 						}
 						assert!(start.elapsed().as_secs() < 15, "missing frame {expected}");
+						engine.schedule_full_res(Monitor::Program, cx);
 						std::thread::sleep(std::time::Duration::from_millis(5));
-					};
-					assert!(Arc::ptr_eq(&image, &engine.cpu_frame(Monitor::Program, cx)));
+					}
 					assert_eq!(engine.clock_frame(Monitor::Source, cx), Frame(0));
 				}
 				assert_eq!(send(b'1'), 0);
@@ -9562,3 +9563,6 @@ mod session_smoke_tests {
 		});
 	}
 }
+
+#[cfg(test)]
+mod real_matrix;

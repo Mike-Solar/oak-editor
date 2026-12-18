@@ -145,6 +145,35 @@ pub(super) fn check(editor: &EditorSession, seq: NodeId, host: NodeId, worker: b
 		}
 	};
 	capture(&p, seq, 0.);
+	// Exercise the sequence encoder with the same translucent F32 ramp.
+	let sequence_path = path.with_extension("sequence_[##].png");
+	let params = task::EncodingParams {
+		format: 5,
+		video_enabled: true,
+		video_codec: 5,
+		video_width: 640,
+		video_height: 360,
+		video_time_base_num: 1001,
+		video_time_base_den: 24000,
+		export_length_num: 1001,
+		export_length_den: 12000,
+		..Default::default()
+	};
+	let job = task::export(&p, seq, sequence_path.to_str().unwrap(), &params).unwrap();
+	assert!(job.wait(), "{}", job.error());
+	let reference = image::open(&path).unwrap().into_rgba16();
+	for i in 0..2 {
+		let img = image::open(path.with_extension(format!("sequence_{i:02}.png"))).unwrap();
+		let out = img.as_rgba16().unwrap();
+		assert_eq!(out.dimensions(), reference.dimensions());
+		assert!(
+			out.as_raw()
+				.iter()
+				.zip(reference.as_raw())
+				.all(|(a, b)| a.abs_diff(*b) <= 2)
+		);
+	}
+	assert!(!path.with_extension("sequence_02.png").exists());
 	for (name, steps) in [
 		("bytecopy", 255.),
 		("shortcopy", 65535.),

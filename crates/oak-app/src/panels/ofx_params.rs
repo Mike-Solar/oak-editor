@@ -4010,6 +4010,10 @@ impl<E: AppEngine> OfxParamsView<E> {
 	) -> Option<gpui_kit::Bounds<gpui_kit::Pixels>> {
 		self.custom.get(name)?.read(cx).bounds.get()
 	}
+	pub(crate) fn matrix_control(&self, id: &str) -> bool {
+		self.controls.iter().any(|c| c.input_id == id)
+			&& self.schema.iter().any(|s| s.id == id && s.enabled())
+	}
 	pub(crate) fn animation_metadata_updated(&self) -> bool {
 		self.schema
 			.iter()

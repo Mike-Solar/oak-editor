@@ -929,6 +929,7 @@
 "export.path": "Caminho de saída"
 "export.sequence": "Sequência"
 "export.run": "Exportar"
+"export.png_hint": "Sequência PNG de 16 bits sem áudio a partir de _00000.png. Arquivos existentes interrompem a exportação."
 "export.hint": "A sequência é exportada pelo caminho de exportação do oaktask; o progresso é exibido no diálogo."
 "export.progress.title": "Exportando"
 "export.progress.label": "Renderizando quadros…"

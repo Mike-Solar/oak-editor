@@ -927,6 +927,7 @@
 "export.path": "输出路径"
 "export.sequence": "序列"
 "export.run": "导出"
+"export.png_hint": "16 位 PNG 序列，不含音频。帧文件从 _00000.png 开始，遇到已有文件会停止导出。"
 "export.hint": "序列通过 oaktask 导出路径导出；进度显示在对话框中。"
 "export.progress.title": "正在导出"
 "export.progress.label": "正在渲染帧…"

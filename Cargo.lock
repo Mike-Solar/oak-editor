@@ -6874,6 +6874,7 @@ name = "quercus-codec"
 version = "0.7.2"
 dependencies = [
  "ffmpeg-next",
+ "png 0.18.1",
  "quercus-core",
  "quercus-ffmpeg-link",
  "subparse",

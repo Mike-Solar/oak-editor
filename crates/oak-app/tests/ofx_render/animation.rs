@@ -107,7 +107,23 @@ pub(super) fn check(editor: &EditorSession, seq: NodeId, host: NodeId, worker: b
 	assert!(!params().iter().any(|p| p.input_id == "debug"));
 	assert!(redo());
 	dynamic();
+	use oakapp::oakui::engine::EffectValue;
+	effectchain::set_sdk_input_value_at_time(editor, node, "mode", time(3), EffectValue::Combo(2))
+		.unwrap();
+	assert_eq!(
+		params()
+			.into_iter()
+			.find(|p| p.input_id == "mode")
+			.unwrap()
+			.value
+			.to_double(),
+		2.
+	);
 	let check = |p: &Project, viewer, node, f| {
+		assert_eq!(
+			p.value_at_time(node, "mode", -1, time(f + 3)).unwrap().num,
+			2
+		);
 		let want = expected(f);
 		let got = ["gain", "position", "tint"]
 			.into_iter()
