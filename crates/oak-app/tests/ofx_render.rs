@@ -27,6 +27,8 @@ use quercus_engine_rs::{
 };
 use std::{path::Path, process::Command};
 
+#[path = "ofx_render/backend.rs"]
+mod backend;
 #[path = "ofx_render/depth.rs"]
 mod depth;
 #[path = "ofx_render/geometry.rs"]
@@ -85,18 +87,54 @@ fn oak_ofx_render() {
 		"geometry-worker",
 		"depth",
 		"depth-worker",
+		"policy",
+		"policy-worker",
+		"cl-probe",
+		"cl-loader",
+		"cl-empty",
+		"device",
+		"device-worker",
 		"lifecycle",
 		"single",
 		"inline",
 		"worker",
 		"missing",
 	] {
+		if mode.starts_with("device") && std::env::var_os("OAK_OFX_DEVICE").is_none() {
+			eprintln!("SKIP {mode}: no OAK_OFX_DEVICE requested");
+			continue;
+		}
 		let worker = if mode == "missing" {
 			root.join("missing-worker")
 		} else {
 			env!("CARGO_BIN_EXE_quercus-worker").into()
 		};
 		let mut command = Command::new(std::env::current_exe().unwrap());
+		if mode.starts_with("policy") {
+			command.env_remove("QUERCUS_OFX_OPENCL");
+		}
+		if matches!(mode, "cl-loader" | "cl-empty") {
+			if !cfg!(target_os = "linux") {
+				continue;
+			}
+			let dir = Path::new(env!("OUT_DIR")).join(mode);
+			assert!(dir.join("libOpenCL.so.1").is_file());
+			let paths = std::env::var_os("LD_LIBRARY_PATH").unwrap_or_default();
+			command.env(
+				"LD_LIBRARY_PATH",
+				std::env::join_paths(std::iter::once(dir).chain(std::env::split_paths(&paths)))
+					.unwrap(),
+			);
+		}
+		if mode.starts_with("device") {
+			command.env(
+				"OAK_TEST_PLUGIN_INTERACT_MARKER",
+				root.join(format!("{mode}.log")),
+			);
+		}
+		if mode.starts_with("cl-") {
+			command.env("QUERCUS_OFX_OPENCL", "1");
+		}
 		if matches!(mode, "single" | "lifecycle") {
 			command
 				.env("OAK_TEST_LIFECYCLE", root.join(format!("{mode}.txt")))
@@ -183,14 +221,17 @@ fn run(mode: &str) {
 		(oakapp::oakui::ofx::update_project(&project, sequence).unwrap() - 1001. / 2400.).abs()
 			< 1e-9
 	);
-	if mode.starts_with("depth")
+	if backend::mode(mode)
+		|| mode.starts_with("depth")
 		|| mode.starts_with("geometry")
 		|| mode.starts_with("mask")
 		|| mode.starts_with("temporal")
 		|| mode.starts_with("ordered")
 		|| mode.starts_with("retime")
 	{
-		if mode.starts_with("depth") {
+		if backend::mode(mode) {
+			backend::check(&editor, sequence, host, worker, mode);
+		} else if mode.starts_with("depth") {
 			depth::check(&editor, sequence, host, worker);
 		} else if mode.starts_with("geometry") {
 			geometry::check(&editor, sequence, host, worker);

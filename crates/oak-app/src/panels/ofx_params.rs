@@ -2316,6 +2316,17 @@ impl<E: AppEngine> Render for OfxParamsView<E> {
 
 		self.custom.sync(&self.engine, self.effect, window, cx);
 		let mut body = div().flex().flex_col().gap_1().p_2();
+		if let Some((handle, _)) = self.engine.read(cx).ofx_control_target(self.effect, cx) {
+			use quercus_engine_rs::ofx;
+			let policy = ofx::backend_report(None).unwrap_or_default();
+			let last = ofx::backend_report(Some(handle)).unwrap_or_else(|| "unknown".into());
+			body = body.child(
+				div()
+					.text_xs()
+					.text_color(colors.disabled)
+					.child(format!("OFX · {policy}\nLast local action · {last}")),
+			);
+		}
 		let mut last_section: Option<(String, String)> = None;
 		for index in 0..self.controls.len() {
 			let control = &self.controls[index];

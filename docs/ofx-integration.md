@@ -117,3 +117,42 @@ The deterministic ramp covers transparent black, half coverage and blue
 at 1.375. Absolute working tolerance is 0.000002 after expected integer
 rounding or 0.0005 for Half. Decoded PNG tolerates two 16-bit codes per
 channel after the project output transform.
+
+### Backend diagnostics (#42)
+
+Launch Oak or oak-cli with the desired environment. Set it before project
+load and restart after changes. Workers inherit the launch environment.
+
+* OpenCL is off by default. Only `QUERCUS_OFX_OPENCL=1` requests it. Quercus
+  probes the GPU, context, OpenCL 1.1 compiler and queue. This path supports
+  buffers only. It never advertises OpenCL images.
+* CUDA is probed automatically. Set `QUERCUS_OFX_GL=1` for optional GL
+  effects. GL-only effects can require the context without this flag.
+  A Metal viewer does not provide OFX Metal render actions.
+* Read startup diagnostics and the effect inspector for policy and the most
+  recent completed local action. Unknown means no observed local dispatch.
+  Worker stderr reports its PID, plugin and dispatch changes. No result
+  is inferred from the editor GPU. Check the worker log for remote fallback
+  reasons. If no backend is permitted, disable the effect or install its
+  required driver. A failed render must not become a cached purple frame.
+
+Run `cargo test --locked -p oak-app --test ofx_render -- --nocapture`
+for CPU fallback, unavailable-device, cancellation and worker restart.
+For actual dispatch, repeat with one of these startup environments.
+
+| Fixture | Environment |
+| --- | --- |
+| GL texture | `OAK_OFX_DEVICE=gl QUERCUS_OFX_GL=1 QUERCUS_OFX_GL_TRACE=1` |
+| CUDA buffer | `OAK_OFX_DEVICE=cuda` |
+| OpenCL buffer and rejected program | `OAK_OFX_DEVICE=opencl QUERCUS_OFX_OPENCL=1` |
+
+The device tests require real dispatch and absolute error below 0.0001
+against the reference, inline and in a worker. Unselected hardware is
+skipped. The probes do not establish third-party compatibility.
+
+Linux x86-64 fixture evidence for #42 (2026-12-19) — GeForce RTX 5070 Ti,
+NVIDIA 620.85.02, CUDA driver API 13050, GL 3.2.0 NVIDIA 620.85.02. CUDA,
+GL and OpenCL passed in-process and worker pixel checks. OpenCL used
+Arch opencl-nvidia 620.85.02-1 via a test-only ICD directory. The deliberately
+invalid program was rejected and the CPU retry passed on both paths. No
+Metal dispatch was tested or advertised.

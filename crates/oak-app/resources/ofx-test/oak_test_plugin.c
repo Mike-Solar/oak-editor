@@ -70,10 +70,18 @@ static const char *marker_env(const char *name)
 #include "ofxProgress.h"
 #include "ofxProperty.h"
 
-/* GL 端到端测试的真实绘制需要 GL 命令（仅 macOS 有真实 CGL 桥；
- * Linux/Windows 的 GL 桥是 stub，绘制代码随 __APPLE__ 排除）。 */
 #ifdef __APPLE__
 #include <OpenGL/gl.h>
+#else
+#ifdef _WIN32
+#define GLCALL __stdcall
+#else
+#define GLCALL
+#endif
+extern void GLCALL glClearColor(float,float,float,float);
+extern void GLCALL glClear(unsigned int);
+extern const unsigned char *GLCALL glGetString(unsigned int);
+#define GL_COLOR_BUFFER_BIT 0x4000
 #endif
 
 /* kOfxImageEffectGLFormatRGBA 在 vendored ofxOpenGLRender.h 是 stub
@@ -563,15 +571,16 @@ static OfxStatus actionGLDetached(OfxImageEffectHandle handle)
 
 /* GL render：经 OpenGL suite 取 Source 与 Output 纹理并上报索引
  * （宿主侧测试经 message 捕获断言）。GL 未使能时回退 CPU render。 */
-static void draw_gl_test_pattern(void)
-{
-#ifdef __APPLE__
-    /* 把当前绑定帧缓冲（宿主为输出帧挂的 FBO）清成已知颜色。 */
-    glClearColor(0.1f, 0.2f, 0.3f, 1.0f);
+static void interact_record(const char *fmt, ...);
+static int draw_gl_test_pattern(void) {
+    const unsigned char *renderer=glGetString(0x1f01);
+    const unsigned char *version=glGetString(0x1f02);
+    if (!renderer || !*renderer || !version || !*version) return 0;
+    fprintf(stderr,"OFX GL_RENDERER=%s GL_VERSION=%s\n",renderer,version);
+    interact_record("GL_RENDERER=%s GL_VERSION=%s\n",renderer,version);
+    glClearColor(0.1f,0.2f,0.3f,1.0f);
     glClear(GL_COLOR_BUFFER_BIT);
-#else
-    (void)0;
-#endif
+    return 1;
 }
 
 static OfxStatus actionRenderGL(OfxImageEffectHandle inst, OfxPropertySetHandle inArgs)
@@ -595,7 +604,7 @@ static OfxStatus actionRenderGL(OfxImageEffectHandle inst, OfxPropertySetHandle 
     if (st != kOfxStatOK)
         return st;
     OfxPropertySetHandle tex = NULL;
-    st = g_glSuite->clipLoadTexture(clip, time, GL_FORMAT_RGBA, NULL, &tex);
+    st = g_glSuite->clipLoadTexture(clip, time, kOfxBitDepthFloat, NULL, &tex);
     if (st != kOfxStatOK)
         return st;
     int src_index = 0;
@@ -627,7 +636,7 @@ static OfxStatus actionRenderGL(OfxImageEffectHandle inst, OfxPropertySetHandle 
     /* 真实绘制：把宿主已绑定的输出 FBO 清成已知颜色
      * (0.1, 0.2, 0.3, 1.0)——宿主 glReadPixels 回读后应得到该颜色，
      * 这是"插件真实走 GL 路径且输出正确"的端到端证据。 */
-    draw_gl_test_pattern();
+    if (!draw_gl_test_pattern()) return kOfxStatFailed;
 
     return kOfxStatOK;
 }
@@ -1487,9 +1496,10 @@ DEPTH_ENTRY(halfcopy,Half,2,0)
 DEPTH_ENTRY(floatcopy,Float,4,0)
 DEPTH_ENTRY(byteidentity,Byte,1,2)
 
+#include "backend.h"
 OfxExport int OfxGetNumberOfPlugins(void)
 {
-    return 20;
+    return 24;
 }
 
 OfxExport OfxPlugin *OfxGetPlugin(int nth)
@@ -1503,6 +1513,10 @@ OfxExport OfxPlugin *OfxGetPlugin(int nth)
     if (nth == 3)
         return (OfxPlugin *)&test_plugin_interact;
     if (nth == 5) return (OfxPlugin *)&coded;
+    if (nth == 20) return (OfxPlugin *)&clcopyPlugin;
+    if (nth == 21) return (OfxPlugin *)&clonlyPlugin;
+    if (nth == 22) return (OfxPlugin *)&clfailPlugin;
+    if (nth == 23) return (OfxPlugin *)&cudacopyPlugin;
     if (nth == 14) return (OfxPlugin *)&rampPlugin;
     if (nth == 15) return (OfxPlugin *)&bytecopyPlugin;
     if (nth == 16) return (OfxPlugin *)&shortcopyPlugin;

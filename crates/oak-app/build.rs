@@ -57,12 +57,12 @@ fn main() {
 	// it here too — the test assembles a plugin bundle from the app's
 	// OUT_DIR.
 	println!("cargo:rerun-if-changed=resources/ofx-test/oak_test_plugin.c");
+	println!("cargo:rerun-if-changed=resources/ofx-test/backend.h");
 	build_test_plugin(&os);
 }
 
 /// Compiles the minimal OFX test plugin as a shared library into
-/// `$OUT_DIR/oak_test_plugin.{dylib,so}` (copied from the engine test fixture). Only the interact branch of the plugin is exercised by the
-/// app-side tests; the GL parts are macOS-gated inside the C source.
+/// `$OUT_DIR/oak_test_plugin.{dylib,so}`.
 fn build_test_plugin(os: &str) {
 	use std::process::Command;
 	let out = std::env::var("OUT_DIR").expect("OUT_DIR");
@@ -83,6 +83,28 @@ fn build_test_plugin(os: &str) {
 	if os == "macos" {
 		args.push("-framework".into());
 		args.push("OpenGL".into());
+	}
+	if os == "linux" {
+		args.extend(["-l:libGL.so.1".into(), "-ldl".into()]);
+		println!("cargo:rerun-if-changed=resources/ofx-test/cl_probe.c");
+		for mode in ["cl-loader", "cl-empty"] {
+			let dir = std::path::Path::new(&out).join(mode);
+			std::fs::create_dir_all(&dir).unwrap();
+			let mut compile = Command::new(&cc);
+			if mode == "cl-empty" {
+				compile.arg("-DNO_PLATFORM");
+			}
+			assert!(
+				compile
+					.args(["-shared", "-fPIC", "resources/ofx-test/cl_probe.c", "-o"])
+					.arg(dir.join("libOpenCL.so.1"))
+					.status()
+					.unwrap()
+					.success()
+			);
+		}
+	} else if os == "windows" {
+		args.push("-lopengl32".into());
 	}
 	let status = Command::new(&cc)
 		.args(&args)

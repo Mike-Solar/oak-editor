@@ -138,6 +138,9 @@ pub fn cancel_plugin_render() {
 /// the active-viewer provider. Returns the number of plugin node types
 /// registered (0 when no plugins were discovered or the scan failed).
 pub fn init() -> usize {
+	if let Some(policy) = quercus_engine_rs::ofx::backend_report(None) {
+		log::info!("[ofx] {policy}");
+	}
 	if quercus_engine_rs::ofx::scan().is_none() {
 		eprintln!("[ofx] plugin scan failed");
 	}
