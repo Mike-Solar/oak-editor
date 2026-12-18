@@ -1453,6 +1453,22 @@ impl RealEngine {
 		}
 	}
 
+	/// Clears buffered playback audio and replaces the completion channel so
+	/// any in-flight chunk from before a seek or mix edit is discarded even
+	/// when its timestamp matches the new window.
+	fn reset_program_audio(&mut self, frame: i64) {
+		self.audio_playback = None;
+		let _ = quercus_engine_rs::audio::clear_buffered_output();
+		let _ = quercus_engine_rs::audio::reset_output_clock();
+		let (audio_tx, audio_rx) = mpsc::channel();
+		*self.audio_tx.lock().unwrap_or_else(|e| e.into_inner()) = audio_tx;
+		*self.audio_rx.lock().unwrap_or_else(|e| e.into_inner()) = audio_rx;
+		self.audio_prefetch
+			.lock()
+			.unwrap_or_else(|e| e.into_inner())
+			.reset(frame, 1);
+	}
+
 	/// Stop program playback: clear the play flag and silence the audio
 	/// output (drop the queued samples and re-anchor the output clock so
 	/// a later play() starts clean). Shared by [`AppEngine::pause`] and
@@ -2285,19 +2301,6 @@ impl RealEngine {
 		self.clear_multicam_frames();
 	}
 
-	fn reset_program_audio(&mut self, frame: Frame) {
-		self.audio_playback = None;
-		let _ = quercus_engine_rs::audio::clear_buffered_output();
-		let _ = quercus_engine_rs::audio::reset_output_clock();
-		let (audio_tx, audio_rx) = mpsc::channel();
-		*self.audio_tx.lock().unwrap_or_else(|e| e.into_inner()) = audio_tx;
-		*self.audio_rx.lock().unwrap_or_else(|e| e.into_inner()) = audio_rx;
-		self.audio_prefetch
-			.lock()
-			.unwrap_or_else(|e| e.into_inner())
-			.reset(frame.0, 1);
-	}
-
 	/// The bin entry's proxy badge (角标): the footage's proxy lifecycle
 	/// mapped onto the widget's badge enum; folders and footage without
 	/// proxy state get none.
@@ -3023,7 +3026,7 @@ impl RealEngine {
 		self.sequence = None;
 		// The audio prefetch belongs to the dropped project's sequence time:
 		// invalidate it so the next playback restarts the submission cursor.
-		self.reset_program_audio(Frame::ZERO);
+		self.reset_program_audio(0);
 		// The sequence an in-flight full-res job may still be rendering is
 		// gone (the job holds its own project `Arc`, so it stays valid, but
 		// its frame belongs to the dropped project): mark it stale.
@@ -3195,9 +3198,8 @@ impl RealEngine {
 		self.refresh_sequence_info();
 		self.rebuild_timeline();
 		self.invalidate_rendered_frames();
-		if self.program_playing {
-			self.reset_program_audio(self.program_clock.read(cx).transport.frame());
-		}
+		let frame = self.program_clock.read(cx).transport.frame().0;
+		self.reset_program_audio(frame);
 		self.push_graph_snapshot();
 		cx.notify();
 	}
@@ -3222,9 +3224,8 @@ impl RealEngine {
 				Ok(())
 			}
 			Err(err) => {
-				if self.program_playing {
-					self.reset_program_audio(self.program_clock.read(cx).transport.frame());
-				}
+				let frame = self.program_clock.read(cx).transport.frame().0;
+				self.reset_program_audio(frame);
 				Err(err)
 			}
 		}
@@ -3304,6 +3305,7 @@ impl RealEngine {
 		// The muted flag doubles as the video/subtitle visibility toggle
 		// (Olive parity: the eye button flips `muted`).
 		let muted = project.track_muted(track);
+		let solo = project.track_solo(track);
 		let locked = project.track_locked(track);
 		RealTrack {
 			kind: track_kind_of(kind),
@@ -3311,7 +3313,7 @@ impl RealEngine {
 			height,
 			locked,
 			muted,
-			solo: false,
+			solo,
 			visible: !muted,
 			clips,
 			track,
@@ -3516,6 +3518,7 @@ impl RealEngine {
 	/// Applies an edit command's result, then refreshes the snapshots and
 	/// repaints.
 	fn apply_edit(&mut self, result: Result<(), String>, what: &str, cx: &mut Context<Self>) {
+		let ok = result.is_ok();
 		if let Err(error) = result {
 			println!("[real engine] {what} failed: {error}");
 		}
@@ -3525,6 +3528,10 @@ impl RealEngine {
 		// and so are any in-flight full-res renders and pre-render windows
 		// (M12 P5a / M15 S2).
 		self.invalidate_rendered_frames();
+		if ok {
+			let frame = self.program_clock.read(cx).transport.frame().0;
+			self.reset_program_audio(frame);
+		}
 		self.push_graph_snapshot();
 		cx.notify();
 	}
@@ -3567,7 +3574,7 @@ impl EngineGateway for RealEngine {
 			// dedup guard could suppress the re-push of the seek target).
 			// The audio master anchor is dropped too — the next play run
 			// re-anchors at its own first push.
-			self.reset_program_audio(frame);
+			self.reset_program_audio(frame.0);
 		}
 		self.mirror_program_playhead(cx);
 		self.update_ofx_viewer_time(cx);
@@ -4878,8 +4885,7 @@ impl AppEngine for RealEngine {
 			TimelineEvent::TrackToggleRequested { track, toggle } => {
 				// The header toggles map onto the undoable track flag
 				// setters. The muted flag doubles as the video/subtitle
-				// visibility toggle (Olive parity); the model has no solo
-				// flag yet, so solo requests are inert.
+				// visibility toggle (Olive parity).
 				let (Some(t), Some(project)) = (self.tracks.get(*track), self.project.clone())
 				else {
 					return;
@@ -4894,7 +4900,9 @@ impl AppEngine for RealEngine {
 					TrackHeaderEvent::ToggleVisibility => {
 						graphops::set_track_muted(&project, t.track, t.visible)
 					}
-					TrackHeaderEvent::ToggleSolo => Ok(()),
+					TrackHeaderEvent::ToggleSolo => {
+						graphops::set_track_solo(&project, t.track, !t.solo)
+					}
 				};
 				self.apply_edit(result, "toggle track flag", cx);
 			}
@@ -8678,6 +8686,197 @@ mod session_smoke_tests {
 			});
 			let edges = engine.read(app).edges();
 			assert_eq!(edges.iter().filter(|edge| edge.to_node == merge).count(), 2);
+		});
+	}
+
+	#[gpui_kit::test]
+	async fn real_engine_track_solo_toggles_and_undoes(cx: &mut TestAppContext) {
+		let _lock = crate::oakui::graphops::test_lock();
+		cx.update(|cx| {
+			gpui_kit::init(cx);
+			cx.init_colors();
+		});
+		let engine = cx.update(|cx| cx.new(RealEngine::create));
+		cx.update(|app| {
+			engine.update(app, |engine, cx| engine.new_project(cx));
+			let (audio_idx, video_idx) = {
+				let e = engine.read(app);
+				let audio = (0..e.track_count())
+					.find(|&i| {
+						e.track(i)
+							.is_some_and(|t| t.kind() == crate::widgets::timeline::TrackKind::Audio)
+					})
+					.expect("default project has an audio track");
+				let video = (0..e.track_count())
+					.find(|&i| {
+						e.track(i)
+							.is_some_and(|t| t.kind() == crate::widgets::timeline::TrackKind::Video)
+					})
+					.expect("default project has a video track");
+				(audio, video)
+			};
+
+			assert!(
+				!engine
+					.read(app)
+					.track(audio_idx)
+					.expect("audio track")
+					.is_solo()
+			);
+			engine.update(app, |engine, cx| {
+				engine.apply_timeline_event(
+					&TimelineEvent::TrackToggleRequested {
+						track: audio_idx,
+						toggle: crate::widgets::timeline::TrackHeaderEvent::ToggleSolo,
+					},
+					cx,
+				);
+			});
+			assert!(
+				engine
+					.read(app)
+					.track(audio_idx)
+					.expect("audio track")
+					.is_solo()
+			);
+
+			engine.update(app, |engine, cx| engine.undo(cx));
+			assert!(
+				!engine
+					.read(app)
+					.track(audio_idx)
+					.expect("audio track")
+					.is_solo()
+			);
+
+			engine.update(app, |engine, cx| engine.redo(cx));
+			assert!(
+				engine
+					.read(app)
+					.track(audio_idx)
+					.expect("audio track")
+					.is_solo()
+			);
+
+			engine.update(app, |engine, cx| {
+				engine.apply_timeline_event(
+					&TimelineEvent::TrackToggleRequested {
+						track: audio_idx,
+						toggle: crate::widgets::timeline::TrackHeaderEvent::ToggleSolo,
+					},
+					cx,
+				);
+			});
+			assert!(
+				!engine
+					.read(app)
+					.track(audio_idx)
+					.expect("audio track")
+					.is_solo()
+			);
+
+			// Non-audio tracks ignore solo requests and remain unsoloed.
+			engine.update(app, |engine, cx| {
+				engine.apply_timeline_event(
+					&TimelineEvent::TrackToggleRequested {
+						track: video_idx,
+						toggle: crate::widgets::timeline::TrackHeaderEvent::ToggleSolo,
+					},
+					cx,
+				);
+			});
+			assert!(
+				!engine
+					.read(app)
+					.track(video_idx)
+					.expect("video track")
+					.is_solo()
+			);
+		});
+	}
+
+	#[gpui_kit::test]
+	async fn real_engine_track_solo_resets_audio_prefetch_and_drops_stale_chunks(
+		cx: &mut TestAppContext,
+	) {
+		let _lock = crate::oakui::graphops::test_lock();
+		cx.update(|cx| {
+			gpui_kit::init(cx);
+			cx.init_colors();
+		});
+		let engine = cx.update(|cx| cx.new(RealEngine::create));
+		let dummy_audio = || crate::oakui::renderops::RenderedAudio {
+			data: vec![0.25; 96],
+			sample_rate: 48_000,
+			channel_count: 2,
+		};
+		cx.update(|app| {
+			engine.update(app, |engine, cx| engine.new_project(cx));
+			let audio_idx = {
+				let e = engine.read(app);
+				(0..e.track_count())
+					.find(|&i| {
+						e.track(i)
+							.is_some_and(|t| t.kind() == crate::widgets::timeline::TrackKind::Audio)
+					})
+					.expect("default project has an audio track")
+			};
+
+			let stale_tx = {
+				let e = engine.read(app);
+				let mut st = e.audio_prefetch.lock().unwrap();
+				st.reset(0, 1);
+				st.next_submit = 2;
+				st.insert(0, dummy_audio());
+				st.insert(1, dummy_audio());
+				assert_eq!(st.buffered.len(), 2);
+				e.audio_tx.lock().unwrap().clone()
+			};
+
+			engine.update(app, |engine, cx| {
+				engine.apply_timeline_event(
+					&TimelineEvent::TrackToggleRequested {
+						track: audio_idx,
+						toggle: crate::widgets::timeline::TrackHeaderEvent::ToggleSolo,
+					},
+					cx,
+				);
+			});
+
+			// Solo resets the queued prefetch and rejects late completions for
+			// the same timestamp from the pre-solo channel.
+			let _ = stale_tx.send((0, dummy_audio()));
+			let after_solo_tx = {
+				let e = engine.read(app);
+				assert!(
+					e.audio_prefetch.lock().unwrap().buffered.is_empty(),
+					"solo must clear already-buffered audio chunks"
+				);
+				assert!(
+					e.audio_rx.lock().unwrap().try_recv().is_err(),
+					"stale worker completion for frame 0 must be discarded"
+				);
+				e.audio_tx.lock().unwrap().clone()
+			};
+
+			// Fresh chunks sent on the current channel still arrive.
+			after_solo_tx
+				.send((0, dummy_audio()))
+				.expect("current audio channel stays open");
+			assert!(engine.read(app).audio_rx.lock().unwrap().try_recv().is_ok());
+
+			// Undo also resets the queue and rotates the channel.
+			{
+				let e = engine.read(app);
+				let mut st = e.audio_prefetch.lock().unwrap();
+				st.next_submit = 1;
+				st.insert(0, dummy_audio());
+			}
+			engine.update(app, |engine, cx| engine.undo(cx));
+			let _ = after_solo_tx.send((0, dummy_audio()));
+			let e = engine.read(app);
+			assert!(e.audio_prefetch.lock().unwrap().buffered.is_empty());
+			assert!(e.audio_rx.lock().unwrap().try_recv().is_err());
 		});
 	}
 }

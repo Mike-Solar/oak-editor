@@ -37,6 +37,8 @@
 //!   video/audio/export task drivers.
 //! * [`transport`] — the play/pause/step/seek state machine (pure, unit
 //!   tested).
+//! * [`renderqueue`] — the batch render queue state machine (pure, unit
+//!   tested).
 //! * [`timecode`] — timecode / duration / fps / resolution formatting (pure,
 //!   unit tested).
 //! * [`textengine`] — the cosmic-text backend behind the text generator
@@ -58,6 +60,7 @@ pub mod ofx;
 pub mod projectbrowser;
 pub mod real;
 pub mod renderops;
+pub mod renderqueue;
 pub mod scopes;
 pub(crate) mod settings;
 pub mod textengine;
@@ -73,6 +76,9 @@ pub use engine::{
 };
 pub use mock::{MockClock, MockEngine};
 pub use real::{RealClock, RealEngine};
+pub use renderqueue::{
+	RenderJob, RenderJobId, RenderJobResult, RenderJobState, RenderQueue, RenderQueueError,
+};
 
 /// Whether `name` (a media file name) denotes audio-only media, by
 /// extension.
