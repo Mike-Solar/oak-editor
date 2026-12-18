@@ -58,13 +58,29 @@ fn oak_ofx_render() {
 	std::fs::copy(Path::new(env!("OUT_DIR")).join(lib), dir.join(name)).unwrap();
 	let empty = root.join("empty");
 	std::fs::create_dir(&empty).unwrap();
-	for mode in ["empty", "inline", "worker", "missing"] {
+	for mode in [
+		"empty",
+		"lifecycle",
+		"single",
+		"inline",
+		"worker",
+		"missing",
+	] {
 		let worker = if mode == "missing" {
 			root.join("missing-worker")
 		} else {
 			env!("CARGO_BIN_EXE_quercus-worker").into()
 		};
-		let result = Command::new(std::env::current_exe().unwrap())
+		let mut command = Command::new(std::env::current_exe().unwrap());
+		if matches!(mode, "single" | "lifecycle") {
+			command
+				.env("OAK_TEST_LIFECYCLE", root.join(format!("{mode}.txt")))
+				.env("OAK_TEST_REFUSE", root.join("refuse"));
+		}
+		if mode == "single" {
+			command.env("OAK_TEST_SINGLE", "1");
+		}
+		let result = command
 			.args(["--exact", "oak_ofx_render", "--nocapture"])
 			.env("OAK_OFX_TEST_CHILD", mode)
 			.env("OAK_TEST_PROJECT", root.join(format!("{mode}.txt")))
@@ -81,6 +97,7 @@ fn oak_ofx_render() {
 }
 
 fn run(mode: &str) {
+	let lifecycle = matches!(mode, "lifecycle" | "single");
 	if mode == "empty" {
 		assert!(ofx::scan_path(&std::env::var("OFX_PLUGIN_PATH").unwrap()));
 		assert_eq!(ofx::plugin_count(), 0);
@@ -133,10 +150,67 @@ fn run(mode: &str) {
 		(oakapp::oakui::ofx::update_project(&project, sequence).unwrap() - 1001. / 2400.).abs()
 			< 1e-9
 	);
+	if lifecycle {
+		let single = mode == "single";
+		let handle = check_lifecycle(&editor, host, single);
+		let log =
+			|| std::fs::read_to_string(std::env::var_os("OAK_TEST_LIFECYCLE").unwrap()).unwrap();
+		let pending = if !single {
+			assert!(render::manager_set_inline_project(&project));
+			let task = task::render_video(
+				&project,
+				sequence,
+				Rational::new(0, 1),
+				(64, 36),
+				VideoPixelFormat::F32Rgba,
+			)
+			.unwrap();
+			let start = std::time::Instant::now();
+			while !log()
+				.lines()
+				.any(|line| line == "OfxImageEffectActionRender")
+			{
+				assert!(start.elapsed().as_secs() < 10, "{}", log());
+				std::thread::sleep(std::time::Duration::from_millis(5));
+			}
+			task.cancel();
+			render::manager_clear_graph_snapshot();
+			Some(task)
+		} else {
+			None
+		};
+		drop(project);
+		editor.close();
+		drop(editor);
+		if let Some(task) = pending {
+			let _ = task.wait();
+			drop(task);
+		}
+		render::manager_shutdown();
+		assert_eq!(ofx::persistent_message_count(handle), None);
+		let next = EditorSession::new().unwrap();
+		assert_eq!(ofx::instance_count(), 0);
+		next.close();
+		drop(next);
+		ofx::shutdown();
+		let records = log();
+		assert_eq!(
+			records
+				.lines()
+				.filter(|line| *line == "OfxActionCreateInstance")
+				.count(),
+			records
+				.lines()
+				.filter(|line| *line == "OfxActionDestroyInstance")
+				.count(),
+			"{records}"
+		);
+		return;
+	}
 	editor
 		.execute(EditCommand::EffectInsert {
 			host,
-			index: usize::MAX,
+			index: 0,
 			type_id: ID.into(),
 		})
 		.unwrap();
@@ -181,7 +255,7 @@ fn run(mode: &str) {
 	editor
 		.execute(EditCommand::EffectInsert {
 			host: second,
-			index: usize::MAX,
+			index: 0,
 			type_id: ID.into(),
 		})
 		.unwrap();
@@ -307,4 +381,137 @@ fn run(mode: &str) {
 	editor.close();
 	drop(editor);
 	ofx::shutdown();
+}
+
+fn check_lifecycle(
+	editor: &EditorSession,
+	host: quercus_engine_rs::node::NodeId,
+	single: bool,
+) -> u64 {
+	use quercus_engine_rs::node::{Project, redo, undo, undo_clear, undo_index};
+	let project = editor.project();
+	let path = std::env::var_os("OAK_TEST_PROJECT").unwrap();
+	let marker = || std::fs::read_to_string(&path).unwrap();
+	let insert = || {
+		editor.execute(EditCommand::EffectInsert {
+			host,
+			index: 0,
+			type_id: ID.into(),
+		})
+	};
+	assert_eq!(project.effect_chain(host).len(), 1);
+	let chain = |clip| {
+		project
+			.effect_chain(clip)
+			.into_iter()
+			.filter(|&node| project.effect_input_id(node).is_some())
+			.collect::<Vec<_>>()
+	};
+	let before = undo_index();
+	insert().unwrap();
+	assert_eq!(undo_index(), before + 1);
+	let effect = chain(host)[0];
+	let handle = project.plugin_instance_handle(effect).unwrap();
+	let edits = marker().len();
+	let before = undo_index();
+	editor
+		.execute(EditCommand::SetNodeTextValue {
+			node: effect,
+			input_id: "label".into(),
+			element: -1,
+			value: "edited".into(),
+		})
+		.unwrap();
+	assert_eq!(undo_index(), before + 1);
+	let log = marker();
+	let actions = log[edits..]
+		.lines()
+		.filter(|line| line.contains("Instance"))
+		.collect::<Vec<_>>();
+	assert_eq!(
+		actions,
+		[
+			"OfxActionBeginInstanceEdit",
+			"OfxActionBeginInstanceChanged",
+			"OfxActionInstanceChanged",
+			"OfxActionEndInstanceChanged",
+			"OfxActionEndInstanceEdit"
+		]
+	);
+	assert_eq!(
+		ofx::persistent_message(handle, 0).unwrap().content,
+		"Fixture warning"
+	);
+	editor
+		.execute(EditCommand::EffectSetEnabled {
+			effect,
+			enabled: false,
+		})
+		.unwrap();
+	assert!(!project.effect_is_enabled(effect));
+	assert!(undo());
+	assert!(project.effect_is_enabled(effect));
+	assert!(redo());
+	assert!(!project.effect_is_enabled(effect));
+	assert!(undo());
+	let before = undo_index();
+	let duplicate = || editor.execute(EditCommand::DuplicateClips { clips: vec![host] });
+	editor
+		.execute(EditCommand::CopyClips { clips: vec![host] })
+		.unwrap();
+	let fail = std::env::var_os("OAK_TEST_REFUSE").unwrap();
+	std::fs::write(&fail, []).unwrap();
+	assert!(
+		editor
+			.execute(EditCommand::CopyClips { clips: vec![host] })
+			.is_err()
+	);
+	std::fs::remove_file(&fail).unwrap();
+	assert_eq!(undo_index(), before);
+	assert_eq!(chain(host), vec![effect]);
+	let paste = || editor.execute(EditCommand::PasteClips { playhead_ts: 21 });
+	if single {
+		assert!(insert().is_err());
+		assert!(duplicate().is_err());
+		assert!(paste().is_err());
+		assert_eq!(undo_index(), before);
+		assert_eq!(chain(host), vec![effect]);
+	} else {
+		for result in [duplicate(), paste()] {
+			let copy = result.unwrap().ids[0];
+			let copied = chain(copy);
+			assert_eq!(copied.len(), 1);
+			assert_ne!(project.plugin_instance_handle(copied[0]).unwrap(), handle);
+		}
+		assert_eq!(undo_index(), before + 2);
+		assert!(undo());
+		assert!(redo());
+		assert!(undo());
+		assert!(undo());
+	}
+	editor
+		.execute(EditCommand::EffectRemove { host, effect })
+		.unwrap();
+	assert_eq!(project.effect_chain(host).len(), 1);
+	assert!(undo());
+	assert_eq!(chain(host), vec![effect]);
+	assert_eq!(project.plugin_instance_handle(effect), Some(handle));
+	assert!(redo());
+	assert_eq!(project.effect_chain(host).len(), 1);
+	assert!(undo());
+	assert!(undo_clear());
+	if !single {
+		let saved = Path::new(&path).with_extension("ove");
+		let saved = saved.to_str().unwrap();
+		assert!(project.save(Some(saved)));
+		let loaded = Project::load(saved).unwrap();
+		let offset = marker().len();
+		assert!(loaded.save(Some(saved)));
+		let log = marker();
+		assert!(log[offset..].contains("restored-bytes"), "{log}");
+		drop(loaded);
+	}
+	let log = marker();
+	assert!(log.contains("OfxActionSyncPrivateData"), "{log}");
+	handle
 }

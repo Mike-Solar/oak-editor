@@ -199,6 +199,8 @@ static OfxStatus actionDescribe(const void *handle, int is_gl)
     const char *comps[] = { kOfxImageComponentRGBA, kOfxImageComponentRGB, kOfxImageComponentAlpha };
 
     g_propSuite->propSetInt((OfxPropertySetHandle)handle, kOfxImageEffectPropSupportsMultipleClipPARs, 0, 1);
+    if (getenv("OAK_TEST_SINGLE"))
+        g_propSuite->propSetInt((OfxPropertySetHandle)handle, kOfxImageEffectPluginPropSingleInstance, 0, 1);
     propSetString(handle, kOfxPropLabel, 0, "Quercus Test Plugin");
     propSetStringN(handle, kOfxImageEffectPropSupportedContexts, 1,
                    &(const char *){ kOfxImageEffectContextFilter });
@@ -259,6 +261,12 @@ static OfxStatus actionDescribe(const void *handle, int is_gl)
     if (st != kOfxStatOK)
         return st;
     propSetString(paramProps, kOfxPropLabel, 0, "Button");
+
+    if (getenv("OAK_TEST_LIFECYCLE")) {
+        st = g_paramSuite->paramDefine((OfxParamSetHandle)handle, kOfxParamTypeBytes, "private", &paramProps);
+        if (st != kOfxStatOK) return st;
+        g_propSuite->propSetInt(paramProps, kOfxParamPropSecret, 0, 1);
+    }
 
     /* clip：Source + Output。 */
     OfxPropertySetHandle clipProps = NULL;
@@ -618,6 +626,35 @@ static OfxStatus actionRenderGL(OfxImageEffectHandle inst, OfxPropertySetHandle 
 static OfxStatus mainEntry(const char *action, const void *handle, OfxPropertySetHandle inArgs,
                            OfxPropertySetHandle outArgs)
 {
+    const char *marker = getenv("OAK_TEST_LIFECYCLE");
+    if (marker) {
+        FILE *log = fopen(marker, "a");
+        if (log) { fprintf(log, "%s\n", action); fclose(log); }
+        if (!strcmp(action, kOfxImageEffectActionRender)) slow_sleep_ms(250);
+        if (!strcmp(action, kOfxActionInstanceChanged)) {
+            const OfxMessageSuiteV2 *messages = (const OfxMessageSuiteV2 *)g_host->fetchSuite(g_host->host, kOfxMessageSuite, 2);
+            if (messages) messages->setPersistentMessage((void *)handle, kOfxMessageWarning, "fixture", "%s", "Fixture warning");
+        }
+        if (!strcmp(action, kOfxActionSyncPrivateData)) {
+            const char *refuse = getenv("OAK_TEST_REFUSE");
+            FILE *flag = refuse ? fopen(refuse, "r") : NULL;
+            if (flag) { fclose(flag); return kOfxStatFailed; }
+            OfxParamSetHandle params = NULL;
+            OfxParamHandle param = NULL;
+            if (g_imageEffectSuite->getParamSet((OfxImageEffectHandle)handle, &params) != kOfxStatOK ||
+                g_paramSuite->paramGetHandle(params, "private", &param, NULL) != kOfxStatOK)
+                return kOfxStatFailed;
+            static const unsigned char data[] = { 0, 42, 0, 255, 0 };
+            OfxBytes value = {data, sizeof(data)}, old = {NULL, 0};
+            if (g_paramSuite->paramGetValue(param, &old) == kOfxStatOK &&
+                old.length == sizeof(data) && old.data && !memcmp(old.data, data, sizeof(data))) {
+                log = fopen(marker, "a");
+                if (log) { fprintf(log, "restored-bytes\n"); fclose(log); }
+            }
+            return g_paramSuite->paramSetValue(param, &value);
+        }
+    }
+
     if (strcmp(action, kOfxActionDescribe) == 0 ||
         strcmp(action, kOfxImageEffectActionDescribeInContext) == 0) {
         return actionDescribe(handle, 0);

@@ -1763,16 +1763,15 @@ pub struct ClipboardClip {
 
 /// Capture the selected clips into clipboard form (`Copy`; `Cut` copies
 /// then deletes). Clips without a footage upstream are skipped.
-pub fn copy_clips(p: &ProjectRef, clips: &[NodeId]) -> Vec<ClipboardClip> {
-	let Ok(session) = real::editor_session_for_project(p) else {
-		return Vec::new();
-	};
-	let Ok(result) = session.execute(edit::EditCommand::CopyClips {
+pub fn copy_clips(p: &ProjectRef, clips: &[NodeId]) -> Result<Vec<ClipboardClip>, String> {
+	let session = real::editor_session_for_project(p)?;
+	let result = session.execute(edit::EditCommand::CopyClips {
 		clips: clips.iter().copied().map(sdk_node).collect(),
-	}) else {
-		return Vec::new();
-	};
-	result
+	})?;
+	if result.clipboard.len() != clips.len() {
+		return Err("Some selected clips cannot be copied".into());
+	}
+	Ok(result
 		.clipboard
 		.into_iter()
 		.filter_map(|clip| {
@@ -1786,7 +1785,7 @@ pub fn copy_clips(p: &ProjectRef, clips: &[NodeId]) -> Vec<ClipboardClip> {
 				speed: clip.speed,
 			})
 		})
-		.collect()
+		.collect())
 }
 
 /// Paste clipboard clips at `playhead_ts` (frame timestamps), undoable

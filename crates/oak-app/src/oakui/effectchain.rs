@@ -439,6 +439,7 @@ pub fn params_from_sdk_at(
 	snapshot
 		.params
 		.iter()
+		.filter(|param| param.value_type != ParameterValueType::Binary)
 		.map(|param| {
 			let display_name = if builtin {
 				crate::i18n::tr_or(&input_name_key(type_id, &param.input_id), &param.label)
@@ -941,16 +942,14 @@ pub fn insert_at_effect_index(
 		_ => 0,
 	};
 	let engine_index = match index {
-		Some(i) => i + source_offset,
+		Some(i) => i.saturating_add(source_offset),
 		None => ch.len(),
 	};
 	insert(p, host, engine_index, type_id)
 }
 
 /// Undoable removal of `effect` (a node in `host`'s chain), one SDK
-/// history row ("Remove Effect"). The node stays in the project graph,
-/// orphaned — the engine's node transfer is one-way (documented SDK
-/// limitation, same as upstream's `effect_chain_remove`).
+/// history row ("Remove Effect"). Unshared nodes detach into undo history.
 pub fn remove(p: &ProjectRef, host: NodeId, effect: NodeId) -> Result<(), String> {
 	let session = super::real::editor_session_for_project(p)?;
 	let node = quercus_engine_rs::node::NodeId::from_raw(effect.raw());
@@ -974,7 +973,15 @@ pub fn move_effect(
 	let node = quercus_engine_rs::node::NodeId::from_raw(effect.raw());
 	session
 		.project()
-		.effect_chain_move(host, node, new_index)
+		.effect_chain_move(
+			host,
+			node,
+			new_index.saturating_add(usize::from(
+				chain(p, host)
+					.first()
+					.is_some_and(|&source| effect_input_of(p, source).is_none()),
+			)),
+		)
 		.then_some(())
 		.ok_or_else(|| "reorder effect: the node is not in the chain".to_string())
 }

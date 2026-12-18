@@ -1174,6 +1174,8 @@ pub struct RealEngine {
 	/// here because `EffectData` is a pure read and expansion is not
 	/// undoable).
 	expanded_effects: BTreeSet<u64>,
+	edit_error: Option<String>,
+	param_drag_open: bool,
 	/// Whether the program monitor is playing (mirrors the clock; kept here
 	/// because the audio-meter data source has no `App` to read the clock).
 	program_playing: bool,
@@ -1526,6 +1528,8 @@ impl RealEngine {
 			selected_graph_node: None,
 			clipboard: Vec::new(),
 			expanded_effects: BTreeSet::new(),
+			edit_error: None,
+			param_drag_open: false,
 			program_playing: false,
 			meter_phase: 0,
 			cpu_frame_cache: Mutex::new(HashMap::new()),
@@ -3013,6 +3017,8 @@ impl RealEngine {
 	/// cleared FIRST: its commands reference the marker/workarea
 	/// auxiliaries, so they must be gone before those handles release.
 	fn drop_project(&mut self) {
+		self.detach_effects();
+		self.clipboard.clear();
 		crate::oakui::ofx::clear_project();
 		quercus_engine_rs::node::undo_clear();
 		quercus_engine_rs::render::manager_clear_graph_snapshot();
@@ -3062,7 +3068,33 @@ impl RealEngine {
 	/// Makes `seq` the current sequence for both the app widgets and the
 	/// live editor session, so commands that omit an explicit sequence act
 	/// on the one the user sees.
+	fn copy_selected(&mut self, clips: &[ClipId]) -> Result<(), String> {
+		let project = self.project.as_ref().ok_or("No project open")?;
+		let blocks = clips
+			.iter()
+			.map(|clip| graphops::id_of(clip.0).ok_or("Invalid selection"))
+			.collect::<Result<Vec<_>, _>>()?;
+		self.clipboard = graphops::copy_clips(project, &blocks)?;
+		Ok(())
+	}
+	fn cancel_effect_edit(&mut self) {
+		super::ofx::sync_active_interact(None);
+		if std::mem::take(&mut self.param_drag_open) {
+			quercus_engine_rs::node::undo_group_abort();
+			self.invalidate_rendered_frames();
+			self.push_graph_snapshot();
+		}
+	}
+	fn detach_effects(&mut self) {
+		self.cancel_effect_edit();
+		quercus_engine_rs::ofx::clear_viewer();
+		self.expanded_effects.clear();
+		self.edit_error = None;
+	}
 	fn activate_sequence(&mut self, seq: NodeId) {
+		if self.sequence != Some(seq) {
+			self.detach_effects();
+		}
 		self.sequence = Some(seq);
 		if let Some(session) = &self.session {
 			let _ = session.set_current_sequence(seq);
@@ -3457,6 +3489,9 @@ impl RealEngine {
 		let project = self.project_ref().expect("session requires a project");
 		let mut out: Vec<Arc<dyn EffectData>> = Vec::new();
 		for node in chain {
+			if session.project().effect_input_id(node).is_none() {
+				continue;
+			}
 			let identity = node.raw();
 			let node = graphops::id_of(identity).expect("SDK and app share node identities");
 			let type_id = graphops::node_type_id(project, node);
@@ -3471,10 +3506,12 @@ impl RealEngine {
 			let badge = plugin_handle.and_then(|handle| {
 				quercus_engine_rs::ofx::persistent_message_count(handle).filter(|count| *count > 0)
 			});
-			let subtitle = plugin_handle.map(|_| {
-				// A muted secondary line identifying the plugin effect as an
-				// OpenFX entry.
-				crate::i18n::tr("inspector.badge.openfx").to_string()
+			let subtitle = plugin_handle.map(|handle| {
+				badge
+					.and_then(|_| quercus_engine_rs::ofx::persistent_message(handle, 0))
+					.map(|message| message.content)
+					.filter(|text| !text.is_empty())
+					.unwrap_or_else(|| crate::i18n::tr("inspector.badge.openfx").to_string())
 			});
 			out.push(Arc::new(RealEffect {
 				id: EffectId(identity),
@@ -3491,6 +3528,7 @@ impl RealEngine {
 	/// Applies an edit command's result, then refreshes the snapshots and
 	/// repaints.
 	fn apply_edit(&mut self, result: Result<(), String>, what: &str, cx: &mut Context<Self>) {
+		self.edit_error = result.as_ref().err().cloned();
 		let ok = result.is_ok();
 		if let Err(error) = result {
 			println!("[real engine] {what} failed: {error}");
@@ -3874,6 +3912,7 @@ impl AudioMeterDataSource for RealEngine {
 impl Drop for RealEngine {
 	/// Cancel outstanding SDK previews before their project owner disappears.
 	fn drop(&mut self) {
+		self.detach_effects();
 		self.cancel_preview_windows();
 		set_live_session(None);
 	}
@@ -4114,6 +4153,9 @@ impl AppEngine for RealEngine {
 		// `EffectStackDataSource::target_label`). The node graph follows:
 		// while one clip is selected it shows (and highlights) that clip's
 		// context chain, so its block node becomes the graph selection.
+		if self.selected_clips != clips {
+			self.cancel_effect_edit();
+		}
 		self.selected_clip = (clips.len() == 1).then(|| clips[0]);
 		self.selected_clips = clips;
 		self.selected_graph_node = self.selected_clip.map(|clip| clip.0);
@@ -4139,6 +4181,9 @@ impl AppEngine for RealEngine {
 		}
 	}
 
+	fn edit_error(&self) -> Option<&str> {
+		self.edit_error.as_deref()
+	}
 	fn addable_effects(&self) -> Vec<crate::oakui::engine::EffectEntry> {
 		super::effectchain::addable_effects()
 	}
@@ -4403,12 +4448,27 @@ impl AppEngine for RealEngine {
 			if !self.expanded_effects.contains(&node.raw()) {
 				continue;
 			}
-			return super::effectchain::plugin_instance_handle(project, node);
+			if super::effectchain::is_enabled(project, node)
+				&& let Some(handle) = super::effectchain::plugin_instance_handle(project, node)
+			{
+				return Some(handle);
+			}
 		}
 		None
 	}
 
 	fn apply_effect_event(&mut self, event: &EffectStackEvent, cx: &mut Context<Self>) {
+		if matches!(
+			event,
+			EffectStackEvent::EnableToggled { enabled: false, .. }
+				| EffectStackEvent::ExpansionToggled {
+					expanded: false,
+					..
+				}
+				| EffectStackEvent::RemoveRequested(_)
+		) {
+			self.cancel_effect_edit();
+		}
 		match event {
 			EffectStackEvent::EnableToggled { effect, enabled } => {
 				let (Some(session), Some(_host)) =
@@ -4456,6 +4516,9 @@ impl AppEngine for RealEngine {
 						effect: quercus_engine_rs::node::NodeId::from_raw(node.raw()),
 					})
 					.map(|_| ());
+				if result.is_ok() {
+					self.expanded_effects.remove(&id.0);
+				}
 				self.apply_edit(result, "remove effect", cx);
 			}
 			EffectStackEvent::ReorderRequested { effect, new_index } => {
@@ -5057,25 +5120,47 @@ impl AppEngine for RealEngine {
 	/// Copy the selected clips to the engine clipboard (C++ Copy): the
 	/// clipboard holds footage/range/speed/track-kind per clip, in
 	/// timeline order.
-	fn clipboard_copy(&mut self, clips: Vec<ClipId>, _cx: &mut Context<Self>) {
-		let Some(project) = self.project.clone() else {
-			return;
-		};
-		let blocks: Vec<NodeId> = clips
-			.iter()
-			.filter_map(|id| graphops::id_of(id.0))
-			.collect();
-		self.clipboard = graphops::copy_clips(&project, &blocks);
+	fn clipboard_copy(&mut self, clips: Vec<ClipId>, cx: &mut Context<Self>) {
+		self.edit_error = self.copy_selected(&clips).err();
+		cx.notify();
 	}
 
 	/// Copy then gap-delete the selected clips (C++ Cut: copy + Delete,
 	/// leaving gaps — ripple deletion is the separate Ripple Delete
 	/// action).
 	fn clipboard_cut(&mut self, clips: Vec<ClipId>, cx: &mut Context<Self>) {
-		self.clipboard_copy(clips.clone(), cx);
-		for id in clips {
-			self.delete_clip(id, false, cx);
+		let Some(project) = self.project.clone() else {
+			return;
+		};
+		if clips.is_empty() {
+			return;
 		}
+		self.cancel_effect_edit();
+		let result = (|| {
+			let blocks = clips
+				.iter()
+				.map(|&id| {
+					self.clip_block(id)
+						.filter(|&block| !self.clip_track_locked(block))
+						.ok_or("Cannot cut a missing or locked clip")
+				})
+				.collect::<Result<Vec<_>, _>>()?;
+			self.copy_selected(&clips)?;
+			if !quercus_engine_rs::node::undo_group_begin("Cut Clips") {
+				return Err("Another edit is in progress".to_owned());
+			}
+			for block in blocks {
+				if let Err(error) = graphops::delete_clip(&project, block) {
+					quercus_engine_rs::node::undo_group_abort();
+					return Err(error);
+				}
+			}
+			if !quercus_engine_rs::node::undo_group_end() {
+				return Err("Could not complete cut".to_owned());
+			}
+			Ok(())
+		})();
+		self.apply_edit(result, "cut", cx);
 	}
 
 	/// Paste the clipboard at the program playhead (C++ Paste): one
@@ -5312,7 +5397,10 @@ impl AppEngine for RealEngine {
 	/// Open an undo group for a multi-write parameter gesture (a
 	/// color-wheel drag's per-move writes join it, closing as one entry).
 	fn begin_param_drag(&mut self, name: &str, cx: &mut Context<Self>) {
-		if !quercus_engine_rs::node::undo_group_begin(name) {
+		if !self.param_drag_open {
+			self.param_drag_open = quercus_engine_rs::node::undo_group_begin(name);
+		}
+		if !self.param_drag_open {
 			println!("[real engine] begin param drag: failed");
 		}
 		cx.notify();
@@ -5320,7 +5408,7 @@ impl AppEngine for RealEngine {
 
 	/// Close the gesture's undo group.
 	fn end_param_drag(&mut self, cx: &mut Context<Self>) {
-		if !quercus_engine_rs::node::undo_group_end() {
+		if std::mem::take(&mut self.param_drag_open) && !quercus_engine_rs::node::undo_group_end() {
 			println!("[real engine] end param drag: failed");
 		}
 		cx.notify();
@@ -5364,6 +5452,7 @@ impl AppEngine for RealEngine {
 	}
 
 	fn undo(&mut self, cx: &mut Context<Self>) {
+		self.cancel_effect_edit();
 		if self.project.is_some() {
 			quercus_engine_rs::node::undo();
 			self.apply_stack_change(cx);
@@ -5371,6 +5460,7 @@ impl AppEngine for RealEngine {
 	}
 
 	fn redo(&mut self, cx: &mut Context<Self>) {
+		self.cancel_effect_edit();
 		if self.project.is_some() {
 			quercus_engine_rs::node::redo();
 			self.apply_stack_change(cx);
@@ -5402,6 +5492,7 @@ impl AppEngine for RealEngine {
 	}
 
 	fn jump_history(&mut self, index: i64, cx: &mut Context<Self>) {
+		self.cancel_effect_edit();
 		if self.project.is_some() {
 			quercus_engine_rs::node::undo_jump(index);
 			self.apply_stack_change(cx);

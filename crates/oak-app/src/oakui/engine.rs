@@ -604,6 +604,11 @@ pub trait AppEngine:
 		Vec::new()
 	}
 
+	/// Last refused editor operation, cleared by a successful edit.
+	fn edit_error(&self) -> Option<&str> {
+		None
+	}
+
 	/// The effect types the user can add to the selected clip's chain — the
 	/// factory entries flagged `video_effect` and not hidden from the create
 	/// menu, plus every runtime-registered OpenFX plugin entry (grouped by
