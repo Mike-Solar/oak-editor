@@ -30,8 +30,9 @@ use std::process;
 use std::slice;
 use std::sync::{Mutex, MutexGuard};
 
+use oak_ai_tools::backend::EngineBackend;
 use oak_ai_tools::dispatch::execute;
-use oak_ai_tools::render::{AUDIO_DECIBEL_FLOOR, Frame};
+use oak_ai_tools::render::{AUDIO_DECIBEL_FLOOR, Frame, MAX_AUDIO_LEVEL_RANGE_SECONDS};
 use oak_ai_tools::sdk::SdkBackend;
 use oak_ai_tools::timecode::Rat;
 use oak_engine_rust_sdk::audio::SampleFormat;
@@ -797,6 +798,109 @@ fn render_get_audio_levels_measures_real_sequence_mix_and_edge_cases() {
 	assert!(short_levels.iter().all(|v| v.as_f64().unwrap().is_finite()));
 	assert_eq!(short_range["silence"], false);
 
+	// --- nonempty 2 s sequence queried beyond content end [2s, 3s) ----
+	let beyond_end = call(
+		&mut backend,
+		"render.get_audio_levels",
+		json!({
+			"sequence": sequence,
+			"range": {"in": {"num": 2, "den": 1}, "out": {"num": 3, "den": 1}},
+			"resolution": 10,
+		}),
+	);
+	assert_eq!(beyond_end["backend"], "sdk");
+	assert_eq!(beyond_end["range"]["in"], json!({"num": 2, "den": 1}));
+	assert_eq!(beyond_end["range"]["out"], json!({"num": 3, "den": 1}));
+	assert_eq!(beyond_end["resolution"], 10);
+	assert_eq!(beyond_end["sample_rate"], 48_000);
+	assert_eq!(beyond_end["channels"], 2);
+	assert_eq!(beyond_end["frame_count"], 48_000);
+	assert_eq!(beyond_end["silence"], true);
+	assert_eq!(beyond_end["peak_linear"].as_f64().unwrap(), 0.0);
+	assert_eq!(beyond_end["peak_db"].as_f64().unwrap(), AUDIO_DECIBEL_FLOOR);
+	assert_eq!(beyond_end["rms_linear"].as_f64().unwrap(), 0.0);
+	assert_eq!(beyond_end["rms_db"].as_f64().unwrap(), AUDIO_DECIBEL_FLOOR);
+	assert_eq!(
+		beyond_end["integrated_lufs"].as_f64().unwrap(),
+		AUDIO_DECIBEL_FLOOR
+	);
+	let beyond_levels = beyond_end["levels"].as_array().expect("levels");
+	let beyond_rms = beyond_end["rms"].as_array().expect("rms");
+	assert_eq!(beyond_levels.len(), 10);
+	assert_eq!(beyond_rms.len(), 10);
+	assert!(beyond_levels.iter().all(|v| v.as_f64().unwrap() == 0.0));
+	assert!(beyond_rms.iter().all(|v| v.as_f64().unwrap() == 0.0));
+	let beyond_peaks = b64_decode(beyond_end["peaks"].as_str().expect("peaks base64"));
+	assert_eq!(beyond_peaks.len(), 2 * 10 * 4);
+	assert!(beyond_peaks.iter().all(|&b| b == 0));
+	for ch in beyond_end["channel_stats"].as_array().unwrap() {
+		assert_eq!(ch["peak_linear"].as_f64().unwrap(), 0.0);
+		assert_eq!(ch["peak_db"].as_f64().unwrap(), AUDIO_DECIBEL_FLOOR);
+		assert_eq!(ch["rms_linear"].as_f64().unwrap(), 0.0);
+		assert_eq!(ch["rms_db"].as_f64().unwrap(), AUDIO_DECIBEL_FLOOR);
+	}
+
+	// --- multi-chunk cross-boundary query [0, 25) s, resolution=5 -----
+	// Spans 3 bounded 10 s/10 s/5 s chunks; bucket 0 covers [0, 5) s (active
+	// clip in [1, 2)), buckets 1..5 cover [5, 25) s (silent across chunk 0/1/2).
+	let multi_chunk = call(
+		&mut backend,
+		"render.get_audio_levels",
+		json!({
+			"sequence": sequence,
+			"range": {"in": {"num": 0, "den": 1}, "out": {"num": 25, "den": 1}},
+			"resolution": 5,
+		}),
+	);
+	assert_eq!(multi_chunk["frame_count"], 25 * 48_000);
+	assert_eq!(multi_chunk["silence"], false);
+	let mc_levels: Vec<f64> = multi_chunk["levels"]
+		.as_array()
+		.unwrap()
+		.iter()
+		.map(|v| v.as_f64().unwrap())
+		.collect();
+	assert_eq!(mc_levels.len(), 5);
+	assert!(
+		(mc_levels[0] - peak_linear).abs() < 1e-6,
+		"bucket 0 peak must match full-clip peak: {} vs {}",
+		mc_levels[0],
+		peak_linear
+	);
+	assert!(mc_levels[1..].iter().all(|&v| v == 0.0));
+
+	// --- oversized 1-hour query at resolution=1 (bounded streaming) ---
+	// A single-shot render of [0, 3600) s at 48 kHz stereo F32 would allocate
+	// ~1.38 GB per copy (>4 GB total); bounded 10 s chunking keeps RAM tiny
+	// while preserving exact aggregate peak, diluted RMS, and channel peaks.
+	let one_hour = call(
+		&mut backend,
+		"render.get_audio_levels",
+		json!({
+			"sequence": sequence,
+			"range": {"in": {"num": 0, "den": 1}, "out": {"num": 3600, "den": 1}},
+			"resolution": 1,
+		}),
+	);
+	assert_eq!(one_hour["frame_count"], 3_600 * 48_000);
+	assert_eq!(one_hour["resolution"], 1);
+	assert_eq!(one_hour["silence"], false);
+	let hour_peak = one_hour["peak_linear"].as_f64().unwrap();
+	assert!(
+		(hour_peak - peak_linear).abs() < 1e-6,
+		"1-hour peak must preserve the 2 s clip's exact peak: {hour_peak} vs {peak_linear}"
+	);
+	let two_sec_rms = out["rms_linear"].as_f64().unwrap();
+	let expected_hour_rms = two_sec_rms / (1_800.0f64).sqrt();
+	let actual_hour_rms = one_hour["rms_linear"].as_f64().unwrap();
+	assert!(
+		(actual_hour_rms - expected_hour_rms).abs() < 1e-5,
+		"1-hour RMS mismatch: actual={actual_hour_rms}, expected={expected_hour_rms}"
+	);
+	let hour_ch = one_hour["channel_stats"].as_array().unwrap();
+	assert!((hour_ch[0]["peak_linear"].as_f64().unwrap() - left_peak).abs() < 1e-6);
+	assert!((hour_ch[1]["peak_linear"].as_f64().unwrap() - right_peak).abs() < 1e-6);
+
 	// --- error paths --------------------------------------------------
 	let err = execute(
 		&mut backend,
@@ -808,6 +912,17 @@ fn render_get_audio_levels_measures_real_sequence_mix_and_edge_cases() {
 	)
 	.expect_err("unknown sequence must fail");
 	assert_eq!(err.code, "NOT_FOUND");
+
+	let err = execute(
+		&mut backend,
+		"render.get_audio_levels",
+		json!({
+			"sequence": sequence,
+			"range": {"in": {"num": -1, "den": 1}, "out": {"num": 1, "den": 1}},
+		}),
+	)
+	.expect_err("negative range start must fail");
+	assert_eq!(err.code, "INVALID_PARAMS");
 
 	let err = execute(
 		&mut backend,
@@ -836,12 +951,35 @@ fn render_get_audio_levels_measures_real_sequence_mix_and_edge_cases() {
 		"render.get_audio_levels",
 		json!({
 			"sequence": sequence,
-			"range": {"in": {"num": 0, "den": 1}, "out": {"num": 1, "den": 1}},
-			"resolution": 100_000,
+			"range": {
+				"in": {"num": 0, "den": 1},
+				"out": {"num": MAX_AUDIO_LEVEL_RANGE_SECONDS + 1, "den": 1},
+			},
+			"resolution": 1,
 		}),
 	)
-	.expect_err("oversized resolution must fail");
+	.expect_err("range exceeding hard duration cap must fail");
 	assert_eq!(err.code, "INVALID_PARAMS");
+
+	// Oversized resolution is rejected at the JSON Schema gate via dispatch...
+	let oversized_res_args = json!({
+		"sequence": sequence,
+		"range": {"in": {"num": 0, "den": 1}, "out": {"num": 1, "den": 1}},
+		"resolution": 100_000,
+	});
+	let err = execute(
+		&mut backend,
+		"render.get_audio_levels",
+		oversized_res_args.clone(),
+	)
+	.expect_err("oversized resolution must fail schema validation");
+	assert_eq!(err.code, "SCHEMA_VALIDATION_FAILED");
+	assert_eq!(err.step.as_deref(), Some("validate"));
+	// ...and also rejected by the parser/backend if schema validation is bypassed.
+	let direct_err = backend
+		.render_get_audio_levels(&oversized_res_args)
+		.expect_err("oversized resolution must also fail direct backend calls");
+	assert_eq!(direct_err.code, "INVALID_PARAMS");
 
 	let _ = fs::remove_file(&media);
 }

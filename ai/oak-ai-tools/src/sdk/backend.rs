@@ -17,7 +17,6 @@
 //! [`ToolError::unsupported`] with a gap id from [`super::gaps`].
 
 use super::Counters;
-use oak_engine_rust_sdk::audio::analyze_samples;
 use oak_engine_rust_sdk::codec::{Codec, Format, decoder_probe};
 use oak_engine_rust_sdk::effect::{
 	NODE_FLAG_AUDIO_EFFECT, NODE_FLAG_DONT_SHOW_IN_CREATE_MENU, NODE_FLAG_VIDEO_EFFECT,
@@ -41,8 +40,9 @@ use crate::error::{
 	CODE_BACKEND, CODE_INTERNAL, CODE_IO, CODE_NOTHING_TO_UNDO, CODE_STATE, ToolError,
 };
 use crate::render::{
-	AUDIO_DECIBEL_FLOOR, DEFAULT_AUDIO_LEVEL_RESOLUTION, MAX_AUDIO_LEVEL_RESOLUTION,
-	analyze_interleaved_audio_levels, deinterleave_sanitized, frame_summary, linear_to_db,
+	AUDIO_LEVEL_CHUNK_SECONDS, AudioLevelsAccumulator, DEFAULT_AUDIO_LEVEL_RESOLUTION,
+	MAX_AUDIO_LEVEL_RANGE_SECONDS, MAX_AUDIO_LEVEL_RESOLUTION, expected_audio_frame_count,
+	frame_summary, iter_audio_chunks, range_exceeds_seconds,
 };
 use crate::timecode::{Rat, TimeContext};
 use crate::tools;
@@ -1086,12 +1086,18 @@ impl EngineBackend for SdkBackend {
 		let project = self.handle()?;
 		let sequence = self.require_node(&parsed.sequence, NodeKind::Sequence, "sequence")?;
 		let ctx = TimeContext::Sequence(parsed.sequence.clone());
-		let (in_r, in_sdk) = self.resolve_time(ctx.clone(), parsed.range.in_)?;
-		let (out_r, out_sdk) = self.resolve_time(ctx, parsed.range.out)?;
+		let (in_r, _) = self.resolve_time(ctx.clone(), parsed.range.in_)?;
+		let (out_r, _) = self.resolve_time(ctx, parsed.range.out)?;
 		if out_r <= in_r {
 			return Err(ToolError::invalid_params(format!(
 				"range out {} must be greater than in {}",
 				parsed.range.out, parsed.range.in_
+			)));
+		}
+		if range_exceeds_seconds(in_r, out_r, MAX_AUDIO_LEVEL_RANGE_SECONDS) {
+			return Err(ToolError::invalid_params(format!(
+				"range [{in_r}, {out_r}) exceeds maximum allowed duration of \
+				 {MAX_AUDIO_LEVEL_RANGE_SECONDS} seconds"
 			)));
 		}
 		let resolution_u64 = parsed.resolution.unwrap_or(DEFAULT_AUDIO_LEVEL_RESOLUTION);
@@ -1108,65 +1114,97 @@ impl EngineBackend for SdkBackend {
 			));
 		}
 
-		let handle = task::render_audio(
-			&project,
-			sequence,
-			SdkTimeRange::new(in_sdk, out_sdk),
-			DEFAULT_AUDIO_SAMPLE_RATE,
-			DEFAULT_AUDIO_CHANNEL_LAYOUT,
-		)
-		.ok_or_else(|| ToolError::backend("the engine refused to start the audio render task"))?;
-		let ok = handle.wait();
-		let state = handle.state();
-		if !ok || state != TaskState::Succeeded {
-			return Err(ToolError::backend(format!(
-				"the audio render task finished in state {:?} ({}): {}",
-				state,
-				handle.title(),
-				handle.error()
-			)));
-		}
-		let block = handle.take_audio().ok_or_else(|| {
-			ToolError::backend("the audio render task succeeded but produced no audio block")
-		})?;
-		let info = block.info();
-		let channels = usize::try_from(info.channel_count)
-			.ok()
-			.filter(|&count| count > 0)
+		// Render in bounded time chunks so even multi-hour queries at low
+		// resolution stay within a small fixed memory budget instead of
+		// materialising the entire range at once.
+		let mut sample_rate: Option<i32> = None;
+		let mut channels: Option<usize> = None;
+		let mut accumulator: Option<AudioLevelsAccumulator> = None;
+
+		for (chunk_in, chunk_out) in iter_audio_chunks(in_r, out_r, AUDIO_LEVEL_CHUNK_SECONDS) {
+			let handle = task::render_audio(
+				&project,
+				sequence,
+				SdkTimeRange::new(Self::sdk_rat(chunk_in), Self::sdk_rat(chunk_out)),
+				DEFAULT_AUDIO_SAMPLE_RATE,
+				DEFAULT_AUDIO_CHANNEL_LAYOUT,
+			)
 			.ok_or_else(|| {
-				ToolError::backend(format!(
-					"the engine returned an audio block with invalid channel count {}",
-					info.channel_count
-				))
+				ToolError::backend("the engine refused to start the audio render task")
 			})?;
-		let samples = block.samples();
-		let summary = analyze_interleaved_audio_levels(&samples, channels, resolution);
-		let planar = deinterleave_sanitized(&samples, channels);
-		let lanes: Vec<&[f32]> = planar.iter().map(Vec::as_slice).collect();
-		let engine_stats = analyze_samples(&lanes);
-
-		let finite_non_neg = |v: f64| if v.is_finite() && v > 0.0 { v } else { 0.0 };
-		let finite_db = |v: f64| {
-			if v.is_finite() {
-				v.max(AUDIO_DECIBEL_FLOOR)
-			} else {
-				AUDIO_DECIBEL_FLOOR
+			let ok = handle.wait();
+			let state = handle.state();
+			if !ok || state != TaskState::Succeeded {
+				return Err(ToolError::backend(format!(
+					"the audio render task finished in state {:?} ({}): {}",
+					state,
+					handle.title(),
+					handle.error()
+				)));
 			}
-		};
+			let block = handle.take_audio().ok_or_else(|| {
+				ToolError::backend("the audio render task succeeded but produced no audio block")
+			})?;
+			let info = block.info();
+			let chunk_channels = usize::try_from(info.channel_count)
+				.ok()
+				.filter(|&count| count > 0)
+				.ok_or_else(|| {
+					ToolError::backend(format!(
+						"the engine returned an audio block with invalid channel count {}",
+						info.channel_count
+					))
+				})?;
+			if info.sample_rate <= 0 {
+				return Err(ToolError::backend(format!(
+					"the engine returned an audio block with invalid sample rate {}",
+					info.sample_rate
+				)));
+			}
 
-		let peak_linear = finite_non_neg(engine_stats.max_peak_linear);
-		let peak_db = linear_to_db(peak_linear);
-		let integrated_lufs = finite_db(engine_stats.integrated_lufs);
-		let silence = summary.frame_count == 0 || engine_stats.silence;
-		let channel_stats: Vec<Value> = engine_stats
-			.channels
+			match (sample_rate, channels) {
+				(None, None) => {
+					sample_rate = Some(info.sample_rate);
+					channels = Some(chunk_channels);
+					let expected_frames = expected_audio_frame_count(in_r, out_r, info.sample_rate);
+					accumulator = Some(AudioLevelsAccumulator::new(
+						chunk_channels,
+						resolution,
+						expected_frames,
+					));
+				}
+				(Some(expected_sr), Some(expected_ch))
+					if info.sample_rate == expected_sr && chunk_channels == expected_ch => {}
+				(Some(expected_sr), Some(expected_ch)) => {
+					return Err(ToolError::backend(format!(
+						"audio render chunk format changed mid-range: expected \
+						 {expected_sr} Hz/{expected_ch} ch, got {} Hz/{chunk_channels} ch",
+						info.sample_rate
+					)));
+				}
+				_ => unreachable!(),
+			}
+
+			let samples = block.samples();
+			if let Some(acc) = accumulator.as_mut() {
+				acc.push_interleaved(&samples);
+			}
+		}
+
+		let sample_rate = sample_rate.unwrap_or(DEFAULT_AUDIO_SAMPLE_RATE);
+		let channels = channels.unwrap_or(DEFAULT_AUDIO_CHANNEL_LAYOUT.count_ones() as usize);
+		let summary = accumulator
+			.unwrap_or_else(|| AudioLevelsAccumulator::new(channels, resolution, 0))
+			.finish();
+		let channel_stats: Vec<Value> = summary
+			.channel_stats
 			.iter()
 			.map(|ch| {
 				json!({
-					"peak_linear": finite_non_neg(ch.peak_linear),
-					"peak_db": finite_db(ch.peak_db),
-					"rms_linear": finite_non_neg(ch.rms_linear),
-					"rms_db": finite_db(ch.rms_db),
+					"peak_linear": ch.peak_linear,
+					"peak_db": ch.peak_db,
+					"rms_linear": ch.rms_linear,
+					"rms_db": ch.rms_db,
 				})
 			})
 			.collect();
@@ -1178,18 +1216,18 @@ impl EngineBackend for SdkBackend {
 				"out": out_r.to_json(),
 			},
 			"resolution": resolution,
-			"sample_rate": info.sample_rate,
+			"sample_rate": sample_rate,
 			"channels": channels,
 			"frame_count": summary.frame_count,
 			"levels": summary.levels,
 			"rms": summary.rms,
 			"peaks": summary.peaks_base64(),
-			"peak_linear": peak_linear,
-			"peak_db": peak_db,
+			"peak_linear": summary.peak_linear,
+			"peak_db": summary.peak_db,
 			"rms_linear": summary.rms_linear,
 			"rms_db": summary.rms_db,
-			"integrated_lufs": integrated_lufs,
-			"silence": silence,
+			"integrated_lufs": summary.integrated_lufs,
+			"silence": summary.silence,
 			"channel_stats": channel_stats,
 			"backend": "sdk",
 		}))

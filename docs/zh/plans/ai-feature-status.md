@@ -151,7 +151,7 @@ SDK 侧锚点均在 `crates/oak-engine-rust-sdk/src/`。结论列"可行"= 有�
 | 17 | `node.list_types` | 类型表 + （可选）实例参数回读 min/max/choices | `factory_entries`（`effect.rs:144`，type_id/name/flags/category）、`dynamic_factory_entries`（`:162`，OFX）；实例参数只能 `standard_value`（`node.rs:564`）读已知 input id | **部分**：`get_params` 半边缺"输入枚举 + 参数元数据"API，无法给出 min/max/choices |
 | 18 | `render.get_frame` | 任意时刻渲染单帧 | `render::render_frame_f32(project, viewer, time, size)`（`render.rs:45`，F32 RGBA）；需先 `manager_init`（`:111`） | 可行（线性→sRGB8 + PNG 在适配层，T1 已有 `render.rs` 工具） |
 | 19 | `render.get_thumbnails` | 多条时间点批量取帧 | 同上循环 + `disk_cache_path/size/clear`（`render.rs:75/80/86`） | 可行（count ≤64 的限流在 T0 schema） |
-| 20 | `render.get_audio_levels` | 时间线区间音频电平/静音检测 | `task::render_audio`（`quercus-engine-rs` 0.7.2）+ `audio::analyze_samples` + `render::analyze_interleaved_audio_levels`（48 kHz 立体声混音，返回分桶 peak/RMS、OPP/1 §8.6 base64 `peaks`、dBFS/LUFS/静音判定） | **已实现**（Issue #7，已移除 `GAP_RENDER_AUDIO_SAMPLES`） |
+| 20 | `render.get_audio_levels` | 时间线区间音频电平/静音检测 | `task::render_audio`（`quercus-engine-rs` 0.7.2，10 s 有界分块流式混音，48 kHz 立体声）+ `render::AudioLevelsAccumulator`（分桶 peak/RMS、OPP/1 §8.6 base64 `peaks`、dBFS/LUFS/静音与分声道统计；`resolution ≤ 16384`） | **已实现**（Issue #7，已移除 `GAP_RENDER_AUDIO_SAMPLES`） |
 | 21 | `export.start` | 起导出任务 + 进度/取消 | `task::export(project, viewer, filename, &EncodingParams)`（`task.rs:159`）、`Task::state/progress/cancel/wait`（`:118/113/134/139`）、`codec::Format/Codec`（`codec.rs:310/248`） | **部分**：`preset`（OPP 开放集）无对应字段，需裁断映射或标 `unsupported` |
 | 22 | `edit.undo` | 撤销（OPP §6：整栈、含用户操作） | `node::undo`（`:861`）、`undo_count`（`:885`）、`undo_jump(index)`（`:895`）、`undo_can_undo`（`:875`） | 可行（"整栈"= `undo_jump(0)` 语义待实测；`MockBackend` 已按协议实现） |
 

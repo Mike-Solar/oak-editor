@@ -170,11 +170,16 @@ tag a caller sees, and it says which of the two produced the answer.
   each thumbnail through `render.get_frame`; the mock resolves both against
   the sequence grid.
 * **`render.get_audio_levels`** mixes the sequence over `range` at 48 kHz
-  stereo through `task::render_audio`, runs `audio::analyze_samples` on the
-  sanitized planar channels, and returns bucketed linear peaks (`levels`),
-  bucketed RMS (`rms`), OPP/1 §8.6 base64 `f32le` channel peaks (`peaks`),
-  and overall/per-channel peak/RMS/dBFS/LUFS/silence stats (`resolution`
-  defaults to `100`, capped at `16384`).
+  stereo through `task::render_audio` in bounded 10 s chunks (keeping peak RAM
+  bounded even for multi-hour ranges at `resolution = 1`; queries exceeding
+  24 h are rejected with `INVALID_PARAMS`) and accumulates bucketed linear
+  peaks (`levels`), bucketed RMS (`rms`), OPP/1 §8.6 base64 `f32le` channel
+  peaks (`peaks`), and overall/per-channel peak/RMS/dBFS/LUFS/silence stats in
+  one streaming pass (`resolution` defaults to `100`, capped at `16384` in both
+  the JSON Schema and parser). Negative timestamps and `out <= in` return
+  `INVALID_PARAMS`; valid ranges beyond the sequence's content end (or on an
+  empty sequence) succeed and report digital silence (`silence: true`, zero
+  levels/peaks, `-200.0` dBFS/LUFS).
 * **`export.start`** runs the engine export task to completion inside the
   call (the SDK's task handle must outlive the call) and reports
   `{started, completed, state, bytes}`; a failed task is a
@@ -336,7 +341,7 @@ method returns `UNSUPPORTED` with that gap id — never a silent success.
 | `node.list_types` | implemented for the type catalogue | gap `GAP_NODE_INPUT_ENUM` when `node` is given |
 | `render.get_frame` | implemented | real pixels, PNG or `bgra8` |
 | `render.get_thumbnails` | implemented | loops `render.get_frame` |
-| `render.get_audio_levels` | implemented | `task::render_audio` (48 kHz stereo) + bucketed peaks/RMS + OPP/1 base64 `peaks` + `audio::analyze_samples` |
+| `render.get_audio_levels` | implemented | bounded 10 s chunked `task::render_audio` (48 kHz stereo) + streaming bucketed peaks/RMS + OPP/1 base64 `peaks` + dBFS/LUFS/per-channel stats |
 | `export.start` | implemented | H.264/MP4, synchronous |
 | `edit.undo` | implemented | engine history |
 | `txn_begin` / `txn_commit` / `txn_abort` | implemented | `oak_undo_group_begin/end/abort` |

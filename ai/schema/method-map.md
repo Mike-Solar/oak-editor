@@ -33,7 +33,7 @@
 | 17 | `node.list_types` | `list_effects` | `node.list_types`（§8.5）+ `node.get_params`（§8.5） | 一对多（合并） | 新增可选 `node` 参数走 `get_params` 半边：给 id 即回读该实例参数（value/default/min/max/choices） |
 | 18 | `render.get_frame` | `get_frame` | `render.get_frame`（§8.6） | 一对一（改名 + 参数对齐） | 底稿 `width` → OPP `max_size{width,height}`；`format` 枚举逐字一致；`sequence`/`footage` 二选一（互斥约束见 `tools/render.get_frame.json` 的 `allOf.oneOf`：协议未规定 both-present，T0 自行拒绝并记为开放项；`sequence` 参数约定见表③ sequence（序列参数）行） |
 | 19 | `render.get_thumbnails` | `scan_timeline` + `make_contact_sheet` | `render.get_thumbnails`（§8.6） | 多对一（合并） | 两个底稿工具按目标二选一归并：时间线传 `sequence`、素材传 `footage`；`count ≤ 64` 逐字沿用 |
-| 20 | `render.get_audio_levels` | `get_audio_levels` | `render.get_audio_levels`（§8.6） | 一对一（改名 + 参数对齐） | 底稿 `path`/`start`/`end`/静音阈值参数 → OPP `sequence` + `TimeRange` + `resolution`（静音检测属 T2 取证面，不进冻结工具） |
+| 20 | `render.get_audio_levels` | `get_audio_levels` | `render.get_audio_levels`（§8.6） | 一对一（改名 + 参数对齐） | 底稿 `path`/`start`/`end`/静音阈值参数 → OPP `sequence` + `TimeRange` + `resolution`（`resolution ≤ 16384` 硬上限写入 schema；静音检测属 T2 取证面，不进冻结工具） |
 | 21 | `export.start` | `export_render` | `export.start`（§8.8） | 一对一（改名 + 参数对齐） | 底稿 `path` → `output_path`、`track_index`/`start`/`end` 裁剪（OPP v1 不开放）、底稿 `draft`/`normal`/`best` 预设枚举撤销（OPP `preset` = Oak 预设名，开放集） |
 | 22 | `edit.undo` | `undo_last_action` | `edit.undo`（§6，非 §8） | 一对一（改名 + 裁剪参数） | 底稿 `count` 删除（协议无此参数）；描述里写死 §6 规则 5：撤销整栈、含用户本人操作，仅用户明确要求时调用 |
 
@@ -108,6 +108,6 @@
 | sequence（序列参数） | 时间线/渲染/导出工具的 `sequence` 除 `render.get_audio_levels`、`export.start`（OPP 必填）外一律可选，缺省 = 活动序列 | T1 适配层解析活动序列并显式补上；OPP 侧恒显式传参 |
 | EntityId | `clip`/`track`/`footage`/`sequence`/`node` 均为不透明字符串（OPP §5），schema 只约束 `minLength ≥ 1` | 禁止解析 id 格式；工程重载后 id 全部作废，靠重新拉取恢复 |
 | Color | `#RRGGBB` 或 `#RRGGBBAA`（OPP §5），`timeline.add_marker.color` 用 `pattern` 约束 | 底稿的 6 色命名板不再进 schema；T1 适配层做 hex → 引擎标记色转换 |
-| TimeRange | `{"in": Rational\|帧号, "out": Rational\|帧号}` 左闭右开（OPP §5），用于 `render.get_thumbnails`、`render.get_audio_levels` | `out > in` 与越界由 T1 运行时校验并返回结构化错误（schema 无法跨字段比较） |
+| TimeRange | `{"in": Rational\|帧号, "out": Rational\|帧号}` 左闭右开（OPP §5），用于 `render.get_thumbnails`、`render.get_audio_levels` | `out <= in`（空/倒置区间）、负时间戳（`< 0`）及 `render.get_audio_levels` 超长区间（`> 86400s`）由 T1 运行时校验并返回 `INVALID_PARAMS`（schema 无法跨字段比较）；超出序列当前内容尾部的正区间不报错——`render.get_audio_levels` 对无素材覆盖段返回数字静音（`silence: true`、电平/峰值 `0`、dBFS/LUFS `-200.0`），`render.get_thumbnails` 返回黑帧 |
 | Rate（帧率） | `project.open.fps`：正整数或 `{num, den}`（如 30000/1001），裸浮点 `29.97` 被拒 | 新建工程时适配层按 fps 建序列；打开已有工程忽略该参数 |
 | Effect param range（效果参数范围） | `node.set_param` 用 `if/then` 按 `key` 回填（来源 `crates/oak-node/src/nodes/*.rs`）：**有界** `temperature_in` 1000–40000、`tint_in` −1–1、`saturation_in` 0–4、`mix_in` 0–1、`left_in`/`top_in`/`right_in`/`bottom_in` 0–1；**只有下界**（同名 key 跨节点类型上界不一致，取并集后上界开放）`opacity_in` ≥0、`radius_in` ≥0、`volume_in` ≥0、`threshold_in` ≥0、`strength_in` ≥0、`feather_in` ≥0、`lower_tolerance_in` ≥0 | **显式 open（不回填、不臆造）**：`gamma_in`（gamma.rs 0–4 / colorcorrect.rs 0.2–5 / grade.rs 无范围 → 并集无界）、`amount_in`（sharpen.rs 明示无界）、`upper_tolerance_in`（chromakey.rs 的 min 属性在 C++ 侧 disabled）、`method_in`（blur/math/despill 各自 choice 集不同）、`color_in`（noise.rs 是 bool、despill.rs 是 color）、其余全部 key。开放 key 一律先调 `node.list_types(node)`（OPP `node.get_params`）读回引擎实测 min/max/choices 再设值 |
