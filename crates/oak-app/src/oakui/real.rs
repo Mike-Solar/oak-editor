@@ -203,6 +203,7 @@ struct FullResEntry {
 /// fill, and the identity of the in-flight background job.
 #[derive(Default)]
 struct MonitorFrameCache {
+	draft: bool,
 	/// The last proxy render (immediate display path).
 	proxy: Option<ProxyEntry>,
 	/// The last full-resolution fill (replaces the proxy when its frame
@@ -316,6 +317,7 @@ const LOOP_CACHE_FRAMES: i64 = 24;
 /// thread, but all rendering and waiting stays on engine workers.
 #[derive(Default)]
 struct PreviewWindow {
+	draft: bool,
 	raster: (i32, i32),
 	/// Terminal errors stay submitted until seek, eviction or invalidation.
 	failures: BTreeMap<i64, String>,
@@ -2095,7 +2097,8 @@ impl RealEngine {
 		window.seek_generation = self.preview_seek_generation;
 		let changed = window.sequence != node_id
 			|| window.generation != self.preview_generation
-			|| window.raster != (width, height);
+			|| window.raster != (width, height)
+			|| window.draft != playing;
 		if changed || jumped {
 			for (_, task) in std::mem::take(&mut window.requests) {
 				task.cancel();
@@ -2106,6 +2109,7 @@ impl RealEngine {
 			window.failures.clear();
 			if changed {
 				window.raster = (width, height);
+				window.draft = playing;
 				window.loop_cache.clear();
 			}
 			window.sequence = node_id;
@@ -2197,17 +2201,29 @@ impl RealEngine {
 		drop(stale_slots);
 
 		for frame in new_frames {
-			let task = super::renderops::submit_playback_video_frame(
-				&project,
-				node,
-				frame,
-				tb,
-				width,
-				height,
-				Some(quercus_engine_rs::types::PixelFormat::F32),
-				playhead,
-				self.preview_generation,
-			);
+			let task = if playing {
+				super::renderops::submit_playback_video_frame(
+					&project,
+					node,
+					frame,
+					tb,
+					width,
+					height,
+					Some(quercus_engine_rs::types::PixelFormat::F32),
+					playhead,
+					self.preview_generation,
+				)
+			} else {
+				super::renderops::submit_video_frame(
+					&project,
+					node,
+					frame,
+					tb,
+					width,
+					height,
+					Some(quercus_engine_rs::types::PixelFormat::F32),
+				)
+			};
 			let mut windows = self
 				.preview_windows
 				.lock()
@@ -2262,6 +2278,7 @@ impl RealEngine {
 		let window = windows.get_mut(&monitor)?;
 		if window.sequence != node_id
 			|| window.generation != self.preview_generation
+			|| window.draft != playing
 			|| window.raster != raster
 		{
 			return None;
@@ -4083,6 +4100,12 @@ impl AppEngine for RealEngine {
 		// Land the current proxy first, even when its full-res fill won the
 		// race: scopes are tied to this proxy pass and must not starve behind
 		// the full-resolution cache hit.
+		let playing = self.clock(monitor).read(cx).transport.is_playing();
+		let entry = cache.entry(monitor).or_default();
+		if entry.draft != playing {
+			entry.draft = playing;
+			entry.proxy = None;
+		}
 		let presented = self.preview_slot_frame(
 			monitor,
 			frame,
@@ -8257,6 +8280,14 @@ mod session_smoke_tests {
 					let mut windows = e.preview_windows.lock().unwrap();
 					let window = windows.get_mut(&monitor).unwrap();
 					assert_eq!(window.raster, original);
+					window.draft = true;
+					window.failures.insert(0, "stale draft".into());
+				}
+				e.update_preview_window(monitor, cx);
+				{
+					let mut windows = e.preview_windows.lock().unwrap();
+					let window = windows.get_mut(&monitor).unwrap();
+					assert!(!window.draft && !window.failures.contains_key(&0));
 					window.failures.insert(0, "obsolete".into());
 				}
 				e.set_playback_divider(2, cx);

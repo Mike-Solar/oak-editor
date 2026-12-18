@@ -33,6 +33,8 @@ mod backend;
 mod depth;
 #[path = "ofx_render/geometry.rs"]
 mod geometry;
+#[path = "ofx_render/intent.rs"]
+mod intent;
 #[path = "ofx_render/mask.rs"]
 mod mask;
 #[path = "ofx_render/ordered.rs"]
@@ -87,6 +89,12 @@ fn oak_ofx_render() {
 		"geometry-worker",
 		"depth",
 		"depth-worker",
+		"intent-p",
+		"intent-t",
+		"intent-b",
+		"intent-p-worker",
+		"intent-t-worker",
+		"intent-b-worker",
 		"policy",
 		"policy-worker",
 		"cl-probe",
@@ -202,9 +210,12 @@ fn run(mode: &str) {
 	let sequence = editor.create_sequence("Smoke").unwrap();
 	let project = editor.project();
 	assert!(project.sequence_set_video_params(sequence, 640, 360, 24000, 1001));
-	let footage = project
-		.import_footage(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/demo.mp4"))
-		.unwrap();
+	let media = if mode.starts_with("intent-") {
+		intent::media(mode)
+	} else {
+		concat!(env!("CARGO_MANIFEST_DIR"), "/tests/demo.mp4").into()
+	};
+	let footage = project.import_footage(&media).unwrap();
 	let host = editor
 		.execute(EditCommand::PlaceFootageClip {
 			footage,
@@ -221,7 +232,8 @@ fn run(mode: &str) {
 		(oakapp::oakui::ofx::update_project(&project, sequence).unwrap() - 1001. / 2400.).abs()
 			< 1e-9
 	);
-	if backend::mode(mode)
+	if mode.starts_with("intent-")
+		|| backend::mode(mode)
 		|| mode.starts_with("depth")
 		|| mode.starts_with("geometry")
 		|| mode.starts_with("mask")
@@ -229,7 +241,9 @@ fn run(mode: &str) {
 		|| mode.starts_with("ordered")
 		|| mode.starts_with("retime")
 	{
-		if backend::mode(mode) {
+		if mode.starts_with("intent-") {
+			intent::check(&editor, sequence, host, worker, mode);
+		} else if backend::mode(mode) {
 			backend::check(&editor, sequence, host, worker, mode);
 		} else if mode.starts_with("depth") {
 			depth::check(&editor, sequence, host, worker);

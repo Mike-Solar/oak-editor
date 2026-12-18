@@ -156,3 +156,29 @@ GL and OpenCL passed in-process and worker pixel checks. OpenCL used
 Arch opencl-nvidia 620.85.02-1 via a test-only ICD directory. The deliberately
 invalid program was rejected and the CPU retry passed on both paths. No
 Metal dispatch was tested or advertised.
+
+## Render intent and fields (#43)
+
+| Request | Interactive | Draft |
+| --- | --- | --- |
+| Playback and playback prefetch | 1 | 1 |
+| Scrub, seek, paused preview and Save Frame | 1 | 0 |
+| Background cache generation, UI and CLI timeline export | 0 | 0 |
+
+Raster size and quality are independent. Switching playback state retires
+incompatible preview windows and proxy entries. Worker cache keys include
+both flags. UI and CLI timeline exports use the same background export task.
+
+Oak exposes one view. It offers no stereo mode or additional view suite.
+Full-frame CPU effects can process even-height interlaced video in display
+order at half-frame intervals. The decoder keeps alternating lines separate
+at reduced preview sizes. Mixed upper/lower inputs, odd heights, region
+scaling, tiles, GPU-only effects and sequential state on fielded jobs fail
+explicitly. Interlaced timeline delivery uses software H.264 (libx264)
+with 4:2:2 chroma. Other encoders and conflicting field orders in one
+export range are rejected. Use progressive sources for those encoders.
+
+The intent-p, intent-t and intent-b integration cases compare alternating
+lines at two sizes, change quality at the same timestamp, reject odd-height
+fielded requests, and decode ten H.264 frames to check order, render flags
+and motion. Each case runs inline and through the worker.

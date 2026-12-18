@@ -1497,9 +1497,10 @@ DEPTH_ENTRY(floatcopy,Float,4,0)
 DEPTH_ENTRY(byteidentity,Byte,1,2)
 
 #include "backend.h"
+#include "intent.h"
 OfxExport int OfxGetNumberOfPlugins(void)
 {
-    return 24;
+    return 25;
 }
 
 OfxExport OfxPlugin *OfxGetPlugin(int nth)
@@ -1513,6 +1514,7 @@ OfxExport OfxPlugin *OfxGetPlugin(int nth)
     if (nth == 3)
         return (OfxPlugin *)&test_plugin_interact;
     if (nth == 5) return (OfxPlugin *)&coded;
+    if (nth == 24) return (OfxPlugin *)&intentPlugin;
     if (nth == 20) return (OfxPlugin *)&clcopyPlugin;
     if (nth == 21) return (OfxPlugin *)&clonlyPlugin;
     if (nth == 22) return (OfxPlugin *)&clfailPlugin;
