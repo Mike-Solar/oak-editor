@@ -5620,6 +5620,7 @@ impl AppEngine for RealEngine {
 		bus_edits: &[AudioBusEdit],
 		cx: &mut Context<Self>,
 	) -> Result<(), String> {
+		let clip_edits = clip_edits.filter(|clip| !clip.is_empty());
 		if clip_edits.is_none() && bus_edits.is_empty() {
 			return Ok(());
 		}
@@ -7934,18 +7935,24 @@ fn apply_bus_edits(session: &EditorSession, edits: &[AudioBusEdit]) -> Result<()
 
 fn apply_clip_audio_commit(session: &EditorSession, clip: &ClipAudioCommit) -> Result<(), String> {
 	let id = NodeId::from_raw(clip.clip);
-	if !session.set_clip_gain(id, clip.mix.0) {
-		return Err("failed to set clip gain".into());
+	if let Some(gain) = clip.gain {
+		if !session.set_clip_gain(id, gain) {
+			return Err("failed to set clip gain".into());
+		}
 	}
-	if !session.set_clip_pan(id, clip.mix.1) {
-		return Err("failed to set clip pan".into());
+	if let Some(pan) = clip.pan {
+		if !session.set_clip_pan(id, pan) {
+			return Err("failed to set clip pan".into());
+		}
 	}
-	if !session.set_clip_fade(
-		id,
-		Rational::new((clip.mix.2 * 1000.0) as i64, 1000),
-		Rational::new((clip.mix.3 * 1000.0) as i64, 1000),
-	) {
-		return Err("failed to set clip fade".into());
+	if let Some((fade_in, fade_out)) = clip.fade {
+		if !session.set_clip_fade(
+			id,
+			Rational::new((fade_in * 1000.0) as i64, 1000),
+			Rational::new((fade_out * 1000.0) as i64, 1000),
+		) {
+			return Err("failed to set clip fade".into());
+		}
 	}
 	for (index, params) in &clip.updates {
 		for (input, value) in params {
@@ -8078,12 +8085,8 @@ mod session_smoke_tests {
 				let initial_clip = engine.clip_audio(clip).unwrap();
 				let clip_commit = ClipAudioCommit {
 					clip,
-					mix: (2.0, 0.0, 0.0, 0.0),
-					updates: Vec::new(),
-					enable_indices: Vec::new(),
-					removals: Vec::new(),
-					final_len: 0,
-					additions: Vec::new(),
+					gain: Some(2.0),
+					..Default::default()
 				};
 				let failed_combined = engine.commit_audio_properties(
 					Some(&clip_commit),
@@ -8167,7 +8170,9 @@ mod session_smoke_tests {
 
 				let clip_commit = ClipAudioCommit {
 					clip,
-					mix: (1.5, -0.25, 0.5, 0.25),
+					gain: Some(1.5),
+					pan: Some(-0.25),
+					fade: Some((0.5, 0.25)),
 					updates: vec![(0, vec![("volume_in".into(), 0.8)])],
 					enable_indices: vec![0],
 					removals: Vec::new(),
@@ -8276,12 +8281,8 @@ mod session_smoke_tests {
 				let initial_clip = engine.clip_audio(clip).unwrap();
 				let clip_commit = ClipAudioCommit {
 					clip,
-					mix: (2.0, 0.0, 0.0, 0.0),
-					updates: Vec::new(),
-					enable_indices: Vec::new(),
-					removals: Vec::new(),
-					final_len: 0,
-					additions: Vec::new(),
+					gain: Some(2.0),
+					..Default::default()
 				};
 				let stale_tx = engine.audio_tx.lock().unwrap().clone();
 				stale_tx.send((2, sample(0.75))).unwrap();

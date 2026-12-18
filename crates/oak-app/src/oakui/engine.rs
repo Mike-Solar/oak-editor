@@ -506,13 +506,17 @@ pub enum AudioBusEdit {
 }
 
 /// Staged per-clip edits from the Audio Properties dialog.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct ClipAudioCommit {
 	/// Target clip id.
 	pub clip: u64,
-	/// `(gain, pan, fade_in_s, fade_out_s)`.
-	pub mix: (f64, f64, f64, f64),
-	/// `(index, params)` updates for existing effects.
+	/// Updated clip gain, when changed.
+	pub gain: Option<f64>,
+	/// Updated clip pan, when changed.
+	pub pan: Option<f64>,
+	/// Updated `(fade_in_s, fade_out_s)`, when either fade changed.
+	pub fade: Option<(f64, f64)>,
+	/// `(index, params)` parameter updates for existing effects.
 	pub updates: Vec<(usize, Vec<(String, f64)>)>,
 	/// Existing effect indices to re-enable.
 	pub enable_indices: Vec<usize>,
@@ -522,6 +526,19 @@ pub struct ClipAudioCommit {
 	pub final_len: usize,
 	/// `(type_id, params)` effects to append.
 	pub additions: Vec<(String, Vec<(String, f64)>)>,
+}
+
+impl ClipAudioCommit {
+	/// Returns `true` when no clip mix or effect edits are staged.
+	pub fn is_empty(&self) -> bool {
+		self.gain.is_none()
+			&& self.pan.is_none()
+			&& self.fade.is_none()
+			&& self.updates.is_empty()
+			&& self.enable_indices.is_empty()
+			&& self.removals.is_empty()
+			&& self.additions.is_empty()
+	}
 }
 
 /// The full app-facing engine surface: the gateway plus every widget
@@ -1257,15 +1274,21 @@ pub trait AppEngine:
 		bus_edits: &[AudioBusEdit],
 		cx: &mut Context<Self>,
 	) -> Result<(), String> {
-		if let Some(clip) = clip_edits {
-			self.set_clip_audio_gain(&[clip.clip], clip.mix.0, cx)?;
-			self.set_clip_audio_pan(&[clip.clip], clip.mix.1, cx)?;
-			self.set_clip_audio_fade(
-				&[clip.clip],
-				((clip.mix.2 * 1000.0) as i64, 1000),
-				((clip.mix.3 * 1000.0) as i64, 1000),
-				cx,
-			)?;
+		if let Some(clip) = clip_edits.filter(|clip| !clip.is_empty()) {
+			if let Some(gain) = clip.gain {
+				self.set_clip_audio_gain(&[clip.clip], gain, cx)?;
+			}
+			if let Some(pan) = clip.pan {
+				self.set_clip_audio_pan(&[clip.clip], pan, cx)?;
+			}
+			if let Some((fade_in, fade_out)) = clip.fade {
+				self.set_clip_audio_fade(
+					&[clip.clip],
+					((fade_in * 1000.0) as i64, 1000),
+					((fade_out * 1000.0) as i64, 1000),
+					cx,
+				)?;
+			}
 			for (index, params) in &clip.updates {
 				for (input, value) in params {
 					self.set_clip_audio_effect_param(clip.clip, *index, input, *value, cx)?;

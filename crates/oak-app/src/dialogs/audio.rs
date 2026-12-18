@@ -1,13 +1,11 @@
 //! Audio Properties modal content: per-clip mix/effect controls and the
 //! sequence's master-bus effect chain form.
-//!
-//! Kept as one file (>1000 lines per `docs/code-style.md` §2) because the
-//! dialog is a single tightly coupled modal form view whose widgets, staged
-//! diffing, and rendering share one entity state.
 
 use super::*;
-use crate::oakui::engine::AudioBusEdit;
-use quercus_engine_rs::editor::AudioBusEffect;
+use crate::oakui::engine::{AudioBusEdit, ClipAudioCommit};
+use quercus_engine_rs::editor::{
+	AudioBusEffect, ClipAudioEffect, ClipAudioState, LoudnessMeasurement,
+};
 
 /// Per-clip audio properties and the sequence's master-bus effect chain.
 pub struct AudioPropertiesContent {
@@ -15,40 +13,13 @@ pub struct AudioPropertiesContent {
 	pan: Entity<SpinBox>,
 	fade_in: Entity<SpinBox>,
 	fade_out: Entity<SpinBox>,
-	volume_enabled: Entity<CheckBox>,
-	volume: Entity<SpinBox>,
-	pan_effect_enabled: Entity<CheckBox>,
-	pan_effect: Entity<SpinBox>,
-	eq_enabled: Entity<CheckBox>,
-	eq_low: Entity<SpinBox>,
-	eq_mid: Entity<SpinBox>,
-	eq_high: Entity<SpinBox>,
-	comp_enabled: Entity<CheckBox>,
-	comp_threshold: Entity<SpinBox>,
-	comp_ratio: Entity<SpinBox>,
-	comp_attack: Entity<SpinBox>,
-	comp_release: Entity<SpinBox>,
-	comp_makeup: Entity<SpinBox>,
-	limiter_enabled: Entity<CheckBox>,
-	limiter_ceiling: Entity<SpinBox>,
-	limiter_release: Entity<SpinBox>,
-	gate_enabled: Entity<CheckBox>,
-	gate_threshold: Entity<SpinBox>,
-	gate_attack: Entity<SpinBox>,
-	gate_release: Entity<SpinBox>,
-	gate_hold: Entity<SpinBox>,
-	duck_enabled: Entity<CheckBox>,
-	duck_threshold: Entity<SpinBox>,
-	duck_amount: Entity<SpinBox>,
-	duck_attack: Entity<SpinBox>,
-	duck_release: Entity<SpinBox>,
+	clip_effects: Vec<ClipEffectSection>,
 	bus_effects: Vec<BusEffectRow>,
 	removed_bus_effects: Vec<usize>,
 	next_bus_control: usize,
-	loudness: Option<quercus_engine_rs::editor::LoudnessMeasurement>,
+	loudness: Option<LoudnessMeasurement>,
 	initial_mix: (f64, f64, f64, f64),
-	initial_clip_effects: Vec<(String, Vec<(String, f64)>)>,
-	initial_effects: Vec<quercus_engine_rs::editor::ClipAudioEffect>,
+	initial_effects: Vec<ClipAudioEffect>,
 	error: Option<String>,
 }
 
@@ -319,6 +290,338 @@ impl BusEffectRow {
 	}
 }
 
+struct ClipParamSpec {
+	control: usize,
+	input: &'static str,
+	label: &'static str,
+	min: f64,
+	max: f64,
+	step: f64,
+	default: f64,
+}
+
+struct ClipEffectSpec {
+	id: &'static str,
+	control: usize,
+	label: &'static str,
+	params: &'static [ClipParamSpec],
+}
+
+const CLIP_EFFECTS: &[ClipEffectSpec] = &[
+	ClipEffectSpec {
+		id: "org.olivevideoeditor.Olive.volume",
+		control: 95,
+		label: "audio.props.volume_effect",
+		params: &[ClipParamSpec {
+			control: 96,
+			input: "volume_in",
+			label: "audio.props.volume",
+			min: 0.0,
+			max: 4.0,
+			step: 0.05,
+			default: 1.0,
+		}],
+	},
+	ClipEffectSpec {
+		id: "org.olivevideoeditor.Olive.pan",
+		control: 97,
+		label: "audio.props.pan_effect",
+		params: &[ClipParamSpec {
+			control: 98,
+			input: "panning_in",
+			label: "audio.props.pan_value",
+			min: -1.0,
+			max: 1.0,
+			step: 0.05,
+			default: 0.0,
+		}],
+	},
+	ClipEffectSpec {
+		id: "org.olivevideoeditor.Olive.eq",
+		control: 100,
+		label: "audio.props.eq_effect",
+		params: &[
+			ClipParamSpec {
+				control: 101,
+				input: "low_gain_db",
+				label: "audio.props.eq_low",
+				min: -24.0,
+				max: 24.0,
+				step: 1.0,
+				default: 0.0,
+			},
+			ClipParamSpec {
+				control: 102,
+				input: "mid_gain_db",
+				label: "audio.props.eq_mid",
+				min: -24.0,
+				max: 24.0,
+				step: 1.0,
+				default: 0.0,
+			},
+			ClipParamSpec {
+				control: 103,
+				input: "high_gain_db",
+				label: "audio.props.eq_high",
+				min: -24.0,
+				max: 24.0,
+				step: 1.0,
+				default: 0.0,
+			},
+		],
+	},
+	ClipEffectSpec {
+		id: "org.olivevideoeditor.Olive.compressor",
+		control: 104,
+		label: "audio.props.comp_effect",
+		params: &[
+			ClipParamSpec {
+				control: 105,
+				input: "threshold_db",
+				label: "audio.props.comp_threshold",
+				min: -60.0,
+				max: 0.0,
+				step: 1.0,
+				default: -24.0,
+			},
+			ClipParamSpec {
+				control: 106,
+				input: "ratio",
+				label: "audio.props.comp_ratio",
+				min: 1.0,
+				max: 20.0,
+				step: 0.1,
+				default: 4.0,
+			},
+			ClipParamSpec {
+				control: 107,
+				input: "attack_ms",
+				label: "audio.props.comp_attack",
+				min: 0.1,
+				max: 200.0,
+				step: 0.1,
+				default: 10.0,
+			},
+			ClipParamSpec {
+				control: 108,
+				input: "release_ms",
+				label: "audio.props.comp_release",
+				min: 1.0,
+				max: 2000.0,
+				step: 1.0,
+				default: 100.0,
+			},
+			ClipParamSpec {
+				control: 109,
+				input: "makeup_db",
+				label: "audio.props.comp_makeup",
+				min: -24.0,
+				max: 24.0,
+				step: 1.0,
+				default: 0.0,
+			},
+		],
+	},
+	ClipEffectSpec {
+		id: "org.olivevideoeditor.Olive.limiter",
+		control: 110,
+		label: "audio.props.limiter_effect",
+		params: &[
+			ClipParamSpec {
+				control: 111,
+				input: "ceiling_db",
+				label: "audio.props.limiter_ceiling",
+				min: -24.0,
+				max: 0.0,
+				step: 0.1,
+				default: -1.0,
+			},
+			ClipParamSpec {
+				control: 112,
+				input: "release_ms",
+				label: "audio.props.limiter_release",
+				min: 1.0,
+				max: 1000.0,
+				step: 1.0,
+				default: 50.0,
+			},
+		],
+	},
+	ClipEffectSpec {
+		id: "org.olivevideoeditor.Olive.gate",
+		control: 113,
+		label: "audio.props.gate_effect",
+		params: &[
+			ClipParamSpec {
+				control: 114,
+				input: "threshold_db",
+				label: "audio.props.gate_threshold",
+				min: -80.0,
+				max: 0.0,
+				step: 1.0,
+				default: -40.0,
+			},
+			ClipParamSpec {
+				control: 115,
+				input: "attack_ms",
+				label: "audio.props.gate_attack",
+				min: 0.1,
+				max: 200.0,
+				step: 0.1,
+				default: 5.0,
+			},
+			ClipParamSpec {
+				control: 116,
+				input: "release_ms",
+				label: "audio.props.gate_release",
+				min: 1.0,
+				max: 2000.0,
+				step: 1.0,
+				default: 100.0,
+			},
+			ClipParamSpec {
+				control: 117,
+				input: "hold_ms",
+				label: "audio.props.gate_hold",
+				min: 0.0,
+				max: 500.0,
+				step: 1.0,
+				default: 20.0,
+			},
+		],
+	},
+	ClipEffectSpec {
+		id: "org.olivevideoeditor.Olive.ducking",
+		control: 118,
+		label: "audio.props.duck_effect",
+		params: &[
+			ClipParamSpec {
+				control: 119,
+				input: "threshold_db",
+				label: "audio.props.duck_threshold",
+				min: -80.0,
+				max: 0.0,
+				step: 1.0,
+				default: -30.0,
+			},
+			ClipParamSpec {
+				control: 120,
+				input: "amount_db",
+				label: "audio.props.duck_amount",
+				min: -40.0,
+				max: 0.0,
+				step: 1.0,
+				default: -12.0,
+			},
+			ClipParamSpec {
+				control: 121,
+				input: "attack_ms",
+				label: "audio.props.duck_attack",
+				min: 0.1,
+				max: 500.0,
+				step: 0.1,
+				default: 50.0,
+			},
+			ClipParamSpec {
+				control: 122,
+				input: "release_ms",
+				label: "audio.props.duck_release",
+				min: 1.0,
+				max: 3000.0,
+				step: 1.0,
+				default: 300.0,
+			},
+		],
+	},
+];
+
+struct ClipParamField {
+	input: &'static str,
+	label: &'static str,
+	initial: f64,
+	field: Entity<SpinBox>,
+}
+
+struct ClipEffectSection {
+	type_id: &'static str,
+	initial_index: Option<usize>,
+	initial_checked: bool,
+	enabled: Entity<CheckBox>,
+	params: Vec<ClipParamField>,
+}
+
+impl ClipEffectSection {
+	fn new(
+		spec: &ClipEffectSpec,
+		effects: &[ClipAudioEffect],
+		window: &mut Window,
+		cx: &mut Context<AudioPropertiesContent>,
+	) -> Self {
+		// Bind to the first enabled instance of this type, or fall back to the
+		// first bypassed instance so checking re-enables it without adding a
+		// duplicate and leaving it untouched preserves its bypass state.
+		let initial_index = effects
+			.iter()
+			.position(|effect| effect.type_id == spec.id && effect.enabled)
+			.or_else(|| effects.iter().position(|effect| effect.type_id == spec.id));
+		let initial = initial_index.map(|index| &effects[index]);
+		let initial_checked = initial.is_some_and(|effect| effect.enabled);
+		let enabled = cx.new(|cx| {
+			let state = if initial_checked {
+				CheckState::Checked
+			} else {
+				CheckState::Unchecked
+			};
+			CheckBox::new(spec.control, state, window, cx).with_label(i18n::tr(spec.label))
+		});
+		subscribe_checkbox(&enabled, cx);
+		let params = spec
+			.params
+			.iter()
+			.map(|param| {
+				let value = initial
+					.and_then(|effect| {
+						effect
+							.params
+							.iter()
+							.find(|(id, _)| id == param.input)
+							.map(|(_, value)| *value)
+							.or_else(|| match param.input {
+								"volume_in" => effect.volume,
+								"panning_in" => effect.pan,
+								_ => None,
+							})
+					})
+					.filter(|value| value.is_finite())
+					.unwrap_or(param.default);
+				let (eff_min, eff_max) = (param.min.min(value), param.max.max(value));
+				let field = cx.new(|cx| {
+					SpinBox::new(
+						param.control,
+						SliderModel::new(ValueKind::Float, eff_min, eff_max, param.step, value),
+						window,
+						cx,
+					)
+				});
+				let initial = field.read(cx).value_on_commit(cx).to_f64();
+				ClipParamField {
+					input: param.input,
+					label: param.label,
+					initial,
+					field,
+				}
+			})
+			.collect();
+		Self {
+			type_id: spec.id,
+			initial_index,
+			initial_checked,
+			enabled,
+			params,
+		}
+	}
+}
+
 const BUS_CONTROL_START: usize = 130;
 const BUS_CONTROL_STRIDE: usize = 8;
 
@@ -328,510 +631,94 @@ impl AudioPropertiesContent {
 	/// `audio` is the clip's current audio state: `gain` (`0.0..=4.0`, `1.0` =
 	/// unity), `pan` (`-1.0..=1.0`), `fade_in`/`fade_out` (seconds, shown in a
 	/// `0.0..=10.0` spin box) seed the mix row, and `audio.effects` drives the
-	/// effect sections — a section is checked exactly when an effect with that
-	/// type id is present, and each parameter falls back to the documented
-	/// slider default when the effect or parameter is missing (Volume `1.0`,
-	/// Pan `0.0`, EQ gains `0.0`, compressor threshold `-24.0`/ratio `4.0`/
-	/// attack `10.0`/release `100.0`/makeup `0.0`, limiter ceiling `-1.0`/
-	/// release `50.0`, gate threshold `-40.0`/attack `5.0`/release `100.0`/
-	/// hold `20.0`, ducking threshold `-30.0`/amount `-12.0`/attack `50.0`/
-	/// release `300.0`).
+	/// effect sections — a section starts checked when an enabled effect with
+	/// that type id is present (bypassed instances start unchecked and stay
+	/// bypassed unless explicitly edited), and each parameter falls back to the
+	/// documented slider default when the effect or parameter is missing
+	/// (Volume `1.0`, Pan `0.0`, EQ gains `0.0`, compressor threshold `-24.0`/
+	/// ratio `4.0`/attack `10.0`/release `100.0`/makeup `0.0`, limiter ceiling
+	/// `-1.0`/release `50.0`, gate threshold `-40.0`/attack `5.0`/release
+	/// `100.0`/hold `20.0`, ducking threshold `-30.0`/amount `-12.0`/attack
+	/// `50.0`/release `300.0`).
 	///
 	/// `bus` seeds the ordered master-bus controls with their stored enabled
-	/// states and parameters. All edits stay in the dialog until confirmation.
+	/// states and parameters. All edits stay in the dialog until confirmation,
+	/// and untouched clip effects (including bypassed or duplicate instances)
+	/// remain intact on commit.
 	pub fn new(
-		audio: &quercus_engine_rs::editor::ClipAudioState,
+		audio: &ClipAudioState,
 		bus: &[AudioBusEffect],
 		window: &mut Window,
 		cx: &mut Context<Self>,
 	) -> Self {
-		let volume_effect = audio
-			.effects
-			.iter()
-			.find(|effect| effect.type_id == "org.olivevideoeditor.Olive.volume");
-		let pan_effect_entry = audio
-			.effects
-			.iter()
-			.find(|effect| effect.type_id == "org.olivevideoeditor.Olive.pan");
+		let initial_gain = Some(audio.gain).filter(|v| v.is_finite()).unwrap_or(1.0);
 		let gain = cx.new(|cx| {
 			SpinBox::new(
 				91,
-				SliderModel::new(ValueKind::Float, 0.0, 4.0, 0.05, audio.gain),
+				SliderModel::new(
+					ValueKind::Float,
+					0.0_f64.min(initial_gain),
+					4.0_f64.max(initial_gain),
+					0.05,
+					initial_gain,
+				),
 				window,
 				cx,
 			)
 		});
+		let initial_pan = Some(audio.pan).filter(|v| v.is_finite()).unwrap_or(0.0);
 		let pan = cx.new(|cx| {
 			SpinBox::new(
 				92,
-				SliderModel::new(ValueKind::Float, -1.0, 1.0, 0.05, audio.pan),
+				SliderModel::new(
+					ValueKind::Float,
+					(-1.0_f64).min(initial_pan),
+					1.0_f64.max(initial_pan),
+					0.05,
+					initial_pan,
+				),
 				window,
 				cx,
 			)
 		});
+		let initial_fade_in = Some(audio.fade_in.to_f64())
+			.filter(|v| v.is_finite())
+			.unwrap_or(0.0);
 		let fade_in = cx.new(|cx| {
 			SpinBox::new(
 				93,
-				SliderModel::new(ValueKind::Float, 0.0, 10.0, 0.1, audio.fade_in.to_f64()),
+				SliderModel::new(
+					ValueKind::Float,
+					0.0_f64.min(initial_fade_in),
+					10.0_f64.max(initial_fade_in),
+					0.1,
+					initial_fade_in,
+				),
 				window,
 				cx,
 			)
 		});
+		let initial_fade_out = Some(audio.fade_out.to_f64())
+			.filter(|v| v.is_finite())
+			.unwrap_or(0.0);
 		let fade_out = cx.new(|cx| {
 			SpinBox::new(
 				94,
-				SliderModel::new(ValueKind::Float, 0.0, 10.0, 0.1, audio.fade_out.to_f64()),
-				window,
-				cx,
-			)
-		});
-		let volume_enabled = cx.new(|cx| {
-			CheckBox::new(
-				95,
-				if volume_effect.is_some() {
-					CheckState::Checked
-				} else {
-					CheckState::Unchecked
-				},
-				window,
-				cx,
-			)
-			.with_label(i18n::tr("audio.props.volume_effect"))
-		});
-		subscribe_checkbox(&volume_enabled, cx);
-		let volume = cx.new(|cx| {
-			SpinBox::new(
-				96,
 				SliderModel::new(
 					ValueKind::Float,
-					0.0,
-					4.0,
-					0.05,
-					volume_effect
-						.and_then(|effect| effect.volume)
-						.unwrap_or(1.0),
+					0.0_f64.min(initial_fade_out),
+					10.0_f64.max(initial_fade_out),
+					0.1,
+					initial_fade_out,
 				),
 				window,
 				cx,
 			)
 		});
-		let pan_effect_enabled = cx.new(|cx| {
-			CheckBox::new(
-				97,
-				if pan_effect_entry.is_some() {
-					CheckState::Checked
-				} else {
-					CheckState::Unchecked
-				},
-				window,
-				cx,
-			)
-			.with_label(i18n::tr("audio.props.pan_effect"))
-		});
-		subscribe_checkbox(&pan_effect_enabled, cx);
-		let pan_effect = cx.new(|cx| {
-			SpinBox::new(
-				98,
-				SliderModel::new(
-					ValueKind::Float,
-					-1.0,
-					1.0,
-					0.05,
-					pan_effect_entry
-						.and_then(|effect| effect.pan)
-						.unwrap_or(0.0),
-				),
-				window,
-				cx,
-			)
-		});
-		let eq = audio
-			.effects
+		let clip_effects = CLIP_EFFECTS
 			.iter()
-			.find(|effect| effect.type_id == "org.olivevideoeditor.Olive.eq");
-		let eq_param = |input: &str, default: f64| {
-			eq.and_then(|effect| {
-				effect
-					.params
-					.iter()
-					.find(|(id, _)| id == input)
-					.map(|(_, value)| *value)
-			})
-			.unwrap_or(default)
-		};
-		let comp = audio
-			.effects
-			.iter()
-			.find(|effect| effect.type_id == "org.olivevideoeditor.Olive.compressor");
-		let comp_param = |input: &str, default: f64| {
-			comp.and_then(|effect| {
-				effect
-					.params
-					.iter()
-					.find(|(id, _)| id == input)
-					.map(|(_, value)| *value)
-			})
-			.unwrap_or(default)
-		};
-		let eq_enabled = cx.new(|cx| {
-			CheckBox::new(
-				100,
-				if eq.is_some() {
-					CheckState::Checked
-				} else {
-					CheckState::Unchecked
-				},
-				window,
-				cx,
-			)
-			.with_label(i18n::tr("audio.props.eq_effect"))
-		});
-		subscribe_checkbox(&eq_enabled, cx);
-		let eq_low = cx.new(|cx| {
-			SpinBox::new(
-				101,
-				SliderModel::new(
-					ValueKind::Float,
-					-24.0,
-					24.0,
-					1.0,
-					eq_param("low_gain_db", 0.0),
-				),
-				window,
-				cx,
-			)
-		});
-		let eq_mid = cx.new(|cx| {
-			SpinBox::new(
-				102,
-				SliderModel::new(
-					ValueKind::Float,
-					-24.0,
-					24.0,
-					1.0,
-					eq_param("mid_gain_db", 0.0),
-				),
-				window,
-				cx,
-			)
-		});
-		let eq_high = cx.new(|cx| {
-			SpinBox::new(
-				103,
-				SliderModel::new(
-					ValueKind::Float,
-					-24.0,
-					24.0,
-					1.0,
-					eq_param("high_gain_db", 0.0),
-				),
-				window,
-				cx,
-			)
-		});
-		let comp_enabled = cx.new(|cx| {
-			CheckBox::new(
-				104,
-				if comp.is_some() {
-					CheckState::Checked
-				} else {
-					CheckState::Unchecked
-				},
-				window,
-				cx,
-			)
-			.with_label(i18n::tr("audio.props.comp_effect"))
-		});
-		subscribe_checkbox(&comp_enabled, cx);
-		let comp_threshold = cx.new(|cx| {
-			SpinBox::new(
-				105,
-				SliderModel::new(
-					ValueKind::Float,
-					-60.0,
-					0.0,
-					1.0,
-					comp_param("threshold_db", -24.0),
-				),
-				window,
-				cx,
-			)
-		});
-		let comp_ratio = cx.new(|cx| {
-			SpinBox::new(
-				106,
-				SliderModel::new(ValueKind::Float, 1.0, 20.0, 0.1, comp_param("ratio", 4.0)),
-				window,
-				cx,
-			)
-		});
-		let comp_attack = cx.new(|cx| {
-			SpinBox::new(
-				107,
-				SliderModel::new(
-					ValueKind::Float,
-					0.1,
-					200.0,
-					0.1,
-					comp_param("attack_ms", 10.0),
-				),
-				window,
-				cx,
-			)
-		});
-		let comp_release = cx.new(|cx| {
-			SpinBox::new(
-				108,
-				SliderModel::new(
-					ValueKind::Float,
-					1.0,
-					2000.0,
-					1.0,
-					comp_param("release_ms", 100.0),
-				),
-				window,
-				cx,
-			)
-		});
-		let comp_makeup = cx.new(|cx| {
-			SpinBox::new(
-				109,
-				SliderModel::new(
-					ValueKind::Float,
-					-24.0,
-					24.0,
-					1.0,
-					comp_param("makeup_db", 0.0),
-				),
-				window,
-				cx,
-			)
-		});
-		let limiter = audio
-			.effects
-			.iter()
-			.find(|effect| effect.type_id == "org.olivevideoeditor.Olive.limiter");
-		let limiter_param = |input: &str, default: f64| {
-			limiter
-				.and_then(|effect| {
-					effect
-						.params
-						.iter()
-						.find(|(id, _)| id == input)
-						.map(|(_, v)| *v)
-				})
-				.unwrap_or(default)
-		};
-		let limiter_enabled = cx.new(|cx| {
-			CheckBox::new(
-				110,
-				if limiter.is_some() {
-					CheckState::Checked
-				} else {
-					CheckState::Unchecked
-				},
-				window,
-				cx,
-			)
-			.with_label(i18n::tr("audio.props.limiter_effect"))
-		});
-		subscribe_checkbox(&limiter_enabled, cx);
-		let limiter_ceiling = cx.new(|cx| {
-			SpinBox::new(
-				111,
-				SliderModel::new(
-					ValueKind::Float,
-					-24.0,
-					0.0,
-					0.1,
-					limiter_param("ceiling_db", -1.0),
-				),
-				window,
-				cx,
-			)
-		});
-		let limiter_release = cx.new(|cx| {
-			SpinBox::new(
-				112,
-				SliderModel::new(
-					ValueKind::Float,
-					1.0,
-					1000.0,
-					1.0,
-					limiter_param("release_ms", 50.0),
-				),
-				window,
-				cx,
-			)
-		});
-		let gate = audio
-			.effects
-			.iter()
-			.find(|effect| effect.type_id == "org.olivevideoeditor.Olive.gate");
-		let gate_param = |input: &str, default: f64| {
-			gate.and_then(|effect| {
-				effect
-					.params
-					.iter()
-					.find(|(id, _)| id == input)
-					.map(|(_, v)| *v)
-			})
-			.unwrap_or(default)
-		};
-		let gate_enabled = cx.new(|cx| {
-			CheckBox::new(
-				113,
-				if gate.is_some() {
-					CheckState::Checked
-				} else {
-					CheckState::Unchecked
-				},
-				window,
-				cx,
-			)
-			.with_label(i18n::tr("audio.props.gate_effect"))
-		});
-		subscribe_checkbox(&gate_enabled, cx);
-		let gate_threshold = cx.new(|cx| {
-			SpinBox::new(
-				114,
-				SliderModel::new(
-					ValueKind::Float,
-					-80.0,
-					0.0,
-					1.0,
-					gate_param("threshold_db", -40.0),
-				),
-				window,
-				cx,
-			)
-		});
-		let gate_attack = cx.new(|cx| {
-			SpinBox::new(
-				115,
-				SliderModel::new(
-					ValueKind::Float,
-					0.1,
-					200.0,
-					0.1,
-					gate_param("attack_ms", 5.0),
-				),
-				window,
-				cx,
-			)
-		});
-		let gate_release = cx.new(|cx| {
-			SpinBox::new(
-				116,
-				SliderModel::new(
-					ValueKind::Float,
-					1.0,
-					2000.0,
-					1.0,
-					gate_param("release_ms", 100.0),
-				),
-				window,
-				cx,
-			)
-		});
-		let gate_hold = cx.new(|cx| {
-			SpinBox::new(
-				117,
-				SliderModel::new(
-					ValueKind::Float,
-					0.0,
-					500.0,
-					1.0,
-					gate_param("hold_ms", 20.0),
-				),
-				window,
-				cx,
-			)
-		});
-		let duck = audio
-			.effects
-			.iter()
-			.find(|effect| effect.type_id == "org.olivevideoeditor.Olive.ducking");
-		let duck_param = |input: &str, default: f64| {
-			duck.and_then(|effect| {
-				effect
-					.params
-					.iter()
-					.find(|(id, _)| id == input)
-					.map(|(_, v)| *v)
-			})
-			.unwrap_or(default)
-		};
-		let duck_enabled = cx.new(|cx| {
-			CheckBox::new(
-				118,
-				if duck.is_some() {
-					CheckState::Checked
-				} else {
-					CheckState::Unchecked
-				},
-				window,
-				cx,
-			)
-			.with_label(i18n::tr("audio.props.duck_effect"))
-		});
-		subscribe_checkbox(&duck_enabled, cx);
-		let duck_threshold = cx.new(|cx| {
-			SpinBox::new(
-				119,
-				SliderModel::new(
-					ValueKind::Float,
-					-80.0,
-					0.0,
-					1.0,
-					duck_param("threshold_db", -30.0),
-				),
-				window,
-				cx,
-			)
-		});
-		let duck_amount = cx.new(|cx| {
-			SpinBox::new(
-				120,
-				SliderModel::new(
-					ValueKind::Float,
-					-40.0,
-					0.0,
-					1.0,
-					duck_param("amount_db", -12.0),
-				),
-				window,
-				cx,
-			)
-		});
-		let duck_attack = cx.new(|cx| {
-			SpinBox::new(
-				121,
-				SliderModel::new(
-					ValueKind::Float,
-					0.1,
-					500.0,
-					0.1,
-					duck_param("attack_ms", 50.0),
-				),
-				window,
-				cx,
-			)
-		});
-		let duck_release = cx.new(|cx| {
-			SpinBox::new(
-				122,
-				SliderModel::new(
-					ValueKind::Float,
-					1.0,
-					3000.0,
-					1.0,
-					duck_param("release_ms", 300.0),
-				),
-				window,
-				cx,
-			)
-		});
+			.map(|spec| ClipEffectSection::new(spec, &audio.effects, window, cx))
+			.collect();
 		let bus_effects = bus
 			.iter()
 			.enumerate()
@@ -852,44 +739,16 @@ impl AudioPropertiesContent {
 			pan,
 			fade_in,
 			fade_out,
-			volume_enabled,
-			volume,
-			pan_effect_enabled,
-			pan_effect,
-			eq_enabled,
-			eq_low,
-			eq_mid,
-			eq_high,
-			comp_enabled,
-			comp_threshold,
-			comp_ratio,
-			comp_attack,
-			comp_release,
-			comp_makeup,
-			limiter_enabled,
-			limiter_ceiling,
-			limiter_release,
-			gate_enabled,
-			gate_threshold,
-			gate_attack,
-			gate_release,
-			gate_hold,
-			duck_enabled,
-			duck_threshold,
-			duck_amount,
-			duck_attack,
-			duck_release,
+			clip_effects,
 			bus_effects,
 			removed_bus_effects: Vec::new(),
 			next_bus_control: BUS_CONTROL_START + bus.len() * BUS_CONTROL_STRIDE,
 			loudness: None,
 			initial_mix: (0.0, 0.0, 0.0, 0.0),
-			initial_clip_effects: Vec::new(),
 			initial_effects: audio.effects.clone(),
 			error: None,
 		};
 		content.initial_mix = content.mix(cx);
-		content.initial_clip_effects = content.effects(cx);
 		content
 	}
 
@@ -912,151 +771,111 @@ impl AudioPropertiesContent {
 
 	/// Whether any per-clip audio control changed since the dialog opened.
 	pub fn clip_changed(&self, cx: &App) -> bool {
-		self.mix(cx) != self.initial_mix || self.effects(cx) != self.initial_clip_effects
+		self.clip_audio_commit(0, cx).is_some()
 	}
 
-	/// Collects the enabled clip audio effects for the commit.
+	/// Returns only the per-clip mix and effect changes the user made.
+	///
+	/// Untouched effect sections — along with any bypassed instances, duplicate
+	/// instances of the same effect type, or unrecognized effects — are omitted
+	/// from the commit so their order, parameters, and bypass states stay intact.
+	pub(crate) fn clip_audio_commit(&self, clip: u64, cx: &App) -> Option<ClipAudioCommit> {
+		let (gain, pan, fade_in, fade_out) = self.mix(cx);
+		let gain = (gain != self.initial_mix.0).then_some(gain);
+		let pan = (pan != self.initial_mix.1).then_some(pan);
+		let fade = (fade_in != self.initial_mix.2 || fade_out != self.initial_mix.3)
+			.then_some((fade_in, fade_out));
+
+		let mut updates = Vec::new();
+		let mut enable_indices = Vec::new();
+		let mut removals = Vec::new();
+		let mut additions = Vec::new();
+
+		for section in &self.clip_effects {
+			let checked = section.enabled.read(cx).state() == CheckState::Checked;
+			let changed_params: Vec<(String, f64)> = section
+				.params
+				.iter()
+				.filter_map(|param| {
+					let value = param.field.read(cx).value_on_commit(cx).to_f64();
+					(value != param.initial).then(|| (param.input.to_string(), value))
+				})
+				.collect();
+			match (section.initial_index, section.initial_checked, checked) {
+				(Some(index), true, false) => {
+					removals.push(index);
+				}
+				(Some(index), false, true) => {
+					enable_indices.push(index);
+					if !changed_params.is_empty() {
+						updates.push((index, changed_params));
+					}
+				}
+				(Some(index), _, _) => {
+					if !changed_params.is_empty() {
+						updates.push((index, changed_params));
+					}
+				}
+				(None, _, true) => {
+					let params = section
+						.params
+						.iter()
+						.map(|param| {
+							(
+								param.input.to_string(),
+								param.field.read(cx).value_on_commit(cx).to_f64(),
+							)
+						})
+						.collect();
+					additions.push((section.type_id.to_string(), params));
+				}
+				(None, _, false) => {}
+			}
+		}
+
+		removals.sort_unstable();
+		removals.dedup();
+		let final_len = self.initial_effects.len() - removals.len();
+		let commit = ClipAudioCommit {
+			clip,
+			gain,
+			pan,
+			fade,
+			updates,
+			enable_indices,
+			removals,
+			final_len,
+			additions,
+		};
+		(!commit.is_empty()).then_some(commit)
+	}
+
+	/// Collects the currently checked clip audio effect sections.
 	///
 	/// Returns one `(effect_type_id, params)` pair per checked effect section,
 	/// in the dialog's fixed chain order: Volume, Pan, EQ, Compressor, Limiter,
 	/// Gate, Ducking. Unchecked sections are omitted entirely. `params` holds
-	/// `(input_id, value)` pairs in that effect's own order — Volume sends
-	/// `volume_in`, Pan `panning_in`, EQ `low_gain_db`/`mid_gain_db`/
-	/// `high_gain_db`, the compressor threshold/ratio/attack/release/makeup, the
-	/// limiter ceiling/release, the gate threshold/attack/release/hold, and
-	/// ducking threshold/amount/attack/release. Values are raw slider values in
-	/// their natural units (dB for gains and thresholds, ms for times, `1.0` =
-	/// unity volume). The host diffs the result against
-	/// [`Self::initial_effects`] to derive updates, additions and removals; `cx`
-	/// is only used to read the widgets.
+	/// `(input_id, value)` pairs in that effect's own order. Values are raw
+	/// slider values in their natural units (dB for gains and thresholds, ms
+	/// for times, `1.0` = unity volume). `cx` is only used to read the widgets.
 	pub fn effects(&self, cx: &App) -> Vec<(String, Vec<(String, f64)>)> {
-		let mut effects = Vec::new();
-		if self.volume_enabled.read(cx).state() == CheckState::Checked {
-			effects.push((
-				"org.olivevideoeditor.Olive.volume".to_string(),
-				vec![(
-					"volume_in".to_string(),
-					self.volume.read(cx).value_on_commit(cx).to_f64(),
-				)],
-			));
-		}
-		if self.pan_effect_enabled.read(cx).state() == CheckState::Checked {
-			effects.push((
-				"org.olivevideoeditor.Olive.pan".to_string(),
-				vec![(
-					"panning_in".to_string(),
-					self.pan_effect.read(cx).value_on_commit(cx).to_f64(),
-				)],
-			));
-		}
-		if self.eq_enabled.read(cx).state() == CheckState::Checked {
-			effects.push((
-				"org.olivevideoeditor.Olive.eq".to_string(),
-				vec![
-					(
-						"low_gain_db".to_string(),
-						self.eq_low.read(cx).value_on_commit(cx).to_f64(),
-					),
-					(
-						"mid_gain_db".to_string(),
-						self.eq_mid.read(cx).value_on_commit(cx).to_f64(),
-					),
-					(
-						"high_gain_db".to_string(),
-						self.eq_high.read(cx).value_on_commit(cx).to_f64(),
-					),
-				],
-			));
-		}
-		if self.comp_enabled.read(cx).state() == CheckState::Checked {
-			effects.push((
-				"org.olivevideoeditor.Olive.compressor".to_string(),
-				vec![
-					(
-						"threshold_db".to_string(),
-						self.comp_threshold.read(cx).value_on_commit(cx).to_f64(),
-					),
-					(
-						"ratio".to_string(),
-						self.comp_ratio.read(cx).value_on_commit(cx).to_f64(),
-					),
-					(
-						"attack_ms".to_string(),
-						self.comp_attack.read(cx).value_on_commit(cx).to_f64(),
-					),
-					(
-						"release_ms".to_string(),
-						self.comp_release.read(cx).value_on_commit(cx).to_f64(),
-					),
-					(
-						"makeup_db".to_string(),
-						self.comp_makeup.read(cx).value_on_commit(cx).to_f64(),
-					),
-				],
-			));
-		}
-		if self.limiter_enabled.read(cx).state() == CheckState::Checked {
-			effects.push((
-				"org.olivevideoeditor.Olive.limiter".to_string(),
-				vec![
-					(
-						"ceiling_db".to_string(),
-						self.limiter_ceiling.read(cx).value_on_commit(cx).to_f64(),
-					),
-					(
-						"release_ms".to_string(),
-						self.limiter_release.read(cx).value_on_commit(cx).to_f64(),
-					),
-				],
-			));
-		}
-		if self.gate_enabled.read(cx).state() == CheckState::Checked {
-			effects.push((
-				"org.olivevideoeditor.Olive.gate".to_string(),
-				vec![
-					(
-						"threshold_db".to_string(),
-						self.gate_threshold.read(cx).value_on_commit(cx).to_f64(),
-					),
-					(
-						"attack_ms".to_string(),
-						self.gate_attack.read(cx).value_on_commit(cx).to_f64(),
-					),
-					(
-						"release_ms".to_string(),
-						self.gate_release.read(cx).value_on_commit(cx).to_f64(),
-					),
-					(
-						"hold_ms".to_string(),
-						self.gate_hold.read(cx).value_on_commit(cx).to_f64(),
-					),
-				],
-			));
-		}
-		if self.duck_enabled.read(cx).state() == CheckState::Checked {
-			effects.push((
-				"org.olivevideoeditor.Olive.ducking".to_string(),
-				vec![
-					(
-						"threshold_db".to_string(),
-						self.duck_threshold.read(cx).value_on_commit(cx).to_f64(),
-					),
-					(
-						"amount_db".to_string(),
-						self.duck_amount.read(cx).value_on_commit(cx).to_f64(),
-					),
-					(
-						"attack_ms".to_string(),
-						self.duck_attack.read(cx).value_on_commit(cx).to_f64(),
-					),
-					(
-						"release_ms".to_string(),
-						self.duck_release.read(cx).value_on_commit(cx).to_f64(),
-					),
-				],
-			));
-		}
-		effects
+		self.clip_effects
+			.iter()
+			.filter(|section| section.enabled.read(cx).state() == CheckState::Checked)
+			.map(|section| {
+				let params = section
+					.params
+					.iter()
+					.map(|param| {
+						(
+							param.input.to_string(),
+							param.field.read(cx).value_on_commit(cx).to_f64(),
+						)
+					})
+					.collect();
+				(section.type_id.to_string(), params)
+			})
+			.collect()
 	}
 
 	/// Returns only the changes the user made to the master-bus chain.
@@ -1089,17 +908,13 @@ impl AudioPropertiesContent {
 	/// "N.N LUFS / N.N dBFS". This is display-only: the value is not read by
 	/// [`Self::mix`], [`Self::effects`] or [`Self::bus_effect_edits`], so it never
 	/// feeds back into the commit.
-	pub fn set_loudness(
-		&mut self,
-		loudness: Option<quercus_engine_rs::editor::LoudnessMeasurement>,
-		cx: &mut Context<Self>,
-	) {
+	pub fn set_loudness(&mut self, loudness: Option<LoudnessMeasurement>, cx: &mut Context<Self>) {
 		self.loudness = loudness;
 		cx.notify();
 	}
 
 	/// The effect chain as it was when the dialog opened.
-	pub fn initial_effects(&self) -> &[quercus_engine_rs::editor::ClipAudioEffect] {
+	pub fn initial_effects(&self) -> &[ClipAudioEffect] {
 		&self.initial_effects
 	}
 
@@ -1236,113 +1051,34 @@ impl Render for AudioPropertiesContent {
 				i18n::tr("audio.props.fade_out").into(),
 				self.fade_out.clone(),
 			))
-			.child(self.volume_enabled.clone())
-			.child(form_row(
-				&colors,
-				i18n::tr("audio.props.volume").into(),
-				self.volume.clone(),
-			))
-			.child(self.pan_effect_enabled.clone())
-			.child(form_row(
-				&colors,
-				i18n::tr("audio.props.pan_value").into(),
-				self.pan_effect.clone(),
-			))
-			.child(self.eq_enabled.clone())
-			.child(form_row(
-				&colors,
-				i18n::tr("audio.props.eq_low").into(),
-				self.eq_low.clone(),
-			))
-			.child(form_row(
-				&colors,
-				i18n::tr("audio.props.eq_mid").into(),
-				self.eq_mid.clone(),
-			))
-			.child(form_row(
-				&colors,
-				i18n::tr("audio.props.eq_high").into(),
-				self.eq_high.clone(),
-			))
-			.child(self.comp_enabled.clone())
-			.child(form_row(
-				&colors,
-				i18n::tr("audio.props.comp_threshold").into(),
-				self.comp_threshold.clone(),
-			))
-			.child(form_row(
-				&colors,
-				i18n::tr("audio.props.comp_ratio").into(),
-				self.comp_ratio.clone(),
-			))
-			.child(form_row(
-				&colors,
-				i18n::tr("audio.props.comp_attack").into(),
-				self.comp_attack.clone(),
-			))
-			.child(form_row(
-				&colors,
-				i18n::tr("audio.props.comp_release").into(),
-				self.comp_release.clone(),
-			))
-			.child(form_row(
-				&colors,
-				i18n::tr("audio.props.comp_makeup").into(),
-				self.comp_makeup.clone(),
-			))
-			.child(self.limiter_enabled.clone())
-			.child(form_row(
-				&colors,
-				i18n::tr("audio.props.limiter_ceiling").into(),
-				self.limiter_ceiling.clone(),
-			))
-			.child(form_row(
-				&colors,
-				i18n::tr("audio.props.limiter_release").into(),
-				self.limiter_release.clone(),
-			))
-			.child(self.gate_enabled.clone())
-			.child(form_row(
-				&colors,
-				i18n::tr("audio.props.gate_threshold").into(),
-				self.gate_threshold.clone(),
-			))
-			.child(form_row(
-				&colors,
-				i18n::tr("audio.props.gate_attack").into(),
-				self.gate_attack.clone(),
-			))
-			.child(form_row(
-				&colors,
-				i18n::tr("audio.props.gate_release").into(),
-				self.gate_release.clone(),
-			))
-			.child(form_row(
-				&colors,
-				i18n::tr("audio.props.gate_hold").into(),
-				self.gate_hold.clone(),
-			))
-			.child(self.duck_enabled.clone())
-			.child(form_row(
-				&colors,
-				i18n::tr("audio.props.duck_threshold").into(),
-				self.duck_threshold.clone(),
-			))
-			.child(form_row(
-				&colors,
-				i18n::tr("audio.props.duck_amount").into(),
-				self.duck_amount.clone(),
-			))
-			.child(form_row(
-				&colors,
-				i18n::tr("audio.props.duck_attack").into(),
-				self.duck_attack.clone(),
-			))
-			.child(form_row(
-				&colors,
-				i18n::tr("audio.props.duck_release").into(),
-				self.duck_release.clone(),
-			));
+			.children(self.clip_effects.iter().map(|section| {
+				let short_name = section
+					.type_id
+					.rsplit('.')
+					.next()
+					.unwrap_or(section.type_id);
+				div()
+					.flex()
+					.flex_col()
+					.gap_3()
+					.child(
+						div()
+							.debug_selector(move || format!("clip-effect-enable-{short_name}"))
+							.child(section.enabled.clone()),
+					)
+					.children(section.params.iter().map(|param| {
+						let input = param.input;
+						form_row(
+							&colors,
+							i18n::tr(param.label).into(),
+							div()
+								.debug_selector(move || {
+									format!("clip-effect-param-{short_name}-{input}")
+								})
+								.child(param.field.clone()),
+						)
+					}))
+			}));
 		div()
 			.flex()
 			.flex_col()
