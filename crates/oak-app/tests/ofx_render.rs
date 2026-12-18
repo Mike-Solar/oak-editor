@@ -67,6 +67,7 @@ fn oak_ofx_render() {
 		let result = Command::new(std::env::current_exe().unwrap())
 			.args(["--exact", "oak_ofx_render", "--nocapture"])
 			.env("OAK_OFX_TEST_CHILD", mode)
+			.env("OAK_TEST_PROJECT", root.join(format!("{mode}.txt")))
 			.env("QUERCUS_WORKER_BIN", worker)
 			.env(
 				"OFX_PLUGIN_PATH",
@@ -112,6 +113,7 @@ fn run(mode: &str) {
 	let editor = EditorSession::new().unwrap();
 	let sequence = editor.create_sequence("Smoke").unwrap();
 	let project = editor.project();
+	assert!(project.sequence_set_video_params(sequence, 640, 360, 24000, 1001));
 	let footage = project
 		.import_footage(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/demo.mp4"))
 		.unwrap();
@@ -122,14 +124,63 @@ fn run(mode: &str) {
 			track_index: 0,
 			in_ts: 0,
 			out_ts: 10,
-			media_in_ts: 0,
+			media_in_ts: 3,
+		})
+		.unwrap()
+		.primary
+		.unwrap();
+	assert!(
+		(oakapp::oakui::ofx::update_project(&project, sequence).unwrap() - 1001. / 2400.).abs()
+			< 1e-9
+	);
+	editor
+		.execute(EditCommand::EffectInsert {
+			host,
+			index: usize::MAX,
+			type_id: ID.into(),
+		})
+		.unwrap();
+	let path = std::env::var_os("OAK_TEST_PROJECT").unwrap();
+	let log = std::fs::read_to_string(&path).unwrap();
+	assert!(
+		log.lines()
+			.any(|line| line.starts_with("create 640 360 23.976023976 1 10 1")),
+		"{log}"
+	);
+	assert!(
+		log.lines()
+			.any(|line| line == "source 25 0 424 -1 0 9 0 OfxBitDepthByte OfxImageComponentRGBA"),
+		"{log}"
+	);
+	let other = editor.create_sequence("Other").unwrap();
+	assert!(project.sequence_set_video_params(other, 320, 240, 25, 1));
+	assert!(project.sequence_set_pixel_aspect(other, 5, 4));
+	assert!(editor.set_current_sequence(other));
+	let second = editor
+		.execute(EditCommand::PlaceFootageClip {
+			footage,
+			kind: TrackKind::Video,
+			track_index: 0,
+			in_ts: 0,
+			out_ts: 6,
+			media_in_ts: 1,
 		})
 		.unwrap()
 		.primary
 		.unwrap();
 	editor
+		.execute(EditCommand::SetClipsSpeed {
+			clips: vec![second],
+			speed: 2.0,
+		})
+		.unwrap();
+	assert_eq!(
+		oakapp::oakui::ofx::update_project(&project, other),
+		Some(6. / 25.)
+	);
+	editor
 		.execute(EditCommand::EffectInsert {
-			host,
+			host: second,
 			index: usize::MAX,
 			type_id: ID.into(),
 		})
@@ -139,15 +190,20 @@ fn run(mode: &str) {
 	} else {
 		assert!(render::manager_set_inline_project(&project));
 	}
-	{
-		let task = task::render_video(
-			&project,
+	for (target, at, expected) in [
+		(
 			sequence,
-			Rational::new(0, 1),
-			(64, 36),
-			VideoPixelFormat::F32Rgba,
-		)
-		.unwrap();
+			Rational::new(1001, 24000),
+			"640 360 23.976023976 1 10 1",
+		),
+		(other, Rational::new(2, 25), "400 240 25 1.25 6 1"),
+		(sequence, Rational::new(0, 1), "640 360 23.976023976 1 10 1"),
+	] {
+		let before = std::fs::metadata(&path).unwrap().len() as usize;
+		let task =
+			task::render_video(&project, target, at, (64, 36), VideoPixelFormat::F32Rgba).unwrap();
+		let inactive = if target == sequence { other } else { sequence };
+		oakapp::oakui::ofx::update_project(&project, inactive).unwrap();
 		assert!(task.wait(), "{}", task.error());
 		let frame = task.take_video().unwrap();
 		assert_eq!(
@@ -164,8 +220,89 @@ fn run(mode: &str) {
 		for (v, want) in center.iter().zip([0.5, 0.5, 0.5, 1.]) {
 			assert!((v - want).abs() < 1e-4, "center {center:?}");
 		}
+
+		let log = std::fs::read_to_string(&path).unwrap();
+		let records = &log[before..];
+		let renders: Vec<_> = records
+			.lines()
+			.filter_map(|s| s.strip_prefix("render "))
+			.collect();
+		assert!(
+			!renders.is_empty() && renders.iter().all(|s| *s == expected),
+			"{records}"
+		);
+		let (frame, last) = if target == other {
+			(2, 5)
+		} else if at.num == 0 {
+			(0, 9)
+		} else {
+			(1, 9)
+		};
+		let expected_source =
+			format!("source 25 0 424 {frame} 0 {last} 0 OfxBitDepthByte OfxImageComponentRGBA");
+		assert!(
+			records.lines().any(|line| line == expected_source),
+			"{records}"
+		);
+	}
+	let log = std::fs::read_to_string(&path).unwrap();
+	if !worker {
+		let output = Path::new(&path).with_extension("mp4");
+		let params = task::EncodingParams {
+			format: quercus_engine_rs::codec::Format::MPEG4Video as i32,
+			video_enabled: true,
+			video_codec: quercus_engine_rs::codec::Codec::H264 as i32,
+			video_width: 640,
+			video_height: 360,
+			video_time_base_num: 1001,
+			video_time_base_den: 24000,
+			export_length_num: 1001,
+			export_length_den: 12000,
+			..Default::default()
+		};
+		let export = task::export(&project, sequence, output.to_str().unwrap(), &params).unwrap();
+		assert!(export.wait(), "{}", export.error());
+		let after = std::fs::read_to_string(&path).unwrap();
+		assert!(
+			after[log.len()..]
+				.lines()
+				.any(|line| line == "render 640 360 23.976023976 1 10 0"),
+			"{after}"
+		);
 	}
 	render::manager_shutdown();
+	let saved = Path::new(&path).with_extension("ove");
+	let saved = saved.to_str().unwrap();
+	assert!(project.save(Some(saved)));
+	for cleared in [false, true] {
+		if cleared {
+			oakapp::oakui::ofx::clear_project();
+		} else {
+			ofx::set_project_metadata(ofx::OfxProjectMetadata {
+				width: 123.,
+				height: 456.,
+				interactive: true,
+				..Default::default()
+			});
+		}
+		let before = std::fs::metadata(&path).unwrap().len() as usize;
+		let reopened = quercus_engine_rs::node::Project::load(saved).unwrap();
+		let log = std::fs::read_to_string(&path).unwrap();
+		let reopened_log = &log[before..];
+		for record in [
+			"create 640 360 23.976023976 1 10 1",
+			"create 400 240 25 1.25 6 1",
+			"source 25 0 424 -1 0 9 0 OfxBitDepthByte OfxImageComponentRGBA",
+			"source 25 0 424 -1 0 5 0 OfxBitDepthByte OfxImageComponentRGBA",
+		] {
+			assert!(
+				reopened_log.lines().any(|line| line == record),
+				"{reopened_log}"
+			);
+		}
+		assert!(!reopened_log.contains("create 123 "));
+		drop(reopened);
+	}
 	drop(project);
 	editor.close();
 	drop(editor);

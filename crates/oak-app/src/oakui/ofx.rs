@@ -84,10 +84,24 @@ pub fn update_viewer_time(time: f64, range_min: f64, range_max: f64) {
 	quercus_engine_rs::ofx::set_viewer_time(time, range_min, range_max);
 }
 
-/// Updates the project extent (width/height) the OFX normalised-coordinate
-/// default conversion uses, and pushes it into oakplugin.
-pub fn update_project_extent(width: f64, height: f64) {
-	quercus_engine_rs::ofx::set_project_extent(width, height);
+/// Publish the active composition for plug-ins created by Inspector edits.
+/// Return the sequence length in seconds to avoid scanning the graph twice.
+/// Queued renders use their own Quercus snapshots, independent of this fallback.
+pub fn update_project(
+	project: &quercus_engine_rs::node::Project,
+	sequence: quercus_engine_rs::node::NodeId,
+) -> Option<f64> {
+	let metadata = quercus_engine_rs::ofx::sequence_metadata(project, sequence, true);
+	quercus_engine_rs::ofx::set_project_metadata(metadata.unwrap_or_default());
+	metadata.map(|m| m.effect_duration)
+}
+
+/// Forget the previous project's extent, frame rate and duration together.
+pub fn clear_project() {
+	quercus_engine_rs::ofx::set_project_metadata(quercus_engine_rs::ofx::OfxProjectMetadata {
+		interactive: true,
+		..Default::default()
+	});
 }
 
 /// Requests cancellation of the running plugin render (the progress
@@ -126,7 +140,7 @@ pub fn init() -> usize {
 		},
 		|| {},
 	);
-	quercus_engine_rs::ofx::set_project_extent(1920.0, 1080.0);
+	clear_project();
 	registered
 }
 

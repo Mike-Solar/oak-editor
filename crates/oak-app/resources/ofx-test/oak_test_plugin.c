@@ -198,6 +198,7 @@ static OfxStatus actionDescribe(const void *handle, int is_gl)
 {
     const char *comps[] = { kOfxImageComponentRGBA, kOfxImageComponentRGB, kOfxImageComponentAlpha };
 
+    g_propSuite->propSetInt((OfxPropertySetHandle)handle, kOfxImageEffectPropSupportsMultipleClipPARs, 0, 1);
     propSetString(handle, kOfxPropLabel, 0, "Quercus Test Plugin");
     propSetStringN(handle, kOfxImageEffectPropSupportedContexts, 1,
                    &(const char *){ kOfxImageEffectContextFilter });
@@ -312,6 +313,46 @@ static OfxStatus actionGetRoI(OfxImageEffectHandle inst, OfxPropertySetHandle in
     if (st != kOfxStatOK)
         return st;
     return kOfxStatOK;
+}
+
+static void record_project(const char *phase, OfxImageEffectHandle inst, OfxPropertySetHandle args)
+{
+    const char *path = getenv("OAK_TEST_PROJECT");
+    if (!path) return;
+    OfxPropertySetHandle props = NULL;
+    if (g_imageEffectSuite->getPropertySet(inst, &props) != kOfxStatOK) return;
+    double width = 0, height = 0, fps = 0, par = 0, duration = 0;
+    int interactive = -1;
+    propGetDouble(props, kOfxImageEffectPropProjectSize, 0, &width);
+    propGetDouble(props, kOfxImageEffectPropProjectSize, 1, &height);
+    propGetDouble(props, kOfxImageEffectPropFrameRate, 0, &fps);
+    propGetDouble(props, kOfxImageEffectPropProjectPixelAspectRatio, 0, &par);
+    propGetDouble(props, kOfxImageEffectInstancePropEffectDuration, 0, &duration);
+    g_propSuite->propGetInt(props, kOfxPropIsInteractive, 0, &interactive);
+    FILE *log = fopen(path, "a");
+    if (log) {
+        fprintf(log, "%s %.12g %.12g %.12g %.12g %.12g %d\n",
+                phase, width, height, fps, par, duration, interactive);
+        OfxImageClipHandle clip = NULL;
+        OfxPropertySetHandle source = NULL;
+        if (g_imageEffectSuite->clipGetHandle(inst, "Source", &clip, &source) == kOfxStatOK) {
+            double rate = 0, range[2] = {0, 0};
+            propGetDouble(source, kOfxImageEffectPropUnmappedFrameRate, 0, &rate);
+            g_propSuite->propGetDoubleN(source, kOfxImageEffectPropUnmappedFrameRange, 2, range);
+            double time = -1, mapped[2] = {-1, -1};
+            int continuous = -1;
+            char *depth = NULL, *components = NULL;
+            if (args) propGetDouble(args, kOfxPropTime, 0, &time);
+            g_propSuite->propGetDoubleN(source, kOfxImageEffectPropFrameRange, 2, mapped);
+            g_propSuite->propGetInt(source, kOfxImageClipPropContinuousSamples, 0, &continuous);
+            g_propSuite->propGetString(source, kOfxImageClipPropUnmappedPixelDepth, 0, &depth);
+            g_propSuite->propGetString(source, kOfxImageClipPropUnmappedComponents, 0, &components);
+            fprintf(log, "source %.12g %.12g %.12g %.12g %.12g %.12g %d %s %s\n",
+                    rate, range[0], range[1], time, mapped[0], mapped[1], continuous,
+                    depth ? depth : "?", components ? components : "?");
+        }
+        fclose(log);
+    }
 }
 
 static OfxStatus actionRender(OfxImageEffectHandle inst, OfxPropertySetHandle inArgs)
@@ -582,6 +623,7 @@ static OfxStatus mainEntry(const char *action, const void *handle, OfxPropertySe
         return actionDescribe(handle, 0);
     }
     if (strcmp(action, kOfxActionCreateInstance) == 0) {
+        record_project("create", (OfxImageEffectHandle)handle, NULL);
         /* 经 message suite 发一条（facade 处理器断言用）。 */
         if (g_messageSuite) {
             g_messageSuite->message(handle, kOfxMessageMessage, "test-plugin",
@@ -610,6 +652,7 @@ static OfxStatus mainEntry(const char *action, const void *handle, OfxPropertySe
         return actionGetOutputColourspace(inArgs, outArgs);
     }
     if (strcmp(action, kOfxImageEffectActionRender) == 0) {
+        record_project("render", (OfxImageEffectHandle)handle, inArgs);
         return actionRender((OfxImageEffectHandle)handle, inArgs);
     }
     if (strcmp(action, kOfxActionInstanceChanged) == 0) {

@@ -317,6 +317,8 @@ pub fn export_sequence(
 	if width <= 0 || height <= 0 {
 		return Err("the sequence has no video parameters".to_string());
 	}
+	// An export can target a different sequence from the saved playhead.
+	ofx::set_project_metadata(ofx::sequence_metadata(project, sequence, false).unwrap_or_default());
 	let params = EncodingParams {
 		format: codec::Format::MPEG4Video as i32,
 		video_enabled: true,

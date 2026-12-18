@@ -13,7 +13,7 @@ mod ofx_key {
 #[test]
 fn viewer_time_and_extent_are_safe_to_update() {
 	update_viewer_time(42.5, 10.0, 200.0);
-	update_project_extent(1280.0, 720.0);
+	clear_project();
 }
 
 #[test]

@@ -3013,6 +3013,7 @@ impl RealEngine {
 	/// cleared FIRST: its commands reference the marker/workarea
 	/// auxiliaries, so they must be gone before those handles release.
 	fn drop_project(&mut self) {
+		crate::oakui::ofx::clear_project();
 		quercus_engine_rs::node::undo_clear();
 		quercus_engine_rs::render::manager_clear_graph_snapshot();
 		set_live_session(None);
@@ -3079,6 +3080,7 @@ impl RealEngine {
 	/// undo/redo.
 	fn refresh_sequence_info(&mut self) {
 		let (Some(project), Some(seq)) = (self.project.clone(), self.sequence) else {
+			crate::oakui::ofx::clear_project();
 			self.sequence_info = None;
 			return;
 		};
@@ -3089,8 +3091,11 @@ impl RealEngine {
 		let (width, height) = graphops::sequence_video_params(&project, seq)
 			.map(|(w, h, _)| (w.max(1) as u32, h.max(1) as u32))
 			.unwrap_or((1920, 1080));
-		let seconds = graphops::sequence_length(&project, seq);
-		let seconds = seconds.num as f64 / seconds.den.max(1) as f64;
+		// The OFX snapshot uses the exact frame rate, independent of the worker budget.
+		let seconds = crate::oakui::ofx::update_project(&project, seq).unwrap_or_else(|| {
+			let length = graphops::sequence_length(&project, seq);
+			length.num as f64 / length.den.max(1) as f64
+		});
 		let length = Frame((seconds * rate.num as f64 / rate.den as f64).round() as i64);
 		self.sequence_info = Some(Sequence {
 			name: if name.is_empty() {
@@ -3114,9 +3119,6 @@ impl RealEngine {
 		// update re-expands it.
 		let fps = (rate.num as f64 / rate.den.max(1) as f64).round().max(1.0) as u32;
 		quercus_engine_rs::render::manager_set_workspace_size(width as i32, height as i32, fps);
-		// Stage 6b: keep the OFX normalised-coordinate default conversion in
-		// sync with the current sequence's extent.
-		crate::oakui::ofx::update_project_extent(width as f64, height as f64);
 	}
 
 	/// Stage 6b: refreshes the OFX timeline-suite fallback time snapshot
@@ -3401,7 +3403,8 @@ impl RealEngine {
 					project.node_kind(block),
 					Some(
 						NodeKind::Clip
-							| NodeKind::Gap | NodeKind::Transition
+							| NodeKind::Gap
+							| NodeKind::Transition
 							| NodeKind::Adjustment
 					)
 				) {
