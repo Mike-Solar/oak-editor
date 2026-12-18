@@ -514,4 +514,4 @@ pub fn pump_interact_idle() {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

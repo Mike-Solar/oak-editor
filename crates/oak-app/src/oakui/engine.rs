@@ -744,6 +744,10 @@ pub trait AppEngine:
 		Err("effect push button not supported".into())
 	}
 
+	/// Mirrors actual dock and floating-window membership, including
+	/// retained panels that are currently closed.
+	fn set_ofx_viewer_attached(&mut self, _attached: bool) {}
+
 	/// The plugin instance handle (the oakplugin registry key) of the OFX
 	/// effect the program viewer's interact should target — the inspector's
 	/// current selection, i.e. the first expanded OFX plugin card in the

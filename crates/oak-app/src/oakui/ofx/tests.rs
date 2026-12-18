@@ -186,13 +186,13 @@ fn bgra_frame_roundtrips_to_f32_rgba() {
 // End-to-end with the minimal test plugin (cbits/oak_test_plugin.c)
 // ---------------------------------------------------------------------------
 
-const INTERACT_PLUGIN_ID: &str = "org.oak.test-plugin.interact";
+pub(crate) const INTERACT_PLUGIN_ID: &str = "org.oak.test-plugin.interact";
 /// The plugin records every interact action into the file this env var
 /// names.
 const MARKER_ENV: &str = "OAK_TEST_PLUGIN_INTERACT_MARKER";
 /// Serializes the process-global Host singleton across host-touching
 /// tests (the plugin cache is a process singleton with no lock).
-static HOST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+pub(crate) static HOST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// Saves the marker env var and restores it (including the was-unset
 /// case) on drop, so a panicking assertion cannot leak the redirect into
@@ -254,7 +254,7 @@ fn test_plugin_scan_dir() -> Option<std::path::PathBuf> {
 	Some(bundle.parent().unwrap().to_path_buf())
 }
 
-fn scan_interact_plugin() -> bool {
+pub(crate) fn scan_interact_plugin() -> bool {
 	let Some(dir) = test_plugin_scan_dir() else {
 		println!("SKIP: minimal test plugin not built");
 		return false;

@@ -538,6 +538,7 @@ impl<E: AppEngine> OakApp<E> {
 		// visible-panel set.
 		cx.subscribe(&dock, |this, _dock, event: &DockEvent, cx| {
 			if matches!(event, DockEvent::LayoutChanged) {
+				this.sync_program_viewer(cx);
 				this.persist_workspace(cx);
 				this.rebuild_menu_bar(cx);
 				cx.notify();
@@ -678,7 +679,11 @@ impl<E: AppEngine> OakApp<E> {
 			self.workspace_save_at = None;
 			crate::oakui::real::config_save();
 		}
-		self.engine.update(cx, |engine, cx| engine.tick(cx));
+		let attached = self.program_viewer_open(cx);
+		self.engine.update(cx, |engine, cx| {
+			engine.set_ofx_viewer_attached(attached);
+			engine.tick(cx)
+		});
 		let frame = self.program_clock.read(cx).current_frame();
 		self.timeline
 			.update(cx, |timeline, cx| timeline.seek(frame, cx));

@@ -1146,6 +1146,7 @@ pub struct RealEngine {
 	pub source_clock: Entity<RealClock>,
 	/// The program monitor's clock.
 	pub program_clock: Entity<RealClock>,
+	ofx_attached: bool,
 	/// The timeline snapshot (rebuilt on open/edit).
 	tracks: Vec<RealTrack>,
 	/// Timeline waveform cache (M12 P4), created lazily at the current
@@ -1520,6 +1521,7 @@ impl RealEngine {
 			sequence_info: None,
 			source_clock: cx.new(|_cx| RealClock::new(rate)),
 			program_clock: cx.new(|_cx| RealClock::new(rate)),
+			ofx_attached: false,
 			tracks: Vec::new(),
 			waveforms: Mutex::new(None),
 			selected_item: None,
@@ -3157,14 +3159,37 @@ impl RealEngine {
 	/// from the program monitor's playhead (seconds) and the sequence
 	/// length (the range bounds). Called on seek and on every tick.
 	fn update_ofx_viewer_time(&self, cx: &App) {
-		let fps = self.frame_rate().as_f64();
-		if fps <= 0.0 {
+		use crate::widgets::timeline::time::frame_to_seconds;
+		let length = self.sequence_length().0;
+		if !self.ofx_attached || self.sequence.is_none() || length <= 0 {
+			quercus_engine_rs::ofx::clear_viewer();
 			return;
 		}
-		let frame = self.clock_frame(Monitor::Program, cx).0;
-		let time = frame as f64 / fps;
-		let length = self.sequence_length().0 as f64 / fps;
-		crate::oakui::ofx::update_viewer_time(time, 0.0, length);
+		let rate = self.frame_rate();
+		let frame = self.clock_frame(Monitor::Program, cx);
+		super::ofx::update_viewer_time(
+			frame_to_seconds(frame, rate),
+			0.,
+			frame_to_seconds(Frame(length - 1), rate),
+		);
+	}
+
+	/// The SDK coalesces requests. Consume once per UI tick, before preview
+	/// submission, so playback, audio and the Inspector share the new clock.
+	fn poll_ofx_viewer(&mut self, cx: &mut Context<Self>) {
+		self.update_ofx_viewer_time(cx);
+		let Some(seconds) = quercus_engine_rs::ofx::take_viewer_seek() else {
+			return;
+		};
+		let length = self.sequence_length().0;
+		if length <= 0 || !seconds.is_finite() {
+			return;
+		}
+		let frame = crate::widgets::timeline::time::seconds_to_frame(self.frame_rate(), seconds);
+		let frame = Frame(frame.0.clamp(0, length - 1));
+		if self.clock_frame(Monitor::Program, cx) != frame {
+			self.request_frame(Monitor::Program, frame, cx);
+		}
 	}
 
 	/// Rebuilds the timeline snapshot (`self.tracks`) from the graph.
@@ -3568,6 +3593,11 @@ impl EngineGateway for RealEngine {
 	}
 
 	fn request_frame(&mut self, monitor: Monitor, frame: Frame, cx: &mut Context<Self>) {
+		// A newer user scrub supersedes a queued plugin request.
+		if monitor == Monitor::Program {
+			let _ = quercus_engine_rs::ofx::take_viewer_seek();
+		}
+
 		self.preview_seek_generation = self.preview_seek_generation.wrapping_add(1);
 		let length = self.sequence_length();
 		let clock = self.clock(monitor).clone();
@@ -3624,6 +3654,10 @@ impl EngineGateway for RealEngine {
 	}
 
 	fn step(&mut self, monitor: Monitor, delta: i64, cx: &mut Context<Self>) {
+		if monitor == Monitor::Program {
+			let _ = quercus_engine_rs::ofx::take_viewer_seek();
+		}
+
 		let length = self.sequence_length();
 		let clock = self.clock(monitor).clone();
 		clock.update(cx, |clock, cx| {
@@ -3728,7 +3762,7 @@ impl EngineGateway for RealEngine {
 			self.stop_program_playback(cx);
 		}
 		self.mirror_program_playhead(cx);
-		self.update_ofx_viewer_time(cx);
+		self.poll_ofx_viewer(cx);
 		self.meter_phase = self.meter_phase.wrapping_add(1);
 		// M15 S2: pump the process dispatcher — ticket completions (the
 		// pre-render window, full-res fills, synchronous renders) are
@@ -4429,6 +4463,15 @@ impl AppEngine for RealEngine {
 		Ok(())
 	}
 
+	fn set_ofx_viewer_attached(&mut self, attached: bool) {
+		if self.ofx_attached != attached {
+			self.ofx_attached = attached;
+			quercus_engine_rs::ofx::clear_viewer();
+			if !attached {
+				super::ofx::sync_active_interact(None);
+			}
+		}
+	}
 	fn ofx_interact_target(&self, _cx: &App) -> Option<u64> {
 		let Some(session) = self.editor_session() else {
 			return None;
@@ -7979,6 +8022,117 @@ mod session_smoke_tests {
 
 	fn test_media() -> std::path::PathBuf {
 		std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/demo.mp4")
+	}
+
+	#[gpui_kit::test]
+	async fn ofx_timeline_requests_drive_only_the_attached_program_clock(cx: &mut TestAppContext) {
+		use crate::oakui::ofx::tests::{HOST_LOCK, INTERACT_PLUGIN_ID, scan_interact_plugin};
+		use quercus_engine_rs::{node::undo_index, ofx};
+		let _lock = crate::oakui::graphops::test_lock();
+		let _host = HOST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+		assert!(scan_interact_plugin());
+		assert!(crate::oakui::renderops::ensure_render_manager());
+		let engine = cx.update(|cx| cx.new(RealEngine::create));
+		cx.update(|app| {
+			engine.update(app, |engine, cx| {
+				engine.new_project(cx);
+				let project = engine.project.clone().unwrap();
+				let seq = engine.sequence.unwrap();
+				assert!(project.sequence_set_video_params(seq, 640, 360, 30000, 1001));
+				let footage = project
+					.import_footage(test_media().to_str().unwrap())
+					.unwrap();
+				engine
+					.session
+					.as_ref()
+					.unwrap()
+					.execute(EditCommand::PlaceFootageClip {
+						footage,
+						kind: quercus_engine_rs::editor::TrackKind::Video,
+						track_index: 0,
+						in_ts: 0,
+						out_ts: 11,
+						media_in_ts: 0,
+					})
+					.unwrap();
+				engine.refresh_sequence_info();
+				assert_eq!(engine.sequence_length(), Frame(11));
+				let inst = ofx::Instance::create(INTERACT_PLUGIN_ID, None).unwrap();
+				let overlay = ofx::create_interact(inst.id()).unwrap();
+				let send = |key: u8| {
+					let string = char::from(key).to_string();
+					let result = overlay.key_down(i32::from(key), &string, 0.);
+					overlay.key_up(i32::from(key), &string, 0.);
+					result
+				};
+				let history = undo_index();
+				engine.poll_ofx_viewer(cx);
+				assert_ne!(send(b'2'), 0);
+				engine.set_ofx_viewer_attached(true);
+				engine.poll_ofx_viewer(cx);
+				for (key, expected) in [(b'2', 5), (b'1', 0), (b'3', 10), (b'4', 0), (b'5', 10)] {
+					assert_eq!(send(key), 0);
+					engine.poll_ofx_viewer(cx);
+					assert_eq!(engine.clock_frame(Monitor::Program, cx), Frame(expected));
+					assert_eq!(engine.program_playhead_ts(), expected);
+					// Wait for the same worker and display cache used by the panel.
+					engine.schedule_full_res(Monitor::Program, cx);
+					let start = std::time::Instant::now();
+					let image = loop {
+						engine.drain_full_res();
+						if let Some(image) = engine
+							.cpu_frame_cache
+							.lock()
+							.unwrap()
+							.get(&Monitor::Program)
+							.and_then(|entry| entry.image_for(expected))
+							.cloned()
+						{
+							break image;
+						}
+						assert!(start.elapsed().as_secs() < 15, "missing frame {expected}");
+						std::thread::sleep(std::time::Duration::from_millis(5));
+					};
+					assert!(Arc::ptr_eq(&image, &engine.cpu_frame(Monitor::Program, cx)));
+					assert_eq!(engine.clock_frame(Monitor::Source, cx), Frame(0));
+				}
+				assert_eq!(send(b'1'), 0);
+				assert_eq!(send(b'2'), 0);
+				engine.poll_ofx_viewer(cx);
+				assert_eq!(engine.clock_frame(Monitor::Program, cx), Frame(5));
+				let generation = engine.preview_seek_generation;
+				assert_eq!(send(b'2'), 0);
+				engine.poll_ofx_viewer(cx);
+				assert_eq!(engine.preview_seek_generation, generation);
+				assert_eq!(send(b'3'), 0);
+				engine.request_frame(Monitor::Program, Frame(4), cx);
+				engine.poll_ofx_viewer(cx);
+				assert_eq!(engine.clock_frame(Monitor::Program, cx), Frame(4));
+				assert_eq!(send(b'1'), 0);
+				engine.set_ofx_viewer_attached(false);
+				assert_ne!(send(b'2'), 0);
+				engine.set_ofx_viewer_attached(true);
+				engine.poll_ofx_viewer(cx);
+				assert_eq!(engine.clock_frame(Monitor::Program, cx), Frame(4));
+				assert_eq!(send(b'2'), 0);
+				engine.play(Monitor::Program, cx);
+				engine.poll_ofx_viewer(cx);
+				assert_eq!(engine.clock_frame(Monitor::Program, cx), Frame(5));
+				assert!(engine.program_clock.read(cx).is_playing());
+				engine.pause(Monitor::Program, cx);
+				assert_eq!(history, undo_index());
+				let other = graphops::create_sequence(&project, "Switch");
+				assert_eq!(send(b'1'), 0);
+				engine.open_sequence_id(other.raw(), cx);
+				assert!(ofx::take_viewer_seek().is_none());
+				engine.open_sequence_id(seq.raw(), cx);
+				engine.poll_ofx_viewer(cx);
+				assert_eq!(send(b'3'), 0);
+				engine.drop_project();
+				assert!(ofx::take_viewer_seek().is_none());
+				assert_ne!(send(b'3'), 0);
+			})
+		});
 	}
 
 	#[test]

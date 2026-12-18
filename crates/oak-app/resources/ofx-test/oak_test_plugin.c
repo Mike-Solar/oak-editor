@@ -906,6 +906,20 @@ static OfxStatus mainEntryInteract(const char *action, const void *handle,
         int sym = 0;
         g_propSuite->propGetInt(inArgs, kOfxPropKeySym, 0, &sym);
         record_key("key_down", inArgs);
+        if (sym >= '1' && sym <= '5') {
+            typedef struct {
+                OfxStatus (*getTime)(void *, double *);
+                OfxStatus (*gotoTime)(void *, double);
+                OfxStatus (*getTimeBounds)(void *, double *, double *);
+            } Timeline;
+            const Timeline *tl = (const Timeline *)g_host->fetchSuite(g_host->host, "OfxTimeLineSuite", 1);
+            void *effect = NULL;
+            double lo = 0, hi = 0;
+            if (!tl || propGetPointer(inArgs, kOfxPropEffectInstance, 0, &effect) != kOfxStatOK ||
+                tl->getTimeBounds(effect, &lo, &hi) != kOfxStatOK) return kOfxStatFailed;
+            const double targets[] = { lo, 5, hi, -100, hi + 100 };
+            return tl->gotoTime(effect, targets[sym - '1']);
+        }
         /* Escape → ReplyDefault（宿主应透传该状态：插件未处理，事件
          * 可交视图中的其他对象）。 */
         if (sym == kOfxKey_Escape)
