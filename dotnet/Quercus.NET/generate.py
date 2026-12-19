@@ -15,6 +15,10 @@ project_release project_node_count project_node_at project_root folder_child_cou
 sequence_frame_rate sequence_geometry sequence_interlaced footage_filename editor_edit editor_edit_unsubscribe
 footage_video_params footage_video_stream_length sequence_length project_setting render_frame_f32
 core_color_set_pipeline_settings core_color_get_working_space core_colormath_working_to_display_target
+footage_audio_stream_count footage_duration task_audio_render task_cancel task_error task_wait task_release task_take_audio
+audio_buffer_info audio_buffer_copy_samples audio_buffer_release audio_manager_create_instance audio_manager_destroy_instance
+audio_manager_push_to_output audio_manager_seconds audio_manager_clear_buffered_output audio_manager_reset_output_clock
+audio_manager_stop_output audio_manager_output_queued_frames audio_manager_take_output_underrun_frames
 undo_can_undo undo_can_redo undo_undo undo_redo undo_clear undo_index undo_count undo_command_name
 codec_decoder_open codec_decoder_release codec_decoder_retrieve_video_frame
 codec_retrieve_params_new codec_retrieve_params_release codec_retrieve_params_set_stream
@@ -23,6 +27,7 @@ codec_frame_channel_count codec_frame_linesize_bytes codec_frame_allocated_size
 codec_frame_data codec_frame_release
 """.split()
 types = {
+    "AudioBlockInfo*": "AudioBlockInfo*", "double*": "double*",
     "float*": "float*", "StreamVideoParams*": "StreamVideoParams*",
     "uint8_t": "byte", "int64_t": "long", "double": "double",
     "TimeRange*": "TimeRange*", "QuercusEditParams*": "QuercusEditParams*", "QuercusEditResult*": "QuercusEditResult*",
@@ -69,13 +74,13 @@ print("""internal static unsafe partial class Native
         delegate* unmanaged<nint, void> drop);""")
 for name in functions:
     (result, params), = re.findall(
-        rf"^(\w+\*?) quercus_{name}\(([^)]*)\);$", header, re.MULTILINE)
+        rf"^(?:const )?(\w+\*?) quercus_{name}\(([^)]*)\);$", header, re.MULTILINE)
     args = []
     for param in [] if params == "void" else params.split(", "):
         kind, arg = param.removeprefix("const ").rsplit(" ", 1)
         cs = types[kind]
         # editor_from_project_handle consumes its argument, not a borrowed SafeHandle.
-        if cs == "nint" and not name.endswith("_release") and name != "editor_from_project_handle":
+        if cs == "nint" and not name.endswith("_release") and name not in ("editor_from_project_handle", "audio_buffer_info", "audio_buffer_copy_samples"):
             cs = {"session": "DecoderHandle" if name.startswith("codec_") else "SessionHandle",
                   "project": "ProjectHandle", "this_": "FrameHandle",
                   "p": "OptionsHandle", "params": "OptionsHandle"}[arg]

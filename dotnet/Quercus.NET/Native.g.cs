@@ -24,6 +24,7 @@ public enum EditOperation : uint
     ImportFootage = 10,
     MarkerAdd = 38,
     PlaceFootageClip = 14,
+    PlaceFootageClipsLinked = 18,
 }
 
 [StructLayout(LayoutKind.Sequential)]
@@ -42,6 +43,31 @@ internal unsafe struct TimeRange
 {
     internal Rational @in_;
     internal Rational @out;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+internal unsafe struct AudioBlockInfo
+{
+    internal TimeRange @range;
+    internal int @sample_rate;
+    internal ulong @channel_layout;
+    internal int @channel_count;
+    internal nuint @sample_count;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+internal unsafe struct AudioParams
+{
+    internal int @sample_rate;
+    internal ulong @channel_layout;
+    internal int @format;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+internal unsafe struct QuercusTrackPlacement
+{
+    internal int @kind;
+    internal nuint @index;
 }
 
 [StructLayout(LayoutKind.Sequential)]
@@ -216,6 +242,46 @@ internal static unsafe partial class Native
     internal static partial int core_color_get_working_space(byte* buf, nuint buf_len);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_core_colormath_working_to_display_target")]
     internal static partial byte core_colormath_working_to_display_target(float* data, nuint len, byte* working, nuint working_len, byte* gamut, nuint gamut_len, byte* transfer, nuint transfer_len);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_footage_audio_stream_count")]
+    internal static partial int footage_audio_stream_count(ProjectHandle project, ulong id);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_footage_duration")]
+    internal static partial Rational footage_duration(ProjectHandle project, ulong id);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_task_audio_render")]
+    internal static partial ulong task_audio_render(ProjectHandle project, ulong viewer, TimeRange range, int sample_rate, ulong channel_layout);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_task_cancel")]
+    internal static partial void task_cancel(ulong id);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_task_error")]
+    internal static partial int task_error(ulong id, byte* buf, nuint buf_len);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_task_wait")]
+    internal static partial byte task_wait(ulong id);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_task_release")]
+    internal static partial void task_release(ulong id);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_task_take_audio")]
+    internal static partial nint task_take_audio(ulong id);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_audio_buffer_info")]
+    internal static partial byte audio_buffer_info(nint audio, AudioBlockInfo* @out);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_audio_buffer_copy_samples")]
+    internal static partial nuint audio_buffer_copy_samples(nint audio, float* dst, nuint capacity);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_audio_buffer_release")]
+    internal static partial void audio_buffer_release(nint audio);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_audio_manager_create_instance")]
+    internal static partial byte audio_manager_create_instance();
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_audio_manager_destroy_instance")]
+    internal static partial void audio_manager_destroy_instance();
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_audio_manager_push_to_output")]
+    internal static partial byte audio_manager_push_to_output(AudioParams @params, byte* sample, nuint sample_len, byte* error_buf, nuint error_buf_len);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_audio_manager_seconds")]
+    internal static partial byte audio_manager_seconds(double* seconds);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_audio_manager_clear_buffered_output")]
+    internal static partial byte audio_manager_clear_buffered_output();
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_audio_manager_reset_output_clock")]
+    internal static partial byte audio_manager_reset_output_clock();
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_audio_manager_stop_output")]
+    internal static partial byte audio_manager_stop_output();
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_audio_manager_output_queued_frames")]
+    internal static partial long audio_manager_output_queued_frames();
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_audio_manager_take_output_underrun_frames")]
+    internal static partial long audio_manager_take_output_underrun_frames();
     [LibraryImport("quercus_engine", EntryPoint = "quercus_undo_can_undo")]
     internal static partial byte undo_can_undo();
     [LibraryImport("quercus_engine", EntryPoint = "quercus_undo_can_redo")]

@@ -12,7 +12,10 @@ internal sealed partial class Viewer : StackPanel
     private const int W = 640, H = 360;
     private readonly WaylandSubsurfaceControl plane;
     private readonly TextBlock counter = new();
-    private readonly Button previous, next;
+    private readonly Button previous, next, play;
+    private readonly PreviewTransport transport;
+    private bool hasAudio, hasVideo;
+    private long totalSamples;
     private readonly Action<string> report;
     private CancellationTokenSource? request;
     private sealed record Picture(long Tag, DisplayFrame Frame);
@@ -26,25 +29,34 @@ internal sealed partial class Viewer : StackPanel
     public Task Pending { get; private set; } = Task.CompletedTask;
     private Picture? shown;
     private long presented;
+    internal long PresentedTag => Volatile.Read(ref presented);
+    internal long RequestedTag => tag;
     internal bool Presented => Displayed && Volatile.Read(ref presented) == tag;
     internal void RequestFeedback() => plane.RequestVideoFrame();
     internal long Position => position;
     public bool Displayed => image?.Tag == tag && ReferenceEquals(image, Volatile.Read(ref shown));
 
-    public Viewer(string label, Action<string> report)
+    public Viewer(PreviewTransport transport, string label, Action<string> report)
     {
+        this.transport = transport;
         this.report = report;
+        play = new Button { Content = Labels.Play, IsEnabled = false };
+        play.Click += (_, _) => TogglePlay();
         Spacing = 4;
         plane = new WaylandSubsurfaceControl((d, s) => new Presenter(this, d, s))
             { Width = W, Height = H, IsVisible = false };
-        plane.Failed += error => report(error.Message);
+        plane.Failed += error =>
+        {
+            Clear();
+            report(error.Message);
+        };
         previous = Step("◀", -1, Labels.Previous);
         next = Step("▶", 1, Labels.Next);
         Children.Add(new StackPanel
         {
             Orientation = Orientation.Horizontal, Spacing = 8,
             Children = { new TextBlock { Text = label, VerticalAlignment = VerticalAlignment.Center },
-                previous, next, counter }
+                previous, play, next, counter }
         });
         Children.Add(new Border
         {
@@ -63,6 +75,8 @@ internal sealed partial class Viewer : StackPanel
 
     public void Clear()
     {
+        transport.Stop(this);
+        play.IsEnabled = false;
         request?.Cancel();
         Volatile.Write(ref presented, 0);
         request = null;
@@ -73,11 +87,16 @@ internal sealed partial class Viewer : StackPanel
         Volatile.Write(ref image, null);
     }
 
-    public void Load(ProjectDocument project, ulong id, int w, int h, Rational fps, Rational length)
+    public void Load(ProjectDocument project, ulong id, int w, int h, Rational fps, Rational length, bool audio)
     {
         long initial = id == Id ? position : 0;
         Clear();
-        if (w <= 0 || h <= 0 || fps.Numerator <= 0 || fps.Denominator <= 0) return;
+        hasAudio = audio;
+        hasVideo = w > 0 && h > 0;
+        if ((!hasVideo && !audio) || fps.Numerator <= 0 || fps.Denominator <= 0) return;
+        totalSamples = FrameTime.Count(length, new(48000, 1));
+        play.IsEnabled = totalSamples > 0;
+        if (!hasVideo) w = h = 1;
         double scale = Math.Min((double)W / w, (double)H / h);
         width = Math.Clamp((int)Math.Round(w * scale), 1, W);
         height = Math.Clamp((int)Math.Round(h * scale), 1, H);
@@ -90,14 +109,38 @@ internal sealed partial class Viewer : StackPanel
 
     public void Seek(long frame)
     {
+        transport.Stop(this);
+        Request(frame);
+    }
+
+    internal void Playing(bool active) => play.Content = active ? Labels.Pause : Labels.Play;
+
+    internal void ClickPlay() => play.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+
+    private void TogglePlay()
+    {
+        if (document == null || Id is not ulong id || !play.IsEnabled) return;
+        if (transport.Active == this) { transport.Stop(); return; }
+        if (position == last) Seek(0);
+        transport.Start(this, document, id, position, rate, totalSamples, hasAudio, report);
+    }
+
+    internal void Tick(long frame)
+    {
+        if (Math.Clamp(frame, 0, last) != position && Pending.IsCompleted) Request(frame);
+    }
+
+    private void Request(long frame)
+    {
         if (document == null || Id is not ulong id) return;
         request?.Cancel();
-        request = new();
         tag++;
         position = Math.Clamp(frame, 0, last);
         counter.Text = $"{position} / {last}";
         previous.IsEnabled = position > 0;
         next.IsEnabled = position < last;
+        if (!hasVideo) return;
+        request = new();
         Pending = DrawAsync(document, id, request);
     }
 
@@ -122,6 +165,7 @@ internal sealed partial class Viewer : StackPanel
             if (!cancel.IsCancellationRequested)
             {
                 Volatile.Write(ref image, null);
+                transport.Stop(this);
                 counter.Text = "—";
                 plane.IsVisible = false;
                 report(error.Message);

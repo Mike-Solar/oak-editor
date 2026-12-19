@@ -26,19 +26,32 @@ struct gpu_plane {
     int logged;
 };
 
+// All surfaces on one Wayland worker use one Vulkan device. Tearing down
+// a loader instance while a sibling swapchain is live can invalidate WSI
+// entry points in the driver. Keep it alive through the last child.
+static _Thread_local struct {
+    pl_log log;
+    pl_vk_inst instance;
+    pl_vulkan vk;
+    unsigned users;
+} shared;
+
 unsigned gpu_close(struct gpu_plane *p) {
     if (!p) return 0;
     unsigned count = feedback_close(&p->feedback);
     if (p->vk) {
+        pl_gpu_finish(p->vk->gpu);
         for (int i = 0; i < 3; i++) pl_buf_destroy(p->vk->gpu, &p->staging[i]);
         pl_renderer_destroy(&p->renderer);
         for (int i = 0; i < capacity; i++) pl_tex_destroy(p->vk->gpu, &p->frames[i]);
         pl_swapchain_destroy(&p->swap);
-        pl_vulkan_destroy(&p->vk);
     }
     if (p->surface) vkDestroySurfaceKHR(p->instance->instance, p->surface, NULL);
-    pl_vk_inst_destroy(&p->instance);
-    pl_log_destroy(&p->log);
+    if (--shared.users == 0) {
+        pl_vulkan_destroy(&shared.vk);
+        pl_vk_inst_destroy(&shared.instance);
+        pl_log_destroy(&shared.log);
+    }
     report("upload_cpu", &p->transfer);
     report("acquire_cpu", &p->acquire);
     report("render_cpu", &p->render);
@@ -51,16 +64,20 @@ unsigned gpu_close(struct gpu_plane *p) {
 struct gpu_plane *gpu_open(struct wl_display *display, struct wl_surface *surface) {
     struct gpu_plane *p = calloc(1, sizeof *p);
     if (!p) return NULL;
+    shared.users++;
     if (!feedback_init(&p->feedback, display, surface)) goto fail;
-    p->log = pl_log_create(PL_API_VER, pl_log_params(.log_cb = pl_log_simple, .log_level = PL_LOG_WARN));
+    if (!shared.log) shared.log = pl_log_create(PL_API_VER, pl_log_params(.log_cb = pl_log_simple, .log_level = PL_LOG_WARN));
     const char *ext[] = {VK_KHR_SURFACE_EXTENSION_NAME, VK_KHR_WAYLAND_SURFACE_EXTENSION_NAME,
                          VK_EXT_SWAPCHAIN_COLOR_SPACE_EXTENSION_NAME};
-    p->instance = pl_vk_inst_create(p->log, pl_vk_inst_params(.extensions = ext, .num_extensions = 3));
+    p->log = shared.log;
+    if (!shared.instance) shared.instance = pl_vk_inst_create(p->log, pl_vk_inst_params(.extensions = ext, .num_extensions = 3));
+    p->instance = shared.instance;
     if (!p->instance) goto fail;
     VkWaylandSurfaceCreateInfoKHR info = {.sType = VK_STRUCTURE_TYPE_WAYLAND_SURFACE_CREATE_INFO_KHR,
                                          .display = display, .surface = surface};
     if (vkCreateWaylandSurfaceKHR(p->instance->instance, &info, NULL, &p->surface) != VK_SUCCESS) goto fail;
-    p->vk = pl_vulkan_create(p->log, pl_vulkan_params(.instance = p->instance->instance, .surface = p->surface));
+    if (!shared.vk) shared.vk = pl_vulkan_create(p->log, pl_vulkan_params(.instance = p->instance->instance, .surface = p->surface));
+    p->vk = shared.vk;
     if (!p->vk) goto fail;
     VkPhysicalDeviceProperties props;
     vkGetPhysicalDeviceProperties(p->vk->phys_device, &props);

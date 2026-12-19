@@ -48,4 +48,8 @@ internal static class Labels
     public static string Next => Chinese ? "下一帧" : "Next frame";
     public static string Append => Chinese ? "追加视频到 V1" : "Append video to V1";
     public static string Select => Chinese ? "请先选择序列" : "Select a sequence first";
+    public static string AppendLinked => Chinese ? "追加到 V1 / A1" : "Append to V1 / A1";
+    public static string AppendAudio => Chinese ? "追加音频到 A1" : "Append audio to A1";
+    public static string Play => Chinese ? "播放" : "Play";
+    public static string Pause => Chinese ? "暂停" : "Pause";
 }

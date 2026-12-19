@@ -23,5 +23,10 @@ public static class FrameTime
         return checked((long)((n + d - 1) / d));
     }
 
+    // The sample just before a fractional frame boundary still belongs to
+    // the previous frame. Resume at the first sample inside the target frame.
+    public static long FirstSample(long frame, Rational rate) =>
+        Count(new(checked(frame * rate.Denominator), rate.Numerator), new(48000, 1));
+
     private static bool Positive(Rational time) => time.Numerator > 0 && time.Denominator > 0;
 }

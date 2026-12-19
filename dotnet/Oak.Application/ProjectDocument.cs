@@ -40,10 +40,18 @@ public sealed class ProjectDocument : IDisposable
     public Task<DisplayFrame> RenderAsync(ulong id, Rational time, int width, int height, CancellationToken cancel) =>
         session.RenderAsync(id, time, width, height, cancel);
 
-    public void PlaceVideo(ulong sequence, ulong source, long start, long end)
+    public Task<float[]> MixAsync(ulong id, long start, int frames, CancellationToken cancel) =>
+        session.MixAsync(id, start, frames, cancel);
+
+    public void Append(ulong sequence, Footage source, long start, long end)
     {
         session.SelectSequence(sequence);
-        Change(() => session.PlaceVideo(source, 0, start, end));
+        if (source.Width > 0 && source.HasAudio)
+            Change(() => session.PlaceLinked(source.Id, start, end));
+        else if (source.HasAudio)
+            Change(() => session.PlaceAudio(source.Id, 0, start, end));
+        else
+            Change(() => session.PlaceVideo(source.Id, 0, start, end));
     }
 
     private void Change(Action edit)

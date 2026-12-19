@@ -1,8 +1,8 @@
 """Emit blittable command layouts and verify every offset against the C compiler."""
 import re
 
-structs = ("StreamVideoParams", "TimeRange", "NodeValue", "ProxyParams", "QuercusEditParams", "QuercusEditResult")
-operations = ("CreateSequence", "SetSequenceParameters", "CreateFolder", "ImportFootage", "MarkerAdd", "PlaceFootageClip")
+structs = ("StreamVideoParams", "TimeRange", "AudioBlockInfo", "AudioParams", "QuercusTrackPlacement", "NodeValue", "ProxyParams", "QuercusEditParams", "QuercusEditResult")
+operations = ("CreateSequence", "SetSequenceParameters", "CreateFolder", "ImportFootage", "MarkerAdd", "PlaceFootageClip", "PlaceFootageClipsLinked")
 
 
 def fields(header, name):

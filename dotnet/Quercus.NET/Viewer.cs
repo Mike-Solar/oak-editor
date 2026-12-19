@@ -1,6 +1,6 @@
 namespace Quercus;
 
-public readonly record struct Footage(ulong Id, string Path, int Width, int Height, Rational Rate, Rational Length);
+public readonly record struct Footage(ulong Id, string Path, int Width, int Height, Rational Rate, Rational Length, bool HasAudio);
 public sealed record DisplayFrame(int Width, int Height, bool IsPq, ReadOnlyMemory<float> Pixels);
 
 public sealed unsafe partial class EditorSession
@@ -15,7 +15,8 @@ public sealed unsafe partial class EditorSession
             StreamVideoParams video = default;
             bool hasVideo = Native.footage_video_params(project, id, 0, &video) != 0;
             result.Add(new(id, FootagePath(id), video.width, video.height, video.frame_rate,
-                hasVideo ? Native.footage_video_stream_length(project, id, 0) : default));
+                hasVideo ? Native.footage_video_stream_length(project, id, 0) : Native.footage_duration(project, id),
+                Native.footage_audio_stream_count(project, id) > 0));
         }
         return result;
     }

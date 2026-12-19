@@ -1,0 +1,115 @@
+#!/usr/bin/env bash
+# Use a private PipeWire server with no hardware discovery and one synthetic sink.
+set -euo pipefail
+cd "$(dirname "$0")"
+runtime=$(mktemp -d)
+trap 'rm -rf -- "$runtime"' EXIT
+export XDG_RUNTIME_DIR="$runtime" PIPEWIRE_RUNTIME_DIR="$runtime" XDG_CONFIG_HOME="$runtime/config"
+export XDG_DATA_HOME="$runtime/data" XDG_STATE_HOME="$runtime/state" XDG_CACHE_HOME="$runtime/cache"
+export ALSA_CONFIG_PATH="$runtime/asound.conf" PIPEWIRE_REMOTE=pipewire-0
+mkdir -p "$XDG_CONFIG_HOME/pipewire/pipewire.conf.d" artifacts
+echo 'pcm.!default { type pipewire }' >"$ALSA_CONFIG_PATH"
+cat >"$XDG_CONFIG_HOME/pipewire/pipewire.conf.d/test.conf" <<'CONF'
+context.objects = [
+    { factory = adapter args = {
+        factory.name = support.null-audio-sink
+        node.name = oak-test
+        media.class = Audio/Sink
+        audio.position = [ FL FR ]
+    } }
+]
+CONF
+ffmpeg -v error -nostdin -f lavfi -i color=red:s=64x32:r=30:d=1 -f lavfi -i 'sine=frequency=440:sample_rate=48000:duration=1' -ac 2 -c:a pcm_s16le -c:v ffv1 -y artifacts/tone.mkv
+ffmpeg -v error -nostdin -f lavfi -i 'sine=frequency=880:sample_rate=48000:duration=1' -ac 2 -c:a pcm_s16le -y artifacts/tone.wav
+# Do not activate desktop services (portal, wallet) on the temporary bus.
+cat >"$runtime/bus.conf" <<'BUS'
+<busconfig>
+  <type>session</type>
+  <listen>unix:tmpdir=/tmp</listen>
+  <policy context="default">
+    <allow send_destination="*"/>
+    <allow receive_sender="*"/>
+    <allow own="*"/>
+  </policy>
+</busconfig>
+BUS
+dbus-run-session --config-file="$runtime/bus.conf" -- bash -euo pipefail -s -- "$@" <<'SESSION'
+cleanup() {
+    for pid in ${kwin:-} ${record:-} ${policy:-} ${server:-}; do
+        kill "$pid" 2>/dev/null || true
+        wait "$pid" || true
+    done
+}
+trap cleanup EXIT
+pipewire >artifacts/pipewire.log 2>&1 &
+server=$!
+for i in {1..80}; do
+    if [[ -S "$XDG_RUNTIME_DIR/pipewire-0" ]]; then break; fi
+    sleep .05
+done
+test -S "$XDG_RUNTIME_DIR/pipewire-0"
+wireplumber -p policy >artifacts/wireplumber.log 2>&1 &
+policy=$!
+sleep .5
+pw-dump | python3 -c 'import sys,json
+sinks = [n["info"]["props"]["node.name"] for n in json.load(sys.stdin) if n["type"] == "PipeWire:Interface:Node" and n["info"]["props"].get("media.class") == "Audio/Sink"]
+if sinks != ["oak-test"]: raise SystemExit(sinks)'
+pw-record -P "{ stream.capture.sink = true }" --target oak-test --rate 48000 --channels 2 --format s16 "$XDG_RUNTIME_DIR/monitor.wav" >artifacts/record.log 2>&1 &
+record=$!
+sleep .3
+if [[ ${1:-} == --editor ]]; then
+    unset DISPLAY WAYLAND_SOCKET SESSION_MANAGER
+    export WAYLAND_DISPLAY=oak-playback-test
+    kwin_wayland --virtual --width 1600 --height 1000 --output-count 1 --socket "$WAYLAND_DISPLAY" \
+        --no-lockscreen --no-global-shortcuts --no-kactivities >artifacts/audio-kwin.log 2>&1 &
+    kwin=$!
+    for i in {1..100}; do
+        if [[ -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ]]; then break; fi
+        sleep .05
+    done
+    test -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY"
+    OAK_TEST_OUTPUT=private LC_ALL=en_US.UTF-8 timeout 30 "${2:-../Oak.Editor/artifacts/aot/Oak.Editor}" --smoke "$PWD/artifacts/tone.mkv" >artifacts/av.log 2>&1 || { tail -20 artifacts/av.log; exit 1; }
+    grep '^AV_FEEDBACK' artifacts/av.log
+    grep '^PLAYBACK_OK' artifacts/av.log
+    grep '^OAK_EDITOR_OK' artifacts/av.log
+    threshold=87500
+else
+    OAK_TEST_OUTPUT=private timeout 15 "${1:-artifacts/aot/Oak.SdkTests}" --audio artifacts/tone.mkv
+    threshold=8000
+fi
+sleep .4
+kill -INT "$record"
+wait "$record" || true
+unset record
+python3 - "$XDG_RUNTIME_DIR/monitor.wav" "$threshold" <<'PY'
+import array,sys,wave
+with wave.open(sys.argv[1]) as wav:
+    samples = array.array("h", wav.readframes(wav.getnframes()))[::2]
+if sum(abs(x)>100 for x in samples) < int(sys.argv[2]):
+    raise SystemExit("No sustained audio on monitor")
+if int(sys.argv[2]) > 8000:
+    # Count zero crossings in 50 ms windows. Require both the linked
+    # sequence (440 Hz) and the audio-only source (880 Hz) on the sink.
+    windows = [samples[i:i+2400] for i in range(0, len(samples), 2400)]
+    cycles = [sum(a <= 0 < b for a,b in zip(w, w[1:])) for w in windows]
+    if any(n > 0 for n in cycles[-4:]):
+        raise SystemExit("Audio tail after shutdown")
+    first = next(i for i,n in enumerate(cycles) if 21 <= n <= 23)
+    if not any(cycles[i:i+3] == [0,0,0] for i in range(first+1, first+10)):
+        raise SystemExit(f"Missing pause after source playback: {cycles}")
+    # The second 880 Hz burst switches to the 440 Hz sequence with
+    # >0.4 s queued. The third is interrupted by an actual window close.
+    from itertools import groupby
+    import re
+    bursts = [len(list(group)) for tone,group in groupby(cycles, lambda n: 43 <= n <= 45) if tone]
+    bursts = [n for n in bursts if n >= 2]
+    if len(bursts) != 3 or bursts[0] < 15 or max(bursts[1:]) > 7:
+        raise SystemExit(f"Unexpected WAV bursts: {bursts} ({cycles})")
+    close = int(re.search(r"^CLOSE_FRAME=(\d+)", open("artifacts/av.log").read(), re.M)[1])
+    print(f"WAV windows={bursts} close frame={close} (50 ms windows)")
+    for frequency in (440, 880):
+        if sum(abs(n - frequency / 20) <= 1 for n in cycles) < 15:
+            raise SystemExit(f"Missing sustained {frequency} Hz playback: {cycles}")
+print("PASS: private output captured on PipeWire monitor")
+PY
+SESSION

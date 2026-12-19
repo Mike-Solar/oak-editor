@@ -61,6 +61,7 @@ internal sealed class Workspace : Window
         DataDirectory(), "oak-nativeaot", "recovery");
     private readonly TextBlock status = new() { TextWrapping = Avalonia.Media.TextWrapping.Wrap };
     private readonly StackPanel body = new() { Spacing = 14 };
+    private readonly PreviewTransport transport = new();
     private readonly Viewer sourceViewer, sequenceViewer;
     private readonly StackPanel rows = new() { Spacing = 6 };
     private readonly TextBox title = new() { Text = Labels.SequenceName, MinWidth = 180 };
@@ -84,8 +85,8 @@ internal sealed class Workspace : Window
     public Workspace()
     {
         Title = Labels.WindowTitle;
-        sourceViewer = new Viewer(Labels.Source, error => status.Text = error);
-        sequenceViewer = new Viewer(Labels.Timeline, error => status.Text = error);
+        sourceViewer = new Viewer(transport, Labels.Source, error => status.Text = error);
+        sequenceViewer = new Viewer(transport, Labels.Timeline, error => status.Text = error);
         Width = 1240;
         Height = 820;
         MinWidth = 880;
@@ -124,6 +125,7 @@ internal sealed class Workspace : Window
             try
             {
                 EnsureApplied();
+                transport.Stop();
                 document.Flush();
             }
             catch (Exception error) { status.Text = error.Message; e.Cancel = true; }
@@ -131,6 +133,8 @@ internal sealed class Workspace : Window
         Closed += (_, _) =>
         {
             timer.Stop();
+            try { transport.Dispose(); }
+            catch (Exception error) { Console.Error.WriteLine(error.Message); }
             sourceViewer.Clear();
             sequenceViewer.Clear();
             ReleaseLibrary();
@@ -246,8 +250,8 @@ internal sealed class Workspace : Window
         {
             var open = ActionButton(Path.GetFileName(item.Path), () => ShowSource(item));
             ToolTip.SetTip(open, item.Path);
-            open.IsEnabled = item.Width > 0;
-            var append = ActionButton(Labels.Append, () => AppendVideo(item));
+            open.IsEnabled = item.Width > 0 || item.HasAudio;
+            var append = ActionButton(item.HasAudio ? item.Width > 0 ? Labels.AppendLinked : Labels.AppendAudio : Labels.Append, () => AppendMedia(item));
             append.IsEnabled = open.IsEnabled && selected != null;
             rows.Children.Add(Row(open, append));
         }
@@ -256,15 +260,16 @@ internal sealed class Workspace : Window
     }
 
     private void ShowSource(Footage item) =>
-        sourceViewer.Load(document, item.Id, item.Width, item.Height, item.Rate, FrameTime.SourceLength(item.Length, item.Rate));
+        sourceViewer.Load(document, item.Id, item.Width, item.Height, item.Width > 0 ? item.Rate : new Rational(30, 1),
+            item.Width > 0 ? FrameTime.SourceLength(item.Length, item.Rate) : item.Length, item.HasAudio);
 
-    private void AppendVideo(Footage item)
+    private void AppendMedia(Footage item)
     {
         var seq = selected ?? throw new InvalidOperationException(Labels.Select);
         long start = FrameTime.Count(document.Length(seq.Id), seq.FrameRate);
-        long count = FrameTime.Count(FrameTime.SourceLength(item.Length, item.Rate), seq.FrameRate);
-        if (count == 0) throw new InvalidDataException("Unknown video duration");
-        Change(() => document.PlaceVideo(seq.Id, item.Id, start, checked(start + count)));
+        long count = FrameTime.Count(item.Width > 0 ? FrameTime.SourceLength(item.Length, item.Rate) : item.Length, seq.FrameRate);
+        if (count == 0) throw new InvalidDataException("Unknown media duration");
+        Change(() => document.Append(seq.Id, item, start, checked(start + count)));
         sequenceViewer.Seek(start);
     }
 
@@ -287,7 +292,7 @@ internal sealed class Workspace : Window
         interlaced.IsChecked = seq.Interlaced;
         apply.IsEnabled = value.HasValue;
         if (value.HasValue)
-            sequenceViewer.Load(document, seq.Id, seq.Width, seq.Height, seq.FrameRate, document.Length(seq.Id));
+            sequenceViewer.Load(document, seq.Id, seq.Width, seq.Height, seq.FrameRate, document.Length(seq.Id), true);
         else sequenceViewer.Clear();
     }
 
@@ -303,6 +308,7 @@ internal sealed class Workspace : Window
     private void Change(Action command, bool fromForm = false)
     {
         if (!fromForm) EnsureApplied();
+        transport.Stop();
         try { command(); }
         catch (EditException)
         {
@@ -418,7 +424,7 @@ internal sealed class Workspace : Window
             case Operation.Open: Begin(EditorSession.RestoreOve(File.ReadAllBytes(path))); break;
             case Operation.Import:
                 Change(() => document.Import(path));
-                if (document.Sources.LastOrDefault(item => item.Path == path) is { Width: > 0 } source)
+                if (document.Sources.LastOrDefault(item => item.Path == path) is { Id: not 0 } source)
                     ShowSource(source);
                 status.Text = $"{Labels.Imported}   {Path.GetFileName(path)}";
                 break;
@@ -502,7 +508,7 @@ internal sealed class Workspace : Window
         redoItem.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(MenuItem.ClickEvent));
         if (width.Text != "1280") throw new Exception("Menu redo");
         FileAction(Operation.Import, media);
-        AppendVideo(document.Sources.Single());
+        AppendMedia(document.Sources.Single());
         await Task.WhenAll(sourceViewer.Pending, sequenceViewer.Pending);
         sourceViewer.Seek(1);
         if (sourceViewer.Presented) throw new Exception("Stale frame accepted");
@@ -523,6 +529,8 @@ internal sealed class Workspace : Window
         if (!sourceViewer.Presented || !sequenceViewer.Presented)
             throw new Exception("Missing KWin feedback");
         Console.WriteLine("BOTH_VIEWERS_PRESENTED");
+        if (Environment.GetEnvironmentVariable("OAK_TEST_OUTPUT") == "private")
+            await VerifyPlayback(Path.ChangeExtension(media, ".wav"));
         if (!document.Flush()) throw new Exception("Flush");
         string path = Path.Combine(recovery, $"测试-{Guid.NewGuid():N}.ove");
         try
@@ -545,6 +553,76 @@ internal sealed class Workspace : Window
         if (title.Text != "关窗前" || EditHistory.Position != position ||
             !document.Sequences.Any(seq => seq.Name == "序列 A"))
             throw new Exception("Text history crossed sequences");
+        if (Environment.GetEnvironmentVariable("OAK_TEST_OUTPUT") == "private")
+        {
+            await Task.Delay(350);
+            sourceViewer.Seek(0);
+            sourceViewer.ClickPlay();
+            for (int i = 0; i < 150 && sourceViewer.Position < 5; i++) await Task.Delay(20);
+            if (sourceViewer.Position < 5 || transport.Active != sourceViewer || transport.Queued <= 0)
+                throw new Exception("Expected active output at close");
+            Console.WriteLine($"CLOSE_FRAME={transport.ClockFrame}");
+        }
+    }
+
+    private async Task VerifyPlayback(string wave)
+    {
+        sourceViewer.Seek(0);
+        sourceViewer.ClickPlay();
+        for (int i = 0; i < 150 && sourceViewer.Position < 5; i++) await Task.Delay(20);
+        if (sourceViewer.Position < 5 || transport.Active != sourceViewer)
+            throw new Exception($"Source playback failed {status.Text}");
+        sourceViewer.ClickPlay();
+        long paused = sourceViewer.Position;
+        await Task.Delay(350);
+        if (transport.Active != null || transport.Queued != 0 || sourceViewer.Position != paused)
+            throw new Exception("Pause did not clear output");
+        sourceViewer.ClickPlay();
+        for (int i = 0; i < 150 && sourceViewer.Position <= paused; i++) await Task.Delay(20);
+        if (transport.Queued <= 0 || sourceViewer.Position <= paused) throw new Exception("Resume failed");
+        sequenceViewer.Seek(0);
+        sequenceViewer.ClickPlay();
+        if (transport.Active != sequenceViewer) throw new Exception("Switch did not take ownership");
+        var frames = new Dictionary<long, long>();
+        var feedback = new HashSet<long>();
+        long lag = 0;
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(6));
+        while (!transport.Completion.IsCompleted)
+        {
+            frames[sequenceViewer.RequestedTag] = sequenceViewer.Position;
+            long tag = sequenceViewer.PresentedTag;
+            if (frames.TryGetValue(tag, out long shown) && feedback.Add(tag))
+                lag = Math.Max(lag, Math.Abs(transport.ClockFrame - shown));
+            await Task.Delay(5, deadline.Token);
+        }
+        await transport.Completion;
+        await sequenceViewer.Pending;
+        Console.WriteLine($"AV_FEEDBACK distinct={feedback.Count} max_observed_lag_frames={lag}");
+        if (feedback.Count < 20 || lag > 5) throw new Exception("Sequence did not follow audio clock");
+        if (transport.Queued != 0 || transport.Active != null || sequenceViewer.Position != 29)
+            throw new Exception($"Program playback failed {status.Text}, frame {sequenceViewer.Position}");
+        long lastFrame = sequenceViewer.Position;
+        FileAction(Operation.Import, wave);
+        var audio = document.Sources.Single(item => item.Path == wave);
+        if (!audio.HasAudio || audio.Width != 0 || sourceViewer.Id != audio.Id)
+            throw new Exception("Audio-only import failed");
+        sourceViewer.ClickPlay();
+        await transport.Completion.WaitAsync(TimeSpan.FromSeconds(6));
+        if (transport.Queued != 0 || transport.Active != null || sourceViewer.Position != 29)
+            throw new Exception($"Audio-only playback failed {status.Text}");
+        await Task.Delay(350);
+        sourceViewer.ClickPlay();
+        for (int i = 0; i < 150 && sourceViewer.Position < 5; i++) await Task.Delay(20);
+        if (transport.Queued <= 0 || sourceViewer.Position < 5) throw new Exception("WAV restart failed");
+        sequenceViewer.Seek(0);
+        sequenceViewer.ClickPlay();
+        await transport.Completion.WaitAsync(TimeSpan.FromSeconds(6));
+        if (sequenceViewer.Position != 29) throw new Exception("WAV to sequence switch failed");
+        AppendMedia(audio);
+        if (sequenceViewer.Position != 30 || FrameTime.Count(document.Length(selected!.Value.Id), selected.Value.FrameRate) != 60)
+            throw new Exception("Audio-only append failed");
+        await sequenceViewer.Pending;
+        Console.WriteLine($"PLAYBACK_OK paused={paused} last={lastFrame}");
     }
 
     internal async Task VerifyLibrary()
