@@ -86,7 +86,7 @@ internal sealed partial class Workspace : Window
     {
         Title = Labels.WindowTitle;
         sourceViewer = new Viewer(transport, Labels.Source, error => status.Text = error);
-        sequenceViewer = new Viewer(transport, Labels.Timeline, error => status.Text = error);
+        sequenceViewer = new Viewer(transport, Labels.Timeline, error => status.Text = error, scopes: true);
         Width = 1600;
         Height = 900;
         MinWidth = 880;
@@ -539,6 +539,24 @@ internal sealed partial class Workspace : Window
             using var file = new FileStream(capture, FileMode.CreateNew);
             surface.Save(file, Avalonia.Media.Imaging.PngBitmapEncoderOptions.Default);
         }
+        new ScopeView().VerifySparseHistogram();
+        for (int mode = 1; mode <= 3; mode++)
+        {
+            sequenceViewer.SelectView(mode);
+            await sequenceViewer.Pending;
+            // 1280 x 1080 fits at 427 x 360, without the side bars.
+            if (sequenceViewer.ScopeSamples != 427 * 360 || sequenceViewer.Position != 1)
+                throw new Exception($"Scope {mode} samples={sequenceViewer.ScopeSamples} {status.Text}");
+        }
+        sequenceViewer.SelectView(0);
+        await sequenceViewer.Pending;
+        for (int i = 0; i < 60 && !sequenceViewer.Presented; i++)
+        {
+            await Task.Delay(50);
+            sequenceViewer.RequestFeedback();
+        }
+        if (!sequenceViewer.Presented) throw new Exception("Missing video after scopes");
+        Console.WriteLine("SCOPES_OK");
         timeline.Zoom(2);
         if (Math.Abs(timeline.Head - 6.4) > .01 || timeline.FrameAt(6.4) != 1)
             throw new Exception("Zoom changed frame mapping");
@@ -600,6 +618,12 @@ internal sealed partial class Workspace : Window
         sourceViewer.ClickPlay();
         for (int i = 0; i < 150 && sourceViewer.Position <= paused; i++) await Task.Delay(20);
         if (transport.Queued <= 0 || sourceViewer.Position <= paused) throw new Exception("Resume failed");
+        sequenceViewer.SelectView(2);
+        await sequenceViewer.Pending;
+        if (sequenceViewer.ScopeSamples == 0 || transport.Active != sourceViewer || transport.Queued <= 0)
+            throw new Exception("Scope switch stopped unrelated audio");
+        sequenceViewer.SelectView(0);
+        await sequenceViewer.Pending;
         left.Select(1);
         if (transport.Active != null || transport.Queued != 0) throw new Exception("Hidden viewer still playing");
         left.Select(0);

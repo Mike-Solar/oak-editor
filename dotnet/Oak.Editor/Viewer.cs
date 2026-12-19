@@ -15,6 +15,10 @@ internal sealed partial class Viewer : DockPanel
     private readonly Button previous, next, play;
     private readonly PreviewTransport transport;
     private bool hasAudio, hasVideo;
+    private readonly ScopeView scope = new();
+    private readonly ComboBox views = new() { ItemsSource = Labels.Views, SelectedIndex = 0 };
+    internal int ScopeSamples => scope.Samples;
+    internal void SelectView(int mode) => views.SelectedIndex = mode;
     private long totalSamples;
     private readonly Action<string> report;
     private CancellationTokenSource? request;
@@ -37,7 +41,7 @@ internal sealed partial class Viewer : DockPanel
     internal long Position => position;
     public bool Displayed => image?.Tag == tag && ReferenceEquals(image, Volatile.Read(ref shown));
 
-    public Viewer(PreviewTransport transport, string label, Action<string> report)
+    public Viewer(PreviewTransport transport, string label, Action<string> report, bool scopes = false)
     {
         this.transport = transport;
         this.report = report;
@@ -59,6 +63,20 @@ internal sealed partial class Viewer : DockPanel
             HorizontalAlignment = HorizontalAlignment.Center,
             Children = { previous, play, next, counter }
         };
+        if (scopes)
+        {
+            ToolTip.SetTip(views, Labels.Scopes);
+            Avalonia.Automation.AutomationProperties.SetName(views, Labels.Scopes);
+            views.SelectionChanged += (_, _) =>
+            {
+                if (views.SelectedIndex < 0) return;
+                scope.IsVisible = views.SelectedIndex != 0;
+                plane.IsVisible = false;
+                scope.Reset();
+                Request(position);
+            };
+            controls.Children.Add(views);
+        }
         counter.Foreground = Brush.Parse("#E9B02A");
         counter.VerticalAlignment = VerticalAlignment.Center;
         counter.Margin = new Thickness(8, 0);
@@ -67,7 +85,7 @@ internal sealed partial class Viewer : DockPanel
         Children.Add(new Border
         {
             Background = Brushes.Black,
-            Child = new Viewbox { Stretch = Stretch.Uniform, Child = plane }
+            Child = new Grid { Children = { new Viewbox { Stretch = Stretch.Uniform, Child = plane }, scope } }
         });
     }
 
@@ -83,6 +101,7 @@ internal sealed partial class Viewer : DockPanel
     public void Clear()
     {
         transport.Stop(this);
+        scope.Reset();
         play.IsEnabled = false;
         request?.Cancel();
         Volatile.Write(ref presented, 0);
@@ -161,6 +180,13 @@ internal sealed partial class Viewer : DockPanel
             var time = new Rational(checked(position * rate.Denominator), rate.Numerator);
             var frame = await project.RenderAsync(id, time, width, height, cancel.Token);
             cancel.Token.ThrowIfCancellationRequested();
+            if (views.SelectedIndex > 0)
+            {
+                var data = await Task.Run(() => new VideoScopes(frame), cancel.Token);
+                cancel.Token.ThrowIfCancellationRequested();
+                scope.Show(data, views.SelectedIndex);
+                return;
+            }
             var padded = new float[W * H * 4];
             for (int y = 0; y < height; y++)
                 frame.Pixels.Span.Slice(y * width * 4, width * 4).CopyTo(
@@ -174,6 +200,7 @@ internal sealed partial class Viewer : DockPanel
         {
             if (!cancel.IsCancellationRequested)
             {
+                scope.Reset();
                 Volatile.Write(ref image, null);
                 transport.Stop(this);
                 counter.Text = "—";

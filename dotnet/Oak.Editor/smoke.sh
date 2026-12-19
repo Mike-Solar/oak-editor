@@ -47,6 +47,7 @@ for input in "$1" recover library; do
         if [[ -n ${OAK_LAYOUT_CAPTURE:-} ]]; then python3 check-layout.py "$OAK_LAYOUT_CAPTURE"; fi
         cp artifacts/editor.log artifacts/viewers.log
         grep -x BOTH_VIEWERS_PRESENTED artifacts/viewers.log
+        grep -x SCOPES_OK artifacts/viewers.log
     fi
     grep -x OAK_EDITOR_OK artifacts/editor.log
     test -z "$(find "$runtime" -maxdepth 1 -name 'oak-library-copy-*' -print -quit)"

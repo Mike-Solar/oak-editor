@@ -54,6 +54,9 @@ internal static class Labels
     public static string Select => Chinese ? "请先选择序列" : "Select a sequence first";
     public static string AppendLinked => Chinese ? "追加到 V1 / A1" : "Append to V1 / A1";
     public static string AppendAudio => Chinese ? "追加音频到 A1" : "Append audio to A1";
+    public static string Scopes => Chinese ? "示波器" : "Scopes";
+    public static string[] Views => Chinese ? ["画面", "直方图", "波形图", "矢量图"] :
+        ["Picture", "Histogram", "Waveform", "Vectorscope"];
     public static string Play => Chinese ? "播放" : "Play";
     public static string Pause => Chinese ? "暂停" : "Pause";
 }
