@@ -1157,3 +1157,109 @@
 "captions.selected": "Selection"
 
 "captions.duration": "Duration"
+
+"captions.style": "Style"
+
+"captions.font": "Font"
+
+"captions.size": "Size %"
+
+"captions.weight": "Weight"
+
+"captions.spacing": "Tracking"
+
+"captions.leading": "Line height"
+
+"captions.padding": "Padding"
+
+"captions.fill": "Fill"
+
+"captions.effects": "Effects"
+
+"captions.stroke": "Stroke"
+
+"captions.glow": "Glow"
+
+"captions.shadow": "Shadow"
+
+"captions.softness": "Softness"
+
+"captions.box": "Background"
+
+"captions.radius": "Radius"
+
+"captions.link": "Link"
+
+"captions.save": "Save / update"
+
+"captions.detach": "Detach"
+
+"captions.span": "Text range"
+
+"captions.mixed": "Mixed"
+
+"captions.fallback": "Font fallback"
+
+"captions.motion": "Animation"
+
+"captions.fade": "Fade"
+
+"captions.slide": "Slide"
+
+"captions.reveal": "Typewriter"
+
+"captions.highlight": "Highlight"
+
+"captions.char": "Character"
+
+"captions.word": "Word"
+
+"captions.line": "Line"
+
+"captions.automatic": "Even timing"
+
+"captions.graphic": "Create graphic"
+
+"captions.titleStyle": "Style selected title"
+
+"captions.suppress": "Hide source"
+
+"captions.resetFx": "Reset effects"
+
+"captions.makeGraphic": "Copy to video"
+
+"captions.restore": "Show original"
+
+"captions.restoreTitle": "Restore Text"
+
+"captions.wordTimes": "Word frames"
+
+"captions.setWords": "Apply word times"
+
+"captions.columns": "Characters per line"
+
+"captions.lines": "Lines"
+
+"captions.minimum": "Min frames"
+
+"captions.maximum": "Max frames"
+
+"captions.minGap": "Gap (frames)"
+
+"captions.safe": "Safe margin %"
+
+"captions.cps": "Chars/sec"
+
+"captions.audit": "Quality"
+
+"captions.inspect": "Check range"
+
+"captions.reflow": "Preview line breaks"
+
+"captions.issueFilter": "Filter report"
+
+"captions.emptyText": "Empty text"
+
+"captions.glyph": "Missing glyph"
+
+"captions.collision": "Overlap %"

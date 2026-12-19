@@ -91,6 +91,27 @@ async fn native_captions_panel_workflow(cx: &mut gpui_kit::TestAppContext) {
 			);
 			std::fs::remove_file(path).unwrap();
 			p.refresh(w, cx);
+			p.choose(0, false, w, cx);
+			p.action("audit", w, cx).unwrap();
+			assert_eq!(p.tools.tab, "audit");
+			p.tools.put("columns", "2", w, cx);
+			p.action("inspect", w, cx).unwrap();
+			assert!(
+				p.tools
+					.report
+					.as_ref()
+					.unwrap()
+					.iter()
+					.any(|r| r.code == "columns")
+			);
+			p.action("reflow", w, cx).unwrap();
+			assert_ne!(p.pending.as_ref(), Some(&p.doc));
+			p.action("reset", w, cx).unwrap();
+			p.tools.put("spacing", "0.2", w, cx);
+			p.action("track", w, cx).unwrap();
+			p.refresh(w, cx);
+			assert!(p.tools.report.is_none());
+			p.action("audit", w, cx).unwrap();
 			let mut large = p.doc.clone();
 			for t in &mut large.tracks {
 				t.cues = (0..5000)

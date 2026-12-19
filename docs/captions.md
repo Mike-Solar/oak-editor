@@ -58,3 +58,39 @@ unrepresentable cues fail preflight. Review the listed existing files
 and check the overwrite control before submitting again. Staged sidecars are published after
 successful encoding. On volumes without hard links, publication uses exclusive file creation and a copy. Cancellation or an encoder failure can leave partial video or
 numbered PNG frames. The PNG encoder never replaces existing frames.
+
+## Editing and appearance
+
+Open Window → Captions. Select a row or Shift-click to extend the selection.
+Apply text edits before switching rows. Track styles live in the sequence
+inside the project. Save by name, Link another track, Save again to update
+linked instances or Detach to keep a copy. Saved values live on their
+owning tracks, including after detach. Deleting every owner removes the
+preset. A cue override replaces the track style. A span overrides the
+resolved fill, weight, slant and underline for the selected graphemes.
+Reset removes cue overrides and spans. Changing a style leaves position,
+alignment and safe margins in the separate placement editor.
+
+Size is a percentage of picture height. Spacing, padding, corners, stroke,
+glow and shadow use em units. Leading is a line height multiplier.
+Colors are RRGGBBAA in working RGB. The fixed order is box, shadow,
+glow, outline, fill. Alpha zero disables a component. Bypass keeps the
+fill. Install matching fonts on every rendering machine. The secondary
+fixture font in tests uses original H outlines assigned to several
+scripts for deterministic layout tests, not typographic reference art.
+
+Motion uses local frames. A and B select units starting at zero, excluding
+B. Blank B means all remaining units. Enter word intervals like
+0-8 9-23 for two Unicode words. Clear the field and apply word times
+to return to automatic timing before replacing words. Graphemes and lines
+use automatic timing. A graphic copies one cue to a new Text source and
+retains its timed source for delivery. Choose a free V track and suppress
+the source to prevent duplicate burn. Titles use the same renderer when
+explicitly styled. Restoring a title returns to its legacy controls.
+Edits to the graphic text invalidate copied span and word indices.
+
+Quality checks the sequence or marked range. Times are in sequence
+frames, regardless of source rate. Click a warning to seek. Check again
+after edits. Reflow previews manual breaks before Apply and rejects
+locked, timed or emphasized text. Bounds include effect padding and
+conservatively include the travel of an active slide.

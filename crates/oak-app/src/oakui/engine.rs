@@ -1234,6 +1234,26 @@ pub trait AppEngine:
 	fn caption_revision(&self) -> u64 {
 		self.history_index() as u64
 	}
+	fn caption_metrics(&self, _i: usize, _tick: i64) -> Option<[f64; 5]> {
+		None
+	}
+	fn design_title(
+		&mut self,
+		_doc: Option<&quercus_engine_rs::captions::Captions>,
+		_cx: &mut Context<Self>,
+	) -> Result<(), String> {
+		Err("Unsupported".into())
+	}
+	fn caption_graphics(
+		&mut self,
+		_doc: &quercus_engine_rs::captions::Captions,
+		_ids: &[quercus_engine_rs::captions::Id],
+		_index: usize,
+		_hide: bool,
+		_cx: &mut Context<Self>,
+	) -> Result<(), String> {
+		Err("Unsupported".into())
+	}
 	fn captions_for(&self, _seq: u64) -> Result<quercus_engine_rs::captions::Captions, String> {
 		Ok(Default::default())
 	}

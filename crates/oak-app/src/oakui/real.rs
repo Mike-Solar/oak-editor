@@ -5967,6 +5967,42 @@ impl AppEngine for RealEngine {
 	fn caption_revision(&self) -> u64 {
 		self.caption_revision
 	}
+	fn caption_metrics(&self, _i: usize, _tick: i64) -> Option<[f64; 5]> {
+		self.editor_session()?
+			.caption_metrics(self.sequence?, _i, _tick)
+	}
+	fn design_title(
+		&mut self,
+		_doc: Option<&quercus_engine_rs::captions::Captions>,
+		_cx: &mut Context<Self>,
+	) -> Result<(), String> {
+		let id = self.selected_clip.ok_or("Select a video Text clip")?;
+		self.editor_session()
+			.ok_or("Missing project")?
+			.design_title(self.sequence.ok_or("Missing sequence")?, id.0, _doc)?;
+		self.apply_edit(Ok(()), "Text design", _cx);
+		Ok(())
+	}
+	fn caption_graphics(
+		&mut self,
+		_doc: &quercus_engine_rs::captions::Captions,
+		_ids: &[quercus_engine_rs::captions::Id],
+		_index: usize,
+		_hide: bool,
+		_cx: &mut Context<Self>,
+	) -> Result<(), String> {
+		self.editor_session()
+			.ok_or("Missing project")?
+			.caption_graphics(
+				self.sequence.ok_or("Missing sequence")?,
+				_doc,
+				_ids,
+				_index,
+				_hide,
+			)?;
+		self.apply_edit(Ok(()), "Caption graphics", _cx);
+		Ok(())
+	}
 	fn captions_for(&self, seq: u64) -> Result<quercus_engine_rs::captions::Captions, String> {
 		self.editor_session()
 			.ok_or("Missing project")?

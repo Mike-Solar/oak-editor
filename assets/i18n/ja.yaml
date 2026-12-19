@@ -1159,3 +1159,109 @@
 "captions.selected": "選択"
 
 "captions.duration": "長さ"
+
+"captions.style": "スタイル"
+
+"captions.font": "フォント"
+
+"captions.size": "サイズ %"
+
+"captions.weight": "太さ"
+
+"captions.spacing": "字間"
+
+"captions.leading": "行高"
+
+"captions.padding": "余白"
+
+"captions.fill": "塗り"
+
+"captions.effects": "効果"
+
+"captions.stroke": "縁取り"
+
+"captions.glow": "光彩"
+
+"captions.shadow": "影"
+
+"captions.softness": "ぼかし"
+
+"captions.box": "背景"
+
+"captions.radius": "半径"
+
+"captions.link": "リンク"
+
+"captions.save": "保存"
+
+"captions.detach": "解除"
+
+"captions.span": "選択範囲"
+
+"captions.mixed": "混在"
+
+"captions.fallback": "代替フォント"
+
+"captions.motion": "アニメ"
+
+"captions.fade": "フェード"
+
+"captions.slide": "スライド"
+
+"captions.reveal": "タイプライター"
+
+"captions.highlight": "強調"
+
+"captions.char": "文字"
+
+"captions.word": "単語"
+
+"captions.line": "行"
+
+"captions.automatic": "均等"
+
+"captions.graphic": "グラフィック化"
+
+"captions.titleStyle": "タイトルに適用"
+
+"captions.suppress": "元を隠す"
+
+"captions.resetFx": "リセット"
+
+"captions.makeGraphic": "映像にコピー"
+
+"captions.restore": "元を表示"
+
+"captions.restoreTitle": "テキストを復元"
+
+"captions.wordTimes": "単語フレーム"
+
+"captions.setWords": "時刻を適用"
+
+"captions.columns": "行の文字数"
+
+"captions.lines": "行数"
+
+"captions.minimum": "最短フレーム"
+
+"captions.maximum": "最長フレーム"
+
+"captions.minGap": "間隔"
+
+"captions.safe": "余白 %"
+
+"captions.cps": "文字/秒"
+
+"captions.audit": "品質"
+
+"captions.inspect": "範囲を確認"
+
+"captions.reflow": "改行プレビュー"
+
+"captions.issueFilter": "絞り込み"
+
+"captions.emptyText": "空白"
+
+"captions.glyph": "字形なし"
+
+"captions.collision": "重なり %"

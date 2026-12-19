@@ -1159,3 +1159,109 @@
 "captions.selected": "Выбор"
 
 "captions.duration": "Длина"
+
+"captions.style": "Стиль"
+
+"captions.font": "Шрифт"
+
+"captions.size": "Размер %"
+
+"captions.weight": "Вес"
+
+"captions.spacing": "Интервал"
+
+"captions.leading": "Интерлиньяж"
+
+"captions.padding": "Отступ"
+
+"captions.fill": "Заливка"
+
+"captions.effects": "Эффекты"
+
+"captions.stroke": "Обводка"
+
+"captions.glow": "Свечение"
+
+"captions.shadow": "Тень"
+
+"captions.softness": "Размытие"
+
+"captions.box": "Фон"
+
+"captions.radius": "Радиус"
+
+"captions.link": "Связать"
+
+"captions.save": "Сохранить"
+
+"captions.detach": "Отвязать"
+
+"captions.span": "Фрагмент"
+
+"captions.mixed": "Смешанные"
+
+"captions.fallback": "Замена шрифта"
+
+"captions.motion": "Анимация"
+
+"captions.fade": "Появление"
+
+"captions.slide": "Сдвиг"
+
+"captions.reveal": "Печать"
+
+"captions.highlight": "Подсветка"
+
+"captions.char": "Символ"
+
+"captions.word": "Слово"
+
+"captions.line": "Строка"
+
+"captions.automatic": "Равномерно"
+
+"captions.graphic": "Создать графику"
+
+"captions.titleStyle": "Стиль титра"
+
+"captions.suppress": "Скрыть источник"
+
+"captions.resetFx": "Сброс"
+
+"captions.makeGraphic": "На видеодорожку"
+
+"captions.restore": "Показать оригинал"
+
+"captions.restoreTitle": "Восстановить текст"
+
+"captions.wordTimes": "Кадры слов"
+
+"captions.setWords": "Применить время"
+
+"captions.columns": "Знаков в строке"
+
+"captions.lines": "Строки"
+
+"captions.minimum": "Мин. кадров"
+
+"captions.maximum": "Макс. кадров"
+
+"captions.minGap": "Интервал"
+
+"captions.safe": "Поля %"
+
+"captions.cps": "Знаков/с"
+
+"captions.audit": "Качество"
+
+"captions.inspect": "Проверить диапазон"
+
+"captions.reflow": "Просмотр переноса"
+
+"captions.issueFilter": "Фильтр отчёта"
+
+"captions.emptyText": "Пусто"
+
+"captions.glyph": "Нет глифа"
+
+"captions.collision": "Перекрытие %"

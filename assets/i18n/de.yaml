@@ -1159,3 +1159,109 @@
 "captions.selected": "Auswahl"
 
 "captions.duration": "Dauer"
+
+"captions.style": "Stil"
+
+"captions.font": "Schrift"
+
+"captions.size": "Größe %"
+
+"captions.weight": "Stärke"
+
+"captions.spacing": "Laufweite"
+
+"captions.leading": "Zeilenhöhe"
+
+"captions.padding": "Innenabstand"
+
+"captions.fill": "Füllung"
+
+"captions.effects": "Effekte"
+
+"captions.stroke": "Kontur"
+
+"captions.glow": "Leuchten"
+
+"captions.shadow": "Schatten"
+
+"captions.softness": "Weichheit"
+
+"captions.box": "Hintergrund"
+
+"captions.radius": "Radius"
+
+"captions.link": "Verknüpfen"
+
+"captions.save": "Speichern"
+
+"captions.detach": "Trennen"
+
+"captions.span": "Textbereich"
+
+"captions.mixed": "Gemischt"
+
+"captions.fallback": "Ersatzschrift"
+
+"captions.motion": "Animation"
+
+"captions.fade": "Einblenden"
+
+"captions.slide": "Gleiten"
+
+"captions.reveal": "Schreibmaschine"
+
+"captions.highlight": "Markierung"
+
+"captions.char": "Zeichen"
+
+"captions.word": "Wort"
+
+"captions.line": "Zeile"
+
+"captions.automatic": "Gleichmäßig"
+
+"captions.graphic": "Grafik erstellen"
+
+"captions.titleStyle": "Titel gestalten"
+
+"captions.suppress": "Quelle ausblenden"
+
+"captions.resetFx": "Zurücksetzen"
+
+"captions.makeGraphic": "Auf Videospur"
+
+"captions.restore": "Original zeigen"
+
+"captions.restoreTitle": "Text wiederherstellen"
+
+"captions.wordTimes": "Wortframes"
+
+"captions.setWords": "Zeiten anwenden"
+
+"captions.columns": "Zeichen pro Zeile"
+
+"captions.lines": "Zeilen"
+
+"captions.minimum": "Min. Frames"
+
+"captions.maximum": "Max. Frames"
+
+"captions.minGap": "Abstand"
+
+"captions.safe": "Rand %"
+
+"captions.cps": "Zeichen/s"
+
+"captions.audit": "Qualität"
+
+"captions.inspect": "Bereich prüfen"
+
+"captions.reflow": "Umbruchvorschau"
+
+"captions.issueFilter": "Bericht filtern"
+
+"captions.emptyText": "Leer"
+
+"captions.glyph": "Fehlendes Zeichen"
+
+"captions.collision": "Überlappung %"

@@ -1157,3 +1157,109 @@
 "captions.selected": "选中项"
 
 "captions.duration": "时长"
+
+"captions.style": "样式"
+
+"captions.font": "字体"
+
+"captions.size": "字号 %"
+
+"captions.weight": "字重"
+
+"captions.spacing": "字距"
+
+"captions.leading": "行高"
+
+"captions.padding": "内边距"
+
+"captions.fill": "填充"
+
+"captions.effects": "效果"
+
+"captions.stroke": "描边"
+
+"captions.glow": "辉光"
+
+"captions.shadow": "阴影"
+
+"captions.softness": "柔化"
+
+"captions.box": "背景"
+
+"captions.radius": "圆角"
+
+"captions.link": "关联"
+
+"captions.save": "保存或更新"
+
+"captions.detach": "解除关联"
+
+"captions.span": "文字选区"
+
+"captions.mixed": "混合值"
+
+"captions.fallback": "字体回退"
+
+"captions.motion": "动画"
+
+"captions.fade": "淡入"
+
+"captions.slide": "滑入"
+
+"captions.reveal": "打字机"
+
+"captions.highlight": "高亮"
+
+"captions.char": "字符"
+
+"captions.word": "单词"
+
+"captions.line": "行"
+
+"captions.automatic": "均匀计时"
+
+"captions.graphic": "转为图形"
+
+"captions.titleStyle": "应用到所选标题"
+
+"captions.suppress": "隐藏源字幕"
+
+"captions.resetFx": "重置效果"
+
+"captions.makeGraphic": "复制到视频轨"
+
+"captions.restore": "显示原字幕"
+
+"captions.restoreTitle": "还原标题"
+
+"captions.wordTimes": "逐词帧段"
+
+"captions.setWords": "应用逐词时间"
+
+"captions.columns": "每行字数"
+
+"captions.lines": "行数"
+
+"captions.minimum": "最短帧数"
+
+"captions.maximum": "最长帧数"
+
+"captions.minGap": "间隔帧数"
+
+"captions.safe": "安全边距 %"
+
+"captions.cps": "字/秒"
+
+"captions.audit": "质检"
+
+"captions.inspect": "检查范围"
+
+"captions.reflow": "预览换行"
+
+"captions.issueFilter": "过滤报告"
+
+"captions.emptyText": "空文本"
+
+"captions.glyph": "缺失字形"
+
+"captions.collision": "重叠 %"

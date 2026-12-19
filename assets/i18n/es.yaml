@@ -1159,3 +1159,109 @@
 "captions.selected": "Selección"
 
 "captions.duration": "Duración"
+
+"captions.style": "Estilo"
+
+"captions.font": "Fuente"
+
+"captions.size": "Tamaño %"
+
+"captions.weight": "Peso"
+
+"captions.spacing": "Espaciado"
+
+"captions.leading": "Interlineado"
+
+"captions.padding": "Relleno"
+
+"captions.fill": "Relleno"
+
+"captions.effects": "Efectos"
+
+"captions.stroke": "Trazo"
+
+"captions.glow": "Brillo"
+
+"captions.shadow": "Sombra"
+
+"captions.softness": "Suavidad"
+
+"captions.box": "Fondo"
+
+"captions.radius": "Radio"
+
+"captions.link": "Vincular"
+
+"captions.save": "Guardar"
+
+"captions.detach": "Desvincular"
+
+"captions.span": "Rango"
+
+"captions.mixed": "Mixto"
+
+"captions.fallback": "Fuente alternativa"
+
+"captions.motion": "Animación"
+
+"captions.fade": "Fundido"
+
+"captions.slide": "Deslizar"
+
+"captions.reveal": "Máquina de escribir"
+
+"captions.highlight": "Resaltar"
+
+"captions.char": "Carácter"
+
+"captions.word": "Palabra"
+
+"captions.line": "Línea"
+
+"captions.automatic": "Uniforme"
+
+"captions.graphic": "Crear gráfico"
+
+"captions.titleStyle": "Estilo del título"
+
+"captions.suppress": "Ocultar origen"
+
+"captions.resetFx": "Restablecer"
+
+"captions.makeGraphic": "Copiar a vídeo"
+
+"captions.restore": "Mostrar original"
+
+"captions.restoreTitle": "Restaurar texto"
+
+"captions.wordTimes": "Fotogramas"
+
+"captions.setWords": "Aplicar tiempos"
+
+"captions.columns": "Caracteres por línea"
+
+"captions.lines": "Líneas"
+
+"captions.minimum": "Mín. cuadros"
+
+"captions.maximum": "Máx. cuadros"
+
+"captions.minGap": "Intervalo"
+
+"captions.safe": "Margen %"
+
+"captions.cps": "Caracteres/s"
+
+"captions.audit": "Calidad"
+
+"captions.inspect": "Verificar rango"
+
+"captions.reflow": "Vista de saltos"
+
+"captions.issueFilter": "Filtrar informe"
+
+"captions.emptyText": "Vacío"
+
+"captions.glyph": "Glifo ausente"
+
+"captions.collision": "Solapamiento %"

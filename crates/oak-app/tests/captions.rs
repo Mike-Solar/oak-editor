@@ -162,7 +162,68 @@ fn simultaneous_captions() {
 		assert!(hits.iter().all(|&n| n > 20), "{hits:?}");
 	};
 	verify("test", &base);
+	let mut rich = doc.clone();
+	let fx = &mut rich.tracks[0].style.effects;
+	fx.stroke = 0.08;
+	fx.glow = 0.12;
+	fx.shadow = [0.2, 0.1];
+	fx.softness = 0.08;
+	fx.shadow_color = [0, 255, 0, 160];
+	fx.background = [0, 0, 255, 100];
+	fx.radius = 0.2;
+	session.replace_captions(seq, &doc, &rich).unwrap();
+	bind(101);
+	let styled = frame(1, 320, 180);
+	assert!(styled != base);
+	verify("styled", &styled);
+	session
+		.caption_graphics(seq, &rich, &[rich.tracks[0].cues[0].id], 0, true)
+		.unwrap();
+	bind(102);
+	let g = frame(1, 320, 180);
+	assert!(
+		styled.iter().zip(&g).all(|(a, b)| (a - b).abs() < 0.001),
+		"graphic mismatch {:?}",
+		(peak(&g, 0, 160, 155), peak(&styled, 0, 160, 155))
+	);
+	verify("graphic", &g);
+	assert!(quercus_engine_rs::node::undo());
+	assert_eq!(session.captions(seq).unwrap(), rich);
+	let mut off = rich.clone();
+	off.tracks[0].style.effects.bypass = true;
+	session.replace_captions(seq, &rich, &off).unwrap();
+	bind(103);
+	assert!(frame(1, 320, 180) == base);
+	let mut moving = off.clone();
+	moving.tracks[0].style.animation.motion = quercus_engine_rs::captions::Motion::Fade;
+	moving.tracks[0].style.animation.duration = 2;
+	session.replace_captions(seq, &off, &moving).unwrap();
+	bind(104);
+	let later = frame(2, 320, 180);
+	assert!(peak(&later, 0, 160, 155) > peak(&frame(1, 320, 180), 0, 160, 155));
+	assert!(frame(2, 320, 180) == later);
+	session.replace_captions(seq, &moving, &doc).unwrap();
 
+	// The second original fixture uses H-shaped test outlines mapped to several scripts.
+	let mut mixed = doc.clone();
+	mixed.tracks[0].cues[0].text = "Há中文\nسلام 13".replace(
+		"\n", "
+",
+	);
+	mixed.tracks[0].style.font = "OakTestMultilingual".into();
+	session.replace_captions(seq, &doc, &mixed).unwrap();
+	bind(105);
+	let m = session.caption_metrics(seq, 0, 1).unwrap();
+	assert!(
+		m[3] > 0.31 && peak(&frame(1, 320, 180), 0, 160, 155) > 0.5,
+		"{m:?}"
+	);
+	let mut spaced = mixed.clone();
+	spaced.tracks[0].style.spacing = 0.2;
+	session.replace_captions(seq, &mixed, &spaced).unwrap();
+	bind(106);
+	assert!(session.caption_bounds(seq, 0, 1).unwrap()[2] > m[2]);
+	session.replace_captions(seq, &spaced, &doc).unwrap();
 	let mut hidden = doc.clone();
 	hidden.tracks[2].visible = false;
 	session.replace_captions(seq, &doc, &hidden).unwrap();

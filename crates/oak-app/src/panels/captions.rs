@@ -73,6 +73,8 @@ impl Index {
 	}
 }
 
+mod audit;
+mod design;
 pub struct CaptionsPanel<E: AppEngine> {
 	engine: Entity<E>,
 	focus_handle: FocusHandle,
@@ -87,6 +89,7 @@ pub struct CaptionsPanel<E: AppEngine> {
 	all: bool,
 	newline: bool,
 	fields: Vec<Entity<InputState>>,
+	tools: design::Tools,
 	text: Entity<TextareaState>,
 	pending: Option<Captions>,
 	message: String,
@@ -135,6 +138,7 @@ impl<E: AppEngine> CaptionsPanel<E> {
 		Self {
 			engine,
 			focus_handle: cx.focus_handle(),
+			tools: design::Tools::new(w, cx),
 			doc: Captions::default(),
 			key: None,
 			index: Index::default(),
@@ -167,6 +171,7 @@ impl<E: AppEngine> CaptionsPanel<E> {
 		if key == self.key {
 			return;
 		}
+		self.tools.report = None;
 		let doc = e.captions();
 		if self.key.is_some()
 			&& self.key.map(|k| k.0) == key.map(|k| k.0)
@@ -226,6 +231,7 @@ impl<E: AppEngine> CaptionsPanel<E> {
 		let Some((i, j)) = self.doc.locate(id) else {
 			return;
 		};
+		self.sync_style(i, j, w, cx);
 		let c = self.doc.tracks[i].cues[j].clone();
 		self.text.update(cx, |f, cx| f.set_value(c.text, w, cx));
 		for (k, t) in [c.start, c.end, c.end - c.start].into_iter().enumerate() {
@@ -358,7 +364,10 @@ impl<E: AppEngine> CaptionsPanel<E> {
 					end
 				};
 				c.start = num(3)?;
-				c.text = self.text.read(cx).value().to_string();
+				let value = self.text.read(cx).value().to_string();
+				if c.text != value {
+					c.revise_text(value)?;
+				}
 				self.doc.edited(quercus_engine_rs::captions::Edit::Replace(
 					self.doc.tracks[i].id,
 					c,
@@ -415,7 +424,7 @@ impl<E: AppEngine> CaptionsPanel<E> {
 				self.pending = Some(plan);
 				return Ok(());
 			}
-			_ => return Ok(()),
+			_ => return self.design(k, w, cx),
 		};
 		self.commit(next, cx)
 	}
@@ -441,6 +450,7 @@ impl<E: AppEngine> CaptionsPanel<E> {
 impl<E: AppEngine> Render for CaptionsPanel<E> {
 	fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
 		self.refresh(w, cx);
+		self.refresh_report(cx);
 		let now = self.engine.read(cx).clock_frame(Monitor::Program, cx).0;
 		if self.follow {
 			let p = self.index.follow(now);
@@ -537,6 +547,13 @@ impl<E: AppEngine> Render for CaptionsPanel<E> {
 					.child(format!("{}", self.index.rows.len())),
 			)
 			.child(list)
+			.child(
+				div()
+					.id("caption-style")
+					.max_h(px(245.))
+					.overflow_y_scroll()
+					.child(self.tools_view(cx)),
+			)
 			.child(
 				div()
 					.id("caption-tools")
