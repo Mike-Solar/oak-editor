@@ -115,6 +115,7 @@ internal sealed partial class Viewer : DockPanel
                 e.Handled = true;
             };
         }
+        if (scopes) AttachOverlayInput(screen);
         Children.Add(screen);
     }
 
@@ -141,6 +142,7 @@ internal sealed partial class Viewer : DockPanel
 
     public void Clear()
     {
+        EndOverlay();
         transport.Stop(this);
         scope.Reset();
         play.IsEnabled = false;
@@ -186,6 +188,7 @@ internal sealed partial class Viewer : DockPanel
 
     internal void Playing(bool active)
     {
+        if (active) EndOverlay();
         play.Content = active ? "Ⅱ" : "▶";
         string hint = active ? Labels.Pause : Labels.Play;
         ToolTip.SetTip(play, hint);
@@ -217,6 +220,7 @@ internal sealed partial class Viewer : DockPanel
     private void Request(long frame)
     {
         if (document == null || Id is not ulong id) return;
+        EndOverlay();
         request?.Cancel();
         tag++;
         position = Math.Clamp(frame, 0, last);

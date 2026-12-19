@@ -39,7 +39,17 @@ make_angle blue 880 blue
 timeout 35 artifacts/aot/Oak.SdkTests --afv artifacts/tone.mkv artifacts/blue.mkv
 if [[ -n ${OAK_TEST_OFX:-} ]]; then
     : "${OFX_PLUGIN_PATH:?Missing test plugin directory}"
+    if [[ ${OAK_TEST_OVERLAY:-} == 1 ]]; then
+        export QUERCUS_TEST_PLUGIN_INTERACT_MARKER="$PWD/artifacts/overlay.log"
+        : > "$QUERCUS_TEST_PLUGIN_INTERACT_MARKER"
+    fi
     timeout 45 artifacts/aot/Oak.SdkTests --ofx "$QUERCUS_LIB/quercus-worker"
+    if [[ ${OAK_TEST_OVERLAY:-} == 1 ]]; then
+        grep -Fx 'pen_down vp=12,120 canon=6,60 pressure=1' artifacts/overlay.log
+        grep -Fx 'pen_up vp=16,118 canon=8,59 pressure=0' artifacts/overlay.log
+        grep -Fx 'key_up sym=97 str=a' artifacts/overlay.log
+        unset QUERCUS_TEST_PLUGIN_INTERACT_MARKER
+    fi
 fi
 if [[ ${OAK_TEST_SHADERTOY:-} == 1 ]]; then
     log=artifacts/shadertoy.log

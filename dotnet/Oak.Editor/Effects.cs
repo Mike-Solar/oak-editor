@@ -27,8 +27,9 @@ internal sealed partial class Workspace
         if (graph != null || audioChain != null) right.Select(0);
     }
 
-    private void RefreshGraph()
+    private void RefreshGraph(bool keepOverlay = false)
     {
+        if (!keepOverlay) sequenceViewer.EndOverlay();
         graph = null;
         audioChain = null;
         outputNode = null;
@@ -100,10 +101,38 @@ internal sealed partial class Workspace
             b.Padding = new Thickness(8, 2);
             return b;
         }
-        return Row(Action(node.Enabled ? "●" : "○", node.Enabled ? Labels.Bypass : Labels.Activate, EditOperation.EffectSetEnabled),
+        var row = Row(Action(node.Enabled ? "●" : "○", node.Enabled ? Labels.Bypass : Labels.Activate, EditOperation.EffectSetEnabled),
             Action("↑", Labels.Earlier, EditOperation.EffectMove, index - 1),
             Action("↓", Labels.Later, EditOperation.EffectMove, index + 1),
             Action("×", Labels.DeleteEffect, EditOperation.EffectRemove));
+        if (EditorSession.OpenFxEnabled && EditorSession.VideoEffects().Any(t => t.Id == node.Type && t.OpenFx))
+        {
+            var controls = ActionButton(Labels.Overlay, () =>
+            {
+                if (sequenceViewer.EditingOverlay)
+                {
+                    sequenceViewer.EndOverlay();
+                    Refresh();
+                    return;
+                }
+                if (selected is not { } sequence || !sequenceViewer.Pending.IsCompleted) return;
+                transport.Stop();
+                var overlay = document.OpenOverlay(view, node.Id);
+                if (overlay == null) { status.Text = Labels.NoOverlay; return; }
+                status.Text = Labels.OverlayHelp;
+                sequenceViewer.BeginOverlay(overlay, sequence, () => Refresh(), () => Try(() =>
+                {
+                    RefreshGraph(keepOverlay: true);
+                    undoItem.IsEnabled = undo.IsEnabled = EditHistory.CanUndo;
+                    redoItem.IsEnabled = redo.IsEnabled = EditHistory.CanRedo;
+                    UpdateHistory();
+                }));
+            }, Labels.OverlayHelp);
+            controls.Tag = node.Id;
+            controls.IsEnabled = node.Enabled && !view.Locked;
+            row.Children.Add(controls);
+        }
+        return row;
     }
 
     private StackPanel EffectLibrary()

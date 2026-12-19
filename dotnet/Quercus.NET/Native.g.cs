@@ -404,6 +404,56 @@ internal static unsafe partial class Native
     internal static partial int effect_factory_dynamic_name_at(int index, byte* buf, nuint buf_len);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_effect_factory_dynamic_sub_category_at")]
     internal static partial int effect_factory_dynamic_sub_category_at(int index, byte* buf, nuint buf_len);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_effect_plugin_instance_handle")]
+    internal static partial ulong effect_plugin_instance_handle(ProjectHandle project, ulong node);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_ofx_interact_create_checked")]
+    internal static partial int ofx_interact_create_checked(ulong instance, ulong* @out);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_ofx_interact_destroy")]
+    internal static partial void ofx_interact_destroy(ulong id);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_ofx_interact_draw_scaled")]
+    internal static partial int ofx_interact_draw_scaled(ulong id, double viewport_width, double viewport_height, double pixel_scale_x, double pixel_scale_y, double time, double render_scale_x, double render_scale_y);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_ofx_interact_pen_down")]
+    internal static partial int ofx_interact_pen_down(ulong id, double x, double y, double time);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_ofx_interact_pen_motion")]
+    internal static partial int ofx_interact_pen_motion(ulong id, double x, double y, byte pen_down, double time);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_ofx_interact_pen_up")]
+    internal static partial int ofx_interact_pen_up(ulong id, double x, double y, double time);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_ofx_interact_gain_focus")]
+    internal static partial int ofx_interact_gain_focus(ulong id, double time);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_ofx_interact_lose_focus")]
+    internal static partial int ofx_interact_lose_focus(ulong id, double time);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_ofx_interact_key_down")]
+    internal static partial int ofx_interact_key_down(ulong id, int key_sym, byte* key, nuint key_len, double time);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_ofx_interact_key_up")]
+    internal static partial int ofx_interact_key_up(ulong id, int key_sym, byte* key, nuint key_len, double time);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_ofx_interact_idle_at")]
+    internal static partial int ofx_interact_idle_at(ulong id, double time);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_ofx_interact_take_redraw")]
+    internal static partial byte ofx_interact_take_redraw(ulong id);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_ofx_interact_take_swap")]
+    internal static partial byte ofx_interact_take_swap(ulong id);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_ofx_gl_acquire")]
+    internal static partial byte ofx_gl_acquire();
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_ofx_gl_release")]
+    internal static partial void ofx_gl_release();
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_ofx_gl_create_output_texture")]
+    internal static partial int ofx_gl_create_output_texture(int width, int height);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_ofx_gl_create_fbo")]
+    internal static partial int ofx_gl_create_fbo(int texture, int width, int height);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_ofx_gl_bind_fbo")]
+    internal static partial void ofx_gl_bind_fbo(int fbo);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_ofx_gl_set_viewport")]
+    internal static partial void ofx_gl_set_viewport(int width, int height);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_ofx_gl_clear_color")]
+    internal static partial void ofx_gl_clear_color(float r, float g, float b, float a);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_ofx_gl_clear")]
+    internal static partial void ofx_gl_clear();
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_ofx_gl_read_pixels_f32")]
+    internal static partial int ofx_gl_read_pixels_f32(int width, int height, float* @out, nuint out_capacity);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_ofx_gl_delete_fbo")]
+    internal static partial void ofx_gl_delete_fbo(int fbo);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_ofx_gl_delete_texture")]
+    internal static partial void ofx_gl_delete_texture(int texture);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_ofx_sequence_metadata")]
     internal static partial byte ofx_sequence_metadata(ProjectHandle project, ulong sequence, byte interactive, OfxProjectMetadata* @out);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_ofx_set_project_metadata")]
@@ -602,6 +652,8 @@ internal static unsafe partial class Native
     internal static partial int tracklist_track_count(ProjectHandle project, ulong id);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_tracklist_track_at")]
     internal static partial ulong tracklist_track_at(ProjectHandle project, ulong id, int index);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_block_length")]
+    internal static partial Rational block_length(ProjectHandle project, ulong id);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_block_media_in")]
     internal static partial Rational block_media_in(ProjectHandle project, ulong id);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_block_speed")]

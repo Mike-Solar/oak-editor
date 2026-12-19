@@ -55,6 +55,7 @@ if [[ ${OAK_CLOSE_STRESS:-} == 1 ]]; then
 fi
 mkdir "$runtime/proxy-tools"
 for tool in nice ffmpeg ffprobe; do ln -s "$(command -v "$tool")" "$runtime/proxy-tools/$tool"; done
+if [[ ${OAK_TEST_OVERLAY:-} == 1 ]]; then export QUERCUS_TEST_PEN_COMMIT=1; fi
 for input in "${cases[@]}"; do
     language=en_US.UTF-8
     if [[ $input == captions-zh ]]; then language=zh_CN.UTF-8; input=captions; fi
@@ -72,6 +73,7 @@ for input in "${cases[@]}"; do
     if [[ $input == cameras ]]; then grep -x CAMERAS_OK artifacts/editor.log; fi
     if [[ $input == captions ]]; then grep -x CAPTIONS_OK artifacts/editor.log; fi
     if [[ $input == ofx ]]; then grep -x OPENFX_UI_OK artifacts/editor.log; fi
+    if [[ $input == ofx && ${OAK_TEST_OVERLAY:-} == 1 ]]; then grep -x OVERLAY_UI_OK artifacts/editor.log; fi
     if [[ $input == tracks ]]; then grep -x AUDIO_PANEL_OK artifacts/editor.log; grep -x PROXY_CONTROLS_OK artifacts/editor.log; grep -x TRACKS_OK artifacts/editor.log; fi
     grep -x OAK_EDITOR_OK artifacts/editor.log
     test -z "$(find "$runtime" -maxdepth 1 -name 'oak-library-copy-*' -print -quit)"

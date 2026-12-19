@@ -54,6 +54,7 @@ internal static class OpenFxChecks
             if (saved.Single(f => f.Id == "gain").Value != "0.25" ||
                 saved.Single(f => f.Id == "animatedGain").Keys.Single().Value != "0.5")
                 throw new Exception("Lost OFX parameter");
+            if (Environment.GetEnvironmentVariable("OAK_TEST_OVERLAY") == "1") CheckOverlay(session, Read, node);
             session.InsertEffect(Read(), plugin + ".slow");
             using var journal = new Oak.Application.RecoveryJournal(session, Path.GetTempPath(), TimeSpan.FromTicks(1));
             var pending = session.RenderAsync(sequence, new(1, 2), 64, 32);
@@ -114,5 +115,36 @@ internal static class OpenFxChecks
         {
             if (!EngineLifetime.Shutdown()) throw new Exception("Shadertoy shutdown failed");
         }
+    }
+
+    private static void CheckOverlay(EditorSession session, Func<EffectGraph> read, ulong ordinary)
+    {
+        if (session.OpenOverlay(read(), ordinary) != null) throw new Exception("Unexpected custom UI");
+        var node = session.InsertEffect(read(), "org.quercus.test-plugin.interact");
+        using var overlay = session.OpenOverlay(read(), node) ?? throw new Exception("Missing interact");
+        var frame = overlay.Draw(128, 128, 64, 64, .5);
+        overlay.Focus(true);
+        for (int i = 0; i < frame.Length; i += 4)
+        {
+            int x = i / 4 % 128, y = i / 4 / 128;
+            bool inside = x is >= 20 and < 60 && y is >= 68 and < 108;
+            if (!(Math.Abs(frame[i] - (inside ? .9 : .05)) < .0001 &&
+                Math.Abs(frame[i + 1] - (inside ? .1 : .05)) < .0001 &&
+                Math.Abs(frame[i + 2] - (inside ? .2 : .05)) < .0001 && frame[i + 3] == 1))
+                throw new Exception($"Overlay mismatch at {x},{y}");
+        }
+        try { overlay.Draw(4096, 4096, 1, 1, .5); throw new Exception("Oversized overlay"); }
+        catch (ArgumentException) { }
+        if (overlay.Pen(double.NaN, 0, false, true)) throw new Exception("Invalid position");
+        if (!overlay.Pen(12, 8, true, false) || !overlay.Pen(16, 10, true, true) ||
+            !overlay.Pen(16, 10, false, false) || !overlay.Key(97, "a", true) || !overlay.Key(97, "a", false))
+            throw new Exception("Overlay input");
+        overlay.Idle();
+        overlay.Focus(false);
+        overlay.Dispose();
+        try { overlay.Idle(); throw new Exception("Disposed interact"); }
+        catch (ObjectDisposedException) { }
+        session.ChangeEffect(read(), node, EditOperation.EffectRemove);
+        Console.WriteLine("OPENFX_OVERLAY_OK");
     }
 }

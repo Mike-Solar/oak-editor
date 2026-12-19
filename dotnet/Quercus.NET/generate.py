@@ -11,6 +11,11 @@ editor_remove_clip_audio_effect editor_set_clip_audio_effect_enabled editor_set_
 render_gpu_shutdown render_manager_shutdown render_textengine_install
 render_manager_init_ofx_worker ofx_cancel_render ofx_scan ofx_register_plugin_nodes ofx_shutdown
 effect_factory_dynamic_count effect_factory_dynamic_type_id_at effect_factory_dynamic_name_at effect_factory_dynamic_sub_category_at
+effect_plugin_instance_handle ofx_interact_create_checked ofx_interact_destroy ofx_interact_draw_scaled
+ofx_interact_pen_down ofx_interact_pen_motion ofx_interact_pen_up ofx_interact_gain_focus ofx_interact_lose_focus
+ofx_interact_key_down ofx_interact_key_up ofx_interact_idle_at ofx_interact_take_redraw ofx_interact_take_swap
+ofx_gl_acquire ofx_gl_release ofx_gl_create_output_texture ofx_gl_create_fbo ofx_gl_bind_fbo ofx_gl_set_viewport
+ofx_gl_clear_color ofx_gl_clear ofx_gl_read_pixels_f32 ofx_gl_delete_fbo ofx_gl_delete_texture
 ofx_sequence_metadata ofx_set_project_metadata ofx_set_viewer_time ofx_clear_viewer ofx_take_viewer_seek
 editor_add_ref editor_proxy_status editor_proxy_path editor_proxy_generate editor_proxy_complete
 node_id_invalid editor_graph_snapshot editor_graph_release editor_graph_revision editor_graph_can_connect
@@ -34,7 +39,7 @@ storage_is_sqlite_library editor_open_project_from_library_uri storage_library_c
 storage_library_list_json storage_close_sqlite_copy
 project_release project_node_count project_node_at project_root folder_child_count folder_child_at node_label node_id_is_valid
 sequence_track_list_count sequence_track_list_at tracklist_kind tracklist_track_count tracklist_track_at
-block_media_in block_speed block_reversed
+block_length block_media_in block_speed block_reversed
 task_waveform_extract task_take_waveform waveform_info waveform_point_at waveform_release
 track_block_count track_block_at block_in block_out block_footage node_kind
 track_locked track_muted track_solo block_link_count block_link_at
@@ -71,7 +76,7 @@ types = {
     "TimeRange*": "TimeRange*", "QuercusEditParams*": "QuercusEditParams*", "QuercusEditResult*": "QuercusEditResult*",
     **{name: name for name in edit_layout.structs},
     "void": "void", "void*": "nint", "bool": "byte", "int32_t": "int",
-    "uint32_t": "uint", "uint64_t": "ulong", "uint8_t*": "byte*",
+    "uint32_t": "uint", "uint64_t": "ulong", "uint64_t*": "ulong*", "uint8_t*": "byte*",
     "int32_t*": "int*", "size_t": "nuint", "Rational": "Rational",
 }
 header = pathlib.Path(sys.argv[1]).read_text()

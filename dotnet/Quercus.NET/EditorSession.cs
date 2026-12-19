@@ -76,6 +76,7 @@ public sealed unsafe partial class EditorSession : IDisposable
     public void Dispose()
     {
         CheckThread();
+        overlay?.Dispose();
         project.Dispose();
         session.Dispose();
     }

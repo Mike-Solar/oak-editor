@@ -13,7 +13,7 @@ internal sealed class GraphHandle : SafeHandleZeroOrMinusOneIsInvalid
 }
 
 public enum GraphRole { Effect, Sequence, Clip, Footage, Input, Output }
-public sealed record EffectType(string Id, string Name);
+public sealed record EffectType(string Id, string Name, bool OpenFx = false);
 public sealed record GraphPort(string Id, string Label, int MediaType, bool Connectable, bool Connected);
 public sealed record GraphNode(ulong Id, GraphRole Role, string Type, string Label, bool Enabled,
     bool Protected, bool HasOutput, bool CanStack, IReadOnlyList<GraphPort> Inputs);

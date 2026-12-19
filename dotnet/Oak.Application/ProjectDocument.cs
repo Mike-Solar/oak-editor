@@ -65,6 +65,13 @@ public sealed class ProjectDocument : IDisposable
     public void ReviseTitle(EffectGraph graph, string original, string value) =>
         Change(() => session.ReviseTitle(graph, original, value));
 
+    public EditorSession.Overlay? OpenOverlay(EffectGraph graph, ulong node) => session.OpenOverlay(graph, node);
+    public void RecordOverlayEdit()
+    {
+        dirty = true;
+        journal.Invalidate();
+    }
+
     public double PublishOpenFxProject(ulong? sequence) => session.PublishOpenFxProject(sequence);
 
     public Captions ReadCaptions(ulong sequence) => session.ReadCaptions(sequence);

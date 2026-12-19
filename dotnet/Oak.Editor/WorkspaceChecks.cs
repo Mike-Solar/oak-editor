@@ -772,6 +772,71 @@ internal sealed partial class Workspace
             throw new Exception($"OFX parameter {status.Text}");
         await sequenceViewer.Pending;
         if (pluginDuration <= 0) throw new Exception("Missing OFX metadata");
+        if (Environment.GetEnvironmentVariable("OAK_TEST_OVERLAY") == "1")
+        {
+            var insert = effectLibrary.Children.OfType<Button>().Single(b => Equals(b.Tag, "org.quercus.test-plugin.interact"));
+            insert.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+            await sequenceViewer.Pending;
+            UpdateLayout();
+            var control = effectStack.GetVisualDescendants().OfType<Button>()
+                .Single(b => Equals(b.Tag, graph!.Effects.Last()) && Equals(b.Content, Labels.Overlay));
+            control.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+            if (!sequenceViewer.EditingOverlay) throw new Exception($"Cannot start overlay {status.Text}");
+            var screen = sequenceViewer.Children.OfType<Border>().Single();
+            var point = screen.TranslatePoint(new(screen.Bounds.Width * .5, screen.Bounds.Height * .5), this)
+                ?? throw new Exception("Detached overlay");
+            using var pointer = new Pointer(5, PointerType.Mouse, true);
+            var down = new PointerPressedEventArgs(screen, pointer, this, point, 0,
+                new(RawInputModifiers.LeftMouseButton, PointerUpdateKind.LeftButtonPressed), KeyModifiers.None, 1);
+            screen.RaiseEvent(down);
+            if (!down.Handled || pointer.Captured != screen) throw new Exception("Missed pen press");
+            screen.RaiseEvent(new PointerEventArgs(PointerMovedEvent, screen, pointer, this, point, 1,
+                new(RawInputModifiers.LeftMouseButton, PointerUpdateKind.Other), KeyModifiers.None));
+            screen.RaiseEvent(new PointerReleasedEventArgs(screen, pointer, this, point, 2,
+                new(RawInputModifiers.None, PointerUpdateKind.LeftButtonReleased), KeyModifiers.None, MouseButton.Left));
+            if (pointer.Captured != null) throw new Exception("Missed pen release");
+            UpdateLayout();
+            var displayed = effectStack.GetVisualDescendants().OfType<TextBox>().Where(b => Equals(b.Tag, "gain")).Last();
+            if (!sequenceViewer.EditingOverlay || displayed.Text != "0.375")
+                throw new Exception($"Stale gain after pen release {displayed.Text}");
+            SendKey(screen, Key.Right, KeyModifiers.None);
+            screen.RaiseEvent(new KeyEventArgs { RoutedEvent = KeyUpEvent, Key = Key.Right });
+            SendKey(screen, Key.Escape, KeyModifiers.None);
+            if (sequenceViewer.EditingOverlay) throw new Exception("Overlay not closed");
+            await sequenceViewer.Pending;
+            var current = graph!;
+            var gain = document.Parameters(current, current.Effects.Last()).Single(p => p.Id == "gain");
+            if (gain.Value != "0.375") throw new Exception($"Missing pen commit {gain.Value}");
+            Change(() => document.SetParameter(current, current.Effects.Last(), gain, "0.625"));
+            await sequenceViewer.Pending;
+            UpdateLayout();
+            effectStack.GetVisualDescendants().OfType<Button>()
+                .Single(b => Equals(b.Tag, graph!.Effects.Last()) && Equals(b.Content, Labels.Overlay))
+                .RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+            screen.RaiseEvent(new PointerPressedEventArgs(screen, pointer, this, point, 3,
+                new(RawInputModifiers.LeftMouseButton, PointerUpdateKind.LeftButtonPressed), KeyModifiers.None, 1));
+            if (pointer.Captured != screen) throw new Exception("Missing capture before save");
+            string target = Path.Combine(Path.GetTempPath(), $"drag-{Guid.NewGuid():N}.ove");
+            try
+            {
+                chooseFile = _ => Task.FromResult<string?>(target);
+                Pick(Operation.Save);
+                for (int i = 0; i < 100 && picking; i++) await Task.Delay(40);
+                if (pointer.Captured != null || sequenceViewer.EditingOverlay || !File.Exists(target))
+                    throw new Exception($"Overlay capture on save {status.Text}");
+                using var reopened = EditorSession.RestoreOve(File.ReadAllBytes(target));
+                var savedSequence = reopened.VideoSequences().Single().Id;
+                var savedClip = reopened.Tracks(savedSequence).SelectMany(t => t.Blocks).Single(b => b.IsClip);
+                var saved = reopened.Graph(savedSequence, savedClip.Id);
+                if (saved.Effects.Count != 2 ||
+                    reopened.Parameters(saved, saved.Effects[1]).Single(p => p.Id == "gain").Value != "0.375" ||
+                    reopened.Parameters(saved, saved.Effects[0])
+                    .Single(p => p.Id == "gain").Value != "0.25")
+                    throw new Exception("Lost plugin parameters during drag save");
+            }
+            finally { chooseFile = ChooseFile; File.Delete(target); }
+            Console.WriteLine("OVERLAY_UI_OK");
+        }
         var slow = effectLibrary.Children.OfType<Button>().Single(b => Equals(b.Tag, "org.quercus.test-plugin.slow"));
         slow.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
         for (int i = 0; i < 100 && (!cancelPlugin.IsVisible || shownRender != OpenFxRender.Active); i++) await Task.Delay(40);

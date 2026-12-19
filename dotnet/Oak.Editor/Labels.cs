@@ -4,6 +4,9 @@ internal static class Labels
 {
     private static bool Chinese => CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "zh";
 
+    public static string Overlay => Chinese ? "画面交互" : "Viewer controls";
+    public static string NoOverlay => Chinese ? "插件没有画面交互控件" : "No viewer controls for this effect";
+    public static string OverlayHelp => Chinese ? "在序列查看器中操作，按 Esc 退出" : "Edit in the sequence viewer. Press Esc to exit";
     public static string CancelPlugin => Chinese ? "取消插件渲染" : "Cancel plugin render";
     public static string GenerateProxy => Chinese ? "生成代理" : "Generate proxy";
     public static string CancelProxy => Chinese ? "取消代理转码" : "Cancel proxy encoding";

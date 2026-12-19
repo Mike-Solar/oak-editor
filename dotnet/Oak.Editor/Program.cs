@@ -180,6 +180,7 @@ internal sealed partial class Workspace : Window
             try
             {
                 EnsureApplied();
+                sequenceViewer.EndOverlay();
                 transport.Stop();
                 if (EditorSession.OpenFxEnabled && document.PreviewPending)
                 {
@@ -300,6 +301,7 @@ internal sealed partial class Workspace : Window
         {
             pluginTimer.Tick += (_, _) => Try(() =>
             {
+                if (!picking) sequenceViewer.IdleOverlay();
                 var active = OpenFxRender.Active is { ElapsedMilliseconds: >= 150 } running ? running : null;
                 if (active != shownRender)
                 {
@@ -441,6 +443,7 @@ internal sealed partial class Workspace : Window
         if (!fromLayout && !fromCue) EnsureLayoutApplied();
         if (!fromForm && !fromCue && !fromLayout) EnsureSequenceApplied();
         transport.Stop();
+        sequenceViewer.EndOverlay();
         try { command(); }
         catch (EditException)
         {
@@ -561,6 +564,7 @@ internal sealed partial class Workspace : Window
         try
         {
             if (op is Operation.Save or Operation.Import or Operation.ImportCaptions or Operation.ExportCaptions) EnsureApplied();
+            if (op == Operation.Save) sequenceViewer.EndOverlay();
             string? path = await chooseFile(op);
             if (path == null) return;
             if (op == Operation.Library) await LoadLibrary(path);
