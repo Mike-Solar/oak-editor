@@ -44,25 +44,30 @@ public sealed unsafe partial class EditorSession
             using (new OpenFxRender.Lease(cancel))
             {
                 cancel.ThrowIfCancellationRequested();
-                string parent = Path.GetDirectoryName(path)!;
-                string stage = Path.Combine(parent, $".oak-export-{Guid.NewGuid():N}");
-                if (OperatingSystem.IsWindows()) Directory.CreateDirectory(stage);
-                else Directory.CreateDirectory(stage, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
-                string file = Path.Combine(stage, "render" + Path.GetExtension(path));
-                try
-                {
-                    Encode(snapshot, id, file, options, frozen, progress, cancel);
-                    if (new FileInfo(file).Length == 0) throw new IOException("Empty export");
-                    cancel.ThrowIfCancellationRequested();
-                    File.Move(file, path, overwrite: false);
-                }
-                finally
-                {
-                    File.Delete(file);
-                    Directory.Delete(stage);
-                }
+                WriteNew(path, file => Encode(snapshot, id, file, options, frozen, progress, cancel), cancel);
             }
         });
+    }
+
+    private static void WriteNew(string path, Action<string> write, CancellationToken cancel)
+    {
+        string parent = Path.GetDirectoryName(path)!;
+        string stage = Path.Combine(parent, $".oak-export-{Guid.NewGuid():N}");
+        if (OperatingSystem.IsWindows()) Directory.CreateDirectory(stage);
+        else Directory.CreateDirectory(stage, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        string file = Path.Combine(stage, "render" + Path.GetExtension(path));
+        try
+        {
+            write(file);
+            if (new FileInfo(file).Length == 0) throw new IOException("Empty export");
+            cancel.ThrowIfCancellationRequested();
+            File.Move(file, path, overwrite: false);
+        }
+        finally
+        {
+            File.Delete(file);
+            Directory.Delete(stage);
+        }
     }
 
     private static void Encode(ProjectHandle project, ulong id, string file, EncodingParams options,

@@ -4,6 +4,9 @@ internal static class Labels
 {
     private static bool Chinese => CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "zh";
 
+    public static string TimelineExport => Chinese ? "导出剪辑时间线（不含效果和字幕）" : "Export cuts (no effects or captions)";
+    public static string ExchangeNotice => Chinese ? "仅交换基础剪辑。请另存 OVE 保留完整工程。" : "Basic cuts only. Save an OVE copy to keep the full project.";
+    public static string ExchangeBusy => Chinese ? "正在交换时间线，按 Esc 取消" : "Transferring timelines · Esc to cancel";
     public static string VideoExport => Chinese ? "导出 MP4（H.264、AAC，烧录可见字幕）" : "Export MP4 (H.264, AAC, burn visible captions)";
     public static string WaveExport => Chinese ? "导出 WAV（48 kHz 立体声）" : "Export WAV (48 kHz stereo)";
     public static string CancelExport => Chinese ? "取消导出" : "Cancel export";
@@ -141,7 +144,7 @@ internal static class Labels
     public static string Redo => Chinese ? "重做" : "Redo";
     public static string Apply => Chinese ? "应用属性" : "Apply properties";
     public static string NewProject => Chinese ? "新建工程" : "New project";
-    public static string Open => Chinese ? "打开 .ove 副本" : "Open .ove copy";
+    public static string Open => Chinese ? "打开 OVE / OTIO / FCPXML 副本" : "Open OVE / OTIO / FCPXML copy";
     public static string Recover => Chinese ? "恢复工程" : "Recover project";
     public static string AutoSave => Chinese ? "已自动备份" : "Backed up";
     public static string Import => Chinese ? "导入素材" : "Import media";

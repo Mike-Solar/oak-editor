@@ -24,6 +24,7 @@ public enum EditOperation : uint
     CreateTextFootage = 9,
     PlaceTextClip = 16,
     ImportFootage = 10,
+    ReprobeUnprobedFootage = 12,
     MarkerAdd = 38,
     PlaceFootageClip = 14,
     PlaceFootageClipsLinked = 18,
@@ -413,6 +414,12 @@ internal static unsafe partial class Native
     internal static partial byte editor_set_clip_audio_effect_enabled(SessionHandle session, ulong clip, int index, byte enabled);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_editor_set_clip_audio_effect_param")]
     internal static partial byte editor_set_clip_audio_effect_param(SessionHandle session, ulong clip, int index, byte* input_id, nuint input_id_len, double value);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_task_project_load_otio")]
+    internal static partial ulong task_project_load_otio(byte* filename, nuint filename_len);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_task_project_save_otio")]
+    internal static partial ulong task_project_save_otio(ProjectHandle project, byte* filename, nuint filename_len);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_task_take_project")]
+    internal static partial nint task_take_project(ulong id);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_project_deep_copy")]
     internal static partial nint project_deep_copy(ProjectHandle project);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_render_manager_is_initialized")]

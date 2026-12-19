@@ -44,6 +44,16 @@ public sealed class ProjectDocument : IDisposable
 
     private Task? export;
 
+    public Task ExportTimelineAsync(string path, CancellationToken cancel)
+    {
+        ObjectDisposedException.ThrowIf(disposed, this);
+        if (export is { IsCompleted: false }) throw new InvalidOperationException("Export already running");
+        var work = session.ExportTimelineAsync(path, cancel);
+        workers.RemoveAll(static t => t.IsCompleted);
+        workers.Add(work);
+        return export = work;
+    }
+
     public Task ExportAsync(ulong id, string path, ExportPreset preset, IProgress<double> progress, CancellationToken cancel)
     {
         ObjectDisposedException.ThrowIf(disposed, this);

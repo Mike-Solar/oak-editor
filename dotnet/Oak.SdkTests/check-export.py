@@ -19,6 +19,22 @@ def decode(file, *args):
     return subprocess.check_output(["ffmpeg", "-nostdin", "-v", "error", "-i", file, *args, "-"])
 
 
+if sys.argv[2:] == ["--exchange"]:
+    for extension in (".otio.mp4", ".fcpxml.mp4"):
+        file = str(base) + extension
+        track = probe(file)["video"]
+        assert (track["width"], track["height"], track["avg_frame_rate"]) == (640, 360, "30/1")
+        size = 640 * 360 * 3
+        frames = decode(file, "-pix_fmt", "rgb24", "-f", "rawvideo")
+        assert len(frames) == 30 * size
+        assert max(frames[:5 * size]) < 20
+        for i in range(5, 30):
+            r, g, b = frames[i * size:i * size + 3]
+            assert r > 190 and max(g, b) < 40, (file, i, r, g, b)
+    print("EXCHANGE_CONTENT_OK")
+    sys.exit(0)
+
+
 streams = probe(video)
 assert streams["video"]["codec_name"] == "h264"
 assert streams["audio"]["codec_name"] == "aac"

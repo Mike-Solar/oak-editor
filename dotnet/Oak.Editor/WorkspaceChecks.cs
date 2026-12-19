@@ -1248,6 +1248,44 @@ internal sealed partial class Workspace
 
 internal sealed partial class Workspace
 {
+    internal async Task VerifyExchange()
+    {
+        Console.WriteLine($"UI_LANG={System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName}");
+        var dir = Directory.CreateTempSubdirectory();
+        try
+        {
+            string path = Path.Combine(dir.FullName, "导入.otio");
+            using (var source = EditorSession.Create())
+            {
+                source.CreateSequence("剪辑", 640, 360, new(30, 1));
+                source.Import(Environment.GetEnvironmentVariable("OAK_LINKED_MEDIA")!);
+                source.PlaceLinked(source.MediaItems().Single().Id, 5, 30);
+                await source.ExportTimelineAsync(path);
+            }
+            chooseFile = _ => Task.FromResult<string?>(path);
+            async Task Wait()
+            {
+                for (int i = 0; i < 200 && picking; i++) await Task.Delay(40);
+                if (picking || status.Text != $"{Labels.ExchangeNotice}   {path}")
+                    throw new Exception($"Timeline transfer {status.Text}");
+            }
+            SendKey(this, Key.O);
+            await Wait();
+            if (document.Sequences.Single().Width != 640 || !document.Sources.Single().HasAudio)
+                throw new Exception("Timeline open");
+            foreach (var op in new[] { Operation.Otio, Operation.Fcpxml })
+            {
+                path = Path.Combine(dir.FullName, op == Operation.Otio ? "out.otio" : "out.fcpxml");
+                Pick(op);
+                await Wait();
+                if (new FileInfo(path).Length == 0) throw new Exception("Timeline save");
+            }
+            Console.WriteLine("EXCHANGE_UI_OK");
+            Close();
+        }
+        finally { dir.Delete(true); }
+    }
+
     internal async Task VerifyExport()
     {
         Console.WriteLine($"UI_LANG={System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName}");

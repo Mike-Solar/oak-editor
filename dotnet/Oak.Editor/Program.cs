@@ -76,6 +76,7 @@ internal sealed class App : Avalonia.Application
                     else if (media == "cameras") await window.VerifyCameras();
                     else if (media == "captions") await window.VerifyCaptions();
                     else if (media == "tracks") await window.VerifyTracks();
+                    else if (media == "exchange") await window.VerifyExchange();
                     else if (media == "export") await window.VerifyExport();
                     else if (media == "ofx") await window.VerifyOpenFx();
                     else if (media == "input") await window.VerifyInput();
@@ -270,6 +271,8 @@ internal sealed partial class Workspace : Window
             file.Items.Add(Item(Labels.Import, () => Pick(Operation.Import), "Ctrl+I"));
             file.Items.Add(Item(Labels.VideoExport, () => Pick(Operation.Video), "Ctrl+M"));
             file.Items.Add(Item(Labels.WaveExport, () => Pick(Operation.Wave)));
+            file.Items.Add(Item(Labels.TimelineExport + " OTIO", () => Pick(Operation.Otio)));
+            file.Items.Add(Item(Labels.TimelineExport + " FCPXML", () => Pick(Operation.Fcpxml)));
             file.Items.Add(Item(Labels.SaveCopy, () => Pick(Operation.Save), "Ctrl+Shift+S"));
         }
         file.Items.Add(new Separator());
@@ -475,7 +478,7 @@ internal sealed partial class Workspace : Window
 
     private void Apply() => Change(() => document.Apply(Format()), true);
 
-    private enum Operation { Open, Save, Video, Wave, Import, Library, ImportCaptions, ExportCaptions }
+    private enum Operation { Open, Otio, Fcpxml, Save, Video, Wave, Import, Library, ImportCaptions, ExportCaptions }
 
     private void ReleaseLibrary()
     {
@@ -557,11 +560,23 @@ internal sealed partial class Workspace : Window
             if (file == null) return null;
             return file.TryGetLocalPath() ?? throw new IOException(Labels.LocalOnly);
         }
+        if (op is Operation.Otio or Operation.Fcpxml)
+        {
+            string ext = op == Operation.Otio ? "otio" : "fcpxml";
+            using var output = await StorageProvider.SaveFilePickerAsync(new()
+            {
+                Title = Labels.ExchangeNotice, DefaultExtension = ext,
+                FileTypeChoices = [new FilePickerFileType(ext.ToUpperInvariant()) { Patterns = [$"*.{ext}"] }]
+            });
+            if (output == null) return null;
+            return output.TryGetLocalPath() ?? throw new IOException(Labels.LocalOnly);
+        }
         var ove = new FilePickerFileType("Oak") { Patterns = ["*.ove"] };
         using var item = op == Operation.Save
             ? await StorageProvider.SaveFilePickerAsync(new() { Title = Labels.ChooseNew, DefaultExtension = "ove", FileTypeChoices = [ove] })
             : (await StorageProvider.OpenFilePickerAsync(new() { AllowMultiple = false,
-                FileTypeFilter = op == Operation.Open ? [ove] : null })).FirstOrDefault();
+                FileTypeFilter = op == Operation.Open ? [new FilePickerFileType("OVE / OTIO / FCPXML")
+                    { Patterns = ["*.ove", "*.OVE", "*.otio", "*.OTIO", "*.fcpxml", "*.FCPXML"] }] : null })).FirstOrDefault();
         if (item == null) return null;
         return item.TryGetLocalPath() ?? throw new IOException(Labels.LocalOnly);
     }
@@ -573,10 +588,10 @@ internal sealed partial class Workspace : Window
         menu.IsEnabled = shellBody.IsEnabled = false;
         try
         {
-            if (op is Operation.Video or Operation.Wave)
+            if (op is Operation.Video or Operation.Wave or Operation.Otio or Operation.Fcpxml)
             {
                 if (encoding != null) { status.Text = Labels.ExportBusy; return; }
-                if (selected == null) { status.Text = Labels.Select; return; }
+                if (selected == null && op is (Operation.Video or Operation.Wave)) { status.Text = Labels.Select; return; }
                 EnsureApplied();
                 sequenceViewer.EndOverlay();
                 transport.Stop();
@@ -589,6 +604,33 @@ internal sealed partial class Workspace : Window
             {
                 while (document.PreviewPending) await Task.Delay(40);
                 _ = Export(selected!.Value.Id, path, op == Operation.Video);
+            }
+            else if (op is Operation.Otio or Operation.Fcpxml ||
+                op == Operation.Open && Path.GetExtension(path).ToLowerInvariant() is ".otio" or ".fcpxml")
+            {
+                using var cancel = new CancellationTokenSource();
+                copying = cancel;
+                status.Text = Labels.ExchangeBusy;
+                try
+                {
+                    if (op == Operation.Open)
+                    {
+                        using var result = await EditorSession.ImportTimelineAsync(path, cancel.Token);
+                        cancel.Token.ThrowIfCancellationRequested();
+                        Begin(result.Open());
+                    }
+                    else
+                    {
+                        while (document.PreviewPending) await Task.Delay(40, cancel.Token);
+                        string expected = op == Operation.Otio ? ".otio" : ".fcpxml";
+                        if (!Path.GetExtension(path).Equals(expected, StringComparison.OrdinalIgnoreCase))
+                            throw new IOException(Labels.TimelineExport + " " + expected);
+                        await document.ExportTimelineAsync(path, cancel.Token);
+                    }
+                    status.Text = $"{Labels.ExchangeNotice}   {path}";
+                }
+                catch (OperationCanceledException) { status.Text = Labels.Cancelled; }
+                finally { copying = null; }
             }
             else if (op == Operation.Library) await LoadLibrary(path);
             else if (op is Operation.ImportCaptions or Operation.ExportCaptions)

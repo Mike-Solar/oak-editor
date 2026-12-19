@@ -46,7 +46,7 @@ done
 test -S "$runtime/$WAYLAND_DISPLAY"
 export OAK_CAMERA_LEFT="$1" OAK_CAMERA_RIGHT="$(dirname "$1")/other.mkv"
 export OAK_LINKED_MEDIA="$(dirname "$1")/tone.mkv"
-cases=(welcome "$1" recover library cameras captions captions-zh tracks export)
+cases=(welcome "$1" recover library cameras captions captions-zh tracks export exchange)
 if [[ -n ${OAK_TEST_OFX:-} ]]; then cases+=(ofx); fi
 if [[ ${OAK_CLOSE_STRESS:-} == 1 ]]; then
     # Close with outstanding seeks, camera planes and timeline data.
@@ -73,6 +73,7 @@ for input in "${cases[@]}"; do
     if [[ $input == cameras ]]; then grep -x CAMERAS_OK artifacts/editor.log; fi
     if [[ $input == captions ]]; then grep -x CAPTIONS_OK artifacts/editor.log; fi
     if [[ $input == export ]]; then grep -x EXPORT_UI_OK artifacts/editor.log; fi
+    if [[ $input == exchange ]]; then grep -x EXCHANGE_UI_OK artifacts/editor.log; fi
     if [[ $input == ofx ]]; then grep -x OPENFX_UI_OK artifacts/editor.log; fi
     if [[ $input == ofx && ${OAK_TEST_OVERLAY:-} == 1 ]]; then grep -x OVERLAY_UI_OK artifacts/editor.log; fi
     if [[ $input == tracks ]]; then grep -x AUDIO_PANEL_OK artifacts/editor.log; grep -x PROXY_CONTROLS_OK artifacts/editor.log; grep -x TRACKS_OK artifacts/editor.log; fi
