@@ -10,9 +10,20 @@ internal static class CameraChecks
         var time = new Rational(1, 30);
         if (session.CameraAt(host, time) != null) throw new Exception("Phantom camera");
         long before = EditHistory.Position;
+        foreach (var invalid in new Rational[] { new(-1, 1), default })
+        {
+            try { session.CameraAt(host, invalid); throw new Exception("Invalid camera time"); }
+            catch (ArgumentException) { }
+        }
+        try { session.SwitchAngle(host, time, 0, true); throw new Exception("Missing camera accepted"); }
+        catch (InvalidOperationException) { }
+        try { session.CreateMulticam(host, [a], "Solo"); throw new Exception("Single camera"); }
+        catch (ArgumentException) { }
         try { session.CreateMulticam(host, [a, a], "Duplicate"); throw new Exception("Duplicate camera"); }
         catch (ArgumentException) { }
         var clip = session.CreateMulticam(host, [a, b], "机位");
+        try { session.CreateMulticam(host, [a, b], "Reuse"); throw new Exception("Nonempty host"); }
+        catch (InvalidOperationException) { }
         var state = session.CameraAt(host, time) ?? throw new Exception("Missing multicam");
         if (state.Clip != clip || state.Current != 0 || state.Angles.Count != 2 ||
             state.Rows * state.Columns < 2 || EditHistory.Position != before + 1)
@@ -63,5 +74,36 @@ internal static class CameraChecks
             throw new Exception("Restored multicam");
         EditHistory.Clear();
         Console.WriteLine($"PASS: multicam creation, cut, switch, undo/redo, restore and track codes {left}/{right}");
+    }
+
+    public static void AudioFollow(string left, string right)
+    {
+        using var session = EditorSession.Create();
+        ulong a = session.Import(left), b = session.Import(right);
+        ulong host = session.CreateSequence("AFV", 64, 32, new(30, 1));
+        session.CreateMulticam(host, [a, b], "Cameras");
+        int Cycles(long start)
+        {
+            var audio = session.MixAsync(host, start, 4800).GetAwaiter().GetResult();
+            int cycles = 0;
+            for (int i = 2; i < audio.Length; i += 2)
+                if (audio[i - 2] <= 0 && audio[i] > 0) cycles++;
+            return cycles;
+        }
+        void Check(int front, int back)
+        {
+            int early = Cycles(4800), late = Cycles(33600);
+            Console.WriteLine($"AFV cycles {early}/{late} expected {front}/{back}");
+            if (Math.Abs(early - front) > 1 || Math.Abs(late - back) > 1)
+                throw new Exception("Wrong camera audio across edit");
+        }
+        Check(44, 44);
+        session.SwitchAngle(host, new(1, 2), 1, true);
+        Check(44, 88);
+        EditHistory.Undo();
+        Check(44, 44);
+        EditHistory.Redo();
+        Check(44, 88);
+        EditHistory.Clear();
     }
 }

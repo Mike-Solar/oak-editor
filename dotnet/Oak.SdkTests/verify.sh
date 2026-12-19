@@ -29,3 +29,11 @@ timeout 35 artifacts/aot/Oak.SdkTests "$fixture" artifacts/multivideo.mkv
 ffmpeg -v error -nostdin -f lavfi -i "nullsrc=s=64x32:r=30,format=gbrp10le,geq=r='X+N*24+480':g='Y':b='X'" \
     -frames:v 3 -c:v ffv1 -color_range pc -colorspace rgb -color_primaries bt2020 -color_trc smpte2084 -y artifacts/other.mkv
 timeout 35 artifacts/aot/Oak.SdkTests --angles "$fixture" artifacts/other.mkv
+make_angle() {
+    ffmpeg -nostdin -v error -f lavfi -i "color=$1:s=64x32:r=30:d=1" \
+        -f lavfi -i "sine=frequency=$2:sample_rate=48000:duration=1" \
+        -ac 2 -c:a pcm_s16le -c:v ffv1 -y "artifacts/$3.mkv"
+}
+make_angle red 440 tone
+make_angle blue 880 blue
+timeout 35 artifacts/aot/Oak.SdkTests --afv artifacts/tone.mkv artifacts/blue.mkv

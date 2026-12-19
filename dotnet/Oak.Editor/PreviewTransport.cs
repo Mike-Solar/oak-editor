@@ -6,6 +6,7 @@ using Quercus;
 internal sealed class PreviewTransport : IDisposable
 {
     internal long ClockFrame { get; private set; }
+    internal long ClockSample { get; private set; }
     internal long Queued => output?.QueuedFrames ?? 0;
     public Viewer? Active { get; private set; }
     private CancellationTokenSource? current;
@@ -13,14 +14,15 @@ internal sealed class PreviewTransport : IDisposable
     internal Task Completion { get; private set; } = Task.CompletedTask;
 
     public void Start(Viewer viewer, ProjectDocument document, ulong id, long frame, Rational rate,
-        long end, bool audio, Action<string> report)
+        long end, bool audio, Action<string> report, long? resumeSample = null)
     {
         Stop();
+        ClockSample = resumeSample ?? FrameTime.FirstSample(frame, rate);
         ClockFrame = frame;
         Active = viewer;
         viewer.Playing(true);
         current = new();
-        Completion = Run(viewer, document, id, frame, rate, end, audio, current, report);
+        Completion = Run(viewer, document, id, ClockSample, rate, end, audio, current, report);
     }
 
     public void Stop(Viewer? viewer = null)
@@ -35,14 +37,13 @@ internal sealed class PreviewTransport : IDisposable
         catch (IOException error) { Console.Error.WriteLine(error.Message); }
     }
 
-    private async Task Run(Viewer viewer, ProjectDocument document, ulong id, long frame, Rational rate,
+    private async Task Run(Viewer viewer, ProjectDocument document, ulong id, long start, Rational rate,
         long end, bool audio, CancellationTokenSource run, Action<string> report)
     {
         var token = run.Token;
         Task<float[]>? pending = null;
         try
         {
-            long start = FrameTime.FirstSample(frame, rate);
             long cursor = start;
             if (cursor >= end) return;
             await viewer.Pending;
@@ -91,6 +92,7 @@ internal sealed class PreviewTransport : IDisposable
                         cursor += count;
                     }
                 }
+                ClockSample = sample;
                 ClockFrame = target;
                 viewer.Tick(target);
                 await Task.Delay(4, token);

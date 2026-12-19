@@ -6,6 +6,12 @@ internal static class Labels
 
     public static string ZoomOut => Chinese ? "缩小时间线" : "Zoom out timeline";
     public static string ZoomIn => Chinese ? "放大时间线" : "Zoom in timeline";
+    public static string Cameras => Chinese ? "多机位" : "Multicam";
+    public static string Angle => Chinese ? "选作机位" : "Use as angle";
+    public static string CreateCameras => Chinese ? "新建多机位" : "Create multicam";
+    public static string CutAngle => Chinese ? "切换时切割" : "Cut on switch";
+    public static string CameraHint => Chinese ? "在项目页勾选至少两段视频，在空序列中创建多机位。" :
+        "Select at least two videos in Project and create a multicam clip on an empty sequence.";
     public static string Project => Chinese ? "项目" : "Project";
     public static string Tracks => Chinese ? "时间线" : "Timeline";
     public static string FileMenu => Chinese ? "文件" : "File";

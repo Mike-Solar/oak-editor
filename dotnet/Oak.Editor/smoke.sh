@@ -44,9 +44,10 @@ for n in {1..100}; do
     sleep .1
 done
 test -S "$runtime/$WAYLAND_DISPLAY"
-for input in "$1" recover library; do
+export OAK_CAMERA_LEFT="$1" OAK_CAMERA_RIGHT="$(dirname "$1")/other.mkv"
+for input in "$1" recover library cameras; do
     language=en_US.UTF-8
-    if [[ $input == recover ]]; then language=zh_CN.UTF-8; fi
+    if [[ $input == recover || $input == cameras ]]; then language=zh_CN.UTF-8; fi
     timeout 25 env LC_ALL="$language" PATH=/nonexistent DOTNET_ROOT=/nonexistent "$editor" --smoke "$input" >artifacts/editor.log 2>&1 || { tail -30 artifacts/editor.log; exit 1; }
     grep -x "UI_LANG=${language:0:2}" artifacts/editor.log
     if [[ "$input" == "$1" ]]; then
@@ -55,6 +56,7 @@ for input in "$1" recover library; do
         grep -x BOTH_VIEWERS_PRESENTED artifacts/viewers.log
         grep -x SCOPES_OK artifacts/viewers.log
     fi
+    if [[ $input == cameras ]]; then grep -x CAMERAS_OK artifacts/editor.log; fi
     grep -x OAK_EDITOR_OK artifacts/editor.log
     test -z "$(find "$runtime" -maxdepth 1 -name 'oak-library-copy-*' -print -quit)"
 done

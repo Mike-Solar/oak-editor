@@ -44,6 +44,18 @@ public sealed class ProjectDocument : IDisposable
     public Task<float[]> MixAsync(ulong id, long start, int frames, CancellationToken cancel) =>
         session.MixAsync(id, start, frames, cancel);
 
+    public Multicam? CameraAt(ulong sequence, Rational time) => session.CameraAt(sequence, time);
+
+    public Task<DisplayFrame> RenderAngleAsync(Multicam state, Angle angle, Rational time,
+        CameraGrid grid, CancellationToken cancel) =>
+        session.RenderAngleAsync(state, angle, time, grid.FrameWidth, grid.FrameHeight, cancel);
+
+    public void CreateMulticam(ulong sequence, ulong[] sources, string name) =>
+        Change(() => session.CreateMulticam(sequence, sources, name));
+
+    public void SwitchAngle(ulong sequence, Rational time, int index, bool cut) =>
+        Change(() => session.SwitchAngle(sequence, time, index, cut));
+
     public void Append(ulong sequence, Footage source, long start, long end)
     {
         session.SelectSequence(sequence);

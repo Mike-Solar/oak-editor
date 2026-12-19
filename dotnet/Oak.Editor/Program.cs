@@ -36,7 +36,8 @@ internal sealed class App : Avalonia.Application
             {
                 try
                 {
-                    if (media == "recover") window.VerifyRecovery();
+                    if (media == "cameras") await window.VerifyCameras();
+                    else if (media == "recover") window.VerifyRecovery();
                     else if (media == "library") await window.VerifyLibrary();
                     else await window.Verify(media);
                 }
@@ -135,6 +136,8 @@ internal sealed partial class Workspace : Window
         Closed += (_, _) =>
         {
             timer.Stop();
+            camerasVisible = false;
+            ResetCameras();
             try { transport.Dispose(); }
             catch (Exception error) { Console.Error.WriteLine(error.Message); }
             sourceViewer.Clear();
@@ -234,6 +237,7 @@ internal sealed partial class Workspace : Window
             rows.Children.Add(button);
         }
         var sources = document.Sources;
+        angleSelection.IntersectWith(sources.Where(f => f.Width > 0).Select(f => f.Id));
         if (!sources.Any(item => item.Id == sourceViewer.Id)) sourceViewer.Clear();
         foreach (var item in sources)
         {
@@ -242,8 +246,11 @@ internal sealed partial class Workspace : Window
             open.IsEnabled = item.Width > 0 || item.HasAudio;
             var append = ActionButton(item.HasAudio ? item.Width > 0 ? Labels.AppendLinked : Labels.AppendAudio : Labels.Append, () => AppendMedia(item));
             append.IsEnabled = open.IsEnabled && selected != null;
-            rows.Children.Add(Row(open, append));
+            var row = Row(open, append);
+            if (item.Width > 0) row.Children.Insert(0, AngleSelector(item));
+            rows.Children.Add(row);
         }
+        UpdateCameraButton();
         UpdateHistory();
     }
 
@@ -268,6 +275,7 @@ internal sealed partial class Workspace : Window
 
     private void Fill(Sequence? value)
     {
+        ResetCameras();
         selected = value;
         selection = value?.Id;
         var seq = value ?? DefaultFormat;
@@ -287,6 +295,7 @@ internal sealed partial class Workspace : Window
         if (value.HasValue)
             sequenceViewer.Load(document, seq.Id, seq.Width, seq.Height, seq.FrameRate, length, true);
         else sequenceViewer.Clear();
+        UpdateCameraButton();
     }
 
     private void EnsureApplied()
@@ -461,6 +470,13 @@ internal sealed partial class Workspace : Window
         // An empty text undo stack must never fall through to project history.
         if (e.Key is Key.Z or Key.Y && (e.Source is TextBox || FocusManager?.GetFocusedElement() is TextBox))
             return;
+        if (camerasVisible && e.Key is >= Key.D1 and <= Key.D9 && e.KeyModifiers is KeyModifiers.None or ctrl &&
+            e.Source is not TextBox && FocusManager?.GetFocusedElement() is not TextBox)
+        {
+            Try(() => SelectAngle(e.Key - Key.D1, shortcut: true));
+            e.Handled = true;
+            return;
+        }
         switch (e.KeyModifiers, e.Key)
         {
             case (ctrl, Key.I): Pick(Operation.Import); break;

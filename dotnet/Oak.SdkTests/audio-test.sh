@@ -57,7 +57,7 @@ if sinks != ["oak-test"]: raise SystemExit(sinks)'
 pw-record -P "{ stream.capture.sink = true }" --target oak-test --rate 48000 --channels 2 --format s16 "$XDG_RUNTIME_DIR/monitor.wav" >artifacts/record.log 2>&1 &
 record=$!
 sleep .3
-if [[ ${1:-} == --editor ]]; then
+if [[ ${1:-} == --editor || ${1:-} == --cameras ]]; then
     unset DISPLAY WAYLAND_SOCKET SESSION_MANAGER
     export WAYLAND_DISPLAY=oak-playback-test
     kwin_wayland --virtual --width 1600 --height 1000 --output-count 1 --socket "$WAYLAND_DISPLAY" \
@@ -68,11 +68,20 @@ if [[ ${1:-} == --editor ]]; then
         sleep .05
     done
     test -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY"
-    OAK_TEST_OUTPUT=private LC_ALL=en_US.UTF-8 timeout 30 "${2:-../Oak.Editor/artifacts/aot/Oak.Editor}" --smoke "$PWD/artifacts/tone.mkv" >artifacts/av.log 2>&1 || { tail -20 artifacts/av.log; exit 1; }
-    grep '^AV_FEEDBACK' artifacts/av.log
-    grep '^PLAYBACK_OK' artifacts/av.log
-    grep '^OAK_EDITOR_OK' artifacts/av.log
-    threshold=87500
+    if [[ $1 == --cameras ]]; then
+        ffmpeg -v error -nostdin -f lavfi -i color=blue:s=64x32:r=30:d=1 -i artifacts/tone.wav -c:v ffv1 -c:a copy -y artifacts/blue.mkv
+        export OAK_CAMERA_LEFT="$PWD/artifacts/tone.mkv" OAK_CAMERA_RIGHT="$PWD/artifacts/blue.mkv"
+        OAK_TEST_OUTPUT=private LC_ALL=en_US.UTF-8 timeout 30 "${2:-../Oak.Editor/artifacts/aot/Oak.Editor}" --smoke cameras >artifacts/camera.log 2>&1 || { tail -20 artifacts/camera.log; exit 1; }
+        grep '^CAMERA_PLAYBACK_OK' artifacts/camera.log
+        grep '^OAK_EDITOR_OK' artifacts/camera.log
+        threshold=39000
+    else
+        OAK_TEST_OUTPUT=private LC_ALL=en_US.UTF-8 timeout 30 "${2:-../Oak.Editor/artifacts/aot/Oak.Editor}" --smoke "$PWD/artifacts/tone.mkv" >artifacts/av.log 2>&1 || { tail -20 artifacts/av.log; exit 1; }
+        grep '^AV_FEEDBACK' artifacts/av.log
+        grep '^PLAYBACK_OK' artifacts/av.log
+        grep '^OAK_EDITOR_OK' artifacts/av.log
+        threshold=87500
+    fi
 else
     OAK_TEST_OUTPUT=private timeout 15 "${1:-artifacts/aot/Oak.SdkTests}" --audio artifacts/tone.mkv
     threshold=8000
@@ -94,6 +103,13 @@ if int(sys.argv[2]) > 8000:
     cycles = [sum(a <= 0 < b for a,b in zip(w, w[1:])) for w in windows]
     if any(n > 0 for n in cycles[-4:]):
         raise SystemExit("Audio tail after shutdown")
+    if int(sys.argv[2]) == 39000:
+        low = [i for i,n in enumerate(cycles) if 21 <= n <= 23]
+        high = [i for i,n in enumerate(cycles) if 43 <= n <= 45]
+        if len(low) < 4 or len(high) < 8 or max(low) >= min(high):
+            raise SystemExit(f"Missing AFV transition: {cycles}")
+        print(f"PASS: camera audio followed switch, 440 Hz windows={len(low)}, 880 Hz windows={len(high)}")
+        sys.exit(0)
     first = next(i for i,n in enumerate(cycles) if 21 <= n <= 23)
     if not any(cycles[i:i+3] == [0,0,0] for i in range(first+1, first+10)):
         raise SystemExit(f"Missing pause after source playback: {cycles}")

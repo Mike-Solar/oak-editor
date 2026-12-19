@@ -53,6 +53,8 @@ internal sealed class Panels : DockPanel
         Select(0);
     }
 
+    internal event Action<int>? Changed;
+
     internal void Select(int i)
     {
         if (index == i) return;
@@ -64,6 +66,7 @@ internal sealed class Panels : DockPanel
             ((Button)strip.Children[j]).Background = j == i ? Accent : Surface;
         }
         strip.Children[i].BringIntoView();
+        Changed?.Invoke(i);
     }
 
     private void ScrollTabs(object? sender, PointerWheelEventArgs e)
@@ -106,10 +109,17 @@ internal sealed partial class Workspace
         {
             Spacing = 10,
             Children = { Row(ActionButton(Labels.Import, () => Pick(Operation.Import), "Ctrl+I"),
-                ActionButton(Labels.SaveCopy, () => Pick(Operation.Save), "Ctrl+Shift+S")), rows }
+                ActionButton(Labels.SaveCopy, () => Pick(Operation.Save), "Ctrl+Shift+S")), createCameras, rows }
         };
         var historyPanel = new StackPanel { Spacing = 8, Children = { Row(undo, redo), history } };
-        left = new Panels((Labels.Source, sourceViewer), (Labels.Project, ListPanel(project)));
+        var cameraPanel = BuildCameras();
+        left = new Panels((Labels.Source, sourceViewer), (Labels.Project, ListPanel(project)), (Labels.Cameras, cameraPanel));
+        left.Changed += index =>
+        {
+            camerasVisible = index == 2;
+            ResetCameras();
+            if (camerasVisible) ScheduleCameras();
+        };
         var center = new Panels((Labels.Timeline, sequenceViewer));
         var right = new Panels((Labels.Properties, ListPanel(inspector)), (Labels.History, ListPanel(historyPanel)));
         var top = new Grid { ColumnDefinitions = new("22*,51*,27*"), ColumnSpacing = 4 };
@@ -120,6 +130,7 @@ internal sealed partial class Workspace
         top.Children.Add(right);
         timeline = new(frame => sequenceViewer.Seek(frame));
         sequenceViewer.PositionChanged += timeline.MoveTo;
+        sequenceViewer.PositionChanged += _ => ScheduleCameras();
         var lower = new Panels((Labels.Tracks, timeline));
         Grid.SetRow(lower, 1);
         shellBody.Children.Clear();

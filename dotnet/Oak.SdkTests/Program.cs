@@ -4,6 +4,7 @@ using System.Runtime.InteropServices;
 
 if (args is ["--layout"]) { Layout.Print(); return; }
 if (args is ["--audio", var audioFile]) { AudioChecks.Run(Path.GetFullPath(audioFile)); return; }
+if (args is ["--afv", var leftAudio, var rightAudio]) { CameraChecks.AudioFollow(leftAudio, rightAudio); return; }
 if (args is ["--angles", var firstAngle, var secondAngle]) { CameraChecks.Run(firstAngle, secondAngle); return; }
 
 static void Expect<T>(Action action) where T : Exception

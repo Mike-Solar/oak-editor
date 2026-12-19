@@ -11,14 +11,14 @@ export DOTNET_ROLL_FORWARD=Major LD_LIBRARY_PATH="$QUERCUS_LIB${LD_LIBRARY_PATH:
 ulimit -c 0
 out="$PWD/artifacts/coverage"
 mkdir -p "$out"
-for stage in unit sdk cameras audio windows total; do
+for stage in unit sdk cameras afv audio windows playback total; do
     rm -f -- "$out/$stage.json" "$out/$stage.cobertura.xml"
 done
 bin=bin/Release/net10.0/linux-x64
 sdk="Oak.SdkTests/$bin/Oak.SdkTests"
 editor="Oak.Editor/$bin/Oak.Editor"
 fixture="Oak.SdkTests/artifacts/解码 🎬.mkv"
-for media in "$fixture" Oak.SdkTests/artifacts/{multivideo,other}.mkv; do
+for media in "$fixture" Oak.SdkTests/artifacts/{multivideo,other,tone,blue}.mkv; do
     test -s "$media" || { echo 'Run Oak.SdkTests/verify.sh first'; exit 1; }
 done
 dotnet build Oak.UnitTests -c Release --no-restore
@@ -38,6 +38,8 @@ measure() {
 measure unit Oak.UnitTests/bin/Release/net10.0/Oak.UnitTests dotnet 'test Oak.UnitTests -c Release --no-build'
 measure sdk "$sdk" "$sdk" "\"$fixture\" Oak.SdkTests/artifacts/multivideo.mkv"
 measure cameras "$sdk" "$sdk" "--angles \"$fixture\" Oak.SdkTests/artifacts/other.mkv"
+measure afv "$sdk" "$sdk" "--afv Oak.SdkTests/artifacts/tone.mkv Oak.SdkTests/artifacts/blue.mkv"
 measure audio "$sdk" bash "Oak.SdkTests/audio-test.sh $bin/Oak.SdkTests"
 measure windows "$editor" bash "Oak.Editor/smoke.sh \"../$fixture\" $bin/Oak.Editor"
-measure total "$editor" bash "Oak.SdkTests/audio-test.sh --editor ../$editor"
+measure playback "$editor" bash "Oak.SdkTests/audio-test.sh --editor ../$editor"
+measure total "$editor" bash "Oak.SdkTests/audio-test.sh --cameras ../$editor"

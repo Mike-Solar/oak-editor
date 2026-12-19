@@ -12,6 +12,44 @@ internal sealed partial class Workspace
         target.RaiseEvent(new KeyEventArgs { RoutedEvent = KeyDownEvent, Key = key, KeyModifiers = modifiers });
     }
 
+    private void VerifyNavigation()
+    {
+        using var pointer = new Pointer(1, PointerType.Mouse, true);
+        void Wheel(Control target, Vector delta, KeyModifiers modifiers = KeyModifiers.None)
+        {
+            target.RaiseEvent(new PointerWheelEventArgs(target, pointer, this, default, 0, new(), modifiers, delta));
+        }
+        var scroll = timeline.Children.OfType<ScrollViewer>().Single();
+        timeline.UpdateLayout();
+        scroll.Offset = default;
+        Wheel(scroll, new(-1, -1));
+        if (scroll.Offset.X != 48 || scroll.Offset.Y <= 0 || timeline.Head != 0)
+            throw new Exception($"Two-axis timeline navigation {scroll.Offset}");
+        Wheel(scroll, new(0, -1), KeyModifiers.Shift);
+        if (scroll.Offset.X != 96) throw new Exception("Shift scroll");
+        Wheel(scroll, new(1, 0), KeyModifiers.Shift);
+        if (scroll.Offset.X != 48) throw new Exception("Touchpad horizontal scroll");
+        scroll.Offset = default;
+        var tabs = left.Children.OfType<ScrollViewer>().Single();
+        var buttons = ((StackPanel)tabs.Content!).Children.OfType<Button>().ToArray();
+        Wheel(tabs, new(0, -1));
+        if (tabs.Offset.X != 0) throw new Exception("Scrolled without overflow");
+        tabs.MaxWidth = 100;
+        tabs.UpdateLayout();
+        Wheel(tabs, new(0, -1));
+        if (tabs.Offset.X != 48) throw new Exception($"Overflow wheel {tabs.Offset}");
+        Wheel(tabs, new(.5, .1));
+        if (tabs.Offset.X != 24) throw new Exception("Fractional horizontal wheel");
+        tabs.MaxWidth = double.PositiveInfinity;
+        tabs.UpdateLayout();
+        SendKey(buttons[0], Key.Left, KeyModifiers.None);
+        if (!camerasVisible) throw new Exception("Tab wrap");
+        SendKey(buttons[^1], Key.Right, KeyModifiers.None);
+        if (!sourceViewer.IsEffectivelyVisible) throw new Exception("Tab restore");
+        SendKey(buttons[0], Key.Up, KeyModifiers.None);
+        if (!sourceViewer.IsEffectivelyVisible) throw new Exception("Unexpected tab change");
+    }
+
     internal async Task Verify(string media)
     {
         Console.WriteLine($"UI_LANG={System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName}");
@@ -47,6 +85,7 @@ internal sealed partial class Workspace
             throw new Exception($"Workspace layout {shellBody.Bounds} {sourceViewer.Bounds} {sequenceViewer.Bounds} {timeline.Bounds}");
         timeline.Load(selected, [], new Rational(60, 1));
         if (timeline.CanvasWidth < 60 * 96) throw new Exception("Trailing gap lost");
+        VerifyNavigation();
         Fill(selected);
         if (!title.Focus()) throw new Exception("Text focus");
         SendKey(title, Key.Z);
@@ -129,6 +168,15 @@ internal sealed partial class Workspace
         if (rows.IsEffectivelyVisible || !sourceViewer.IsEffectivelyVisible) throw new Exception("Source tab");
         if (Environment.GetEnvironmentVariable("OAK_TEST_OUTPUT") == "private")
             await VerifyPlayback(Path.ChangeExtension(media, ".wav"));
+        else
+        {
+            sourceViewer.ClickPlay();
+            await transport.Completion.WaitAsync(TimeSpan.FromSeconds(4));
+            if (sourceViewer.Position != 2 || transport.Active != null) throw new Exception("Silent clip playback");
+            sourceViewer.ClickPlay();
+            if (sourceViewer.Position != 0) throw new Exception("Silent clip replay");
+            await transport.Completion.WaitAsync(TimeSpan.FromSeconds(4));
+        }
         if (!document.Flush()) throw new Exception("Flush");
         string path = Path.Combine(recovery, $"测试-{Guid.NewGuid():N}.ove");
         try
@@ -234,6 +282,118 @@ internal sealed partial class Workspace
         Console.WriteLine($"PLAYBACK_OK paused={paused} last={lastFrame}");
     }
 
+    internal async Task VerifyCameras()
+    {
+        Console.WriteLine($"UI_LANG={System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName}");
+        SendKey(this, Key.N);
+        width.Text = "64";
+        height.Text = "32";
+        Create();
+        left.Select(2);
+        await cameraWork;
+        if (displayedCamera != null || !cameraHint.IsVisible) throw new Exception("Empty multicam state");
+        SendKey(cutAngle, Key.D1, KeyModifiers.None);
+        left.Select(0);
+        FileAction(Operation.Import, Environment.GetEnvironmentVariable("OAK_CAMERA_LEFT")!);
+        FileAction(Operation.Import, Environment.GetEnvironmentVariable("OAK_CAMERA_RIGHT")!);
+        left.Select(1);
+        var checks = rows.Children.OfType<StackPanel>().SelectMany(row => row.Children.OfType<CheckBox>()).ToArray();
+        if (checks.Length != 2 || createCameras.IsEnabled) throw new Exception("Missing angle selection");
+        checks[0].IsChecked = true;
+        checks[1].IsChecked = true;
+        if (!createCameras.IsEnabled) throw new Exception("Creation disabled");
+        checks[1].IsChecked = false;
+        if (createCameras.IsEnabled) throw new Exception("Single camera allowed");
+        checks[1].IsChecked = true;
+        createCameras.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        await cameraWork;
+        if (displayedCamera?.Current != 0 || angleButtons.Children.Count != 2 || createCameras.IsEnabled)
+            throw new Exception($"Grid creation failed {status.Text}");
+        await sequenceViewer.Pending;
+        for (int i = 0; i < 100 && (!mosaic!.Presented || !sequenceViewer.Presented); i++)
+        {
+            await Task.Delay(40);
+            mosaic!.RequestFeedback();
+            sequenceViewer.RequestFeedback();
+        }
+        if (!mosaic!.Presented || !sequenceViewer.Presented) throw new Exception("Camera grid not presented");
+        if (Environment.GetEnvironmentVariable("OAK_TEST_OUTPUT") == "private")
+        {
+            if (timeline.BlockCount != 2) throw new Exception("Missing AFV clip");
+            sequenceViewer.ClickPlay();
+            for (int i = 0; i < 150 && sequenceViewer.Position < 9; i++) await Task.Delay(20);
+            if (transport.Active != sequenceViewer || transport.Queued <= 0) throw new Exception("Camera playback stalled");
+            long cut = transport.ClockFrame;
+            cutAngle.IsChecked = true;
+            ((Button)angleButtons.Children[1]).RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+            if (transport.Active != sequenceViewer) throw new Exception("Switch stopped playback");
+            await transport.Completion.WaitAsync(TimeSpan.FromSeconds(8));
+            await cameraWork;
+            if (sequenceViewer.Position != 29 || displayedCamera?.Current != 1 || transport.Queued != 0)
+                throw new Exception($"Camera switch playback {sequenceViewer.Position} {status.Text}");
+            var seq = selected!.Value;
+            if (cut < 1 || timeline.BlockCount != 4 ||
+                document.CameraAt(seq.Id, CameraTime(seq, cut - 1))?.Current != 0 ||
+                document.CameraAt(seq.Id, CameraTime(seq, cut))?.Current != 1)
+                throw new Exception($"Camera cut missed playback clock {cut}");
+            // Switch again before the final partial frame drains. Do not replay from frame zero.
+            cutAngle.IsChecked = false;
+            sequenceViewer.ResumeAt(29, 47900);
+            SelectAngle(0, shortcut: true);
+            if (sequenceViewer.Position != 29 || transport.ClockSample != 47900 ||
+                transport.Active != sequenceViewer || document.CameraAt(seq.Id, CameraTime(seq, 29))?.Current != 0)
+                throw new Exception("Final frame switch restarted playback");
+            sequenceViewer.Pause();
+            await transport.Completion;
+            Console.WriteLine("CAMERA_PLAYBACK_OK");
+            return;
+        }
+        if (cutAngle.Content as string != "切换时切割") throw new Exception("Chinese camera controls");
+        if (!title.Focus()) throw new Exception("Camera test focus");
+        SendKey(title, Key.D2, KeyModifiers.None);
+        if (displayedCamera.Current != 0) throw new Exception("Numeric input escaped field");
+        if (!cutAngle.Focus()) throw new Exception("Camera switch focus");
+        SendKey(cutAngle, Key.D9, KeyModifiers.None);
+        SendKey(cutAngle, Key.D1, KeyModifiers.None);
+        if (displayedCamera.Current != 0) throw new Exception("Unused cell changed angle");
+        SendKey(cutAngle, Key.D2, KeyModifiers.None);
+        SendKey(cutAngle, Key.D1, KeyModifiers.None);
+        if (document.CameraAt(selected!.Value.Id, new(0, 1))?.Current != 0)
+            throw new Exception("Rapid shortcut lost while rebuilding grid");
+        SendKey(cutAngle, Key.D2, KeyModifiers.None);
+        await cameraWork;
+        if (displayedCamera?.Current != 1 || timeline.BlockCount != 1)
+            throw new Exception($"Camera shortcut failed {status.Text}");
+        sequenceViewer.Seek(1);
+        await cameraWork;
+        cutAngle.IsChecked = true;
+        mosaic.UpdateLayout();
+        var screen = mosaic.Children.OfType<Border>().Single();
+        var point = screen.TranslatePoint(new(screen.Bounds.Width * .25, screen.Bounds.Height * .5), this)
+            ?? throw new Exception("Detached grid");
+        using var pointer = new Pointer(2, PointerType.Mouse, true);
+        void Click(RawInputModifiers button, PointerUpdateKind kind) =>
+            screen.RaiseEvent(new PointerPressedEventArgs(screen, pointer, this, point, 0,
+                new(button, kind), KeyModifiers.None, 1));
+        Click(RawInputModifiers.RightMouseButton, PointerUpdateKind.RightButtonPressed);
+        if (timeline.BlockCount != 1) throw new Exception("Right click cut");
+        Click(RawInputModifiers.LeftMouseButton, PointerUpdateKind.LeftButtonPressed);
+        await cameraWork;
+        if (displayedCamera?.Current != 0 || timeline.BlockCount != 2) throw new Exception("Cut on switch failed");
+        SendKey(cutAngle, Key.Z);
+        await cameraWork;
+        if (displayedCamera?.Current != 1 || timeline.BlockCount != 1) throw new Exception("Camera cut undo");
+        sequenceViewer.Seek(0);
+        sequenceViewer.Seek(1);
+        left.Select(0);
+        await cameraWork;
+        if (mosaic.Displayed || displayedCamera != null) throw new Exception("Stale camera mosaic after hide");
+        left.Select(2);
+        await cameraWork;
+        if (displayedCamera?.Current != 1) throw new Exception("Camera tab did not refresh");
+        Console.WriteLine("CAMERAS_OK");
+    }
+
     internal async Task VerifyLibrary()
     {
         Console.WriteLine($"UI_LANG={System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName}");
@@ -243,7 +403,11 @@ internal sealed partial class Workspace
         SendKey(this, Key.Escape, KeyModifiers.None);
         await cancelled;
         if (library != null || status.Text != Labels.Cancelled) throw new Exception("Library cancel");
-        await LoadLibrary(path);
+        chooseFile = _ => Task.FromResult<string?>(path);
+        SendKey(this, Key.L);
+        for (int i = 0; i < 200 && picking; i++) await Task.Delay(20);
+        chooseFile = ChooseFile;
+        if (picking) throw new Exception("Library shortcut stalled");
         if (projects.Children.Count != 2 || projects.Children[1] is not Button button ||
             button.Content is not string label || !label.StartsWith("项目 🎬", StringComparison.Ordinal))
             throw new Exception("Library entry missing");

@@ -41,7 +41,7 @@ internal sealed partial class Viewer : DockPanel
     internal long Position => position;
     public bool Displayed => image?.Tag == tag && ReferenceEquals(image, Volatile.Read(ref shown));
 
-    public Viewer(PreviewTransport transport, string label, Action<string> report, bool scopes = false)
+    public Viewer(PreviewTransport transport, string label, Action<string> report, bool scopes = false, Action<Point>? gridClick = null)
     {
         this.transport = transport;
         this.report = report;
@@ -81,12 +81,30 @@ internal sealed partial class Viewer : DockPanel
         counter.VerticalAlignment = VerticalAlignment.Center;
         counter.Margin = new Thickness(8, 0);
         SetDock(controls, Dock.Bottom);
-        Children.Add(controls);
-        Children.Add(new Border
+        if (gridClick == null) Children.Add(controls);
+        var screen = new Border
         {
             Background = Brushes.Black,
             Child = new Grid { Children = { new Viewbox { Stretch = Stretch.Uniform, Child = plane }, scope } }
-        });
+        };
+        if (gridClick != null)
+        {
+            screen.Cursor = new Avalonia.Input.Cursor(Avalonia.Input.StandardCursorType.Hand);
+            screen.PointerPressed += (_, e) =>
+            {
+                if (!plane.IsVisible || !e.GetCurrentPoint(screen).Properties.IsLeftButtonPressed) return;
+                gridClick(e.GetPosition(plane));
+                e.Handled = true;
+            };
+        }
+        Children.Add(screen);
+    }
+
+    internal void ShowGrid(DisplayFrame grid)
+    {
+        Volatile.Write(ref image, new Picture(++tag, grid));
+        plane.IsVisible = true;
+        plane.RequestFrame();
     }
 
     private Button Step(string label, int direction, string hint)
@@ -151,6 +169,13 @@ internal sealed partial class Viewer : DockPanel
         if (transport.Active == this) { transport.Stop(); return; }
         if (position == last) Seek(0);
         transport.Start(this, document, id, position, rate, totalSamples, hasAudio, report);
+    }
+
+    internal void ResumeAt(long frame, long sample)
+    {
+        if (document == null || Id is not ulong id || !play.IsEnabled) return;
+        if (position != frame) Seek(frame);
+        transport.Start(this, document, id, position, rate, totalSamples, hasAudio, report, sample);
     }
 
     internal void Tick(long frame)
