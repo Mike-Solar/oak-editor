@@ -1303,3 +1303,11 @@
 "captions.stale": "Quelle geändert"
 
 "captions.manualSpans": "Betonte Zeilen manuell übersetzen."
+
+"captions.stream": "Einbetten"
+
+"captions.forced": "Erzwungen"
+
+"captions.defaultStream": "Standard"
+
+"captions.muxHint": "Matroska (.mkv), H.264 und FFmpeg. Player zeigen evtl. nur eine Sprache. Für feste Position einbrennen."

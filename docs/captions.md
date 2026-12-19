@@ -62,8 +62,7 @@ numbered PNG frames. The PNG encoder never replaces existing frames.
 ## Editing and appearance
 
 Open Window → Captions. Select a row or Shift-click to extend the selection.
-Apply text edits before switching rows. Track styles live in the sequence
-inside the project. Save by name, Link another track, Save again to update
+Apply text edits before switching rows. Named styles can be linked across sequences in the project. Save by name, Link another track, Save again to update
 linked instances or Detach to keep a copy. Saved values live on their
 owning tracks, including after detach. Deleting every owner removes the
 preset. A cue override replaces the track style. A span overrides the
@@ -135,3 +134,29 @@ timeout. Check the count and select rows to review results before creating
 the new track. Rows with missing results or span emphasis keep original
 text for manual translation. Word timings cannot be inferred for changed
 translations. The source and prior translations are never overwritten.
+
+## Delivery matrix and keyboard workflow
+
+| Output | Selection | Appearance |
+| --- | --- | --- |
+| Burn | Any visible combination, override per export | Glyphs, spans, effects, motion and independent placements |
+| SRT | One UTF-8 file per selected lane, standalone or alongside video | Plain text and time |
+| WebVTT | One standalone file per lane | Percentage cue box and alignment |
+| ASS v4+ | One standalone file per lane | Basic styles, margins, layer, alignment and position |
+| Matroska | H.264 video and independent UTF-8 SubRip streams | Player controls layout and language |
+
+In Export Media choose Matroska, H.264 and an .mkv path. Embed is
+independent of Burn and SRT. Clear Burn to avoid double captions. Choose
+one default stream at most and mark forced streams independently. Set the
+title and language on the timeline. An FFmpeg executable with SRT support
+must be available on PATH. The remux copies encoded video and audio and
+stages the result beside the destination. Allow free space for both
+versions. Players often display only one stream and may ignore flags.
+Use Burn for simultaneous fixed positions. Embedded MP4, CEA-608/708
+and OP-47 delivery are unsupported.
+
+In the panel, click a row to seek. Shift-click adds rows. Use the text
+caret with the playhead for Split. Enter inserts a line break. Apply
+commits the edit. Use the project Undo and Redo commands after leaving
+the text field. Review the selection scope before batch changes. Word
+times and emphasis must be reset explicitly before destructive text edits.

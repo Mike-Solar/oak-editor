@@ -422,8 +422,15 @@ impl<E: AppEngine> CaptionsPanel<E> {
 					"track" => StyleEdit::Track(t.read(cx)?),
 					"cue" => StyleEdit::Cue(Some(t.read(cx)?)),
 					"inherit" => StyleEdit::Reset,
-					"save" => StyleEdit::Link(t.get("name", cx), Some(t.read(cx)?)),
-					"link" => StyleEdit::Link(t.get("name", cx), None),
+					"save" | "link" => {
+						let style = if k == "save" { Some(t.read(cx)?) } else { None };
+						let name = t.get("name", cx);
+						self.engine.update(cx, |e, cx| {
+							e.link_caption_style(&self.doc, &ids, name, style, cx)
+						})?;
+						self.key = None;
+						return Ok(());
+					}
 					"detach" => StyleEdit::Detach,
 					"span" => {
 						if ids.len() != 1 || Some(ids[0]) != self.current {

@@ -1303,3 +1303,11 @@
 "captions.stale": "Origen modificado"
 
 "captions.manualSpans": "Traduzca manualmente las filas con énfasis."
+
+"captions.stream": "Incrustar"
+
+"captions.forced": "Forzada"
+
+"captions.defaultStream": "Predeterminada"
+
+"captions.muxHint": "Matroska (.mkv), H.264 y FFmpeg. Puede verse un solo idioma. Queme para fijar posición."

@@ -5992,6 +5992,26 @@ impl AppEngine for RealEngine {
 		)
 		.ok_or("Could not render mix".into())
 	}
+	fn link_caption_style(
+		&mut self,
+		_doc: &quercus_engine_rs::captions::Captions,
+		_ids: &[quercus_engine_rs::captions::Id],
+		_name: String,
+		_style: Option<quercus_engine_rs::captions::Style>,
+		_cx: &mut Context<Self>,
+	) -> Result<(), String> {
+		self.editor_session()
+			.ok_or("No project")?
+			.link_caption_style(
+				self.sequence.ok_or("Missing sequence")?,
+				_doc,
+				_ids,
+				_name,
+				_style,
+			)?;
+		self.apply_edit(Ok(()), "Caption preset", _cx);
+		Ok(())
+	}
 	fn caption_metrics(&self, _i: usize, _tick: i64) -> Option<[f64; 5]> {
 		self.editor_session()?
 			.caption_metrics(self.sequence?, _i, _tick)

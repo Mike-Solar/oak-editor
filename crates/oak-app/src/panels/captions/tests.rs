@@ -113,6 +113,17 @@ async fn native_captions_panel_workflow(cx: &mut gpui_kit::TestAppContext) {
 			assert!(p.tools.report.is_none());
 			p.action("audit", w, cx).unwrap();
 			p.choose(0, false, w, cx);
+			p.tools.put("name", "Dialogue", w, cx);
+			p.action("save", w, cx).unwrap();
+			p.refresh(w, cx);
+			assert_eq!(p.doc.tracks[0].link.as_deref(), Some("Dialogue"));
+			p.action("detach", w, cx).unwrap();
+			p.refresh(w, cx);
+			assert!(p.doc.tracks[0].link.is_none());
+			p.tools.put("name", "Dialogue", w, cx);
+			p.action("link", w, cx).unwrap();
+			p.refresh(w, cx);
+			assert_eq!(p.doc.tracks[0].link.as_deref(), Some("Dialogue"));
 			p.action("translate", w, cx).unwrap();
 			assert_eq!(p.tools.tab, "translate");
 			p.tools.put("lang", "fr", w, cx);

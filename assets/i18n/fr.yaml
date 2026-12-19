@@ -1303,3 +1303,11 @@
 "captions.stale": "Source modifiée"
 
 "captions.manualSpans": "Traduire les lignes accentuées manuellement."
+
+"captions.stream": "Intégrer"
+
+"captions.forced": "Forcé"
+
+"captions.defaultStream": "Défaut"
+
+"captions.muxHint": "Matroska (.mkv), H.264 et FFmpeg. Une seule langue possible. Incrustez pour fixer la position."

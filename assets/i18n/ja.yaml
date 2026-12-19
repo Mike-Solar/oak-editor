@@ -1303,3 +1303,11 @@
 "captions.stale": "原文が変更または削除されました"
 
 "captions.manualSpans": "強調行は手動翻訳してください。"
+
+"captions.stream": "埋め込み"
+
+"captions.forced": "強制"
+
+"captions.defaultStream": "既定"
+
+"captions.muxHint": "Matroska (.mkv)、H.264、FFmpeg が必要。表示は一言語のみの場合があります。位置固定は焼き込み。"

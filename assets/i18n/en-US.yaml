@@ -1301,3 +1301,11 @@
 "captions.stale": "Source changed or removed"
 
 "captions.manualSpans": "Translate emphasized rows manually. Their original text and spans will be copied."
+
+"captions.stream": "Embed"
+
+"captions.forced": "Forced"
+
+"captions.defaultStream": "Default"
+
+"captions.muxHint": "Embed with Matroska (.mkv), H.264 and FFmpeg. Players may show one language without positioning. Burn for fixed placement."

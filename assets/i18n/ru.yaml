@@ -1303,3 +1303,11 @@
 "captions.stale": "Источник изменён"
 
 "captions.manualSpans": "Строки с выделением переведите вручную."
+
+"captions.stream": "Встроить"
+
+"captions.forced": "Принудительно"
+
+"captions.defaultStream": "По умолчанию"
+
+"captions.muxHint": "Matroska (.mkv), H.264 и FFmpeg. Плеер может показать один язык. Для точной позиции используйте прожиг."

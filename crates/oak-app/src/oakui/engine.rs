@@ -1237,6 +1237,16 @@ pub trait AppEngine:
 	fn speech_mix(&self, (a, b): (i64, i64)) -> Result<quercus_engine_rs::task::Task, String> {
 		Err("Unavailable".into())
 	}
+	fn link_caption_style(
+		&mut self,
+		_doc: &quercus_engine_rs::captions::Captions,
+		_ids: &[quercus_engine_rs::captions::Id],
+		_name: String,
+		_style: Option<quercus_engine_rs::captions::Style>,
+		_cx: &mut Context<Self>,
+	) -> Result<(), String> {
+		Err("Unsupported".into())
+	}
 	fn caption_metrics(&self, _i: usize, _tick: i64) -> Option<[f64; 5]> {
 		None
 	}

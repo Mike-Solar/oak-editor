@@ -59,7 +59,11 @@ impl Outputs {
 			.doc
 			.tracks
 			.iter()
-			.filter(|t| self.choice.burn.contains(&t.id) || self.choice.sidecars.contains(&t.id))
+			.filter(|t| {
+				self.choice.burn.contains(&t.id)
+					|| self.choice.sidecars.contains(&t.id)
+					|| self.choice.streams.iter().any(|s| s.id == t.id)
+			})
 			.flat_map(|t| t.cues.iter().map(|c| c.start))
 			.collect::<Vec<_>>();
 		times.sort_unstable();
@@ -75,7 +79,8 @@ impl Outputs {
 				let c = t.active(tick)?;
 				let burn = self.choice.burn.contains(&t.id);
 				let side = self.choice.sidecars.contains(&t.id);
-				if !burn && !side {
+				let embedded = self.choice.streams.iter().any(|s| s.id == t.id);
+				if !burn && !side && !embedded {
 					return None;
 				}
 				let anchor = c.layout.as_ref().unwrap_or(&t.layout).anchor as usize;
@@ -92,11 +97,35 @@ impl Outputs {
 					} else {
 						String::new()
 					},
-					c.text
+					format!("{}{}", if embedded { "MKV " } else { "" }, c.text)
 				))
 			})
 			.collect::<Vec<_>>()
 			.join("\n")
+	}
+	fn stream(&mut self, i: usize, k: &str) {
+		let id = self.doc.tracks[i].id;
+		self.pending.clear();
+		self.approved = false;
+		self.error.clear();
+		let list = &mut self.choice.streams;
+		if k == "stream" {
+			if list.iter().any(|s| s.id == id) {
+				list.retain(|s| s.id != id)
+			} else {
+				list.push(quercus_engine_rs::captions::SubtitleStream {
+					id,
+					default: false,
+					forced: false,
+				})
+			}
+		} else if k == "defaultStream" {
+			for s in list {
+				s.default = s.id == id && !s.default
+			}
+		} else if let Some(s) = list.iter_mut().find(|s| s.id == id) {
+			s.forced ^= true
+		}
 	}
 	fn toggle(&mut self, i: usize, sidecar: bool) {
 		self.error.clear();
@@ -199,6 +228,9 @@ impl Render for Outputs {
 				self.choice.burn.is_empty(),
 			))
 		}
+		if self.standalone.is_none() && !self.doc.tracks.is_empty() {
+			form = form.child(i18n::tr("captions.muxHint"))
+		}
 		if !self.legacy {
 			for (i, t) in self.doc.tracks.iter().enumerate() {
 				let mut row =
@@ -213,6 +245,33 @@ impl Render for Outputs {
 							t.language
 						)));
 				if self.standalone.is_none() {
+					let stream = self.choice.streams.iter().find(|s| s.id == t.id);
+					let mut options = div().flex().flex_wrap().gap_1();
+					for (key, on) in [
+						("stream", stream.is_some()),
+						("defaultStream", stream.is_some_and(|s| s.default)),
+						("forced", stream.is_some_and(|s| s.forced)),
+					] {
+						if key != "stream" && stream.is_none() {
+							continue;
+						}
+						let label = crate::i18n::tr_or(&format!("captions.{key}"), key);
+						options = options.child(
+							crate::panels::chip(
+								&colors,
+								format!("{} {label}", if on { "☑" } else { "☐" }),
+							)
+							.id((key, i))
+							.cursor_pointer()
+							.on_click(cx.listener(
+								move |this, _: &gpui_kit::ClickEvent, _, cx| {
+									this.stream(i, key);
+									cx.notify()
+								},
+							)),
+						);
+					}
+					form = form.child(options.child(format!("S{}", i + 1)));
 					row = row.child(button(
 						i18n::tr("captions.burn").to_string(),
 						i,
@@ -299,5 +358,15 @@ fn native_captions_output_selection() {
 	out.toggle(usize::MAX, false);
 	assert_eq!(out.choice.sidecars, vec![doc.tracks[1].id]);
 	assert!(out.choice.burn.is_empty());
+	out.stream(1, "stream");
+	out.stream(1, "defaultStream");
+	out.stream(2, "stream");
+	out.stream(2, "defaultStream");
+	out.stream(1, "forced");
+	assert!(
+		!out.choice.streams[0].default
+			&& out.choice.streams[0].forced
+			&& out.choice.streams[1].default
+	);
 	assert_eq!(out.doc, doc);
 }

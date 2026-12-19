@@ -882,6 +882,21 @@ impl<E: AppEngine> OakApp<E> {
 
 		let output = content.read(cx).outputs.get(&sequence).cloned();
 		if let (Some(out), Some(choice)) = (&output, &mut settings.delivery) {
+			if !choice.streams.is_empty() {
+				if settings.format != quercus_engine_rs::codec::Format::Matroska as i32
+					|| settings.video_codec != quercus_engine_rs::codec::Codec::H264 as i32
+				{
+					out.update(cx, |d, cx| {
+						d.error = crate::i18n::tr("captions.muxHint").into();
+						cx.notify()
+					});
+					return;
+				}
+				path = PathBuf::from(&path)
+					.with_extension("mkv")
+					.to_string_lossy()
+					.into_owned();
+			}
 			let mut paths = vec![PathBuf::from(&path)];
 			let doc = match self.engine.read(cx).captions_for(sequence) {
 				Ok(doc) => doc,

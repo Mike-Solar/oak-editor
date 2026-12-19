@@ -1102,22 +1102,52 @@ pub fn spawn_export(
 	let choice = delivery.cloned().unwrap_or_else(|| doc.delivery());
 	let plane = doc.burn_plane(&choice)?;
 	let mut stage = None;
-	if !choice.sidecars.is_empty() {
+	let mut mux = None;
+	let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+	let cancelled = stop.clone();
+	if !choice.streams.is_empty() || !choice.sidecars.is_empty() {
 		let rate = session.project().sequence_frame_rate(seq);
-		let range = params.has_custom_range.then(|| {
-			(
-				(params.custom_range_in_num, params.custom_range_in_den),
-				(params.custom_range_out_num, params.custom_range_out_den),
-			)
-		});
-		let files = doc.sidecars(
-			&choice,
-			std::path::Path::new(filename),
-			(rate.den, rate.num),
-			range,
-		)?;
-		stage = Some(StagedSidecars::new(&files, choice.overwrite).map_err(|e| e.to_string())?);
+		let range = params
+			.has_custom_range
+			.then(|| {
+				(
+					(params.custom_range_in_num, params.custom_range_in_den),
+					(params.custom_range_out_num, params.custom_range_out_den),
+				)
+			})
+			.or_else(|| {
+				(params.export_length_num > 0 && params.export_length_den > 0)
+					.then_some(((0, 1), (params.export_length_num, params.export_length_den)))
+			});
+		if !choice.streams.is_empty() {
+			use quercus_engine_rs::codec::{Codec, Format};
+			if params.format != Format::Matroska as i32
+				|| !params.video_enabled
+				|| params.video_codec != Codec::H264 as i32
+			{
+				return Err("Selectable subtitles require Matroska (.mkv) and H.264".into());
+			}
+			mux = Some(quercus_engine_rs::captions::Matroska::prepare(
+				&doc,
+				&choice,
+				std::path::Path::new(filename),
+				(rate.den, rate.num),
+				range,
+			)?)
+		} else {
+			let files = doc.sidecars(
+				&choice,
+				std::path::Path::new(filename),
+				(rate.den, rate.num),
+				range,
+			)?;
+			stage = Some(StagedSidecars::new(&files, choice.overwrite).map_err(|e| e.to_string())?);
+		}
 	}
+	let filename = match &mux {
+		Some(m) => m.video().to_str().ok_or("Non-UTF8 staging path")?,
+		None => filename,
+	};
 	let task = if doc.tracks.is_empty() {
 		task::export(&session.project(), seq, filename, &params)
 	} else {
@@ -1135,6 +1165,12 @@ pub fn spawn_export(
 					thread::sleep(time::Duration::from_millis(10));
 				}
 				task::TaskState::Succeeded => {
+					if let Some(m) = mux.take() {
+						if let Err(e) = m.finish(&cancelled) {
+							let _ = tx.send(ExportEvent::Finished(false, e));
+							break;
+						}
+					}
 					if let Some(staged) = stage.take() {
 						if let Err(err) = staged.publish() {
 							let _ = tx.send(ExportEvent::Finished(false, err.to_string()));
@@ -1161,7 +1197,10 @@ pub fn spawn_export(
 	});
 	Ok(ExportSession {
 		events: rx,
-		cancel: Box::new(move || cancellation.cancel()),
+		cancel: Box::new(move || {
+			stop.store(true, std::sync::atomic::Ordering::Release);
+			cancellation.cancel()
+		}),
 	})
 }
 

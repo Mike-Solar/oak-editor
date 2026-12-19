@@ -398,6 +398,194 @@ fn simultaneous_captions() {
 			.filter(|p| p.0[3] > 30000)
 			.all(|p| p.0[0] == p.0[1] && p.0[0] == p.0[2])
 	);
+	let mut interview = doc.clone();
+	for (t, (lang, text)) in
+		interview
+			.tracks
+			.iter_mut()
+			.zip([("zho", "中文"), ("eng", "HH"), ("und", "H")])
+	{
+		t.language = lang.into();
+		t.cues[0].text = text.into();
+		if lang == "zho" {
+			t.style.font = "OakTestMultilingual".into()
+		}
+	}
+	interview.tracks[2].locked = true;
+	let mut blocked = interview.clone();
+	blocked.tracks[2].layout.x = 0.3;
+	assert!(interview.check_edit(&blocked).is_err());
+	interview.tracks[1].layout.x = 0.05;
+	let mut emphasis = interview.tracks[0].style.clone();
+	emphasis.underline = true;
+	interview.tracks[0].cues[0].style = Some(emphasis);
+	session.replace_captions(seq, &doc, &interview).unwrap();
+	let solo = interview
+		.edited(quercus_engine_rs::captions::Edit::Isolate(
+			interview.tracks[1].id,
+		))
+		.unwrap();
+	session.replace_captions(seq, &interview, &solo).unwrap();
+	assert!(quercus_engine_rs::node::undo());
+	assert!(quercus_engine_rs::node::redo());
+	assert!(quercus_engine_rs::node::undo());
+	let saved = dir.join("bilingual.ove");
+	session.save(saved.to_str().unwrap()).unwrap();
+	{
+		let opened = EditorSession::open(saved.to_str().unwrap()).unwrap();
+		assert_eq!(
+			opened.captions(opened.snapshot().sequences[0].id).unwrap(),
+			interview
+		);
+	}
+	let mut selected = interview.delivery();
+	selected.burn.clear();
+	selected.sidecars = interview.tracks[..2].iter().map(|t| t.id).collect();
+	let mut rebuilt = quercus_engine_rs::captions::Captions::default();
+	for (_, body) in interview
+		.sidecars(&selected, &dir.join("dialogue.srt"), (1001, 24000), None)
+		.unwrap()
+	{
+		assert!(!body.contains("HHHHHH"));
+		let cues =
+			quercus_engine_rs::captions::parse_srt(body.as_bytes(), (1001, 24000), 0).unwrap();
+		assert_eq!(cues.len(), 1);
+		let t = &interview.tracks[rebuilt.tracks.len()];
+		assert_eq!(
+			(&cues[0].text, cues[0].start, cues[0].end),
+			(&t.cues[0].text, 1, 3)
+		);
+		rebuilt = rebuilt.imported(cues, None, &t.language).unwrap();
+	}
+	assert_eq!(rebuilt.tracks.len(), 2);
+	if !worker
+		&& std::process::Command::new("ffprobe")
+			.arg("-version")
+			.output()
+			.is_ok()
+		&& std::process::Command::new("ffmpeg")
+			.arg("-version")
+			.output()
+			.is_ok()
+	{
+		let audio = p
+			.import_footage(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/demo.mp4"))
+			.unwrap();
+		session
+			.execute(quercus_engine_rs::edit::EditCommand::PlaceFootageClip {
+				footage: audio,
+				kind: quercus_engine_rs::editor::TrackKind::Audio,
+				track_index: 0,
+				in_ts: 0,
+				out_ts: 3,
+				media_in_ts: 0,
+			})
+			.unwrap();
+		let file = dir.join("interview.mkv");
+		selected.streams = selected
+			.sidecars
+			.iter()
+			.enumerate()
+			.map(|(i, id)| quercus_engine_rs::captions::SubtitleStream {
+				id: *id,
+				default: i == 0,
+				forced: i == 1,
+			})
+			.collect();
+		let export = |options| {
+			oakapp::oakui::renderops::spawn_export(
+				&session,
+				seq,
+				file.to_str().unwrap(),
+				options,
+				Some(&selected),
+			)
+		};
+		assert!(export(params).is_err());
+		let run = export(task::EncodingParams {
+			format: Format::Matroska as i32,
+			video_codec: Codec::H264 as i32,
+			audio_enabled: true,
+			audio_codec: Codec::AAC as i32,
+			audio_sample_rate: 48000,
+			audio_channel_layout: 3,
+			..params
+		})
+		.unwrap();
+		loop {
+			if let oakapp::oakui::engine::ExportEvent::Finished(ok, e) = run
+				.events
+				.recv_timeout(std::time::Duration::from_secs(60))
+				.unwrap()
+			{
+				assert!(ok, "{e}");
+				break;
+			}
+		}
+		let probe = std::process::Command::new("ffprobe")
+			.args(["-v", "error", "-show_streams"])
+			.arg(&file)
+			.output()
+			.unwrap();
+		assert_eq!(
+			String::from_utf8_lossy(&probe.stdout)
+				.matches("codec_name=subrip")
+				.count(),
+			2
+		);
+		let meta = std::process::Command::new("ffprobe")
+			.args([
+				"-v",
+				"error",
+				"-show_streams",
+				"-show_format",
+				"-of",
+				"json",
+			])
+			.arg(&file)
+			.output()
+			.unwrap();
+		let report: serde_json::Value = serde_json::from_slice(&meta.stdout).unwrap();
+		assert_eq!(report["streams"][1]["codec_name"], "aac");
+		let seconds = report["format"]["duration"]
+			.as_str()
+			.unwrap()
+			.parse::<f64>()
+			.unwrap();
+		assert!((seconds - 0.125).abs() < 0.04, "duration {seconds}");
+		assert!(quercus_engine_rs::node::undo());
+		assert!(dir.join("interview.S01.zho.srt").is_file());
+		for (i, t) in interview.tracks[..2].iter().enumerate() {
+			let res = std::process::Command::new("ffmpeg")
+				.arg("-copyts")
+				.arg("-i")
+				.arg(&file)
+				.args(["-map", &format!("0:s:{i}"), "-f", "srt", "-"])
+				.output()
+				.unwrap();
+			let cues =
+				quercus_engine_rs::captions::parse_srt(&res.stdout, (1001, 24000), 0).unwrap();
+			assert_eq!(
+				(&cues[0].text, cues[0].start, cues[0].end),
+				(&t.cues[0].text, 1, 3)
+			);
+		}
+		let decoded = std::process::Command::new("ffmpeg")
+			.arg("-i")
+			.arg(&file)
+			.args(["-map", "0:v:0", "-pix_fmt", "rgb24", "-f", "rawvideo", "-"])
+			.output()
+			.unwrap();
+		assert!(decoded.status.success() && decoded.stdout.len() >= 320 * 180 * 3);
+		assert!(
+			decoded
+				.stdout
+				.chunks_exact(3)
+				.all(|v| v[0].abs_diff(v[1]) < 12 && v[1].abs_diff(v[2]) < 12),
+			"unexpected subtitle color"
+		);
+	}
+	assert!(quercus_engine_rs::node::undo());
 	let legacy = dir.join("legacy.srt");
 	assert_eq!(session.export_subtitles(&legacy).unwrap(), 1);
 	assert!(std::fs::read_to_string(legacy).unwrap().contains("\nH"));
@@ -424,7 +612,7 @@ fn simultaneous_captions() {
 			.any(|px| px[0] > 0.1 && px[1] > 0.1 && px[2] > 0.1)
 	);
 	verify("picture", &picture);
-	std::fs::remove_dir_all(dir).unwrap();
+
 	let mut changed = doc.clone();
 	changed.tracks[0].cues[0].text = "H".into();
 	session.replace_captions(seq, &doc, &changed).unwrap();
@@ -446,6 +634,31 @@ fn simultaneous_captions() {
 	bind(9);
 	let portrait = frame(1, 180, 320);
 	assert!(count(&portrait[180 * 240 * 4..]) > 50);
+	let job = task::export(
+		&p,
+		seq,
+		dir.join("portrait_[##].png").to_str().unwrap(),
+		&task::EncodingParams {
+			video_width: 180,
+			video_height: 320,
+			..params
+		},
+	)
+	.unwrap();
+	assert!(job.wait(), "{}", job.error());
+	drop(job);
+	let png = image::open(dir.join("portrait_01.png"))
+		.unwrap()
+		.into_rgba16();
+	let mut red = 0;
+	for (px, s) in png.pixels().zip(portrait.chunks_exact(4)) {
+		if s[0] > 0.999 && s[1] < 0.001 && s[2] < 0.001 {
+			assert!(px.0[0] > 64000 && px.0[1] < 2000);
+			red += 1
+		}
+	}
+	assert!(red > 50);
+	std::fs::remove_dir_all(dir).unwrap();
 	changed.tracks[0].style.size = 1e-60;
 	let last = session.captions(seq).unwrap();
 	session.replace_captions(seq, &last, &changed).unwrap();
