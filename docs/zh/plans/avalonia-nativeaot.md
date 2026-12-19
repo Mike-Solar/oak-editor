@@ -129,3 +129,20 @@ SDK 的 verify.sh 生成 C 和 NativeAOT 两边的布局输出并逐行比较，
 实测使用循环测试图，尚缺双实体屏、音画同步和仪器测量。重连只覆盖测试进程与隔离的 KWin。
 
 恢复采用 quercus_editor_save_to_bytes 捕获完整会话，普通 project 快照会遗漏标记和工作区。RecoveryJournal 在编辑线程按间隔写入独立的 .ove，用同目录临时文件和原子替换，失败后可重试。另存副本拒绝覆盖。默认保留恢复文件，只有明确干净关闭才丢弃。dotnet/Oak.SdkTests/verify.sh 同时验证 C 与托管调用。
+
+### M2 单工程窗口
+
+在 Linux x64 构建机指定迁移版 QUERCUS_INCLUDE 和 QUERCUS_LIB，安装 .NET 10 SDK、NativeAOT 工具链、FFmpeg。隔离测试还需要 KWin Wayland 和 dbus-run-session。
+
+```sh
+cd dotnet
+./Oak.SdkTests/verify.sh
+./Oak.Editor/publish.sh
+env -u LD_LIBRARY_PATH ./Oak.Editor/smoke.sh 'Oak.SdkTests/artifacts/解码 🎬.mkv'
+./Oak.Editor/artifacts/aot/Oak.Editor
+```
+
+* 发布目录包含原生可执行文件、Quercus、Skia 和 HarfBuzz。启动时仍依赖系统图形、音频和编解码相关原生库。当前为本机验证产物，分发前还需许可证与符号拆包检查。
+* 每进程只打开一个工程。新建或读取 .ove 副本，导入素材，选择序列修改属性，另存到新文件。历史沿用引擎语义，创建序列本身没有撤销项。素材按根文件夹递归读取，忽略已撤销的游离节点。序列仍枚举整个项目图，兼容未挂载序列的旧工程。
+* 每 20 秒检查是否需要保存恢复点，关窗前再同步一次。未应用的输入须先应用、新建或放弃。恢复列表来自独立的 XDG 数据目录 oak-nativeaot/recovery，恢复旧快照不会删除原件。恢复目录清理、旧库写入和多工程切换仍待实现。
+* 冒烟测试在隔离桌面上启动两个独立 NativeAOT 进程。第一个执行属性编辑、撤销、重做、导入、保存副本，再新建一个序列并关闭。第二个检查恢复内容和历史隔离。测试直接调用窗口操作，文件对话框、快捷键路由、焦点及输入法仍需单独验证。此窗口暂未接入监看和时间轴。

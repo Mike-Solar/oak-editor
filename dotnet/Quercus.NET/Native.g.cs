@@ -162,6 +162,12 @@ internal static unsafe partial class Native
     internal static partial int project_node_count(ProjectHandle project);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_project_node_at")]
     internal static partial ulong project_node_at(ProjectHandle project, int index);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_project_root")]
+    internal static partial ulong project_root(ProjectHandle project);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_folder_child_count")]
+    internal static partial int folder_child_count(ProjectHandle project, ulong id);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_folder_child_at")]
+    internal static partial ulong folder_child_at(ProjectHandle project, ulong id, int index);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_node_label")]
     internal static partial int node_label(ProjectHandle project, ulong id, byte* buf, nuint buf_len);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_node_id_is_valid")]

@@ -139,6 +139,35 @@ public sealed unsafe partial class EditorSession : IDisposable
         return Utf8.GetString(bytes, 0, length);
     }
 
+    // Undo detaches an item from its folder but leaves the node alive for redo.
+    private IEnumerable<ulong> BinItems()
+    {
+        ulong root = Native.project_root(project);
+        var visited = new HashSet<ulong>();
+        var stack = new Stack<ulong>();
+        stack.Push(root);
+        while (stack.TryPop(out ulong id))
+        {
+            if (Native.node_id_is_valid(id) == 0) throw new InvalidDataException("Invalid project item");
+            if (!visited.Add(id)) continue;
+            if (id != root) yield return id;
+            for (int i = Native.folder_child_count(project, id) - 1; i >= 0; i--)
+                stack.Push(Native.folder_child_at(project, id, i));
+        }
+    }
+
+    public IReadOnlyList<string> FootagePaths()
+    {
+        CheckAccess();
+        var paths = new List<string>();
+        foreach (ulong id in BinItems())
+        {
+            if (Native.footage_filename(project, id, null, 0) > 0) paths.Add(FootagePath(id));
+        }
+        return paths;
+    }
+
+    // Legacy projects may contain sequences not mounted under the root folder.
     public IReadOnlyList<Sequence> VideoSequences()
     {
         CheckAccess();

@@ -1,0 +1,83 @@
+using Quercus;
+
+namespace Oak.Application;
+
+/// <summary>One active document per process until Quercus has per-project history.
+/// Takes ownership of the supplied session, including on initialization failure.</summary>
+public sealed class ProjectDocument : IDisposable
+{
+    private readonly EditorSession session;
+    private readonly RecoveryJournal journal;
+    private bool dirty, disposed;
+    private static int active;
+
+    public ProjectDocument(EditorSession session, string recovery)
+    {
+        if (Interlocked.Exchange(ref active, 1) != 0)
+        {
+            session.Dispose();
+            throw new InvalidOperationException("Close the current project first");
+        }
+        try
+        {
+            EditHistory.Clear();
+            this.session = session;
+            journal = new(session, recovery, TimeSpan.FromSeconds(20));
+        }
+        catch
+        {
+            Interlocked.Exchange(ref active, 0);
+            session.Dispose();
+            throw;
+        }
+    }
+
+    public Guid Id => journal.Id;
+    public IReadOnlyList<Sequence> Sequences => session.VideoSequences();
+    public IReadOnlyList<string> Media => session.FootagePaths();
+
+    private void Change(Action edit)
+    {
+        ObjectDisposedException.ThrowIf(disposed, this);
+        // A native command can fail after committing. Never retry implicitly.
+        dirty = true;
+        journal.Invalidate();
+        edit();
+    }
+
+    public ulong Create(Sequence format)
+    {
+        ulong id = 0;
+        Change(() => id = session.CreateSequence(format.Name, format.Width, format.Height,
+            format.FrameRate, format.Interlaced));
+        return id;
+    }
+
+    public void Apply(Sequence format) => Change(() => session.SetSequenceProperties(format));
+    public void Import(string path) => Change(() => session.Import(path));
+    public void Undo() => Change(EditHistory.Undo);
+    public void Redo() => Change(EditHistory.Redo);
+    public bool Tick() => dirty && journal.Tick();
+    public bool Flush() => dirty && journal.Flush();
+
+    public void SaveCopy(string path)
+    {
+        journal.SaveCopy(path);
+        dirty = false;
+    }
+
+    public void Dispose()
+    {
+        if (disposed) return;
+        Flush();
+        disposed = true;
+        try { journal.Close(discard: !dirty); }
+        finally
+        {
+            journal.Dispose();
+            EditHistory.Clear();
+            session.Dispose();
+            Interlocked.Exchange(ref active, 0);
+        }
+    }
+}

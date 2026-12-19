@@ -54,12 +54,19 @@ public sealed class RecoveryJournal : IDisposable
 
     /// <summary>Return true only after a changed session has been checkpointed.</summary>
     public bool Tick()
+        => Checkpoint(false);
+
+    internal void Invalidate() => pending = true;
+
+    public bool Flush() => Checkpoint(true);
+
+    private bool Checkpoint(bool force)
     {
         ObjectDisposedException.ThrowIf(closed, this);
         while (edits.TryRead(out _)) pending = true;
         long position = EditHistory.Position;
         if (position != undoPosition) pending = true;
-        if (!pending || clock.GetElapsedTime(checkpoint) < interval) return false;
+        if (!pending || (!force && clock.GetElapsedTime(checkpoint) < interval)) return false;
         Directory.CreateDirectory(directory);
         WriteSnapshot(Location(directory, Id), replace: true);
         undoPosition = position;

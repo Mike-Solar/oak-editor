@@ -256,6 +256,59 @@ finally
     recovery.Delete(true);
 }
 
+// Build a legacy fixture whose only sequence has no parent folder.
+using (var source = EditorSession.Create())
+{
+    source.CreateSequence("旧序列");
+    var xml = System.Xml.Linq.XDocument.Parse(System.Text.Encoding.UTF8.GetString(source.CaptureOve()));
+    var membership = xml.Descendants("children").SelectMany(c => c.Elements("child")).Single();
+    membership.Remove();
+    using var legacy = EditorSession.RestoreOve(System.Text.Encoding.UTF8.GetBytes(xml.ToString(System.Xml.Linq.SaveOptions.DisableFormatting)));
+    if (legacy.VideoSequences().Single().Name != "旧序列") throw new Exception("Hidden legacy sequence");
+    Console.WriteLine("PASS: unmounted legacy sequence");
+}
+
+var profile = Directory.CreateTempSubdirectory("oak-document-");
+try
+{
+    string root = profile.FullName;
+    var format = new Sequence(0, "初始", 1920, 1080, new Rational(25, 1));
+    using (var doc = new ProjectDocument(EditorSession.Create(), root))
+    {
+        Expect<InvalidOperationException>(() => new ProjectDocument(EditorSession.Create(), root));
+        ulong id = doc.Create(format);
+        doc.Apply(format with { Id = id, Width = 1280 });
+        doc.Undo();
+        if (doc.Sequences.Single().Width != 1920) throw new Exception("Document undo");
+        doc.Redo();
+        doc.Import(Path.GetFullPath(fixture));
+        doc.Undo();
+        if (doc.Media.Count != 0) throw new Exception("Detached footage still visible");
+        doc.Redo();
+        if (!doc.Media.Contains(Path.GetFullPath(fixture)) || !doc.Flush() || doc.Flush())
+            throw new Exception("Document checkpoint");
+        doc.SaveCopy(Path.Combine(root, "独立副本.ove"));
+        Expect<EditException>(() => doc.Apply(format with { Id = ulong.MaxValue }));
+        if (!doc.Flush()) throw new Exception("Failed command left no checkpoint");
+        doc.Create(format with { Name = "关闭前" });
+    }
+    Guid lastCheckpoint = RecoveryJournal.Find(root).Single();
+    using (var recovered = new ProjectDocument(RecoveryJournal.Recover(root, lastCheckpoint), root))
+    {
+        if (EditHistory.CanUndo || !recovered.Sequences.Any(s => s.Name == "关闭前") ||
+            !recovered.Media.Contains(Path.GetFullPath(fixture))) throw new Exception("Document recovery");
+    }
+    using (var clean = new ProjectDocument(EditorSession.Create(), root))
+    {
+        clean.Create(format);
+        clean.Flush();
+        clean.SaveCopy(Path.Combine(root, "干净.ove"));
+    }
+    if (RecoveryJournal.Find(root).Single() != lastCheckpoint) throw new Exception("Clean close isolation");
+    Console.WriteLine("PASS: document boundary, media, error checkpoint, close and reopen");
+}
+finally { profile.Delete(true); }
+
 sealed class TestTime : TimeProvider
 {
     private long now;
