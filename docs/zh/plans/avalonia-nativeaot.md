@@ -54,3 +54,33 @@ OAK_TEST_WAYLAND=1 ./verify.sh /path/to/display.icc
 * KWin 在 SDR 与 HDR 模式下都接受独立 XR30 窗口的四种描述并返回 presented。srgb 和 p3 模式使用对应原色和 γ2.2，另两种为 BT.2020 PQ 和 HLG。HDR 时 DRM 连接器为 BT2020_RGB，HDR_OUTPUT_METADATA 含 PQ 标记。测试后已恢复 SDR 和原 ICC。呈现回执无法证明物理链路每通道位数或面板亮度。
 * 标准 Avalonia Wayland 窗口公开句柄为空，160×40 的 NativeControlHost 未触发创建回调。window 子命令报告观察值，成功退出只表示窗口能启动。备选实验由原生平台层持有顶层窗口，使用 Avalonia 离屏绘制 SDR 控件，视频由独立的同步 wl_subsurface 接收 XR30。已验证 SDR 桌面下四种描述和 HDR 桌面下解码 PQ 测试帧的子表面呈现反馈。检查了 SDR 缓冲区背景和文字像素。该实验只展示静态布局，尚无输入转发和实时 UI 合成。
 * M0 尚未通过。需验证真实交互、缩放、弹窗与多屏，GPU 资源共享和长时回放，补测缺少色彩协议时的回退、链路与面板。不可将独立窗口或离屏合成结果当作 Avalonia 原生宿主支持。保留原编辑器。
+
+### 原生 Wayland 嵌入补丁
+
+在 [Avalonia #22223](https://github.com/AvaloniaUI/Avalonia/issues/22223) 的讨论中，维护者指出 UI 线程借用父窗口指针可能导致重连时悬挂或死锁。针对 12.2.2 提供实验性补丁 `dotnet/WaylandBackend/subsurface.patch`。专用控件只传递布局、工厂和帧请求。Wayland 工作线程在父窗口提交前更新子表面，空闲时可以单独刷新，断开时先释放呈现器资源。输入通过空输入区交给父窗口。应用回调不得等待 UI 或更改 OpenGL 上下文。
+
+```sh
+cd dotnet/Oak.WaylandProbe
+# 可选，指向包含 12.2.2 标签所对应提交的本地 Avalonia 仓库
+export AVALONIA_REPO=/path/to/Avalonia
+export LD_LIBRARY_PATH=/path/to/quercus/lib
+./verify.sh /path/to/display.icc
+```
+
+未指定 AVALONIA_REPO 时使用固定提交源码归档。脚本在独立目录应用补丁，使用上游生成器、签名文件和对应版本的运行库编译后端。原有 Oak 不依赖此补丁。验证会弹出临时窗口，保持桌面显示设置。协议日志位于本地 artifacts，不随源码分发。
+
+在同一台机器上，普通 Avalonia 顶层窗口同时承载 P3 和 BT.2020 PQ 视频面。SDR 和 HDR 测试均完成 4 次创建、4 次释放、14 次绘制和 12 次呈现反馈。测试覆盖 150% 缩放、窗口变宽、隐藏恢复、移除重挂、空闲刷新与半高矩形裁剪。反馈计数受合成器合帧影响。原生嵌入可行，开始独立于显示的 SDK 验证。实验只复用静态共享内存缓冲区，未验证跨屏、合成器崩溃重连、GPU 视频、长时间播放和物理输出精度。原生子表面位于普通控件上方，浮层需另测。暂不替换现有 Rust 主程序。
+
+### M1 项目与视频序列验证
+
+`dotnet/Quercus.NET` 从 SDK 头文件提取第一批 16 个函数，使用 LibraryImport 和 SafeHandle 管理编辑会话、项目和借用参数。会话要求单线程使用。VideoSequences 仅列出有视频参数的序列。SetVideoFormat 直接调用公开接口，尚未接入可撤销命令，不能直接用于正式编辑操作。
+
+```sh
+export QUERCUS_INCLUDE=/path/to/sdk/include
+export QUERCUS_LIB=/path/to/sdk/lib/quercus
+./dotnet/Oak.SdkTests/verify.sh
+```
+
+测试先比较重新生成的声明，编译独立 C 消费者核对 Rational 的字段布局和返回值，再执行 NativeAOT 程序。使用临时项目验证 Unicode 序列名、4K 分数帧率、保存重开、无效参数、线程和释放后访问。实际用户数据库没有参与。剩余工作包括非视频序列、编辑撤销、存储错误、版本兼容、回调和并发测试。
+
+子表面探针使用独立队列，初始化等待颜色描述的次数有限。若合成器回复过慢会报告失败，需要结合协议日志区分超时和功能不支持。验证构建未修改 Avalonia 官方包。准备发布前仍需上游评审或确定补丁维护策略并核对第三方许可证。
