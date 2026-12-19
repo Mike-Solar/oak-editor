@@ -5491,3 +5491,57 @@ async fn native_captions_import_cancel_undo(cx: &mut TestAppContext) {
 	}
 	std::fs::remove_file(file).unwrap();
 }
+
+#[gpui_kit::test]
+async fn native_captions_sidecar_confirm(cx: &mut TestAppContext) {
+	let _guard = crate::oakui::graphops::test_lock();
+	cx.update(|cx| {
+		gpui_kit::init(cx);
+		cx.init_colors()
+	});
+	let w = cx.open_window(size(px(1600.), px(900.)), |w, cx| {
+		OakApp::<crate::oakui::RealEngine>::new(w, None, cx)
+	});
+	cx.run_until_parked();
+	let root = w.root(cx).unwrap();
+	let dir = std::env::temp_dir().join(quercus_engine_rs::captions::Id::new_v4().to_string());
+	std::fs::create_dir(&dir).unwrap();
+	let file = dir.join("screen.srt");
+	let out = dir.join("screen.S01.zh.srt");
+	std::fs::write(&out, "original").unwrap();
+	cx.update(|app| {
+		root.update(app, |s, cx| {
+			s.close_modal(cx);
+			s.engine.update(cx, |e, cx| {
+				e.new_project(cx);
+				let old = e.captions().unwrap();
+				let new = old
+					.imported(
+						vec![quercus_engine_rs::captions::Cue::new(0, 10, "你好")],
+						None,
+						"zh",
+					)
+					.unwrap();
+				e.replace_captions(e.current_sequence_id().unwrap(), &old, &new, cx)
+					.unwrap();
+			});
+			s.on_file_paths(FileAction::ExportSubtitles, vec![file], cx);
+		})
+	});
+	cx.run_until_parked();
+	cx.update(|app| {
+		root.update(app, |s, cx| {
+			let ModalState::Sidecars { content, .. } = &s.modal else {
+				panic!()
+			};
+			let content = content.clone();
+			assert!(!s.write_sidecars(&content, cx).unwrap());
+			assert_eq!(std::fs::read_to_string(&out).unwrap(), "original");
+			assert!(!s.write_sidecars(&content, cx).unwrap());
+			content.update(cx, |d, _| d.approved = true);
+			assert!(s.write_sidecars(&content, cx).unwrap());
+			assert!(std::fs::read_to_string(&out).unwrap().contains("你好"));
+		})
+	});
+	std::fs::remove_dir_all(dir).unwrap();
+}

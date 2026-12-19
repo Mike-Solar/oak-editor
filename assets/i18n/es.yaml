@@ -1123,3 +1123,13 @@
 "captions.spill": "Pistas extra por solapamiento"
 
 "captions.loss": "Solo texto plano. HTML literal. Sin efectos, animación ni estilo. Se desactivan los originales."
+
+"captions.clean": "Sin subtítulos"
+
+"captions.burn": "Incrustar"
+
+"captions.plain": "SRT solo guarda texto y tiempo, sin estilo ni posición."
+
+"captions.replace": "Confirme de nuevo para reemplazar"
+
+"captions.legacy": "Texto antiguo (incluye títulos)"

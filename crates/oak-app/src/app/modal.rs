@@ -199,6 +199,11 @@ impl<E: AppEngine> OakApp<E> {
 					),
 					None => (PathBuf::from("."), None),
 				};
+				let suggested = if matches!(action, FileAction::ExportSubtitles) {
+					Some("captions.srt".to_string())
+				} else {
+					suggested
+				};
 				let receiver = cx.prompt_for_new_path(&directory, suggested.as_deref());
 				cx.spawn(async move |this, cx| {
 					if let Ok(Ok(Some(path))) = receiver.await {
@@ -243,6 +248,12 @@ impl<E: AppEngine> OakApp<E> {
 		paths: Vec<PathBuf>,
 		cx: &mut Context<Self>,
 	) {
+		if matches!(action, FileAction::ExportSubtitles) {
+			if let Some(path) = paths.first() {
+				self.open_sidecars(path.clone(), cx)
+			}
+			return;
+		}
 		if matches!(action, FileAction::ImportSubtitles) {
 			if let Some(path) = paths.first() {
 				self.open_transfer(Some(path.clone()), cx)
@@ -293,10 +304,7 @@ impl<E: AppEngine> OakApp<E> {
 				None => Ok(()),
 			},
 			FileAction::ImportSubtitles => Ok(()),
-			FileAction::ExportSubtitles => match paths.first() {
-				Some(path) => engine.export_subtitles(path.clone(), cx).map(|_| ()),
-				None => Ok(()),
-			},
+			FileAction::ExportSubtitles => Ok(()),
 			FileAction::ImportFootage => {
 				// Import accepts several files at once; keep the first failure
 				// for the log after the rest have been attempted.
@@ -462,6 +470,23 @@ impl<E: AppEngine> OakApp<E> {
 							}
 						} else {
 							self.close_modal(cx);
+						}
+					}
+				}
+				modal_ids::SIDECARS => {
+					if let ModalState::Sidecars { content, .. } = &self.modal {
+						if *button != 0 {
+							self.close_modal(cx);
+							return;
+						}
+						let content = content.clone();
+						match self.write_sidecars(&content, cx) {
+							Ok(true) => self.close_modal(cx),
+							Ok(false) => {}
+							Err(err) => content.update(cx, |d, cx| {
+								d.error = err;
+								cx.notify()
+							}),
 						}
 					}
 				}

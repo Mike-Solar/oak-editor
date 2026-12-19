@@ -35,3 +35,26 @@ For old projects select only the desired video Text clips, then use
 Sequence → Convert selected Text clips. Review the text, ranges and
 discarded inputs. Conversion disables the originals in the same undo
 step. Blank, animated or indirectly connected sources are rejected.
+
+### Delivery
+
+In Export Media, each sequence has its own Burn in and SRT selections.
+Burn in starts with visible lanes. Clean picture clears only Burn in.
+You can explicitly burn hidden tracks and also request sidecars. The
+arrows step through selected cues by start frame, showing text, anchor
+and SRT membership. This is a text preview of the full sequence. Program
+shows the composited image with timeline visibility.
+
+File → Export Subtitles writes sidecars without video. For example,
+choosing movie.srt with two English tracks produces movie.S01.en.srt
+and movie.S02.en.srt. The track index keeps duplicate languages separate.
+Only the explicit legacy option scans video Text clips, including titles.
+
+Sidecars use UTF-8, omit styling and placement, and clip to the half-open
+export range. Time zero is the selected In point, or sequence start for
+whole-sequence exports. Each clipped boundary rounds independently to
+the nearest millisecond, with ties up. Empty ranges, blank text lines and
+unrepresentable cues fail preflight. Review the listed existing files
+and check the overwrite control before submitting again. Staged sidecars are published after
+successful encoding. On volumes without hard links, publication uses exclusive file creation and a copy. Cancellation or an encoder failure can leave partial video or
+numbered PNG frames. The PNG encoder never replaces existing frames.

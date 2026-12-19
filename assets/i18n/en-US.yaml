@@ -1121,3 +1121,13 @@
 "captions.spill": "Additional tracks for overlaps"
 
 "captions.loss": "Plain text only. HTML stays literal. Effects, animation and styling are lost. Original clips will be disabled."
+
+"captions.clean": "Clean picture"
+
+"captions.burn": "Burn in"
+
+"captions.plain": "SRT keeps text and timing only. Styling and position are lost."
+
+"captions.replace": "Confirm again to replace these files"
+
+"captions.legacy": "Legacy video Text (includes titles)"

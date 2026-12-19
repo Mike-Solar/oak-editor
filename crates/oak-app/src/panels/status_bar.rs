@@ -31,6 +31,7 @@ use crate::oakui::timecode::{format_duration, format_fps, format_resolution, for
 
 /// The global status bar.
 pub struct StatusBar<E: AppEngine> {
+	pub(crate) export_error: Option<String>,
 	engine: Entity<E>,
 	program_clock: Entity<E::Clock>,
 }
@@ -43,6 +44,7 @@ impl<E: AppEngine> StatusBar<E> {
 		_cx: &mut Context<Self>,
 	) -> Self {
 		Self {
+			export_error: None,
 			engine,
 			program_clock,
 		}
@@ -102,7 +104,14 @@ impl<E: AppEngine> Render for StatusBar<E> {
 			.border_color(colors.border)
 			.bg(colors.container)
 			.text_xs()
-			.child(segment(&colors, crate::i18n::tr("status.ready").into()))
+			.child(if let Some(err) = &self.export_error {
+				div()
+					.px_2()
+					.text_color(gpui_kit::rgb(0xef7575))
+					.child(err.clone())
+			} else {
+				segment(&colors, crate::i18n::tr("status.ready").into())
+			})
 			.child(segment(&colors, crate::i18n::tr("status.cache").into()))
 			.child(segment(&colors, proxy_text))
 			.child(

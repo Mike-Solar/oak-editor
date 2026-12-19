@@ -1123,3 +1123,13 @@
 "captions.spill": "Faixas extras para sobreposições"
 
 "captions.loss": "Texto simples, HTML literal. Perde efeitos, animação e estilo. Originais desativados."
+
+"captions.clean": "Sem legendas"
+
+"captions.burn": "Embutir"
+
+"captions.plain": "SRT mantém texto e tempo, sem estilo ou posição."
+
+"captions.replace": "Confirme novamente para substituir"
+
+"captions.legacy": "Texto antigo (inclui títulos)"

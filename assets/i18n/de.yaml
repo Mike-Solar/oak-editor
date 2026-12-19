@@ -1123,3 +1123,13 @@
 "captions.spill": "Zusatzspuren für Überlappungen"
 
 "captions.loss": "Nur Klartext. HTML bleibt sichtbar. Effekte, Animation und Stil entfallen. Originale werden deaktiviert."
+
+"captions.clean": "Ohne Untertitel"
+
+"captions.burn": "Einbrennen"
+
+"captions.plain": "SRT speichert nur Text und Zeit, ohne Stil und Position."
+
+"captions.replace": "Zum Ersetzen erneut bestätigen"
+
+"captions.legacy": "Alter Videotext (inkl. Titel)"

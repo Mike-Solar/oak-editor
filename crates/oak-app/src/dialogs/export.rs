@@ -82,6 +82,7 @@ impl Render for PathField {
 /// The export dialog content: the container-format dropdown and the output
 /// path field.
 pub struct ExportDialogContent {
+	pub(crate) outputs: std::collections::HashMap<u64, Entity<super::delivery::Outputs>>,
 	pub(crate) sequence: Entity<ComboBox>,
 	pub(crate) format: Entity<ComboBox>,
 	pub(crate) video_codec: Entity<ComboBox>,
@@ -321,7 +322,10 @@ impl ExportDialogContent {
 			cx.notify();
 		});
 
+		cx.subscribe(&sequence, |_, _, _: &ComboBoxEvent, cx| cx.notify())
+			.detach();
 		Self {
+			outputs: Default::default(),
 			sequence,
 			format,
 			video_codec,
@@ -554,6 +558,10 @@ impl ExportDialogContent {
 		let video_quality =
 			(self.quality.read(cx).value().to_f64().round() as i32).clamp(min_q, max_q);
 		crate::oakui::engine::ExportSettings {
+			delivery: self
+				.selected_sequence(cx)
+				.and_then(|id| self.outputs.get(&id))
+				.map(|d| d.read(cx).choice.clone()),
 			format: self.active_format,
 			video_codec,
 			audio_codec,
@@ -633,6 +641,11 @@ impl Render for ExportDialogContent {
 				i18n::tr("export.sequence").into(),
 				self.sequence.clone(),
 			))
+			.children(
+				self.selected_sequence(cx)
+					.and_then(|id| self.outputs.get(&id))
+					.cloned(),
+			)
 			.child(form_row(
 				&colors,
 				i18n::tr("export.format").into(),

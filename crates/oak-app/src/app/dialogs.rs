@@ -766,9 +766,16 @@ impl<E: AppEngine> OakApp<E> {
 			.or_else(|| self.engine.read(cx).current_sequence_id())
 			.filter(|id| sequences.iter().any(|(entry, _)| entry == id));
 		let default_path = self.default_export_path(cx, &sequences, selected);
+		let mut outputs = std::collections::HashMap::new();
+		for (id, _) in &sequences {
+			let result = self.engine.read(cx).captions_for(*id);
+			let d = cx.new(|_| crate::dialogs::delivery::Outputs::new(result, None));
+			outputs.insert(*id, d);
+		}
 		self.spawn_modal(cx, move |window, app| {
 			let content = app.new(|cx| ExportDialogContent::new(window, cx));
 			content.update(app, |content, cx| {
+				content.outputs = outputs;
 				content.set_sequences(sequences, selected, cx);
 				content.set_path(default_path.clone(), window, cx)
 			});
@@ -850,7 +857,7 @@ impl<E: AppEngine> OakApp<E> {
 		let ModalState::Export { content, .. } = &self.modal else {
 			return;
 		};
-		let settings = content.read(cx).settings(cx);
+		let mut settings = content.read(cx).settings(cx);
 		let ext = content.read(cx).extension(cx);
 		let mut path = content.read(cx).path(cx).to_string();
 		if path.trim().is_empty() {
@@ -873,11 +880,50 @@ impl<E: AppEngine> OakApp<E> {
 			path = format!("{path}.{ext}");
 		}
 
+		let output = content.read(cx).outputs.get(&sequence).cloned();
+		if let (Some(out), Some(choice)) = (&output, &mut settings.delivery) {
+			let mut paths = vec![PathBuf::from(&path)];
+			let doc = match self.engine.read(cx).captions_for(sequence) {
+				Ok(doc) => doc,
+				Err(err) => {
+					out.update(cx, |d, cx| {
+						d.error = err;
+						cx.notify()
+					});
+					return;
+				}
+			};
+			if doc != out.read(cx).doc {
+				out.update(cx, |d, cx| {
+					d.error = "Caption tracks changed. Reopen export.".into();
+					cx.notify()
+				});
+				return;
+			}
+			match doc.sidecar_paths(choice, &paths[0]) {
+				Ok(files) => paths.extend(files),
+				Err(err) => {
+					out.update(cx, |d, cx| {
+						d.error = err;
+						cx.notify()
+					});
+					return;
+				}
+			}
+			let Some(overwrite) = out.update(cx, |d, cx| d.confirm(paths, cx)) else {
+				return;
+			};
+			choice.overwrite = overwrite;
+		}
 		let result = self.engine.update(cx, |engine, _cx| {
 			engine.start_export_of(sequence, &settings, PathBuf::from(&path))
 		});
 		match result {
 			Ok(session) => {
+				self.status_bar.update(cx, |bar, cx| {
+					bar.export_error = None;
+					cx.notify()
+				});
 				self.export = Some(ExportRun { session });
 				self.spawn_modal(cx, |window, app| {
 					let (modal, content) = progress_dialog(
@@ -891,8 +937,14 @@ impl<E: AppEngine> OakApp<E> {
 				});
 			}
 			Err(err) => {
-				println!("[export] failed to start: {err}");
-				self.close_modal(cx);
+				if let Some(out) = output {
+					out.update(cx, |d, cx| {
+						d.error = err;
+						cx.notify()
+					})
+				} else {
+					self.close_modal(cx)
+				}
 			}
 		}
 	}
@@ -937,7 +989,10 @@ impl<E: AppEngine> OakApp<E> {
 			if ok {
 				println!("[export] finished");
 			} else {
-				println!("[export] failed: {err}");
+				self.status_bar.update(cx, |bar, cx| {
+					bar.export_error = Some(format!("{} · {err}", crate::i18n::tr("export.title")));
+					cx.notify()
+				});
 			}
 			cx.notify();
 		}
@@ -954,12 +1009,22 @@ impl<E: AppEngine> OakApp<E> {
 		let doc = e.captions();
 		let mut items = vec![];
 		let frame = path.as_ref().map(|_| e.clock_frame(Monitor::Program, cx).0);
-		let cues=doc.as_ref().map_err(Clone::clone).and_then(|_|{
-if let Some(path)=path{return quercus_engine_rs::captions::parse_srt(&std::fs::read(path).map_err(|e|e.to_string())?,e.sequence_time_base(),0)}
-for id in self.timeline.read(cx).selection().iter(){items.push(e.legacy_text(id.0).ok_or_else(||format!("#{}: select enabled plain Text on unlocked visible video tracks. Blank text, animation and connected effects unsupported.",id.0))?);}
-items.sort_by_key(|i|(i.start,i.clip));
-Ok(items.iter().map(|i|i.cue()).collect())
-});
+		let cues = doc.as_ref().map_err(Clone::clone).and_then(|_| {
+			if let Some(path) = path {
+				let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
+				return quercus_engine_rs::captions::parse_srt(&bytes, e.sequence_time_base(), 0);
+			}
+			for id in self.timeline.read(cx).selection().iter() {
+				let reason =
+					"Select static, non-empty Text without effects on a visible unlocked track.";
+				let item = e
+					.legacy_text(id.0)
+					.ok_or_else(|| format!("#{}: {reason}", id.0))?;
+				items.push(item);
+			}
+			items.sort_by_key(|i| (i.start, i.clip));
+			Ok(items.iter().map(|i| i.cue()).collect())
+		});
 		self.spawn_modal(cx, move |window, app| {
 			let content = app.new(|cx| {
 				crate::dialogs::transfer::Transfer::new(
@@ -992,5 +1057,70 @@ Ok(items.iter().map(|i|i.cue()).collect())
 			});
 			ModalState::Transfer { modal, content }
 		})
+	}
+}
+impl<E: AppEngine> OakApp<E> {
+	pub(crate) fn open_sidecars(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+		let e = self.engine.read(cx);
+		let seq = e.current_sequence_id().unwrap_or_default();
+		let doc = e.captions();
+		self.spawn_modal(cx, move |window, app| {
+			let content =
+				app.new(|_| crate::dialogs::delivery::Outputs::new(doc, Some((seq, path))));
+			let modal = app.new(|cx| {
+				Modal::new(
+					modal_ids::SIDECARS,
+					ModalOptions::new(crate::i18n::tr("menu.file.export_subtitles"), px(540.))
+						.with_button(DialogButton::primary(crate::i18n::tr("dialog.ok")))
+						.with_button(DialogButton::cancel(crate::i18n::tr("dialog.cancel"))),
+					window,
+					cx,
+				)
+				.with_content(content.clone())
+			});
+			ModalState::Sidecars { modal, content }
+		})
+	}
+	pub(crate) fn write_sidecars(
+		&mut self,
+		content: &Entity<crate::dialogs::delivery::Outputs>,
+		cx: &mut Context<Self>,
+	) -> Result<bool, String> {
+		let d = content.read(cx);
+		let (seq, path) = d.standalone.clone().ok_or("Missing output")?;
+		let e = self.engine.read(cx);
+		if e.current_sequence_id() != Some(seq) {
+			return Err("Sequence changed".into());
+		}
+		if d.legacy {
+			let path = path.with_extension("srt");
+			if content
+				.update(cx, |d, cx| d.confirm(vec![path.clone()], cx))
+				.is_none()
+			{
+				return Ok(false);
+			}
+			self.engine
+				.update(cx, |e, cx| e.export_subtitles(path, cx))?;
+			return Ok(true);
+		}
+		if e.captions()? != d.doc {
+			return Err("Caption tracks changed. Reopen export.".into());
+		}
+		let files = d
+			.doc
+			.sidecars(&d.choice, &path, e.sequence_time_base(), None)?;
+		if files.is_empty() {
+			return Err("Select a subtitle track".into());
+		}
+		let Some(overwrite) = content.update(cx, |d, cx| {
+			d.confirm(files.iter().map(|(p, _)| p.clone()).collect(), cx)
+		}) else {
+			return Ok(false);
+		};
+		quercus_engine_rs::captions::StagedSidecars::new(&files, overwrite)
+			.and_then(|s| s.publish())
+			.map_err(|e| e.to_string())?;
+		Ok(true)
 	}
 }

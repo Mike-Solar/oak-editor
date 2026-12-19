@@ -1123,3 +1123,13 @@
 "captions.spill": "Pistes supplémentaires pour chevauchements"
 
 "captions.loss": "Texte brut, HTML littéral. Effets, animation et styles perdus. Originaux désactivés."
+
+"captions.clean": "Sans sous-titres"
+
+"captions.burn": "Incruster"
+
+"captions.plain": "SRT conserve le texte et les temps, sans style ni position."
+
+"captions.replace": "Confirmer à nouveau pour remplacer"
+
+"captions.legacy": "Ancien texte vidéo (titres inclus)"

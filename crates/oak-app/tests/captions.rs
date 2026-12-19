@@ -48,6 +48,7 @@ fn simultaneous_captions() {
 		return;
 	};
 	let worker = mode == "worker";
+	render::textengine_install();
 	assert!(render::manager_init(if worker {
 		RenderBackend::Processes
 	} else {
@@ -162,6 +163,97 @@ fn simultaneous_captions() {
 	};
 	verify("test", &base);
 
+	let mut hidden = doc.clone();
+	hidden.tracks[2].visible = false;
+	session.replace_captions(seq, &doc, &hidden).unwrap();
+	for n in 0..=3 {
+		let mut d = hidden.delivery();
+		assert_eq!(d.burn.len(), 2);
+		d.burn = hidden.tracks[..n].iter().map(|t| t.id).collect();
+		let plane = hidden.burn_plane(&d).unwrap();
+		let job = task::export_captions(
+			&p,
+			seq,
+			dir.join(format!("burn{n}_[##].png")).to_str().unwrap(),
+			&params,
+			&plane,
+		)
+		.unwrap();
+		assert!(job.wait(), "{}", job.error());
+		drop(job);
+		let img = image::open(dir.join(format!("burn{n}_01.png")))
+			.unwrap()
+			.into_rgba16();
+		for (px, src) in img.pixels().zip(base.chunks_exact(4)) {
+			let selected = src[..n].iter().any(|v| *v > 0.);
+			let expected = if selected { src[3] } else { 0. };
+			assert!(
+				(px.0[3] as f32 / 65535. - expected).abs() < 0.001,
+				"{n} {src:?} {:?}",
+				px.0
+			);
+			if expected > 0.99 {
+				for ch in 0..3 {
+					assert_eq!(px.0[ch] > 64000, src[ch] > 0.99)
+				}
+			}
+		}
+		assert_eq!(session.captions(seq).unwrap(), hidden);
+	}
+	let mut distinct = hidden.clone();
+	for (i, t) in distinct.tracks.iter_mut().enumerate() {
+		t.cues[0].text = "H".repeat(i + 1);
+	}
+	session.replace_captions(seq, &hidden, &distinct).unwrap();
+	let mut choice = distinct.delivery();
+	choice.burn = vec![distinct.tracks[2].id];
+	choice.sidecars = distinct.tracks.iter().map(|t| t.id).collect();
+	let run = |name: &str, cancel: bool| {
+		let mut options = params;
+		if cancel {
+			options.export_length_num = 60;
+			options.export_length_den = 1;
+		}
+		let task = oakapp::oakui::renderops::spawn_export(
+			&session,
+			seq,
+			dir.join(format!("{name}.png")).to_str().unwrap(),
+			options,
+			Some(&choice),
+		)
+		.unwrap();
+		if cancel {
+			(task.cancel)();
+		}
+		loop {
+			if let oakapp::oakui::engine::ExportEvent::Finished(ok, _) = task
+				.events
+				.recv_timeout(std::time::Duration::from_secs(30))
+				.unwrap()
+			{
+				break ok;
+			}
+		}
+	};
+	assert!(run("combo", false));
+	for i in 1..=3 {
+		let bytes = std::fs::read(dir.join(format!("combo.S{i:02}.en.srt"))).unwrap();
+		let cues = quercus_engine_rs::captions::parse_srt(&bytes, (1001, 24000), 0).unwrap();
+		let imported = quercus_engine_rs::captions::Captions::default()
+			.imported(cues, None, "en")
+			.unwrap();
+		assert_eq!(imported.tracks.len(), 1);
+		let cue = &imported.tracks[0].cues[0];
+		assert_eq!((cue.start, cue.end), (1, 3));
+		assert_eq!(cue.text, "H".repeat(i));
+	}
+	assert!(!run("cancelled", true));
+	assert!(!dir.join("cancelled.S01.en.srt").exists());
+	std::fs::write(dir.join("fail_00000.png"), b"existing").unwrap();
+	assert!(!run("fail", false));
+	assert!(!dir.join("fail.S01.en.srt").exists());
+	assert_eq!(session.captions(seq).unwrap(), distinct);
+	session.replace_captions(seq, &distinct, &doc).unwrap();
 	let mut moved = doc.clone();
 	moved.tracks[1].layout.x = 0.25;
 	session.replace_captions(seq, &doc, &moved).unwrap();
@@ -206,6 +298,40 @@ fn simultaneous_captions() {
 	}
 	assert!((peak_alpha - 128. / 255.).abs() < 0.001);
 	session.replace_captions(seq, &safe, &doc).unwrap();
+	// An ordinary video Text title survives a clean export, while all three native lanes vanish.
+	let title = dir.join("title.srt");
+	std::fs::write(&title, "1\n00:00:00,000 --> 00:00:00,125\nHHHHHH\n").unwrap();
+	let mut style = EditorSession::default_subtitle_style();
+	style.font_family = "Oak Test H".into();
+	style.font_size = 24.;
+	style.outline_width = 0.;
+	session.import_subtitles_styled(&title, 0, &style).unwrap();
+	let empty = quercus_engine_rs::captions::Captions::default();
+	let job = task::export_captions(
+		&p,
+		seq,
+		dir.join("clean.png").to_str().unwrap(),
+		&params,
+		&empty,
+	)
+	.unwrap();
+	assert!(job.wait(), "{}", job.error());
+	drop(job);
+	let clean = image::open(dir.join("clean_00001.png"))
+		.unwrap()
+		.into_rgba16();
+	assert!(clean.pixels().any(|p| p.0[3] > 30000));
+	assert!(
+		clean
+			.pixels()
+			.filter(|p| p.0[3] > 30000)
+			.all(|p| p.0[0] == p.0[1] && p.0[0] == p.0[2])
+	);
+	let legacy = dir.join("legacy.srt");
+	assert_eq!(session.export_subtitles(&legacy).unwrap(), 1);
+	assert!(std::fs::read_to_string(legacy).unwrap().contains("\nH"));
+	assert!(quercus_engine_rs::node::undo());
+	assert_eq!(session.captions(seq).unwrap(), doc);
 	let footage = p
 		.import_footage(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/demo.mp4"))
 		.unwrap();

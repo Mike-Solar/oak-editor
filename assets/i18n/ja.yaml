@@ -1123,3 +1123,13 @@
 "captions.spill": "重複用追加トラック"
 
 "captions.loss": "プレーンテキストのみ。HTML はそのまま表示。効果・アニメ・装飾は失われ、元クリップは無効になります。"
+
+"captions.clean": "字幕なし"
+
+"captions.burn": "焼き込み"
+
+"captions.plain": "SRT は文字と時間のみ。装飾と位置は失われます。"
+
+"captions.replace": "再確認して上書き"
+
+"captions.legacy": "旧テキスト（タイトル含む）"

@@ -1014,7 +1014,7 @@ pub fn encoding_params_with_settings(
 	}
 	let (has_custom_range, range_in, range_out, length) = match settings.range {
 		Some((in_s, out_s)) if out_s > in_s && in_s >= 0.0 => {
-			let fps = i64::from(rate_num.max(1));
+			let fps = rate.num.max(1);
 			(
 				true,
 				Rational::new((in_s * fps as f64).round().max(0.0) as i64, fps),
@@ -1025,27 +1025,15 @@ pub fn encoding_params_with_settings(
 		_ => match workarea.filter(|(s, e)| settings.range.is_some() && e > s) {
 			Some((in_ts, out_ts)) => (
 				true,
-				Rational::new(
-					in_ts * i64::from(rate_den.max(1)),
-					i64::from(rate_num.max(1)),
-				),
-				Rational::new(
-					out_ts * i64::from(rate_den.max(1)),
-					i64::from(rate_num.max(1)),
-				),
-				Rational::new(
-					(out_ts - in_ts) * i64::from(rate_den.max(1)),
-					i64::from(rate_num.max(1)),
-				),
+				Rational::new(in_ts * rate.den.max(1), rate.num.max(1)),
+				Rational::new(out_ts * rate.den.max(1), rate.num.max(1)),
+				Rational::new((out_ts - in_ts) * rate.den.max(1), rate.num.max(1)),
 			),
 			None => (
 				false,
 				Rational::new(0, 1),
 				Rational::new(0, 1),
-				Rational::new(
-					length_frames.max(0) * i64::from(rate_den.max(1)),
-					i64::from(rate_num.max(1)),
-				),
+				Rational::new(length_frames.max(0) * rate.den.max(1), rate.num.max(1)),
 			),
 		},
 	};
@@ -1107,9 +1095,35 @@ pub fn spawn_export(
 	seq: quercus_engine_rs::node::NodeId,
 	filename: &str,
 	params: task::EncodingParams,
+	delivery: Option<&quercus_engine_rs::captions::Delivery>,
 ) -> Result<ExportSession, String> {
-	let task = task::export(&session.project(), seq, filename, &params)
-		.ok_or_else(|| "failed to start the export task".to_string())?;
+	use quercus_engine_rs::captions::StagedSidecars;
+	let doc = session.captions(seq)?;
+	let choice = delivery.cloned().unwrap_or_else(|| doc.delivery());
+	let plane = doc.burn_plane(&choice)?;
+	let mut stage = None;
+	if !choice.sidecars.is_empty() {
+		let rate = session.project().sequence_frame_rate(seq);
+		let range = params.has_custom_range.then(|| {
+			(
+				(params.custom_range_in_num, params.custom_range_in_den),
+				(params.custom_range_out_num, params.custom_range_out_den),
+			)
+		});
+		let files = doc.sidecars(
+			&choice,
+			std::path::Path::new(filename),
+			(rate.den, rate.num),
+			range,
+		)?;
+		stage = Some(StagedSidecars::new(&files, choice.overwrite).map_err(|e| e.to_string())?);
+	}
+	let task = if doc.tracks.is_empty() {
+		task::export(&session.project(), seq, filename, &params)
+	} else {
+		task::export_captions(&session.project(), seq, filename, &params, &plane)
+	}
+	.ok_or_else(|| "failed to start the export task".to_string())?;
 	let cancellation = task.cancellation();
 	let (tx, rx) = mpsc::channel::<ExportEvent>();
 	thread::spawn(move || {
@@ -1121,6 +1135,12 @@ pub fn spawn_export(
 					thread::sleep(time::Duration::from_millis(10));
 				}
 				task::TaskState::Succeeded => {
+					if let Some(staged) = stage.take() {
+						if let Err(err) = staged.publish() {
+							let _ = tx.send(ExportEvent::Finished(false, err.to_string()));
+							break;
+						}
+					}
 					let _ = tx.send(ExportEvent::Finished(true, String::new()));
 					break;
 				}
@@ -1188,6 +1208,28 @@ mod tests {
 			)
 			.unwrap()
 		};
+		let overridden = encoding_params_with_settings(
+			&p,
+			seq,
+			&oakui::engine::ExportSettings {
+				range: Some((0., 0.)),
+				frame_rate: 30.,
+				..Default::default()
+			},
+			path::Path::new("movie.mp4"),
+			Some((25, 50)),
+			100,
+		)
+		.unwrap();
+		assert_eq!(overridden.video_time_base_den, 30);
+		assert_eq!(
+			overridden.custom_range_in_num,
+			overridden.custom_range_in_den
+		);
+		assert_eq!(
+			overridden.custom_range_out_num,
+			2 * overridden.custom_range_out_den
+		);
 		let all = build(None);
 		assert!(!all.has_custom_range && !all.audio_enabled);
 		assert_eq!(all.video_time_base_den, 25);

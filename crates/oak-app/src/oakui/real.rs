@@ -5961,6 +5961,11 @@ impl AppEngine for RealEngine {
 			cx.notify()
 		}
 	}
+	fn captions_for(&self, seq: u64) -> Result<quercus_engine_rs::captions::Captions, String> {
+		self.editor_session()
+			.ok_or("Missing project")?
+			.captions(quercus_engine_rs::node::NodeId::from_raw(seq))
+	}
 	fn captions(&self) -> Result<quercus_engine_rs::captions::Captions, String> {
 		self.editor_session()
 			.ok_or("No active project")?
@@ -6026,9 +6031,6 @@ impl AppEngine for RealEngine {
 		path: PathBuf,
 		_cx: &mut Context<Self>,
 	) -> Result<usize, String> {
-		if !self.captions()?.tracks.is_empty() {
-			return Err("Use native caption sidecars to export subtitle tracks".into());
-		}
 		let Some(session) = self.editor_session() else {
 			return Err("no project open".into());
 		};
@@ -7427,6 +7429,7 @@ impl AppEngine for RealEngine {
 			quercus_engine_rs::node::NodeId::from_raw(seq.raw()),
 			&path.to_string_lossy(),
 			params,
+			settings.delivery.as_ref(),
 		)
 	}
 
@@ -7510,6 +7513,7 @@ impl AppEngine for RealEngine {
 			quercus_engine_rs::node::NodeId::from_raw(seq.raw()),
 			&path.to_string_lossy(),
 			params,
+			settings.delivery.as_ref(),
 		)
 	}
 

@@ -1121,3 +1121,13 @@
 "captions.spill": "重叠需额外增加的轨道"
 
 "captions.loss": "仅复制纯文本，HTML 保留为字面文本。效果、动画和样式不会转换，原片段将停用。"
+
+"captions.clean": "无字幕画面"
+
+"captions.burn": "烧录"
+
+"captions.plain": "SRT 仅保留文本和时间，不含样式和位置。"
+
+"captions.replace": "再次确认以覆盖以下文件"
+
+"captions.legacy": "旧视频文本（含标题）"

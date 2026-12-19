@@ -1231,6 +1231,9 @@ pub trait AppEngine:
 	) {
 	}
 	/// Native subtitle tracks in the current sequence, back to front.
+	fn captions_for(&self, _seq: u64) -> Result<quercus_engine_rs::captions::Captions, String> {
+		Ok(Default::default())
+	}
 	fn captions(&self) -> Result<quercus_engine_rs::captions::Captions, String> {
 		Err("No active caption sequence".into())
 	}
@@ -2322,6 +2325,7 @@ pub enum ExportEvent {
 /// which combos are selectable — an incompatible codec is never offered).
 #[derive(Debug, Clone)]
 pub struct ExportSettings {
+	pub delivery: Option<quercus_engine_rs::captions::Delivery>,
 	/// The container format id defined by the engine export contract.
 	pub format: i32,
 	/// The video codec id defined by the engine export contract.
@@ -2356,6 +2360,7 @@ pub struct ExportSettings {
 impl Default for ExportSettings {
 	fn default() -> Self {
 		Self {
+			delivery: None,
 			format: 2,       // MPEG4Video (.mp4)
 			video_codec: 1,  // H.264
 			audio_codec: 12, // AAC
