@@ -794,7 +794,8 @@ static void interact_record(const char *fmt, ...)
     const char *marker = marker_env("OAK_TEST_PLUGIN_INTERACT_MARKER");
     if (!marker)
         return;
-    FILE *f = fopen(marker, "a");
+    /* Keep LF delimiters byte-exact on Windows too. */
+    FILE *f = fopen(marker, "ab");
     if (!f)
         return;
     va_list ap;

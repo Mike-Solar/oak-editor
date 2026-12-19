@@ -216,6 +216,17 @@ pub(super) fn check(editor: &EditorSession, seq: NodeId, host: NodeId, worker: b
 	let job = task::export(&reopened, viewer, file, &params).unwrap();
 	assert!(job.wait(), "{}", job.error());
 	drop(job);
+	// H.264 4:2:0 shares chroma across pixels. Check the exact one-pixel
+	// geometry and color on a lossless export, then motion and contrast on MP4.
+	let pattern = path.with_extension("frames_[##].png");
+	let png = task::EncodingParams {
+		format: Format::PNG as i32,
+		video_codec: Codec::PNG as i32,
+		..params
+	};
+	let job = task::export(&reopened, viewer, pattern.to_str().unwrap(), &png).unwrap();
+	assert!(job.wait(), "{}", job.error());
+	drop(job);
 	let decoder = DecoderSession::open(None, file, 0).unwrap();
 	for f in 0..10 {
 		let mut frame = decoder
@@ -226,18 +237,52 @@ pub(super) fn check(editor: &EditorSession, seq: NodeId, host: NodeId, worker: b
 					.mode(true),
 			)
 			.unwrap();
-		let offset = frame.linesize_bytes() as usize * 80
-			+ frame.channel_count() as usize * 4 * if tracker { 124 + 8 * f as usize } else { 150 };
+		let moving = 124 + 8 * f as u32;
+		let img = image::open(path.with_extension(format!("frames_{f:02}.png"))).unwrap();
+		let out = img.as_rgba16().unwrap();
+		assert_eq!(out.dimensions(), (640, 360));
+		for y in 79..=81 {
+			for x in 120..=200 {
+				let expected = if y == 80 && !tracker && (124..=180).contains(&x) {
+					[65535, 0, 0]
+				} else if y == 80 && x == moving {
+					if tracker { [0, 65535, 0] } else { [65535; 3] }
+				} else {
+					[0; 3]
+				};
+				let pixel = out.get_pixel(x, y).0;
+				assert!(
+					pixel.iter().zip(expected).all(|(a, b)| a.abs_diff(b) <= 2),
+					"{mode} PNG frame {f} ({x}, {y}) {pixel:?} expected {expected:?}"
+				);
+			}
+		}
+		let stride = frame.linesize_bytes() as usize;
+		let step = frame.channel_count() as usize * 4;
 		let buf = frame.data().unwrap();
-		let sample = |i: usize| f32::from_ne_bytes(buf[i..i + 4].try_into().unwrap());
-		let (r, g) = (sample(offset), sample(offset + 4));
+		let signal = |x: u32, y: usize, channel: usize| {
+			let i = y * stride + x as usize * step + channel * 4;
+			f32::from_ne_bytes(buf[i..i + 4].try_into().unwrap())
+		};
+		let x = if tracker { moving } else { 150 };
+		let red = signal(x, 80, 0);
+		let green = signal(x, 80, 1);
+		// The untouched source also moves, but its marker is white.
+		if tracker {
+			assert!(
+				red < 0.9,
+				"{mode} MP4 frame {f} unmarked source ({red}, {green})"
+			);
+		}
+		let value = if tracker { green } else { red };
+		let background = if tracker {
+			signal(x - 8, 80, 1).max(signal(x + 8, 80, 1))
+		} else {
+			signal(x, 76, 0).max(signal(x, 84, 0))
+		};
 		assert!(
-			if tracker {
-				g > 0.35 && g > r + 0.02
-			} else {
-				r > 0.25 && r > g + 0.1
-			},
-			"{mode} frame {f} {r} {g}"
+			value > background + if tracker { 0.35 } else { 0.12 },
+			"{mode} MP4 frame {f} signal {value} background {background}"
 		);
 	}
 	bind(&p, 4);
