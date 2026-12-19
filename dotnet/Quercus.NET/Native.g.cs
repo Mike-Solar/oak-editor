@@ -35,6 +35,22 @@ public enum EditOperation : uint
 }
 
 [StructLayout(LayoutKind.Sequential)]
+internal unsafe struct MinMax
+{
+    internal float @min;
+    internal float @max;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+internal unsafe struct WaveformInfo
+{
+    internal int @channels;
+    internal int @sample_rate;
+    internal int @samples_per_point;
+    internal nuint @point_count;
+}
+
+[StructLayout(LayoutKind.Sequential)]
 internal unsafe struct VideoFrameInfo
 {
     internal int @width;
@@ -294,6 +310,22 @@ internal static unsafe partial class Native
     internal static partial int tracklist_track_count(ProjectHandle project, ulong id);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_tracklist_track_at")]
     internal static partial ulong tracklist_track_at(ProjectHandle project, ulong id, int index);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_block_media_in")]
+    internal static partial Rational block_media_in(ProjectHandle project, ulong id);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_block_speed")]
+    internal static partial double block_speed(ProjectHandle project, ulong id);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_block_reversed")]
+    internal static partial byte block_reversed(ProjectHandle project, ulong id);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_task_waveform_extract")]
+    internal static partial ulong task_waveform_extract(byte* filename, nuint filename_len, int stream_index, int samples_per_point);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_task_take_waveform")]
+    internal static partial nint task_take_waveform(ulong id);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_waveform_info")]
+    internal static partial byte waveform_info(nint waveform, WaveformInfo* @out);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_waveform_point_at")]
+    internal static partial byte waveform_point_at(nint waveform, nuint point, int channel, MinMax* @out);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_waveform_release")]
+    internal static partial void waveform_release(nint waveform);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_track_block_count")]
     internal static partial int track_block_count(ProjectHandle project, ulong id);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_track_block_at")]

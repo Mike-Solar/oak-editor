@@ -3,6 +3,7 @@ using Quercus;
 using System.Runtime.InteropServices;
 
 if (args is ["--layout"]) { Layout.Print(); return; }
+if (args is ["--peaks", var waveFile]) { TrackChecks.Peaks(waveFile); return; }
 if (args is ["--audio", var audioFile]) { AudioChecks.Run(Path.GetFullPath(audioFile)); return; }
 if (args is ["--afv", var leftAudio, var rightAudio]) { TrackChecks.Run(leftAudio); CameraChecks.AudioFollow(leftAudio, rightAudio); return; }
 if (args is ["--angles", var firstAngle, var secondAngle]) { CameraChecks.Run(firstAngle, secondAngle); return; }
@@ -395,7 +396,15 @@ try
         clean.Flush();
         clean.SaveCopy(Path.Combine(root, "干净.ove"));
         if (clean.Tick() || clean.Flush()) throw new Exception("Clean copy should not be checkpointed");
+        using var stop = new CancellationTokenSource();
+        var output = clean.Sequences[0].Id;
+        var closing = Enumerable.Range(0, 8).Select(_ =>
+            clean.RenderAsync(output, new(0, 1), 64, 32, stop.Token)).ToArray();
+        var finalRender = clean.RenderAsync(output, new(0, 1), 64, 32, default);
+        stop.Cancel();
         clean.Dispose();
+        if (!finalRender.IsCompletedSuccessfully || closing.Any(t => !t.IsCompleted))
+            throw new Exception("Native render still running at close");
     }
     if (RecoveryJournal.Find(root).Single() != lastCheckpoint) throw new Exception("Clean close isolation");
     Console.WriteLine("PASS: document boundary, media, error checkpoint, close and reopen");

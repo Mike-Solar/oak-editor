@@ -5,6 +5,14 @@ internal static class Layout { internal static void Print() {
 Console.WriteLine($"Rational {Unsafe.SizeOf<Rational>()}");
 Console.WriteLine("num " + Marshal.OffsetOf<Rational>("Numerator"));
 Console.WriteLine("den " + Marshal.OffsetOf<Rational>("Denominator"));
+Console.WriteLine($"MinMax {Unsafe.SizeOf<MinMax>()}");
+Console.WriteLine("min " + Marshal.OffsetOf<MinMax>("min"));
+Console.WriteLine("max " + Marshal.OffsetOf<MinMax>("max"));
+Console.WriteLine($"WaveformInfo {Unsafe.SizeOf<WaveformInfo>()}");
+Console.WriteLine("channels " + Marshal.OffsetOf<WaveformInfo>("channels"));
+Console.WriteLine("sample_rate " + Marshal.OffsetOf<WaveformInfo>("sample_rate"));
+Console.WriteLine("samples_per_point " + Marshal.OffsetOf<WaveformInfo>("samples_per_point"));
+Console.WriteLine("point_count " + Marshal.OffsetOf<WaveformInfo>("point_count"));
 Console.WriteLine($"VideoFrameInfo {Unsafe.SizeOf<VideoFrameInfo>()}");
 Console.WriteLine("width " + Marshal.OffsetOf<VideoFrameInfo>("width"));
 Console.WriteLine("height " + Marshal.OffsetOf<VideoFrameInfo>("height"));

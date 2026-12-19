@@ -4,6 +4,7 @@ public enum TrackMedia { Video, Audio, Subtitle }
 public enum TrackSwitch { Locked, Muted, Solo }
 public sealed record TimelineBlock(ulong Id, string Name, Rational Start, Rational End, bool IsClip)
 {
+    public AudioSource? Audio { get; init; }
     internal bool Spans(Rational point) => IsClip &&
         (Int128)Start.Numerator * point.Denominator < (Int128)point.Numerator * Start.Denominator &&
         (Int128)End.Numerator * point.Denominator > (Int128)point.Numerator * End.Denominator;
@@ -37,9 +38,23 @@ public sealed unsafe partial class EditorSession
                     if (type == 6) continue; // Gap
                     string name = NodeLabel(block);
                     ulong footage = Native.block_footage(project, block);
-                    if (name.Length == 0 && Native.footage_filename(project, footage, null, 0) > 0)
-                        name = Path.GetFileName(FootagePath(footage));
-                    blocks.Add(new(block, name, Native.block_in(project, block), Native.block_out(project, block), type == 5));
+                    var start = Native.block_in(project, block);
+                    var end = Native.block_out(project, block);
+                    AudioSource? audio = null;
+                    bool sound = kind == (int)TrackMedia.Audio && type == 5 &&
+                        Native.footage_audio_stream_count(project, footage) > 0;
+                    if ((sound || name.Length == 0) && Native.footage_filename(project, footage, null, 0) > 0)
+                    {
+                        string path = FootagePath(footage);
+                        if (name.Length == 0) name = Path.GetFileName(path);
+                        if (sound)
+                        {
+                            static double Seconds(Rational t) => (double)t.Numerator / t.Denominator;
+                            audio = new(path, Seconds(Native.block_media_in(project, block)), Seconds(end) - Seconds(start),
+                                Native.block_speed(project, block), Native.block_reversed(project, block) != 0);
+                        }
+                    }
+                    blocks.Add(new(block, name, start, end, type == 5) { Audio = audio });
                 }
                 tracks.Add(new(track, (TrackMedia)kind, j, blocks, Native.track_locked(project, track) != 0,
                     Native.track_muted(project, track) != 0, Native.track_solo(project, track) != 0));

@@ -23,6 +23,7 @@ internal sealed partial class TimelineView : DockPanel
     private readonly StackPanel names = new();
     private readonly ScrollViewer scroll;
     private readonly Canvas ruler = new() { Height = RulerHeight, Background = Panels.Surface };
+    internal readonly WaveLayer Waves;
     private Rational rate;
     private ulong? current;
     private Captions? captions;
@@ -49,7 +50,12 @@ internal sealed partial class TimelineView : DockPanel
             HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = lanes
         };
-        scroll.ScrollChanged += (_, _) => Canvas.SetTop(names, -scroll.Offset.Y);
+        Waves = new(scroll) { IsHitTestVisible = false };
+        scroll.ScrollChanged += (_, _) =>
+        {
+            Canvas.SetTop(names, -scroll.Offset.Y);
+            Waves.Refresh();
+        };
         scroll.AddHandler(PointerWheelChangedEvent, Scroll, Avalonia.Interactivity.RoutingStrategies.Tunnel);
         lanes.PointerPressed += (_, e) =>
         {
@@ -99,7 +105,7 @@ internal sealed partial class TimelineView : DockPanel
     }
     internal double CanvasWidth => lanes.Width;
     internal double Head => Canvas.GetLeft(playhead);
-    internal int BlockCount => lanes.Children.Count - 2;
+    internal int BlockCount => lanes.Children.Count - 3;
 
     public void Load(Sequence? sequence, IReadOnlyList<TimelineTrack> tracks, Rational length, Captions? captions = null)
     {
@@ -113,6 +119,7 @@ internal sealed partial class TimelineView : DockPanel
         scale.Text = $"{pixelsPerSecond:0} px/s";
         current = sequence?.Id;
         rate = sequence?.FrameRate ?? new Rational(30, 1);
+        Waves.Reset(pixelsPerSecond);
         lanes.Children.Clear();
         names.Children.Clear();
         ruler.Children.Clear();
@@ -153,6 +160,7 @@ internal sealed partial class TimelineView : DockPanel
                 double x = X(block.Start), width = X(block.End) - x;
                 if (width <= 0) continue;
                 string label = string.IsNullOrEmpty(block.Name) ? $"{name} · {block.Id}" : block.Name;
+                if (block.Audio is { } audio) Waves.Add(new(x, width, y, audio));
                 AddClip(x, width, label, color, FrameTime.Count(block.Start, rate));
             }
             if (track.Media == TrackMedia.Subtitle && captions != null)
@@ -176,6 +184,10 @@ internal sealed partial class TimelineView : DockPanel
             Canvas.SetTop(tick, 8);
             ruler.Children.Add(tick);
         }
+        Waves.Width = lanes.Width;
+        Waves.Height = lanes.Height;
+        lanes.Children.Add(Waves);
+        Waves.Refresh();
         lanes.Children.Add(playhead);
         MoveTo(frame);
     }

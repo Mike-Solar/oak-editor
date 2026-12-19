@@ -36,7 +36,12 @@ internal sealed class App : Avalonia.Application
             {
                 try
                 {
-                    if (media == "cameras") await window.VerifyCameras();
+                    if (media == "welcome")
+                    {
+                        Console.WriteLine($"UI_LANG={System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName}");
+                        window.Close();
+                    }
+                    else if (media == "cameras") await window.VerifyCameras();
                     else if (media == "captions") await window.VerifyCaptions();
                     else if (media == "tracks") await window.VerifyTracks();
                     else if (media == "input") await window.VerifyInput();
@@ -139,6 +144,7 @@ internal sealed partial class Workspace : Window
         Closed += (_, _) =>
         {
             timer.Stop();
+            timeline?.Waves.Stop();
             camerasVisible = false;
             ResetCameras();
             try { transport.Dispose(); }

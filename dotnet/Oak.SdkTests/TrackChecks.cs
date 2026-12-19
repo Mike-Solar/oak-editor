@@ -2,9 +2,19 @@ using Quercus;
 
 internal static class TrackChecks
 {
+    public static void Peaks(string file)
+    {
+        var wave = Waveform.Extract(file);
+        if (wave.Count != 188 || wave.Range(0, .01).High < .08 || wave.Range(.99, 1).Low > -.08)
+            throw new Exception($"Unexpected 48 kHz tone envelope {wave.Count}");
+        try { Waveform.Extract(file, 1); throw new Exception("Missing audio stream succeeded"); }
+        catch (IOException) { }
+    }
+
     public static void Run(string path)
     {
         using var session = EditorSession.Create();
+        Peaks(path);
         var source = session.Import(path);
         var seq = session.CreateSequence("Linked", 64, 32, new(30000, 1001));
         TimelineTrack Track(TrackMedia kind) => session.Tracks(seq).Single(t => t.Media == kind && t.Index == 0);
@@ -65,6 +75,9 @@ internal static class TrackChecks
             if (a.Count != count || v.Count != count) throw new Exception("Pair count");
             for (int i = 0; i < count; i++)
             {
+                if (a[i].Audio is not { } sound || sound.Path != Path.GetFullPath(path) || sound.Speed != 1 || sound.Reversed ||
+                    Math.Abs(sound.MediaIn - i * 14014.0 / 30000) > 1e-8 || v[i].Audio != null)
+                    throw new Exception($"Source mapping {i} {a[i].Audio} vs {path}");
                 if (session.LinkedBlocks(a[i].Id).Single() != v[i].Id ||
                     session.LinkedBlocks(v[i].Id).Single() != a[i].Id) throw new Exception("Missing link");
                 if (i == 1 && (v[i].Start.Numerator * 30000 != 14014 * v[i].Start.Denominator ||

@@ -72,6 +72,7 @@ if [[ ${1:-} == --editor || ${1:-} == --cameras ]]; then
         threshold=87500
     fi
 else
+    timeout 15 "${1:-artifacts/aot/Oak.SdkTests}" --peaks artifacts/tone.wav
     OAK_TEST_OUTPUT=private timeout 15 "${1:-artifacts/aot/Oak.SdkTests}" --audio artifacts/tone.mkv
     threshold=8000
 fi

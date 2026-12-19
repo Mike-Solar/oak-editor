@@ -32,6 +32,16 @@ public sealed class ProjectDocument : IDisposable
         }
     }
 
+    // Owner-thread only. Track raw SDK workers, never dispatcher continuations.
+    // A new seek can replace a pending frame before its worker has stopped.
+    private readonly List<Task> workers = [];
+    private Task<T> Track<T>(Task<T> work)
+    {
+        workers.RemoveAll(static t => t.IsCompleted);
+        workers.Add(work);
+        return work;
+    }
+
     public Guid Id => journal.Id;
     public IReadOnlyList<Sequence> Sequences => session.VideoSequences();
     public IReadOnlyList<string> Media => session.FootagePaths();
@@ -39,10 +49,10 @@ public sealed class ProjectDocument : IDisposable
     public IReadOnlyList<TimelineTrack> Tracks(ulong sequence) => session.Tracks(sequence);
     public Rational Length(ulong sequence) => session.SequenceLength(sequence);
     public Task<DisplayFrame> RenderAsync(ulong id, Rational time, int width, int height, CancellationToken cancel) =>
-        session.RenderAsync(id, time, width, height, cancel);
+        Track(session.RenderAsync(id, time, width, height, cancel));
 
     public Task<float[]> MixAsync(ulong id, long start, int frames, CancellationToken cancel) =>
-        session.MixAsync(id, start, frames, cancel);
+        Track(session.MixAsync(id, start, frames, cancel));
 
     public Captions ReadCaptions(ulong sequence) => session.ReadCaptions(sequence);
     public void ReplaceCaptions(ulong sequence, Captions before, Captions after) =>
@@ -52,7 +62,7 @@ public sealed class ProjectDocument : IDisposable
 
     public Task<DisplayFrame> RenderAngleAsync(Multicam state, Angle angle, Rational time,
         CameraGrid grid, CancellationToken cancel) =>
-        session.RenderAngleAsync(state, angle, time, grid.FrameWidth, grid.FrameHeight, cancel);
+        Track(session.RenderAngleAsync(state, angle, time, grid.FrameWidth, grid.FrameHeight, cancel));
 
     public void AddTrack(ulong sequence, TrackMedia media)
     {
@@ -135,6 +145,10 @@ public sealed class ProjectDocument : IDisposable
     public void Dispose()
     {
         if (disposed) return;
+        // Each caller observes its own result. During shutdown we only need
+        // the native handles released before tearing down the process.
+        Task.WhenAll(workers).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing).GetAwaiter().GetResult();
+        workers.Clear();
         Flush();
         disposed = true;
         try { journal.Close(discard: !dirty); }

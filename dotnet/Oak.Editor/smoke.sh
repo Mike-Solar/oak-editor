@@ -46,7 +46,13 @@ done
 test -S "$runtime/$WAYLAND_DISPLAY"
 export OAK_CAMERA_LEFT="$1" OAK_CAMERA_RIGHT="$(dirname "$1")/other.mkv"
 export OAK_LINKED_MEDIA="$(dirname "$1")/tone.mkv"
-for input in "$1" recover library cameras captions captions-zh tracks; do
+cases=(welcome "$1" recover library cameras captions captions-zh tracks)
+if [[ ${OAK_CLOSE_STRESS:-} == 1 ]]; then
+    # Each caption check closes with a final seek still in flight.
+    cases=()
+    for n in {1..10}; do cases+=(captions captions-zh); done
+fi
+for input in "${cases[@]}"; do
     language=en_US.UTF-8
     if [[ $input == captions-zh ]]; then language=zh_CN.UTF-8; input=captions; fi
     if [[ $input == recover || $input == cameras ]]; then language=zh_CN.UTF-8; fi

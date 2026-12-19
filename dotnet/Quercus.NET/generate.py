@@ -16,6 +16,8 @@ storage_is_sqlite_library editor_open_project_from_library_uri storage_library_c
 storage_library_list_json storage_close_sqlite_copy
 project_release project_node_count project_node_at project_root folder_child_count folder_child_at node_label node_id_is_valid
 sequence_track_list_count sequence_track_list_at tracklist_kind tracklist_track_count tracklist_track_at
+block_media_in block_speed block_reversed
+task_waveform_extract task_take_waveform waveform_info waveform_point_at waveform_release
 track_block_count track_block_at block_in block_out block_footage node_kind
 track_locked track_muted track_solo block_link_count block_link_at
 sequence_frame_rate sequence_geometry sequence_interlaced footage_filename editor_edit editor_edit_unsubscribe
@@ -34,6 +36,7 @@ codec_frame_channel_count codec_frame_linesize_bytes codec_frame_allocated_size
 codec_frame_data codec_frame_release
 """.split()
 types = {
+    "float": "float", "MinMax*": "MinMax*", "WaveformInfo*": "WaveformInfo*",
     "VideoFrameInfo*": "VideoFrameInfo*", "FrameOrigin": "int", "VideoPixelFormat": "int",
     "RawMulticamState*": "RawMulticamState*",
     "AudioBlockInfo*": "AudioBlockInfo*", "double*": "double*",
@@ -90,7 +93,7 @@ for name in functions:
         kind, arg = param.removeprefix("const ").rsplit(" ", 1)
         cs = types[kind]
         # editor_from_project_handle consumes its argument, not a borrowed SafeHandle.
-        if cs == "nint" and not name.endswith("_release") and name not in ("editor_from_project_handle", "audio_buffer_info", "audio_buffer_copy_samples", "video_buffer_info", "video_buffer_copy_bytes"):
+        if cs == "nint" and not name.endswith("_release") and name not in ("waveform_info", "waveform_point_at", "editor_from_project_handle", "audio_buffer_info", "audio_buffer_copy_samples", "video_buffer_info", "video_buffer_copy_bytes"):
             cs = {"session": "DecoderHandle" if name.startswith("codec_") else "SessionHandle",
                   "project": "ProjectHandle", "this_": "FrameHandle",
                   "p": "OptionsHandle", "params": "OptionsHandle"}[arg]

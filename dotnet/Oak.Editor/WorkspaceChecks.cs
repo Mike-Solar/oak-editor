@@ -411,8 +411,29 @@ internal sealed partial class Workspace
         Console.WriteLine("WAYLAND_INPUT_OK");
     }
 
+    private static void VerifyPeakCache(string path)
+    {
+        var cache = new WaveCache();
+        string copy = Path.GetTempFileName();
+        try
+        {
+            if (cache.Read(copy, default) != null || cache.Read(copy, default) != null || cache.Extractions != 1)
+                throw new Exception("Invalid waveform failure cache");
+            File.Copy(path, copy, true);
+            if (cache.Read(copy, default, 100) != null || cache.Read(copy, default, 100) != null ||
+                cache.Extractions != 2) throw new Exception("Waveform budget retry");
+            var wave = cache.Read(copy, default);
+            if (wave == null || wave != cache.Read(copy, default) || cache.Read(copy, default, 100) != null || cache.Extractions != 3)
+                throw new Exception("Waveform file replacement");
+            File.Delete(copy);
+            if (cache.Read(copy, default) != null) throw new Exception("Stale waveform after delete");
+        }
+        finally { File.Delete(copy); }
+    }
+
     internal async Task VerifyTracks()
     {
+        await Task.Run(() => VerifyPeakCache(Environment.GetEnvironmentVariable("OAK_LINKED_MEDIA")!));
         Console.WriteLine($"UI_LANG={System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName}");
         SendKey(this, Key.N);
         width.Text = "64";
@@ -451,6 +472,8 @@ internal sealed partial class Workspace
         catch (InvalidOperationException) { }
         Click(undo);
         AppendMedia(item);
+        for (int i = 0; i < 120 && timeline.Waves.Columns < 80; i++) await Task.Delay(25);
+        if (timeline.Waves.Columns < 80) throw new Exception($"Missing waveform {timeline.Waves.Columns}");
         Toggle("A1", Labels.Mute, false);
         Toggle("A1", Labels.Solo, false);
         Toggle("V1", Labels.VideoOutput, true);
@@ -488,6 +511,11 @@ internal sealed partial class Workspace
         if (timeline.BlockCount != 2) throw new Exception("Incomplete split undo");
         Click(redo);
         if (timeline.BlockCount != 4) throw new Exception("Incomplete split redo");
+        timeline.Zoom(2);
+        timeline.GetVisualDescendants().OfType<ScrollViewer>().Single().Offset = default;
+        for (int i = 0; i < 120 && timeline.Waves.Columns < 165; i++) await Task.Delay(25);
+        if (timeline.Waves.Columns < 165 || timeline.Waves.Extractions != 1)
+            throw new Exception($"Split waveform {timeline.Waves.Columns}, reads {timeline.Waves.Extractions}");
         title.Text = "Other";
         Create();
         if (timeline.Targets.Count != 0) throw new Exception("Split targets crossed sequences");
