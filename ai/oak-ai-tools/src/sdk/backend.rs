@@ -1504,4 +1504,8 @@ fn same_value(requested: &NodeValue, stored: &NodeValue) -> bool {
 /// not been taught `sequence.*` yet, so those tools answer with the
 /// structured `UNSUPPORTED` + gap id the defaults provide (never a fake
 /// success).
-impl crate::backend::EngineExt for SdkBackend {}
+impl crate::backend::EngineExt for SdkBackend {
+	fn history_position(&self) -> Option<usize> {
+		oak_engine_rust_sdk::node::undo_index().try_into().ok()
+	}
+}

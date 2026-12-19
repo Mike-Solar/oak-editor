@@ -306,7 +306,8 @@ fn proposal_only_still_runs_reads() {
 	);
 	assert_eq!(spy.edits, 0);
 	assert_eq!(spy.begins, 1, "a read is still wrapped in its undo group");
-	drop(spy);
+	// End the `spy` borrow of `backend` before touching `backend` again.
+	let _ = spy;
 	assert!(hook.gate.is_empty(), "the gate never sees a read");
 	assert_eq!(backend.serialize(), state);
 	// A read commits its (empty) undo group, exactly as before hooks.
@@ -346,12 +347,19 @@ fn confirm_matrix_reads_run_edits_gate_at_commit_project_and_export_before() {
 	let mut hook = Recording::default();
 
 	// (tool, args, expected gate point or None when the gate is skipped)
-	let cases: [(&str, Value, Option<GatePoint>); 5] = [
+	let cases: [(&str, Value, Option<GatePoint>); 6] = [
 		("project.get_overview", json!({}), None),
 		(
 			"timeline.add_track",
 			json!({"type": "audio"}),
 			Some(GatePoint::BeforeCommit),
+		),
+		// Audit A3: a tool that groups its own commands is gated **before**
+		// invoke — a refusal must leave nothing behind.
+		(
+			"node.add_effect",
+			json!({"clip": "clip-1", "effect": "org.olivevideoeditor.Olive.clamp"}),
+			Some(GatePoint::BeforeInvoke),
 		),
 		(
 			"project.save",
@@ -490,7 +498,8 @@ fn reject_before_invoke_leaves_no_trace_at_all() {
 	assert_eq!(spy.edits, 0, "the encoder was never asked to start");
 	assert_eq!(spy.begins, 0);
 	assert_eq!(spy.aborts, 0);
-	drop(spy);
+	// End the `spy` borrow of `backend` before touching `backend` again.
+	let _ = spy;
 	assert_eq!(backend.serialize(), state);
 	assert_eq!(backend.undo_depth(), depth);
 }
@@ -616,7 +625,11 @@ fn the_grading_table_is_bidirectionally_equal_to_the_frozen_schema_face() {
 		if !seen.contains(&class) {
 			seen.push(class);
 		}
-		let point = class.gate_point(def.transactional);
+		// Audit A3: the tools whose engine entry point groups its own
+		// commands are gated **before** invoke — a refusal must leave
+		// nothing behind, and the caller cannot roll the engine's row back.
+		const SELF_GROUPED: [&str; 1] = ["node.add_effect"];
+		let point = class.gate_point(def.transactional, SELF_GROUPED.contains(&def.name));
 		if def.name == "edit.undo" {
 			assert!(!def.transactional);
 			assert_eq!(
@@ -626,7 +639,14 @@ fn the_grading_table_is_bidirectionally_equal_to_the_frozen_schema_face() {
 			);
 		}
 		if class == OperationClass::Edit && def.transactional {
-			assert_eq!(point, GatePoint::BeforeCommit, "{}", def.name);
+			// Audit A3: self-grouping tools are gated before invoke.
+			let self_grouped = SELF_GROUPED.contains(&def.name);
+			let expected = if self_grouped {
+				GatePoint::BeforeInvoke
+			} else {
+				GatePoint::BeforeCommit
+			};
+			assert_eq!(point, expected, "{}", def.name);
 		}
 		if matches!(class, OperationClass::Project | OperationClass::Export) {
 			assert_eq!(point, GatePoint::BeforeInvoke, "{}", def.name);
@@ -645,7 +665,7 @@ fn hooks_can_be_injected_as_one_object() {
 }
 
 // ---------------------------------------------------------------------------
-// The v2 face's honest bottom line (T9.2, N2)
+// The v2 face's honest bottom line
 // ---------------------------------------------------------------------------
 
 /// `Spy` implements the frozen 22 and takes the [`EngineExt`] **defaults** —
@@ -683,7 +703,7 @@ fn unimplemented_v2_tools_report_a_structured_unsupported_gap() {
 }
 
 // ---------------------------------------------------------------------------
-// Hint correctness (T9.3): the field bug's root cause was a hint that named
+// Hint correctness: the field bug's root cause was a hint that named
 // the wrong cause, so the hints themselves are now asserted.
 // ---------------------------------------------------------------------------
 
@@ -792,7 +812,7 @@ fn stale_face_wordings_are_gone() {
 }
 
 // ---------------------------------------------------------------------------
-// v2 runtime schema gate (T9.3): `additionalProperties: false` must bite.
+// v2 runtime schema gate: `additionalProperties: false` must bite.
 // ---------------------------------------------------------------------------
 
 /// A misspelled key must be refused **at the gate**, before the transaction

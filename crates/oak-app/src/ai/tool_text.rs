@@ -1,4 +1,4 @@
-//! Text-form tool-call fallback (T9.4).
+//! Text-form tool-call fallback.
 //!
 //! Some models (Qwen/Llama-family, notably) emit a tool call as **text**
 //! instead of using the function-calling channel:
@@ -15,7 +15,7 @@
 //! it were an answer (field report, 2026-11-11). [`scan`] recognises that
 //! shape so the loop can execute it through the very same dispatch path.
 //!
-//! Scope is deliberately narrow (首辅 ruling, T9.4 C): only the three forms
+//! Scope is deliberately narrow: only the three forms
 //! measured in the field — `<tool_call>`, `<function=NAME>`,
 //! `<parameter=KEY>VALUE`. Variants such as `<parameter name=…>` are **not**
 //! guessed; they land in [`TextCallScan::unparsed`] so we can see what a model
@@ -28,7 +28,7 @@ use serde_json::{Map, Value};
 use super::llm::ToolCall;
 
 /// How many calls one response may carry before the whole block is treated
-/// as malformed (防病态输入把一轮塞爆, 首辅 ruling B).
+/// as malformed (防病态输入把一轮塞爆).
 pub const MAX_TEXT_CALLS: usize = 8;
 
 /// The result of scanning one assistant message.
@@ -56,6 +56,25 @@ const OPEN: &str = "<tool_call";
 const CLOSE: &str = "</tool_call";
 const FUNCTION: &str = "<function=";
 const PARAMETER: &str = "<parameter=";
+
+/// Report cap for unparsed raw text: a malformed response can be arbitrarily
+/// long, and the whole point of `unparsed_text` is a *diagnostic* snippet,
+/// not a copy of the payload. Truncate on a char boundary and mark it.
+const UNPARSED_REPORT_CAP: usize = 512;
+
+/// Truncate `s` to [`UNPARSED_REPORT_CAP`] bytes, appending `[truncated]`
+/// when anything was cut, so a pathological response cannot bloat the
+/// report or the UI bubble.
+fn truncate_for_report(s: &str) -> String {
+	if s.len() <= UNPARSED_REPORT_CAP {
+		return s.to_string();
+	}
+	let mut end = UNPARSED_REPORT_CAP;
+	while !s.is_char_boundary(end) {
+		end -= 1;
+	}
+	format!("{}[truncated]", &s[..end])
+}
 
 /// Scans `content` for text-form tool calls.
 pub fn scan(content: &str) -> TextCallScan {
@@ -87,7 +106,7 @@ pub fn scan(content: &str) -> TextCallScan {
 		match parse_block(block) {
 			Ok(call) => calls.push(call),
 			Err(reason) => {
-				let raw = block.trim().to_string();
+				let raw = truncate_for_report(block.trim());
 				unparsed = Some(match unparsed {
 					Some(prev) => format!("{prev}\n{reason}: {raw}"),
 					None => format!("{reason}: {raw}"),
@@ -101,7 +120,7 @@ pub fn scan(content: &str) -> TextCallScan {
 	// The cap turns a pathological response into "malformed" rather than an
 	// eight-call burst inside one round.
 	if calls.len() > MAX_TEXT_CALLS {
-		let raw = content.trim().to_string();
+		let raw = truncate_for_report(content.trim());
 		unparsed = Some(format!(
 			"more than {MAX_TEXT_CALLS} text-form calls in one response: {raw}"
 		));
@@ -117,7 +136,7 @@ pub fn scan(content: &str) -> TextCallScan {
 	{
 		unparsed = Some(format!(
 			"text-form markup without a `<tool_call>` block: {}",
-			content.trim()
+			truncate_for_report(content.trim())
 		));
 	}
 
@@ -191,7 +210,7 @@ fn parse_block(block: &str) -> Result<ToolCall, String> {
 
 /// Value inference: only the unambiguous literal forms.
 ///
-/// Deliberately conservative (首辅 ruling): a quoted `"60"` stays a string —
+/// Deliberately conservative: a quoted `"60"` stays a string —
 /// the v2 parsers already tolerate numeric strings, and coercing here would
 /// hide what the model actually sent. No expressions, no unclosed JSON.
 pub fn infer_value(raw: &str) -> Value {

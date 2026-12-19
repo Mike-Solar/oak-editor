@@ -162,11 +162,19 @@ impl OperationClass {
 	/// `Read` never reaches the gate (it is `auto` under every policy); the
 	/// returned point for it is nevertheless well defined so table-driven
 	/// tests can assert the whole matrix.
-	pub fn gate_point(self, transactional: bool) -> GatePoint {
+	///
+	/// `self_grouped` is the audit-A3 flag: a tool whose engine entry point
+	/// opens its own undo group cannot be rolled back by the caller, so its
+	/// gate must run **before** anything is created (`BeforeInvoke`).
+	pub fn gate_point(self, transactional: bool, self_grouped: bool) -> GatePoint {
 		match self {
 			// A group is a complete rollback, so the gate can see the
-			// outcome before committing it.
-			Self::Edit if transactional => GatePoint::BeforeCommit,
+			// outcome before committing it — **unless** the tool's engine
+			// entry point groups its own commands (audit A3): then the host
+			// holds the group and the caller's abort cannot roll the
+			// engine's row back, so the only sound gate is the one that runs
+			// before anything is created at all.
+			Self::Edit if transactional && !self_grouped => GatePoint::BeforeCommit,
 			// Untransactional (`edit.undo`) or effects outside the group.
 			_ => GatePoint::BeforeInvoke,
 		}
@@ -181,6 +189,17 @@ impl OperationClass {
 /// `ai/schema/tools/*.json` **and** against
 /// [`crate::dispatch::tool_names`], so a tool added to either side without
 /// a grading entry turns the suite red.
+/// Tools whose engine entry point opens its **own** undo group
+/// (`effect_chain_insert` wraps its commands in `grouped("Add Effect")`).
+///
+/// A gate at `BeforeCommit` cannot work for them: the host refuses to open a
+/// second (nested) group, so the caller's `txn_abort` has nothing to roll
+/// back and a refused edit would stay applied (audit A3). They are therefore
+/// gated at [`GatePoint::BeforeInvoke`] — the user is asked before the body,
+/// and a rejection means nothing was ever created. The list mirrors
+/// `ENGINE_GROUPED_TOOLS` in `crates/oak-app/src/opp/host.rs`.
+const SELF_GROUPED_TOOLS: [&str; 1] = ["node.add_effect"];
+
 pub const TOOL_CLASSES: [(&str, OperationClass); 22] = [
 	("edit.undo", OperationClass::Edit),
 	("export.start", OperationClass::Export),
@@ -206,12 +225,17 @@ pub const TOOL_CLASSES: [(&str, OperationClass); 22] = [
 	("timeline.trim_clip", OperationClass::Edit),
 ];
 
-/// The v2 face's grading table (T9.2). Kept separate from [`TOOL_CLASSES`]
+/// The v2 face's grading table. Kept separate from [`TOOL_CLASSES`]
 /// so the frozen 22-tool table stays byte-identical; [`class_of_v2`]
 /// resolves a v2 name, and the dispatcher tries it only for v2 tools.
-pub const V2_TOOL_CLASSES: [(&str, OperationClass); 2] = [
+pub const V2_TOOL_CLASSES: [(&str, OperationClass); 7] = [
 	("sequence.get_settings", OperationClass::Read),
 	("sequence.set_format", OperationClass::Edit),
+	("analysis.detect_silence", OperationClass::Read),
+	("analysis.detect_scenes", OperationClass::Read),
+	("analysis.detect_black", OperationClass::Read),
+	("analysis.loudness", OperationClass::Read),
+	("analysis.export_thumbnails", OperationClass::Export),
 ];
 
 /// The grading of a v2 `tool`, or `None` when the v2 table has no entry.
@@ -294,7 +318,12 @@ enum GatePlan {
 	Confirm(GatePoint),
 }
 
-fn plan(class: OperationClass, transactional: bool, policy: Policy) -> GatePlan {
+fn plan(
+	class: OperationClass,
+	transactional: bool,
+	self_grouped: bool,
+	policy: Policy,
+) -> GatePlan {
 	if class.is_read() {
 		// Plan §4: reads are auto in every mode — they cannot change state
 		// and the agent needs them to plan at all.
@@ -303,7 +332,7 @@ fn plan(class: OperationClass, transactional: bool, policy: Policy) -> GatePlan 
 	match policy {
 		Policy::Auto => GatePlan::Run,
 		Policy::ProposalOnly => GatePlan::Propose,
-		Policy::Confirm => GatePlan::Confirm(class.gate_point(transactional)),
+		Policy::Confirm => GatePlan::Confirm(class.gate_point(transactional, self_grouped)),
 	}
 }
 
@@ -680,13 +709,13 @@ fn check_frame(value: &Value, min_non_black: f64) -> Result<(), String> {
 			.decode(encoded)
 			.ok()
 			.ok_or_else(|| "`png_base64` is not valid base64".to_string())?;
-		if let Some(declared) = value.get("png_bytes").and_then(Value::as_u64) {
-			if declared != bytes.len() as u64 {
-				return Err(format!(
-					"`png_bytes` says {declared} but the payload decodes to {} bytes",
-					bytes.len()
-				));
-			}
+		if let Some(declared) = value.get("png_bytes").and_then(Value::as_u64)
+			&& declared != bytes.len() as u64
+		{
+			return Err(format!(
+				"`png_bytes` says {declared} but the payload decodes to {} bytes",
+				bytes.len()
+			));
 		}
 		let frame = Frame::from_png(&bytes).map_err(|err| format!("PNG does not decode: {err}"))?;
 		if u64::from(frame.width) != width || u64::from(frame.height) != height {
@@ -859,7 +888,12 @@ where
 	T: EngineBackend + ?Sized,
 	F: FnOnce(&mut T) -> Result<Value, ToolError>,
 {
-	match plan(call.class, true, policy) {
+	match plan(
+		call.class,
+		true,
+		SELF_GROUPED_TOOLS.contains(&call.tool),
+		policy,
+	) {
 		GatePlan::Propose => propose(hooks, call, policy),
 		GatePlan::Run => run_group(ops, call, hooks, body, false),
 		GatePlan::Confirm(GatePoint::BeforeCommit) => run_group(ops, call, hooks, body, true),
@@ -906,7 +940,7 @@ where
 	T: EngineBackend + ?Sized,
 	F: FnOnce(&mut T) -> Result<Value, ToolError>,
 {
-	match plan(call.class, false, policy) {
+	match plan(call.class, false, false, policy) {
 		GatePlan::Propose => propose(hooks, call, policy),
 		GatePlan::Run => run_body(ops, call, hooks, body),
 		GatePlan::Confirm(_) => match hooks.before_commit(&PendingEdit {
@@ -1098,20 +1132,20 @@ mod tests {
 	fn the_gate_point_follows_the_rollback_coverage() {
 		// Inside the undo group: gate at commit.
 		assert_eq!(
-			OperationClass::Edit.gate_point(true),
+			OperationClass::Edit.gate_point(true, false),
 			GatePoint::BeforeCommit
 		);
 		// No group to roll back, or effects outside the group.
 		assert_eq!(
-			OperationClass::Edit.gate_point(false),
+			OperationClass::Edit.gate_point(false, false),
 			GatePoint::BeforeInvoke
 		);
 		assert_eq!(
-			OperationClass::Project.gate_point(true),
+			OperationClass::Project.gate_point(true, false),
 			GatePoint::BeforeInvoke
 		);
 		assert_eq!(
-			OperationClass::Export.gate_point(true),
+			OperationClass::Export.gate_point(true, false),
 			GatePoint::BeforeInvoke
 		);
 	}
@@ -1119,22 +1153,25 @@ mod tests {
 	#[test]
 	fn reads_are_auto_under_every_policy() {
 		for policy in [Policy::ProposalOnly, Policy::Confirm, Policy::Auto] {
-			assert_eq!(plan(OperationClass::Read, true, policy), GatePlan::Run);
+			assert_eq!(
+				plan(OperationClass::Read, true, false, policy),
+				GatePlan::Run
+			);
 		}
 		assert_eq!(
-			plan(OperationClass::Edit, true, Policy::Auto),
+			plan(OperationClass::Edit, true, false, Policy::Auto),
 			GatePlan::Run
 		);
 		assert_eq!(
-			plan(OperationClass::Edit, true, Policy::ProposalOnly),
+			plan(OperationClass::Edit, true, false, Policy::ProposalOnly),
 			GatePlan::Propose
 		);
 		assert_eq!(
-			plan(OperationClass::Edit, true, Policy::Confirm),
+			plan(OperationClass::Edit, true, false, Policy::Confirm),
 			GatePlan::Confirm(GatePoint::BeforeCommit)
 		);
 		assert_eq!(
-			plan(OperationClass::Export, true, Policy::Confirm),
+			plan(OperationClass::Export, true, false, Policy::Confirm),
 			GatePlan::Confirm(GatePoint::BeforeInvoke)
 		);
 	}

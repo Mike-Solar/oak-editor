@@ -4,7 +4,7 @@ use crate::ai::ToolLogEntry;
 // import them once for the whole test module instead of per-test.
 use crate::oakui::graphops;
 
-/// The T13B DeadStore flake (1 red in 9 full runs): `OAK_AI_API_KEY`
+/// The DeadStore flake (1 red in 9 full runs): `OAK_AI_API_KEY`
 /// is shared process state, and every test here constructs a panel
 /// that reads it (`from_env_and_keyring`), so a writer's
 /// set/remove window races any reader's `configured` snapshot.
@@ -105,6 +105,7 @@ fn error_i18n_key_maps_structured_codes() {
 		error_i18n_key("ENGINE_UNSUPPORTED"),
 		"ai.error.engine_unsupported"
 	);
+	assert_eq!(error_i18n_key("COST_LIMIT"), "ai.error.cost_limit");
 	assert_eq!(error_i18n_key("SOMETHING_NEW"), "ai.error.unknown");
 }
 
@@ -126,9 +127,6 @@ fn send_guard_blocks_busy_unconfigured_and_blank() {
 	assert!(!can_send(false, true, false), "blank draft blocks");
 }
 
-/// The transcript gets tool bubbles in call order, then the answer; a
-/// capped run gets the round-limit notice instead of a fake answer.
-#[test]
 /// **O3**: a stalled run must reach the panel as a notice, not as a
 /// silent truncation — the field's worst symptom was "reached the round
 /// limit" after six identical failures.
@@ -154,6 +152,7 @@ fn append_report_surfaces_a_stall_as_a_notice() {
 		text_fallback_calls: 0,
 		unparsed_text_calls: 0,
 		unparsed_text: None,
+		..Default::default()
 	};
 	append_report(&mut bubbles, &report);
 
@@ -192,6 +191,7 @@ fn append_report_reports_unparsed_text_markup() {
 		text_fallback_calls: 0,
 		unparsed_text_calls: 1,
 		unparsed_text: Some(raw.to_string()),
+		..Default::default()
 	};
 	append_report(&mut bubbles, &report);
 
@@ -221,6 +221,9 @@ fn append_report_reports_unparsed_text_markup() {
 	);
 }
 
+/// The transcript gets tool bubbles in call order, then the answer; a
+/// capped run gets the round-limit notice instead of a fake answer.
+#[test]
 fn append_report_orders_tools_then_answer() {
 	let tool = |name: &str, outcome: &'static str| ToolLogEntry {
 		round: 1,
@@ -241,6 +244,7 @@ fn append_report_orders_tools_then_answer() {
 		text_fallback_calls: 0,
 		unparsed_text_calls: 0,
 		unparsed_text: None,
+		..Default::default()
 	};
 	append_report(&mut bubbles, &report);
 	assert_eq!(
@@ -275,6 +279,7 @@ fn capped_run_becomes_the_round_limit_notice() {
 		text_fallback_calls: 0,
 		unparsed_text_calls: 0,
 		unparsed_text: None,
+		..Default::default()
 	};
 	append_report(&mut bubbles, &report);
 	assert_eq!(
@@ -747,7 +752,7 @@ async fn settings_save_reports_a_failing_store_without_panicking(cx: &mut TestAp
 	assert!(!configured, "a dead store is not a configured AI");
 }
 
-/// Header truncation (T13B): the strip yields (`min_w_0` +
+/// Header truncation: the strip yields (`min_w_0` +
 /// `truncate`), the buttons don't (`flex_shrink_0`). Pinned as a
 /// source-level contract because layout needs a live window to
 /// *see*, and this is the assertion that fails first when someone
@@ -762,7 +767,7 @@ fn header_strip_yields_and_buttons_never_shrink() {
 	let strip_body = strip_fn.split("\n}\n").next().expect("body end");
 	assert!(
 		strip_body.contains("min_w_0()"),
-		"the strip must be shrinkable (T13B truncation fix)"
+		"the strip must be shrinkable (truncation fix)"
 	);
 	assert!(
 		strip_body.contains(".truncate()"),
@@ -785,7 +790,7 @@ fn header_strip_yields_and_buttons_never_shrink() {
 	}
 }
 
-/// T13B: the unconfigured strip now points at Settings, not at an
+/// The unconfigured strip now points at Settings, not at an
 /// env var — the key itself is what changed, so pin it.
 #[test]
 fn not_configured_copy_points_at_settings() {
@@ -803,7 +808,7 @@ fn not_configured_copy_points_at_settings() {
 	);
 }
 
-/// T13B: the two secret-error codes and the empty-key refusal all
+/// The two secret-error codes and the empty-key refusal all
 /// map to their own wording (never the generic "unknown error").
 #[test]
 fn secret_error_codes_map_to_their_own_copy() {
@@ -889,7 +894,7 @@ fn ai_keys_exist_in_every_language() {
 }
 
 // -----------------------------------------------------------------------
-// T8.5 — real-engine tool execution
+// real-engine tool execution
 // -----------------------------------------------------------------------
 
 use crate::ai::llm::ChatRequest;
@@ -2016,6 +2021,521 @@ async fn e2e_real_engine_tools_run_in_the_panel(cx: &mut TestAppContext) {
 	//    `None` (vendor/gpui-pre/src/platform/test/platform.rs:126).
 	//    `capture_screenshot` exists only on the macOS-only
 	//    `VisualTestAppContext`. Screenshot: UNVERIFIED.
+}
+
+// ------------------------------ task-33 follow-up: confirm-channel fixes
+
+/// #2 (deadlock): one run can ask for **several** writes; each Approve /
+/// Deny must reach the still-blocked agent. `answer_confirm` must keep the
+/// sender (not `take()`), or the second `confirm()` blocks forever.
+#[gpui_kit::test]
+async fn answer_confirm_keeps_the_sender_for_consecutive_writes(cx: &mut TestAppContext) {
+	let _env = env_lock();
+	cx.update(|cx| {
+		gpui_kit::init(cx);
+		cx.init_colors();
+	});
+	let window = cx.open_window(size(px(800.0), px(600.0)), |window, cx| {
+		let engine = cx.new(RealEngine::create);
+		AiAssistantPanel::new(engine, window, cx)
+	});
+	cx.run_until_parked();
+	let panel = window.root(cx).expect("panel root");
+
+	// A live confirm channel, as a Confirm run would install.
+	let (req_tx, req_rx) = std::sync::mpsc::channel::<crate::ai::confirm::ConfirmRequest>();
+	let (ans_tx, ans_rx) = std::sync::mpsc::channel::<crate::ai::confirm::ConfirmAnswer>();
+
+	cx.update(|app| {
+		panel.update(app, |panel, cx| {
+			panel.confirm_rx = Some(req_rx);
+			panel.confirm_tx = Some(ans_tx);
+			panel.pending_confirm = Some(crate::ai::confirm::ConfirmRequest {
+				tool: "timeline.ripple_delete".into(),
+				class: oak_ai_tools::hooks::OperationClass::Edit,
+				point: oak_ai_tools::hooks::GatePoint::BeforeCommit,
+				args: serde_json::json!({"clip": "c1"}),
+				has_result: false,
+			});
+
+			// First write answered: the verdict must reach the agent.
+			panel.answer_confirm(crate::ai::confirm::ConfirmAnswer::Approve, cx);
+			assert!(
+				panel.pending_confirm.is_none(),
+				"the first pending write is cleared"
+			);
+
+			// Second write in the same run: the sender is still live, so
+			// this answer is delivered too (no deadlock).
+			panel.pending_confirm = Some(crate::ai::confirm::ConfirmRequest {
+				tool: "project.save".into(),
+				class: oak_ai_tools::hooks::OperationClass::Project,
+				point: oak_ai_tools::hooks::GatePoint::BeforeInvoke,
+				args: serde_json::json!({}),
+				has_result: false,
+			});
+			panel.answer_confirm(crate::ai::confirm::ConfirmAnswer::Approve, cx);
+			assert!(
+				panel.pending_confirm.is_none(),
+				"the second pending write is cleared too"
+			);
+			assert!(
+				panel.confirm_tx.is_some(),
+				"the sender must survive the first answer"
+			);
+		});
+	});
+
+	// Both verdicts arrived on the agent side (would be a deadlock if the
+	// sender had been taken after the first).
+	assert_eq!(
+		ans_rx.try_recv().expect("first answer delivered"),
+		crate::ai::confirm::ConfirmAnswer::Approve
+	);
+	assert_eq!(
+		ans_rx.try_recv().expect("second answer delivered"),
+		crate::ai::confirm::ConfirmAnswer::Approve
+	);
+	// Keep req_tx alive for the duration of the assertions.
+	drop(req_tx);
+}
+
+/// #4 (undo-group leak): closing the tab while a confirmation is pending
+/// must take the confirm channel halves with it — the blocked
+/// `ChannelConfirmer::confirm()` then fails closed (`Deny`),
+/// `txn::run_gated` aborts the group it opened, and the process-global
+/// undo group is closed again instead of staying open for the rest of
+/// the session (breaking every edit the user makes elsewhere).
+#[gpui_kit::test]
+async fn closing_the_tab_denies_a_pending_confirmation(cx: &mut TestAppContext) {
+	let _env = env_lock();
+	cx.update(|cx| {
+		gpui_kit::init(cx);
+		cx.init_colors();
+	});
+	let window = cx.open_window(size(px(800.0), px(600.0)), |window, cx| {
+		let engine = cx.new(RealEngine::create);
+		AiAssistantPanel::new(engine, window, cx)
+	});
+	cx.run_until_parked();
+	let panel = window.root(cx).expect("panel root");
+
+	// The live confirm channel halves, as a Confirm run installs them.
+	let (confirmer, req_rx, ans_tx) = crate::ai::confirm::ChannelConfirmer::pair();
+	cx.update(|app| {
+		panel.update(app, |panel, _cx| {
+			panel.confirm_rx = Some(req_rx);
+			panel.confirm_tx = Some(ans_tx);
+		});
+	});
+
+	// The agent side blocks in `confirm()`: its request reaches the
+	// panel, then it waits for an answer that never comes. The wait is
+	// bounded — a regression that leaves the channel open must fail the
+	// test, not hang it forever (that hang *is* the open undo group).
+	let (answer_tx, answer_rx) = std::sync::mpsc::channel();
+	std::thread::spawn(move || {
+		use crate::ai::confirm::Confirmer;
+		let mut confirmer = confirmer;
+		let answer = confirmer.confirm(&crate::ai::confirm::ConfirmRequest {
+			tool: "timeline.ripple_delete".into(),
+			class: oak_ai_tools::hooks::OperationClass::Edit,
+			point: oak_ai_tools::hooks::GatePoint::BeforeCommit,
+			args: serde_json::json!({"clip": "c1"}),
+			has_result: false,
+		});
+		let _ = answer_tx.send(answer);
+	});
+
+	// The poller pulls the request into `pending_confirm` (the real
+	// poller does the same every 50 ms).
+	let mut delivered = false;
+	for _ in 0..400 {
+		delivered = cx.update(|app| {
+			panel.update(app, |panel, _cx| {
+				if panel.pending_confirm.is_none()
+					&& let Some(rx) = panel.confirm_rx.as_ref()
+					&& let Ok(request) = rx.try_recv()
+				{
+					panel.pending_confirm = Some(request);
+				}
+				panel.pending_confirm.is_some()
+			})
+		});
+		if delivered {
+			break;
+		}
+		std::thread::sleep(std::time::Duration::from_millis(5));
+	}
+	assert!(delivered, "the agent's request must reach the panel");
+
+	// The tab closes while the confirmation is pending.
+	let window: gpui_kit::AnyWindowHandle = window.into();
+	let visual = VisualTestContext::from_window(window, cx).into_mut();
+	visual.run_until_parked();
+	visual.update(|window, cx| {
+		panel.update(cx, |panel, cx| {
+			panel.on_removed(window, cx);
+			assert!(
+				panel.confirm_tx.is_none(),
+				"the answer half must be dropped with the tab"
+			);
+			assert!(
+				panel.confirm_rx.is_none(),
+				"the request half must be dropped with the tab"
+			);
+			assert!(
+				panel.pending_confirm.is_none(),
+				"no orphan pending bubble may survive the tab"
+			);
+		});
+	});
+
+	// The blocked agent wakes with the *reply-channel* Deny (its
+	// `recv()` saw the dropped half) — the gated transaction then
+	// aborts and the undo group is closed again.
+	let answer = answer_rx
+		.recv_timeout(std::time::Duration::from_secs(5))
+		.expect("the blocked confirm must be woken by the closed tab");
+	match answer {
+		crate::ai::confirm::ConfirmAnswer::Deny { reason } => assert!(
+			reason.contains("closed without answering"),
+			"the reply half's disconnect is what must deny: {reason}"
+		),
+		other => panic!("a closed tab must deny, never approve: {other:?}"),
+	}
+}
+
+/// #3 (blind approve): the confirm bar summary must show the **arguments**,
+/// not just a token count.
+#[test]
+fn pending_confirm_summary_shows_the_arguments() {
+	let request = crate::ai::confirm::ConfirmRequest {
+		tool: "timeline.ripple_delete".into(),
+		class: oak_ai_tools::hooks::OperationClass::Edit,
+		point: oak_ai_tools::hooks::GatePoint::BeforeCommit,
+		args: serde_json::json!({"clip": "clip-42"}),
+		has_result: false,
+	};
+	let summary = pending_confirm_summary(&request);
+	assert!(
+		summary.contains("timeline.ripple_delete"),
+		"the tool name must show: {summary}"
+	);
+	assert!(
+		summary.contains("clip-42"),
+		"the argument text must show (not just a token count): {summary}"
+	);
+	assert!(
+		summary.contains("tok"),
+		"the token estimate stays as a footnote: {summary}"
+	);
+}
+
+// --------------------------- task-34 P2: confirm bar reachable + Esc
+
+/// P2: the new-session confirm bar renders its action buttons as a
+/// non-shrinking group (they must stay on-screen at a narrow width) and
+/// Esc cancels the pending prompt.
+#[gpui_kit::test]
+async fn confirm_bar_keeps_buttons_reachable_and_esc_cancels(cx: &mut TestAppContext) {
+	let _env = env_lock();
+	cx.update(|cx| {
+		gpui_kit::init(cx);
+		cx.init_colors();
+	});
+	let window = cx.open_window(size(px(800.0), px(600.0)), |window, cx| {
+		let engine = cx.new(RealEngine::create);
+		AiAssistantPanel::new(engine, window, cx)
+	});
+	cx.run_until_parked();
+	let panel = window.root(cx).expect("panel root");
+
+	// Arm the confirm prompt (a conversation exists).
+	cx.update(|app| {
+		panel.update(app, |panel, cx| {
+			panel.bubbles.push(Bubble::User("hi".to_string()));
+			panel.request_new_session(cx);
+			assert!(panel.pending_new_session, "prompt armed");
+		});
+	});
+
+	// Render a frame and assert the bar + its action group laid out with a
+	// real (non-zero) size — i.e. the buttons are present and reachable.
+	let window: gpui_kit::AnyWindowHandle = window.into();
+	let visual = VisualTestContext::from_window(window, cx).into_mut();
+	visual.run_until_parked();
+	let bar = visual
+		.debug_bounds("ai-assistant-new-session-confirm")
+		.expect("the confirm bar must render while pending");
+	assert!(bar.size.width > px(0.0), "bar has width: {bar:?}");
+	let actions = visual
+		.debug_bounds("ai-assistant-new-session-confirm-actions")
+		.expect("the action buttons group must render");
+	assert!(
+		actions.size.width > px(0.0),
+		"the button group has width: {actions:?}"
+	);
+	// The button group must sit within the bar's horizontal extent (not
+	// pushed out to the right of it).
+	assert!(
+		actions.origin.x + actions.size.width <= bar.origin.x + bar.size.width + px(1.0),
+		"buttons stay inside the bar: actions={actions:?} bar={bar:?}"
+	);
+
+	// Esc cancels the pending prompt — via a **real dispatched keystroke**
+	// on the focused panel (not a direct method call), so removing the
+	// root div's `.on_key_down` handler would fail this test.
+	visual.update(|window, cx| {
+		let fh = panel.read(cx).focus_handle.clone();
+		window.focus(&fh, cx);
+	});
+	visual.run_until_parked();
+	visual.dispatch_keystroke(
+		window,
+		gpui_kit::Keystroke::parse("escape").expect("parse escape"),
+	);
+	visual.run_until_parked();
+	let pending = cx.update(|app| panel.read(app).pending_new_session);
+	assert!(
+		!pending,
+		"a dispatched Escape must close the pending prompt (the key handler ran)"
+	);
+}
+
+/// The Escape handler must be inert when no prompt is pending: dispatching
+/// Escape with nothing armed changes nothing (and must not panic).
+#[gpui_kit::test]
+async fn escape_without_a_pending_prompt_does_nothing(cx: &mut TestAppContext) {
+	let _env = env_lock();
+	cx.update(|cx| {
+		gpui_kit::init(cx);
+		cx.init_colors();
+	});
+	let window = cx.open_window(size(px(800.0), px(600.0)), |window, cx| {
+		let engine = cx.new(RealEngine::create);
+		AiAssistantPanel::new(engine, window, cx)
+	});
+	cx.run_until_parked();
+	let panel = window.root(cx).expect("panel root");
+
+	// No conversation ⇒ no prompt armed.
+	let pending = cx.update(|app| panel.read(app).pending_new_session);
+	assert!(!pending, "nothing pending at the start");
+
+	let window: gpui_kit::AnyWindowHandle = window.into();
+	let mut visual = VisualTestContext::from_window(window, cx).into_mut();
+	visual.update(|window, cx| {
+		let fh = panel.read(cx).focus_handle.clone();
+		window.focus(&fh, cx);
+	});
+	visual.run_until_parked();
+	visual.dispatch_keystroke(
+		window,
+		gpui_kit::Keystroke::parse("escape").expect("parse escape"),
+	);
+	visual.run_until_parked();
+
+	// Still not pending, and no error/panic from the handler.
+	let (pending, error) = cx.update(|app| {
+		let p = panel.read(app);
+		(p.pending_new_session, p.error.clone())
+	});
+	assert!(!pending, "Escape with no pending prompt must be a no-op");
+	assert!(
+		error.is_none(),
+		"the no-op handler must not surface an error"
+	);
+}
+
+/// #M1: the new structured error codes must map to a real message, never
+/// the generic "unknown error" fallback.
+#[test]
+fn new_error_codes_map_to_specific_keys_not_unknown() {
+	for code in [
+		"AI_TIMEOUT_CONNECT",
+		"AI_TIMEOUT_READ",
+		"AI_TIMEOUT_TOTAL",
+		"AI_RESPONSE_TOO_LARGE",
+	] {
+		let key = error_i18n_key(code);
+		assert_ne!(
+			key, "ai.error.unknown",
+			"{code} must not fall through to the unknown-error key (got {key})"
+		);
+		assert!(
+			key.starts_with("ai.error."),
+			"{code} maps to an ai.error.* key: {key}"
+		);
+	}
+	// The three timeout phases share one placeholder-free key.
+	assert_eq!(error_i18n_key("AI_TIMEOUT_CONNECT"), "ai.error.timeout");
+	assert_eq!(error_i18n_key("AI_TIMEOUT_READ"), "ai.error.timeout");
+	assert_eq!(error_i18n_key("AI_TIMEOUT_TOTAL"), "ai.error.timeout");
+	assert_eq!(
+		error_i18n_key("AI_RESPONSE_TOO_LARGE"),
+		"ai.error.response_too_large"
+	);
+}
+
+// ---------------- task: a failed run still shows what executed
+
+/// An LLM that executes one tool call, then fails on the next turn —
+/// standing in for a mid-run timeout.
+struct FailAfterOneLlm {
+	tool: String,
+	args: Value,
+	turns: std::cell::Cell<u32>,
+}
+
+impl LlmClient for FailAfterOneLlm {
+	fn complete(&self, _request: &ChatRequest<'_>) -> Result<ChatResponse, LlmError> {
+		let turn = self.turns.get();
+		self.turns.set(turn + 1);
+		if turn == 0 {
+			Ok(ChatResponse {
+				content: None,
+				finish_reason: Some("tool_calls".to_string()),
+				tool_calls: vec![ToolCall {
+					id: "call-1".to_string(),
+					name: self.tool.clone(),
+					arguments: self.args.clone(),
+				}],
+			})
+		} else {
+			// The model call itself fails (as a timeout would).
+			Err(LlmError::Parse("injected mid-run failure".to_string()))
+		}
+	}
+}
+
+/// On `on_agent_done(Err)`, the transcript must show the tool calls that
+/// already ran plus a System notice that the run stopped, and the error
+/// code must still be set — not a bare user bubble.
+#[gpui_kit::test]
+async fn a_failed_run_still_renders_the_tools_it_executed(cx: &mut TestAppContext) {
+	let _env = env_lock();
+	cx.update(|cx| {
+		gpui_kit::init(cx);
+		cx.init_colors();
+	});
+	let window = cx.open_window(size(px(800.0), px(600.0)), |window, cx| {
+		let engine = cx.new(RealEngine::create);
+		AiAssistantPanel::new(engine, window, cx)
+	});
+	cx.run_until_parked();
+	let panel = window.root(cx).expect("panel root");
+
+	cx.update(|app| {
+		panel.update(app, |panel, cx| {
+			panel.bubbles.push(Bubble::User("add a track".to_string()));
+			// A run that executes one write, then fails.
+			let mut agent = Agent::new(
+				Box::new(FailAfterOneLlm {
+					tool: "timeline.add_track".to_string(),
+					args: json!({"type": "video"}),
+					turns: std::cell::Cell::new(0),
+				}) as Box<dyn LlmClient + Send>,
+				PanelBackend::Real(HostAdapter::new(OppHost::new())),
+				AgentConfig {
+					max_rounds: 4,
+					model: "test-model".into(),
+					..Default::default()
+				},
+			);
+			let outcome = agent.run("add a track");
+			assert!(
+				outcome.is_err(),
+				"the injected failure must fail the run: {outcome:?}"
+			);
+			let err = outcome.unwrap_err();
+			let code = err.code().to_string();
+			// Hand the finished (failed) run to the panel.
+			panel.on_agent_done((agent, Err(err)), cx);
+
+			// The executed tool call is rendered — assert the *specific*
+			// tool, not merely that some tool bubble exists (a stale entry
+			// from a previous run would pass a bare non-empty check).
+			let tools: Vec<_> = panel
+				.bubbles
+				.iter()
+				.filter_map(|b| match b {
+					Bubble::Tool { name, .. } => Some(name.as_str()),
+					_ => None,
+				})
+				.collect();
+			assert_eq!(
+				tools,
+				vec!["timeline.add_track"],
+				"exactly this run's executed tool must be rendered: {:?}",
+				panel.bubbles
+			);
+			// …a System notice says the run stopped…
+			let system: Vec<_> = panel
+				.bubbles
+				.iter()
+				.filter(|b| matches!(b, Bubble::System(_)))
+				.collect();
+			assert!(
+				!system.is_empty(),
+				"a System notice must explain the stop: {:?}",
+				panel.bubbles
+			);
+			// …and the error code is still surfaced.
+			assert_eq!(
+				panel.error.as_deref(),
+				Some(code.as_str()),
+				"the error code must be set alongside the bubbles"
+			);
+		});
+	});
+}
+
+/// The success path is unchanged: `on_agent_done(Ok)` still renders the
+/// report's tools and answer, with no error set.
+#[gpui_kit::test]
+async fn a_successful_run_still_renders_the_report(cx: &mut TestAppContext) {
+	let _env = env_lock();
+	cx.update(|cx| {
+		gpui_kit::init(cx);
+		cx.init_colors();
+	});
+	let window = cx.open_window(size(px(800.0), px(600.0)), |window, cx| {
+		let engine = cx.new(RealEngine::create);
+		AiAssistantPanel::new(engine, window, cx)
+	});
+	cx.run_until_parked();
+	let panel = window.root(cx).expect("panel root");
+
+	cx.update(|app| {
+		panel.update(app, |panel, cx| {
+			let mut agent = Agent::new(
+				Box::new(ToolLlm {
+					tool: "timeline.add_track".to_string(),
+					args: json!({"type": "video"}),
+					turns: std::cell::Cell::new(0),
+				}) as Box<dyn LlmClient + Send>,
+				PanelBackend::Real(HostAdapter::new(OppHost::new())),
+				AgentConfig {
+					max_rounds: 4,
+					model: "test-model".into(),
+					..Default::default()
+				},
+			);
+			let report = agent.run("add a track").expect("success path");
+			panel.on_agent_done((agent, Ok(report)), cx);
+			// Tools rendered, no error, no failure System notice.
+			assert!(
+				panel
+					.bubbles
+					.iter()
+					.any(|b| matches!(b, Bubble::Tool { .. })),
+				"success renders the tool bubble: {:?}",
+				panel.bubbles
+			);
+			assert!(panel.error.is_none(), "success sets no error");
+		});
+	});
 }
 
 /// Multi-field happy path: updating name, width, height, and fps together in

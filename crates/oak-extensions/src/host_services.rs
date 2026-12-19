@@ -79,6 +79,27 @@ pub struct FootageInfo {
 	pub duration: Option<Rational>,
 }
 
+/// One effect instance on a clip: enough for a readback to observe that
+/// an effect was added, removed or toggled (`add_effect` / `remove_effect`
+/// / `set_effect_param`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct EffectInfo {
+	pub id: EntityId,
+	pub enabled: bool,
+}
+
+/// The transition widths at a clip's seams (frames, `None` = no
+/// transition there). Only widths are readable on the host seam — kind and
+/// id are not exposed by `block_transition_width`, so a transition is
+/// observed by its width changing, not by identity.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TransitionInfo {
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub in_width: Option<Rational>,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub out_width: Option<Rational>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ClipInfo {
 	pub id: EntityId,
@@ -86,6 +107,13 @@ pub struct ClipInfo {
 	pub footage: Option<EntityId>,
 	pub in_point: Rational,
 	pub out_point: Rational,
+	/// The effect instances on this clip (empty when none). `default` keeps
+	/// the wire compatible with peers that predate this field.
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub effects: Vec<EffectInfo>,
+	/// Transition widths at this clip's seams (absent when none).
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub transition: Option<TransitionInfo>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -519,6 +547,10 @@ pub trait HostServices: Send + Sync {
 	fn edit_commit(&self, txn: &str) -> Result<(), HostError>;
 	fn edit_abort(&self, txn: &str) -> Result<(), HostError>;
 	/// Undoes the whole stack including user operations (§6 rule 5).
+	/// Undo position for locally bounded plan rollback.
+	fn history_position(&self) -> Option<usize> {
+		None
+	}
 	fn edit_undo(&self) -> Result<bool, HostError>;
 	fn edit_redo(&self) -> Result<bool, HostError>;
 

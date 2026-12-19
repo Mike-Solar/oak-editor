@@ -1,5 +1,97 @@
 use super::*;
 
+/// Every panel name this build registers in the dock's
+/// [`PanelRegistry`](gpui_kit::component::dock::PanelRegistry) — derived
+/// from [`WINDOW_PANELS`] so the prune set can never drift from the set the
+/// 窗口 menu toggles (a hand-maintained copy would go stale the next time a
+/// panel is added).
+const REGISTERED_PANELS: [PanelId; WINDOW_PANELS.len()] = {
+	let mut names = [PROJECT; WINDOW_PANELS.len()];
+	let mut i = 0;
+	while i < WINDOW_PANELS.len() {
+		names[i] = WINDOW_PANELS[i].0;
+		i += 1;
+	}
+	names
+};
+
+/// True when `name` is one this build can construct.
+fn is_registered_panel(name: &str) -> bool {
+	REGISTERED_PANELS.iter().any(|p| *p == name)
+}
+
+/// Prunes a `PanelState` **as JSON** (the dock's region fields are private,
+/// so we round-trip through `serde_json`). Drops every leaf whose
+/// `panel_name` this build cannot construct, then drops containers left
+/// without children. Returns `true` when the node still has content.
+///
+/// The JSON shape mirrors `PanelState`: `{"panel_name", "children", "info"}`,
+/// where `info` is `{"panel": …}` (leaf), `{"stack": …}` or `{"tabs": …}`.
+fn prune_panel_json(node: &mut serde_json::Value, dropped: &mut Vec<String>) -> bool {
+	let Some(obj) = node.as_object_mut() else {
+		return false;
+	};
+	let is_leaf = obj
+		.get("info")
+		.and_then(|i| i.as_object())
+		.is_some_and(|i| i.contains_key("panel"));
+	if is_leaf {
+		let name = obj
+			.get("panel_name")
+			.and_then(|n| n.as_str())
+			.unwrap_or_default()
+			.to_string();
+		if !is_registered_panel(&name) {
+			dropped.push(name);
+			return false;
+		}
+		return true;
+	}
+	// Container: recurse over children, keep those with content.
+	if let Some(children) = obj.get_mut("children").and_then(|c| c.as_array_mut()) {
+		children.retain_mut(|child| prune_panel_json(child, dropped));
+		return !children.is_empty();
+	}
+	// A container with no `children` array: nothing to keep.
+	false
+}
+
+/// Prunes every dock region of a restored layout, collecting the unknown
+/// panel names that were dropped. Works on the JSON form so the private
+/// region fields are reachable; an emptied side region becomes `null`.
+///
+/// Returns `None` when the **center** itself prunes to nothing — a layout
+/// with no central panel cannot be shown, so the caller must fall back to
+/// the default layout rather than render an empty dock. Returns `Some` with
+/// the dropped names otherwise.
+pub(crate) fn prune_unknown_layout_json(layout: &mut serde_json::Value) -> Option<Vec<String>> {
+	let mut dropped = Vec::new();
+	let center_empty;
+	if let Some(obj) = layout.as_object_mut() {
+		for region in ["left_dock", "right_dock", "bottom_dock"] {
+			let empty = match obj.get_mut(region) {
+				Some(serde_json::Value::Object(dock)) => match dock.get_mut("panel") {
+					Some(panel) => !prune_panel_json(panel, &mut dropped),
+					None => true,
+				},
+				_ => continue,
+			};
+			if empty {
+				obj.insert(region.to_string(), serde_json::Value::Null);
+			}
+		}
+		if let Some(center) = obj.get_mut("center") {
+			center_empty = !prune_panel_json(center, &mut dropped);
+		} else {
+			center_empty = true;
+		}
+	} else {
+		// Not an object at all: unusable.
+		center_empty = true;
+	}
+	if center_empty { None } else { Some(dropped) }
+}
+
 impl<E: AppEngine> OakApp<E> {
 	/// 窗口 menu toggle: clicking a listed panel opens it if it is closed and
 	/// closes it if it is open. Docked panels are removed through the dock's
@@ -516,4 +608,150 @@ impl<E: AppEngine> OakApp<E> {
 	// -----------------------------------------------------------------------
 	// Project manager (M13 D4)
 	// -----------------------------------------------------------------------
+}
+
+// ---------------------------------------------------------------------------
+// P1: a restored layout must not turn an unregistered panel into an
+// "Unnamed" dead tab — unknown names are dropped, known ones survive.
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	/// A leaf `PanelState` as JSON: `{"panel_name", "children", "info"}`.
+	fn leaf(name: &str) -> serde_json::Value {
+		serde_json::json!({
+			"panel_name": name,
+			"children": [],
+			"info": { "panel": null }
+		})
+	}
+
+	/// A `DockAreaState` with `ai-assistant` (or any leaf) in the center.
+	fn layout_with(center: serde_json::Value) -> serde_json::Value {
+		serde_json::json!({ "version": 1, "center": center })
+	}
+
+	/// P1①: a layout containing the registered `ai-assistant` panel is
+	/// **kept** (so it restores as a real panel, not "Unnamed").
+	#[test]
+	fn restores_a_registered_ai_assistant_tab() {
+		let mut layout = layout_with(leaf(AI_ASSISTANT));
+		let dropped =
+			prune_unknown_layout_json(&mut layout).expect("a center with a known panel is usable");
+		assert!(
+			dropped.is_empty(),
+			"ai-assistant is registered and must not be dropped: {dropped:?}"
+		);
+		let center = &layout["center"];
+		assert_eq!(center["panel_name"], AI_ASSISTANT, "the tab survives");
+		assert!(
+			is_registered_panel(AI_ASSISTANT),
+			"ai-assistant is in the registered set"
+		);
+	}
+
+	/// P1②: a layout with a panel name this build does not know drops that
+	/// tab (no "Unnamed" placeholder) while keeping the rest, without
+	/// panicking.
+	#[test]
+	fn drops_an_unknown_panel_tab_and_keeps_the_rest() {
+		// Center holds a tabs group with one known + one unknown leaf.
+		let center = serde_json::json!({
+			"panel_name": "TabsPanel",
+			"children": [ leaf("timeline"), leaf("no-such-panel") ],
+			"info": { "tabs": { "active_index": 0 } }
+		});
+		let mut layout = layout_with(center);
+		let dropped = prune_unknown_layout_json(&mut layout)
+			.expect("center still has a known tab, so the layout is usable");
+
+		assert_eq!(
+			dropped,
+			vec!["no-such-panel"],
+			"the unknown name is reported"
+		);
+		let children = &layout["center"]["children"];
+		let names: Vec<&str> = children
+			.as_array()
+			.unwrap()
+			.iter()
+			.map(|c| c["panel_name"].as_str().unwrap())
+			.collect();
+		assert_eq!(names, vec!["timeline"], "known tabs stay, unknown is gone");
+		assert!(
+			!names.contains(&"no-such-panel"),
+			"no unknown tab is rendered"
+		);
+	}
+
+	/// An unknown leaf alone in a dock region empties the region (set to
+	/// null) instead of leaving a blank dock.
+	#[test]
+	fn an_unknown_leaf_empties_its_dock_region() {
+		let mut layout = serde_json::json!({
+			"version": 1,
+			"center": leaf("timeline"),
+			"right_dock": {
+				"panel": leaf("ghost-panel"),
+				"placement": "right",
+				"size": 340.0,
+				"open": true
+			}
+		});
+		let dropped = prune_unknown_layout_json(&mut layout)
+			.expect("center has timeline, so the layout is usable");
+		assert_eq!(dropped, vec!["ghost-panel"]);
+		assert!(
+			layout["right_dock"].is_null(),
+			"the emptied region is dropped, not left blank"
+		);
+		assert_eq!(
+			layout["center"]["panel_name"], "timeline",
+			"center survives"
+		);
+	}
+	/// #S4: the prune set is **derived** from `WINDOW_PANELS`, so it can
+	/// The real regression surface: `prune_unknown_layout_json` must **keep**
+	/// every panel this build registers. A name missing from the registered
+	/// set (e.g. a panel added to `WINDOW_PANELS` but not registered for
+	/// restore) would be silently dropped from the user's saved layout —
+	/// a lost tab, not an error. This walks each `WINDOW_PANELS` id through
+	/// the prune and asserts it survives.
+	#[test]
+	fn prune_keeps_every_registered_window_panel() {
+		for (name, _) in WINDOW_PANELS.iter() {
+			let mut layout = layout_with(leaf(name));
+			let dropped = prune_unknown_layout_json(&mut layout)
+				.unwrap_or_else(|| panic!("{name}: a known center must stay usable"));
+			assert!(
+				dropped.is_empty(),
+				"{name} is registered and must not be dropped: {dropped:?}"
+			);
+			assert_eq!(
+				layout["center"]["panel_name"], *name,
+				"{name} must survive the prune"
+			);
+		}
+	}
+
+	/// #S5: a layout whose **center** prunes to nothing is unusable — the
+	/// prune reports `None` so the caller falls back to the default layout
+	/// instead of rendering an empty central dock.
+	#[test]
+	fn a_center_pruned_to_nothing_reports_unusable() {
+		// Center is a tabs group holding only an unknown panel: after the
+		// prune the tabs group has no children ⇒ nothing to show.
+		let center = serde_json::json!({
+			"panel_name": "TabsPanel",
+			"children": [ leaf("ghost-only") ],
+			"info": { "tabs": { "active_index": 0 } }
+		});
+		let mut layout = layout_with(center);
+		let result = prune_unknown_layout_json(&mut layout);
+		assert!(
+			result.is_none(),
+			"a center with no known panel must report unusable (fall back): {result:?}"
+		);
+	}
 }
