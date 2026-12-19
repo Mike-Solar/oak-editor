@@ -67,6 +67,7 @@ internal sealed partial class TimelineView : DockPanel
         {
             if (current == null || !e.GetCurrentPoint(lanes).Properties.IsLeftButtonPressed) return;
             selectedClips.Clear();
+            Inspect?.Invoke(null);
             PaintSelection();
             seek(FrameAt(e.GetPosition(lanes).X));
             e.Handled = true;
@@ -153,7 +154,7 @@ internal sealed partial class TimelineView : DockPanel
             AutomationProperties.SetName(clip, label);
             ToolTip.SetTip(clip, label);
             if (clipId is ulong id) WireMove(project, clip, id, first);
-            clip.Click += (_, _) => seek(first);
+            clip.Click += (_, _) => { Inspect?.Invoke(clipId); seek(first); };
             Canvas.SetLeft(clip, x);
             Canvas.SetTop(clip, y + 1);
             lanes.Children.Add(clip);

@@ -45,7 +45,7 @@ internal sealed partial class Workspace
         tabs.MaxWidth = double.PositiveInfinity;
         tabs.UpdateLayout();
         SendKey(buttons[0], Key.Left, KeyModifiers.None);
-        if (!camerasVisible) throw new Exception("Tab wrap");
+        if (!effectLibrary.IsEffectivelyVisible) throw new Exception("Tab wrap");
         SendKey(buttons[^1], Key.Right, KeyModifiers.None);
         if (!sourceViewer.IsEffectivelyVisible) throw new Exception("Tab restore");
         SendKey(buttons[0], Key.Up, KeyModifiers.None);
@@ -476,6 +476,26 @@ internal sealed partial class Workspace
         await Step("tail-undo", lanes, new(200, 12), () => EditHistory.Position == position);
         if (!First(TrackMedia.Video).Blocks.SequenceEqual(originals) ||
             !First(TrackMedia.Audio).Blocks.SequenceEqual(pair)) throw new Exception("Tail undo");
+        left.Select(3);
+        this.right.Select(0);
+        var opacity = effectLibrary.Children.OfType<Button>().Single(b => Equals(b.Tag, "org.olivevideoeditor.Olive.opacity"));
+        UpdateLayout();
+        opacity.BringIntoView();
+        await Task.Delay(220);
+        await Step("effect-drag", opacity, new(12, 12), () => opacity.IsPressed);
+        await Step("effect-drop", inspectorScroll, new(40, 42), () => graph?.Effects.Count == 1);
+        lower.Select(1);
+        await Task.Delay(180);
+        await Step("graph-drag", opacity, new(12, 12), () => opacity.IsPressed);
+        await Step("graph-drop", graphScroll, new(120, 120), () => graph?.Effects.Count == 2);
+        var wire = graph!.Edges.Single(e => e.To == graph.Clip);
+        var ids = graph.Nodes.Select(n => n.Id).Order().ToArray();
+        Button Port(object tag) => nodeCanvas.Children.OfType<Button>().Single(b => Equals(b.Tag, tag));
+        await Step("wire-cut", Port(wire), new(12, 12), () => !graph!.Edges.Contains(wire));
+        if (!graph.Nodes.Select(n => n.Id).Order().SequenceEqual(ids)) throw new Exception("Lost detached nodes");
+        await Step("wire-output", Port(wire.From), new(12, 12), () => outputNode == wire.From);
+        await Step("wire-input", Port((wire.To, wire.Input)), new(12, 12), () => graph!.Edges.Contains(wire));
+        await Step("wire-undo", graphScroll, new(20, 20), () => !graph!.Edges.Contains(wire));
         Console.WriteLine("WAYLAND_INPUT_OK");
     }
 

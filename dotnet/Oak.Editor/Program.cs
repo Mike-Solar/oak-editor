@@ -304,6 +304,7 @@ internal sealed partial class Workspace : Window
     private void Fill(Sequence? value)
     {
         ResetCameras();
+        if (selected?.Id != value?.Id) inspectedClip = null;
         selected = value;
         selection = value?.Id;
         var seq = value ?? DefaultFormat;
@@ -321,6 +322,7 @@ internal sealed partial class Workspace : Window
         var length = value.HasValue ? document.Length(seq.Id) : default;
         var captions = value.HasValue ? document.ReadCaptions(seq.Id) : null;
         addVideo.IsEnabled = addAudio.IsEnabled = split.IsEnabled = value.HasValue;
+        RefreshGraph();
         FillCaptions(value, captions);
         timeline.Load(value, value.HasValue ? document.Tracks(seq.Id) : [], length, captions);
         if (value.HasValue)

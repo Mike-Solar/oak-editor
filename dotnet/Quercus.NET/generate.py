@@ -6,6 +6,11 @@ import sys
 
 functions = """
 editor_add_ref editor_proxy_status editor_proxy_path editor_proxy_generate editor_proxy_complete
+node_id_invalid editor_graph_snapshot editor_graph_release editor_graph_revision editor_graph_can_connect
+editor_graph_node_count editor_graph_node_at editor_graph_node_label_at editor_graph_node_type_at
+editor_graph_edge_count editor_graph_edge_at editor_graph_edge_input_at
+editor_graph_port_at editor_graph_port_id_at editor_graph_port_label_at
+effect_input_id effect_factory_flags_at effect_chain_count effect_chain_at effect_factory_count effect_factory_name_at effect_factory_type_id_at
 editor_new editor_open editor_save editor_release editor_project
 editor_save_to_bytes project_load_from_bytes editor_from_project_handle
 editor_marker_count editor_marker_name_at project_filename project_modified
@@ -39,6 +44,7 @@ codec_frame_channel_count codec_frame_linesize_bytes codec_frame_allocated_size
 codec_frame_data codec_frame_release
 """.split()
 types = {
+    "GraphEdgeRaw*": "GraphEdgeRaw*", "GraphNodeRaw*": "GraphNodeRaw*", "GraphPortRaw*": "GraphPortRaw*",
     "RawProxyStatus*": "RawProxyStatus*",
     "ThumbnailInfo*": "ThumbnailInfo*",
     "float": "float", "MinMax*": "MinMax*", "WaveformInfo*": "WaveformInfo*",
@@ -99,7 +105,7 @@ for name in functions:
         cs = types[kind]
         # editor_from_project_handle consumes its argument, not a borrowed SafeHandle.
         if cs == "nint" and not name.endswith("_release") and name not in ("thumbnail_info", "thumbnail_copy_pixels", "waveform_info", "waveform_point_at", "editor_from_project_handle", "audio_buffer_info", "audio_buffer_copy_samples", "video_buffer_info", "video_buffer_copy_bytes"):
-            cs = {"session": "DecoderHandle" if name.startswith("codec_") else "SessionHandle",
+            cs = {"graph": "GraphHandle", "session": "DecoderHandle" if name.startswith("codec_") else "SessionHandle",
                   "project": "ProjectHandle", "this_": "FrameHandle",
                   "p": "OptionsHandle", "params": "OptionsHandle"}[arg]
         if arg in ("params", "out", "in", "error"):

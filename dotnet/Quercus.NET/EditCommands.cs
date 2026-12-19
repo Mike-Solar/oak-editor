@@ -73,7 +73,12 @@ public sealed unsafe partial class EditorSession
         error.Clear();
         fixed (byte* data = bytes, message = error)
         {
-            if (op == EditOperation.ImportFootage)
+            if (op is EditOperation.Connect or EditOperation.Disconnect)
+            {
+                parameters.input_id = (nint)data;
+                parameters.input_id_len = (nuint)bytes.Length;
+            }
+            else if (op is EditOperation.ImportFootage or EditOperation.EffectInsert)
             {
                 parameters.path = (nint)data;
                 parameters.path_len = (nuint)bytes.Length;

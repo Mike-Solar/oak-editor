@@ -100,7 +100,7 @@ internal sealed partial class Workspace
             Spacing = 12,
             Children =
             {
-                Field(Labels.Name, title), Row(Field(Labels.Width, width), Field(Labels.Height, height)),
+                effectStack, Field(Labels.Name, title), Row(Field(Labels.Width, width), Field(Labels.Height, height)),
                 Row(Field(Labels.Numerator, numerator), Field(Labels.Denominator, denominator)), interlaced,
                 Row(ActionButton(Labels.Create, Create), apply),
                 ActionButton(Labels.Discard, () => Fill(selected))
@@ -114,7 +114,7 @@ internal sealed partial class Workspace
         };
         var historyPanel = new StackPanel { Spacing = 8, Children = { Row(undo, redo), history } };
         var cameraPanel = BuildCameras();
-        left = new Panels((Labels.Source, sourceViewer), (Labels.Project, ListPanel(project)), (Labels.Cameras, cameraPanel));
+        left = new Panels((Labels.Source, sourceViewer), (Labels.Project, ListPanel(project)), (Labels.Cameras, cameraPanel), (Labels.Effects, ListPanel(EffectLibrary())));
         left.Changed += index =>
         {
             camerasVisible = index == 2;
@@ -127,7 +127,8 @@ internal sealed partial class Workspace
         DockPanel.SetDock(meter, Dock.Right);
         monitors.Children.Add(meter);
         monitors.Children.Add(center);
-        right = new Panels((Labels.Properties, ListPanel(inspector)), (Labels.History, ListPanel(historyPanel)),
+        inspectorScroll = ListPanel(inspector);
+        right = new Panels((Labels.Properties, inspectorScroll), (Labels.History, ListPanel(historyPanel)),
             (Labels.Captions, BuildCaptions()));
         var top = new Grid { ColumnDefinitions = new("22*,51*,27*"), ColumnSpacing = 4 };
         Grid.SetColumn(monitors, 1);
@@ -139,6 +140,7 @@ internal sealed partial class Workspace
         addAudio = ActionButton(Labels.NewAudio, () => AddTrack(TrackMedia.Audio));
         split = ActionButton(Labels.Split, SplitTargets, "Ctrl+K");
         timeline = new(document, frame => sequenceViewer.Seek(frame), addVideo, addAudio, addCaptionTrack, split);
+        timeline.Inspect += id => Try(() => Inspect(id));
         timeline.CommitTrim += (plan, frame) => Try(() => Change(() => document.Trim(plan, frame)));
         timeline.CommitMove += (plan, delta) => Try(() => Change(() => document.Move(plan, delta)));
         timeline.MoveError += message => status.Text = message;
@@ -146,7 +148,8 @@ internal sealed partial class Workspace
             Try(() => Change(() => document.SetTrack(track, control, value)));
         sequenceViewer.PositionChanged += timeline.MoveTo;
         sequenceViewer.PositionChanged += _ => ScheduleCameras();
-        var lower = new Panels((Labels.Tracks, timeline));
+        graphScroll = ListPanel(nodeCanvas);
+        lower = new Panels((Labels.Tracks, timeline), (Labels.Nodes, graphScroll));
         Grid.SetRow(lower, 1);
         shellBody.Children.Clear();
         shellBody.RowDefinitions = new("53*,47*");

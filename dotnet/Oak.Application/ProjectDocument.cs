@@ -160,6 +160,14 @@ public sealed class ProjectDocument : IDisposable
         journal.Invalidate();
     }
 
+    public EffectGraph Graph(ulong sequence, ulong clip) => session.Graph(sequence, clip);
+    public void InsertEffect(EffectGraph graph, string type) => Change(() => session.InsertEffect(graph, type));
+    public void ChangeEffect(EffectGraph graph, ulong id, EditOperation op, int index = 0, bool enabled = true) =>
+        Change(() => session.ChangeEffect(graph, id, op, index, enabled));
+    public void Connect(EffectGraph graph, ulong from, ulong to, string input) =>
+        Change(() => session.Connect(graph, from, to, input));
+    public void Disconnect(EffectGraph graph, GraphEdge edge) => Change(() => session.Disconnect(graph, edge));
+
     public void Import(string path) => Change(() => session.Import(path));
     public void Undo() => Change(EditHistory.Undo);
     public void Redo() => Change(EditHistory.Redo);

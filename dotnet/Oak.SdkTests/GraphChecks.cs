@@ -1,0 +1,95 @@
+using Quercus;
+
+internal static class GraphChecks
+{
+    public static void Run(string path)
+    {
+        using var editor = EditorSession.Create();
+        var source = editor.Import(path);
+        ulong seq = editor.CreateSequence("Effects", 64, 32, new(30, 1));
+        editor.SelectSequence(seq);
+        editor.PlaceLinked(source, 0, 29);
+        var track = editor.Tracks(seq).Single(t => t.Media == TrackMedia.Video && t.Blocks.Count > 0);
+        var clip = track.Blocks[0].Id;
+        EffectGraph Read() => editor.Graph(seq,clip);
+        foreach (var type in EditorSession.VideoEffects())
+        {
+            ulong node = editor.InsertEffect(Read(), type.Id);
+            if (!Read().Effects.Contains(node)) throw new Exception("Missing inserted effect " + type.Id);
+            EditHistory.Undo();
+        }
+        var graph = Read();
+        var history = EditHistory.Position;
+        try { editor.InsertEffect(graph, "org.olivevideoeditor.Olive.volume"); throw new Exception("Audio in video graph"); }
+        catch (ArgumentException) {}
+        if (EditHistory.Position != history || !Read().Edges.SequenceEqual(graph.Edges)) throw new Exception("Invalid insert mutated graph");
+        var effect = editor.InsertEffect(graph,"org.olivevideoeditor.Olive.opacity");
+        graph = Read();
+        if (graph.Effects.Single() != effect) throw new Exception("Footage in effect stack");
+        try { editor.ChangeEffect(graph, source, EditOperation.EffectRemove); throw new Exception("Removed source"); }
+        catch (ArgumentException) {}
+        var second = editor.InsertEffect(graph,"org.olivevideoeditor.Olive.opacity");
+        editor.ChangeEffect(Read(),second,EditOperation.EffectMove,0);
+        if (!Read().Effects.SequenceEqual(new[] { second, effect })) throw new Exception("Effect order");
+        editor.ChangeEffect(Read(),second,EditOperation.EffectSetEnabled,enabled:false);
+        if (Read().Nodes.Single(n=>n.Id==second).Enabled) throw new Exception("Effect bypass");
+        editor.ChangeEffect(Read(),second,EditOperation.EffectRemove);
+        graph = Read();
+        var edge = graph.Edges.Single(e => e.From == effect);
+        try { editor.Disconnect(graph, edge with { Synthetic = true }); throw new Exception("Synthetic wire"); }
+        catch (ArgumentException) {}
+        try { editor.Disconnect(graph, edge with { Element = 0 }); throw new Exception("Array wire"); }
+        catch (ArgumentException) {}
+        try { editor.ChangeEffect(graph, effect, EditOperation.EffectMove, -1); throw new Exception("Negative move"); }
+        catch (ArgumentException) {}
+        try { editor.Connect(graph, effect, effect, edge.Input); throw new Exception("Self-loop"); }
+        catch (InvalidOperationException) {}
+        try { editor.Connect(graph, source, clip, "missing"); throw new Exception("Missing port"); }
+        catch (ArgumentException) {}
+        editor.SetTrack(track.Id, TrackSwitch.Locked, true);
+        try { editor.Disconnect(graph, edge); throw new Exception("Stale lock"); }
+        catch (InvalidOperationException) {}
+        try { editor.Disconnect(Read(), edge); throw new Exception("Locked graph"); }
+        catch (InvalidOperationException) {}
+        EditHistory.Undo();
+        graph = Read();
+        editor.Disconnect(graph,edge);
+        var cut = Read();
+        if (cut.Edges.Contains(edge) || !cut.Nodes.Select(n => n.Id).Order().SequenceEqual(graph.Nodes.Select(n => n.Id).Order()))
+            throw new Exception("Edge deletion changed nodes");
+        try { editor.Disconnect(graph,edge); throw new Exception("Stale graph"); }
+        catch (InvalidOperationException) {}
+        var dir = Directory.CreateTempSubdirectory();
+        try
+        {
+            string file = Path.Combine(dir.FullName, "断开.ove");
+            editor.Save(file);
+            using var restored = EditorSession.Open(file);
+            var sequence = restored.VideoSequences().Single().Id;
+            var restoredClip = restored.Tracks(sequence).Single(t=>t.Media==TrackMedia.Video && t.Blocks.Count>0).Blocks[0].Id;
+            var reopened = restored.Graph(sequence,restoredClip);
+            if (reopened.Nodes.Count != cut.Nodes.Count || reopened.Edges.Count != cut.Edges.Count ||
+                reopened.Effects.Count != 0 || !reopened.Nodes.Any(n=>n.Type.EndsWith(".opacity")))
+                throw new Exception("Disconnected nodes not persisted");
+        }
+        finally { dir.Delete(true); }
+        editor.Connect(cut,edge.From,edge.To,edge.Input);
+        if (!Read().Edges.Contains(edge)) throw new Exception("Reconnect failed");
+        editor.Connect(Read(), source, clip, edge.Input);
+        if (Read().Edges.Contains(edge) || !Read().Nodes.Any(n => n.Id == effect)) throw new Exception("Replace input");
+        EditHistory.Undo();
+        if (!Read().Edges.Contains(edge)) throw new Exception("Undo input replacement");
+
+        editor.AddTrack(TrackMedia.Video);
+        var other = editor.PlaceVideo(source, 1, 0, 29);
+        var otherTrack = editor.Tracks(seq).Single(t => t.Blocks.Any(b => b.Id == other));
+        editor.ConnectNodes(effect, other, edge.Input);
+        editor.SetTrack(otherTrack.Id, TrackSwitch.Locked, true);
+        if (!Read().Locked) throw new Exception("Shared effect editable through unlocked clip");
+        try { editor.ChangeEffect(Read(), effect, EditOperation.EffectSetEnabled, enabled:false); throw new Exception("Shared bypass"); }
+        catch (InvalidOperationException) {}
+        editor.SetTrack(otherTrack.Id, TrackSwitch.Locked, false);
+        if (Read().Locked) throw new Exception("Stale graph lock");
+        Console.WriteLine("GRAPH_OK");
+    }
+}

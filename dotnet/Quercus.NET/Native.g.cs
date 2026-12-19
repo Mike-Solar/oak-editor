@@ -35,6 +35,45 @@ public enum EditOperation : uint
     MoveClipWithLinks = 32,
     TrimClip = 25,
     SetProxyEnabled = 70,
+    EffectInsert = 54,
+    EffectMove = 56,
+    EffectRemove = 55,
+    EffectSetEnabled = 57,
+    Connect = 43,
+    Disconnect = 44,
+}
+
+[StructLayout(LayoutKind.Sequential)]
+internal unsafe struct GraphEdgeRaw
+{
+    internal ulong @from;
+    internal ulong @to;
+    internal int @element;
+    internal byte @synthetic;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+internal unsafe struct GraphNodeRaw
+{
+    internal ulong @id;
+    internal int @role;
+    internal byte @protected_;
+    internal byte @enabled;
+    internal byte @has_position;
+    internal double @x;
+    internal double @y;
+    internal int @input_count;
+    internal byte @has_output;
+    internal byte @output_connected;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+internal unsafe struct GraphPortRaw
+{
+    internal nuint @declaration_index;
+    internal int @media_type;
+    internal byte @connected;
+    internal byte @connectable;
 }
 
 [StructLayout(LayoutKind.Sequential)]
@@ -251,6 +290,50 @@ internal static unsafe partial class Native
     internal static partial ulong editor_proxy_generate(SessionHandle session, ulong footage, byte* cache_path, nuint cache_path_len, byte* @error, nuint error_len);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_editor_proxy_complete")]
     internal static partial byte editor_proxy_complete(SessionHandle session, ulong footage, ulong task_id, byte succeeded);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_node_id_invalid")]
+    internal static partial ulong node_id_invalid();
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_editor_graph_snapshot")]
+    internal static partial nint editor_graph_snapshot(SessionHandle session, ulong sequence, ulong clip);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_editor_graph_release")]
+    internal static partial void editor_graph_release(nint graph);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_editor_graph_revision")]
+    internal static partial long editor_graph_revision(GraphHandle graph);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_editor_graph_can_connect")]
+    internal static partial byte editor_graph_can_connect(SessionHandle session, ulong from, ulong to, byte* input_id, nuint input_id_len, int element);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_editor_graph_node_count")]
+    internal static partial int editor_graph_node_count(GraphHandle graph);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_editor_graph_node_at")]
+    internal static partial byte editor_graph_node_at(GraphHandle graph, int index, GraphNodeRaw* @out);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_editor_graph_node_label_at")]
+    internal static partial int editor_graph_node_label_at(GraphHandle graph, int index, byte* buf, nuint len);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_editor_graph_node_type_at")]
+    internal static partial int editor_graph_node_type_at(GraphHandle graph, int index, byte* buf, nuint len);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_editor_graph_edge_count")]
+    internal static partial int editor_graph_edge_count(GraphHandle graph);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_editor_graph_edge_at")]
+    internal static partial byte editor_graph_edge_at(GraphHandle graph, int index, GraphEdgeRaw* @out);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_editor_graph_edge_input_at")]
+    internal static partial int editor_graph_edge_input_at(GraphHandle graph, int index, byte* buf, nuint len);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_editor_graph_port_at")]
+    internal static partial byte editor_graph_port_at(GraphHandle graph, int node, int port, GraphPortRaw* @out);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_editor_graph_port_id_at")]
+    internal static partial int editor_graph_port_id_at(GraphHandle graph, int node, int port, byte* buf, nuint len);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_editor_graph_port_label_at")]
+    internal static partial int editor_graph_port_label_at(GraphHandle graph, int node, int port, byte* buf, nuint len);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_effect_input_id")]
+    internal static partial int effect_input_id(ProjectHandle project, ulong node, byte* buf, nuint len);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_effect_factory_flags_at")]
+    internal static partial ulong effect_factory_flags_at(int index);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_effect_chain_count")]
+    internal static partial int effect_chain_count(ProjectHandle project, ulong host);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_effect_chain_at")]
+    internal static partial ulong effect_chain_at(ProjectHandle project, ulong host, int index);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_effect_factory_count")]
+    internal static partial int effect_factory_count();
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_effect_factory_name_at")]
+    internal static partial int effect_factory_name_at(int index, byte* buf, nuint buf_len);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_effect_factory_type_id_at")]
+    internal static partial int effect_factory_type_id_at(int index, byte* buf, nuint buf_len);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_editor_new")]
     internal static partial nint editor_new();
     [LibraryImport("quercus_engine", EntryPoint = "quercus_editor_open")]

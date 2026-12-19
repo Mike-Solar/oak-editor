@@ -19,6 +19,7 @@ internal sealed partial class TimelineView
     private Drag? drag;
     private bool moved;
     private long? previewDelta;
+    internal event Action<ulong?>? Inspect;
     internal event Action<ClipMove, long>? CommitMove;
     internal event Action<ClipTrim, long>? CommitTrim;
     internal event Action<string>? MoveError;
@@ -96,6 +97,7 @@ internal sealed partial class TimelineView
                 if (additive && selectedClips.Contains(id))
                 {
                     selectedClips.ExceptWith(group);
+                    Inspect?.Invoke(null);
                     PaintSelection();
                     e.Handled = true;
                     return;
@@ -105,6 +107,7 @@ internal sealed partial class TimelineView
                 if (selectedClips.Count > plan.Moving.Count) plan = project.PlanMove(seq, selectedClips);
                 PaintSelection();
                 e.Handled = true;
+                Inspect?.Invoke(id);
                 button.Focus();
                 moved = false;
                 previewDelta = null;
@@ -115,6 +118,7 @@ internal sealed partial class TimelineView
             catch (Exception error) when (error is InvalidOperationException or OverflowException)
             {
                 selectedClips.Clear();
+                Inspect?.Invoke(null);
                 PaintSelection();
                 MoveError?.Invoke(edge.HasValue ? Labels.CannotTrim : Labels.CannotMove);
             }
