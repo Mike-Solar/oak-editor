@@ -370,6 +370,16 @@ impl<E: AppEngine> Render for InspectorPanel<E> {
 					}
 				})
 			});
+		if let Some(error) = self.engine.read(cx).edit_error() {
+			root = root.child(
+				div()
+					.px_2()
+					.py_1()
+					.text_sm()
+					.text_color(colors.text)
+					.child(error.to_owned()),
+			);
+		}
 		root = root.child(self.stack.clone());
 		// The add-effect menu sits below the stack while an add is
 		// pending. It only makes sense while the engine has a stack

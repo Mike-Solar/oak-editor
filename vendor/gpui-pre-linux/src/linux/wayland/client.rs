@@ -398,6 +398,8 @@ pub(crate) struct WaylandClientState {
     drag: DragState,
     external_drag: Option<ExternalDrag>,
     click: ClickState,
+    // Preserve the pressed key on release even if the keyboard layout or Shift changed.
+    pressed_keys: std::collections::HashMap<u32, String>,
     repeat: KeyRepeat,
     pub modifiers: Modifiers,
     pub capslock: Capslock,
@@ -1108,6 +1110,7 @@ impl WaylandConnection {
                 last_location: Point::default(),
                 current_count: 0,
             },
+            pressed_keys: Default::default(),
             repeat: KeyRepeat {
                 characters_per_second: 16,
                 delay: Duration::from_millis(500),
@@ -2142,6 +2145,7 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for WaylandClientStatePtr {
             }
             wl_keyboard::Event::Leave { surface, .. } => {
                 let keyboard_focused_window = get_window(&mut state, &surface.id());
+                state.pressed_keys.clear();
                 state.keyboard_focused_window = None;
                 state.enter_token.take();
                 // Prevent keyboard events from repeating after opening e.g. a file chooser and closing it quickly
@@ -2252,6 +2256,7 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for WaylandClientStatePtr {
                             }
                             state.compose_state = Some(compose);
                         }
+                        state.pressed_keys.insert(key, keystroke.key.clone());
                         let input = PlatformInput::KeyDown(KeyDownEvent {
                             keystroke: keystroke.clone(),
                             is_held: false,
@@ -2302,9 +2307,11 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for WaylandClientStatePtr {
                         focused_window.handle_input(input);
                     }
                     wl_keyboard::KeyState::Released if !keysym.is_modifier_key() => {
-                        let input = PlatformInput::KeyUp(KeyUpEvent {
-                            keystroke: keystroke_from_xkb(keymap_state, state.modifiers, keycode),
-                        });
+                        let mut keystroke = keystroke_from_xkb(keymap_state, state.modifiers, keycode);
+                        if let Some(pressed) = state.pressed_keys.remove(&key) {
+                            keystroke.key = pressed;
+                        }
+                        let input = PlatformInput::KeyUp(KeyUpEvent { keystroke });
 
                         if state.repeat.current_keycode == Some(keycode) {
                             state.repeat.current_keycode = None;

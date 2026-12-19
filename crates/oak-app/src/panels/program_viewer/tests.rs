@@ -333,11 +333,17 @@ async fn sync_frame_debug_and_interact_noops(cx: &mut TestAppContext) {
 			let keystroke = Keystroke::parse("a").expect("parse");
 			panel.forward_interact_key(true, &keystroke, cx);
 			panel.forward_interact_key(false, &keystroke, cx);
-			let _seconds = panel.playhead_seconds(cx);
+			assert_eq!(panel.interact_seconds(cx), 0.);
+			assert!(!panel.report_interact(14, cx));
+			assert!(panel.report_interact(9, cx));
+			assert!(panel.interact_error.as_ref().unwrap().contains("(9)"));
+			panel.dragging = Some(42);
+			panel.sync_frame(1., cx);
+			assert!(panel.interact_error.is_none() && panel.dragging.is_none());
 			// `displayed_frame` returns the raw frame without an
 			// overlay.
 			let frame = panel.engine.read(cx).cpu_frame(Monitor::Program, cx);
-			let displayed = panel.displayed_frame(&frame, cx);
+			let displayed = panel.displayed_frame(&frame, 1., cx);
 			assert!(std::sync::Arc::ptr_eq(&displayed, &frame));
 		});
 	});

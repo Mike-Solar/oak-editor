@@ -13,7 +13,7 @@ mod ofx_key {
 #[test]
 fn viewer_time_and_extent_are_safe_to_update() {
 	update_viewer_time(42.5, 10.0, 200.0);
-	update_project_extent(1280.0, 720.0);
+	clear_project();
 }
 
 #[test]
@@ -186,13 +186,13 @@ fn bgra_frame_roundtrips_to_f32_rgba() {
 // End-to-end with the minimal test plugin (cbits/oak_test_plugin.c)
 // ---------------------------------------------------------------------------
 
-const INTERACT_PLUGIN_ID: &str = "org.oak.test-plugin.interact";
+pub(crate) const INTERACT_PLUGIN_ID: &str = "org.oak.test-plugin.interact";
 /// The plugin records every interact action into the file this env var
 /// names.
 const MARKER_ENV: &str = "OAK_TEST_PLUGIN_INTERACT_MARKER";
 /// Serializes the process-global Host singleton across host-touching
 /// tests (the plugin cache is a process singleton with no lock).
-static HOST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+pub(crate) static HOST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// Saves the marker env var and restores it (including the was-unset
 /// case) on drop, so a panicking assertion cannot leak the redirect into
@@ -254,7 +254,7 @@ fn test_plugin_scan_dir() -> Option<std::path::PathBuf> {
 	Some(bundle.parent().unwrap().to_path_buf())
 }
 
-fn scan_interact_plugin() -> bool {
+pub(crate) fn scan_interact_plugin() -> bool {
 	let Some(dir) = test_plugin_scan_dir() else {
 		println!("SKIP: minimal test plugin not built");
 		return false;
@@ -330,6 +330,29 @@ fn interact_e2e_lifecycle_and_event_forwarding() {
 	);
 	assert_eq!(interact.idle(), status::OK);
 
+	let ks = |k: &str| gpui_kit::Keystroke::parse(k).unwrap();
+	for k in ["x", "x", "space", "j", "k", "l", "ctrl-s"] {
+		forward_key(true, &ks(k), 5.);
+	}
+	forward_key(false, &ks("x"), 5.);
+	// Linux keeps the physical press key while the released character changes.
+	let mut shifted = ks("1");
+	shifted.key = "!".into();
+	shifted.key_char = Some("!".into());
+	forward_key(true, &shifted, 5.);
+	shifted.key_char = Some("1".into());
+	forward_key(false, &shifted, 5.);
+	for (k, c) in [("q", "雪"), ("w", "桃"), ("q", "雪")] {
+		let mut key = ks(k);
+		key.key_char = Some(c.into());
+		forward_key(true, &key, 5.);
+	}
+	forward_key(false, &ks("q"), 5.);
+	set_interact_focus(false, 5.);
+	forward_key(false, &ks("w"), 5.);
+	let mut key = ks("w");
+	key.key_char = Some("桃".into());
+	forward_key(true, &key, 5.);
 	// (4) clearing the selection destroys the interact.
 	sync_active_interact(None);
 	assert!(
@@ -355,6 +378,29 @@ fn interact_e2e_lifecycle_and_event_forwarding() {
 
 	let _ = std::fs::remove_file(&marker);
 
+	let trace: Vec<_> = lines
+		.iter()
+		.map(String::as_str)
+		.filter(|l| l.starts_with("key_") || *l == "blur")
+		.skip(2)
+		.collect();
+	assert_eq!(
+		trace,
+		[
+			"key_down sym=120 str=x",
+			"key_repeat sym=120 str=x",
+			"key_up sym=120 str=x",
+			"key_down sym=33 str=!",
+			"key_up sym=33 str=!",
+			"key_down sym=0 str=雪",
+			"key_down sym=0 str=桃",
+			"key_repeat sym=0 str=雪",
+			"key_up sym=0 str=雪",
+			"blur",
+			"key_down sym=0 str=桃",
+			"blur"
+		]
+	);
 	// Lifecycle reached the plugin, in order.
 	let seq = ["describe", "create", "destroy"];
 	let pos: Vec<usize> = seq
@@ -587,7 +633,7 @@ fn init_wiring_is_idempotent() {
 /// The app-layer interact management with a real plugin instance:
 /// re-targeting the same instance is a no-op, `note_interact_viewport`
 /// updates only the matching instance, and `draw_interact_composite`
-/// reports `None` for an inert viewport/frame (zero size, mismatch, no
+/// reports `None` for an inert viewport/frame (zero size, unavailable context, no
 /// CPU bytes) without touching GL.
 #[test]
 fn interact_viewport_tracking_and_composite_early_returns() {
@@ -626,12 +672,17 @@ fn interact_viewport_tracking_and_composite_early_returns() {
 		width: 0.0,
 		height: 0.0,
 		pixel_scale: (1.0, 1.0),
+		render_scale: (1., 1.),
 	};
 	assert!(draw_interact_composite(handle, &interact, &zero, 0.0, &base).is_none());
 
-	// Viewport/frame size mismatch.
+	// A missing GL context must leave the previous viewport untouched.
 	let mismatch = InteractViewport::at_frame_size(4, 4);
-	assert!(draw_interact_composite(handle, &interact, &mismatch, 0.0, &base).is_none());
+	assert!(composite_with_context(handle, &interact, &mismatch, 0., &base, || None).is_none());
+	assert_eq!(active_interact().unwrap().2, vp);
+	if let Some(image) = draw_interact_composite(handle, &interact, &mismatch, 0., &base) {
+		assert_eq!(image.size(0).width.0, 4);
+	}
 
 	// A base image without CPU bytes.
 	let empty = RenderImage::new(smallvec::SmallVec::<[image::Frame; 1]>::new());
@@ -657,4 +708,102 @@ fn interact_viewport_tracking_and_composite_early_returns() {
 	);
 
 	quercus_engine_rs::ofx::shutdown();
+}
+
+#[test]
+fn interact_label_uses_display_grid() {
+	use crate::widgets::viewer::{PictureRect, ViewerZoom};
+	let _lock = HOST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+	if !scan_interact_plugin() {
+		return;
+	}
+	let marker = marker_path("labels");
+	let _ = std::fs::remove_file(&marker);
+	let _env = MarkerEnvGuard::set(&marker);
+	let inst = quercus_engine_rs::ofx::Instance::create(INTERACT_PLUGIN_ID, None).unwrap();
+	sync_active_interact(Some(inst.id()));
+	let (id, interact, _) = active_interact().unwrap();
+	let base = super::super::frames::f32_rgba_to_bgra_image(48, 32, &vec![0.; 48 * 32 * 4]);
+	for (zoom, device, scale) in [(ViewerZoom::Fit, 1., 1), (ViewerZoom::Level(7), 2., 4)] {
+		let r = PictureRect::new((96., 80.), (96., 64.), zoom, (3., -5.)).unwrap();
+		let mut v = InteractViewport::displayed(r, (96., 64.), device).unwrap();
+		v.render_scale = (0.5, 0.5);
+		let (u, y) = r
+			.uv(r.left + r.width / 3., r.top + r.height * 44. / 64.)
+			.unwrap();
+		assert_eq!(r.uv(r.left - 1., r.top), None);
+		if std::env::var_os("OAK_GPU_TESTS").is_none() {
+			continue;
+		}
+		let image = draw_interact_composite(id, &interact, &v, 0., &base).expect("GL label");
+		let w = v.width as usize;
+		let x = w / 3;
+		let top = (v.height * 44. / 64.) as usize;
+		assert!((top-19..top).any(|y|(x..x+30).any(|x|image.as_bytes(0).unwrap()[4*(y*w+x)+2]>160)),"{:?}",read_marker(&marker));
+		interact.pen_down((u as f64 * v.width, y as f64 * v.height), 0.);
+		interact.pen_up((u as f64 * v.width, y as f64 * v.height), 0.);
+		let lines = read_marker(&marker);
+		assert!(lines.contains(&"preview 0.5x0.5".into()));
+		assert!(
+			lines.ends_with(&[
+				format!("pen_down vp={x},{} canon=32,20 pressure=1", 20 * scale),
+				format!("pen_up vp={x},{} canon=32,20 pressure=0", 20 * scale)
+			]),
+			"{lines:?}"
+		);
+	}
+	sync_active_interact(None);
+	drop(inst);
+	quercus_engine_rs::ofx::shutdown();
+}
+
+#[test]
+fn ofx_operations_use_display_geometry_and_node_time() {
+	if std::env::var_os("OAK_GPU_TESTS").is_none() {
+		return;
+	}
+	use crate::widgets::viewer::{PictureRect, ViewerZoom};
+	use quercus_engine_rs::ofx::{Instance, OfxProjectMetadata, set_project_metadata};
+	let _guard = HOST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+	assert!(scan_interact_plugin());
+	let marker = marker_path("operations");
+	let _ = std::fs::remove_file(&marker);
+	let _env = MarkerEnvGuard::set(&marker);
+	set_project_metadata(OfxProjectMetadata {
+		width: 96.,
+		height: 64.,
+		extent_width: 96.,
+		extent_height: 64.,
+		pixel_aspect_ratio: 1.5,
+		offset_x: 3.,
+		offset_y: 4.,
+		frame_rate: 25.,
+		effect_duration: 10.,
+		interactive: true,
+	});
+	for kind in ["tracker", "paint"] {
+		let instance = Instance::create(&format!("org.quercus.test-plugin.{kind}"), None).unwrap();
+		sync_active_interact(Some(instance.id()));
+		let (id, ui, _) = active_interact().unwrap();
+		let base = super::super::frames::f32_rgba_to_bgra_image(32, 32, &vec![0.; 32 * 32 * 4]);
+		for (zoom, device, time) in [(ViewerZoom::Fit, 1., 1.), (ViewerZoom::Level(7), 2., 2.)] {
+			let rect = PictureRect::new((96., 80.), (96., 64.), zoom, (3., -5.)).unwrap();
+			let mut vp = InteractViewport::displayed(rect, (96., 64.), device).unwrap();
+			vp.render_scale = (0.5, 0.5);
+			assert!(draw_interact_composite(id, &ui, &vp, time, &base).is_some());
+			let (u, y) = rect
+				.uv(rect.left + rect.width / 2., rect.top + rect.height * 0.75)
+				.unwrap();
+			let point = (u as f64 * vp.width, y as f64 * vp.height);
+			assert_eq!(ui.pen_down(point, time), 0);
+			assert_eq!(ui.pen_up(point, time), 0);
+			let lines = read_marker(&marker);
+			assert!(
+				lines.contains(&format!("operation 51 20 {}", (time * 25.) as i32)),
+				"{kind} {lines:?}"
+			);
+		}
+		sync_active_interact(None);
+	}
+	clear_project();
 }

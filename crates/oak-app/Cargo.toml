@@ -20,6 +20,7 @@
 
 [package]
 name = "oak-app"
+default-run = "oak-editor"
 version.workspace = true
 edition = "2024"
 description = "Oak Video Editor"
@@ -129,7 +130,7 @@ image = "0.25"
 # https://docs.crabnebula.dev/packager/configuration/).
 #
 # Binaries are resolved relative to `target/<profile>` (oak-editor is the
-# main binary; oak-cli is bundled alongside). They must exist
+# main binary; oak-cli and quercus-worker are bundled alongside). They must exist
 # before packaging runs — `cargo packager` does NOT build the app itself, so
 # CD builds with `cargo build --release` first.
 #
@@ -169,4 +170,5 @@ resources = [
 binaries = [
     { path = "oak-editor", main = true },
     { path = "oak-cli", main = false },
+    { path = "quercus-worker", main = false },
 ]

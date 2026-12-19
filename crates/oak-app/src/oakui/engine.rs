@@ -653,6 +653,11 @@ pub trait AppEngine:
 		Vec::new()
 	}
 
+	/// Last refused editor operation, cleared by a successful edit.
+	fn edit_error(&self) -> Option<&str> {
+		None
+	}
+
 	/// The effect types the user can add to the selected clip's chain — the
 	/// factory entries flagged `video_effect` and not hidden from the create
 	/// menu, plus every runtime-registered OpenFX plugin entry (grouped by
@@ -731,6 +736,27 @@ pub trait AppEngine:
 		Err("effect params not supported".into())
 	}
 
+	/// Set both endpoint modes on the selected animation track.
+	fn set_extrapolation(
+		&mut self,
+		_effect: EffectId,
+		_id: &str,
+		_pre: quercus_engine_rs::edit::Extrapolation,
+		_post: quercus_engine_rs::edit::Extrapolation,
+		_cx: &mut Context<Self>,
+	) {
+	}
+	fn can_copy_animation(&self) -> bool {
+		false
+	}
+	fn copy_animation(
+		&mut self,
+		_effect: EffectId,
+		_input: &str,
+		_frame: Frame,
+		_cx: &mut Context<Self>,
+	) {
+	}
 	/// Inserts or updates a keyframe on `input_id` at `frame` (undoable).
 	/// Default: unsupported.
 	#[allow(clippy::too_many_arguments)]
@@ -788,15 +814,43 @@ pub trait AppEngine:
 		Err("effect push button not supported".into())
 	}
 
-	/// The plugin instance handle (the oakplugin registry key) of the OFX
+	/// Mirrors actual dock and floating-window membership, including
+	/// retained panels that are currently closed.
+	fn set_ofx_viewer_attached(&mut self, _attached: bool) {}
+	/// Render or worker errors for the current Program frame.
+	fn program_render_error(&self, _cx: &App) -> Option<String> {
+		None
+	}
+
+	/// Canonical width and height of the program picture.
+	fn program_extent(&self) -> Option<(f32, f32)> {
+		self.current_sequence()
+			.map(|seq| (seq.format.width as f32, seq.format.height as f32))
+	}
+
+	/// Is the picture the actual frame at the current playhead?
+	fn ofx_frame_current(&self, _image: &Arc<RenderImage>, _cx: &App) -> bool {
+		false
+	}
+
+	/// The plugin instance handle and node-local time in seconds of the OFX
 	/// effect the program viewer's interact should target — the inspector's
 	/// current selection, i.e. the first expanded OFX plugin card in the
 	/// selected clip's chain. `None` when there is no candidate (no
 	/// project, no selected clip, no expanded plugin card). The program
 	/// viewer feeds this to `oakui::ofx::sync_active_interact`; the default
 	/// keeps engines without a plugin selection inert.
-	fn ofx_interact_target(&self, _cx: &App) -> Option<u64> {
+	fn ofx_interact_target(&self, _cx: &App) -> Option<(u64, f64)> {
 		None
+	}
+
+	/// Live instance and local seconds for an expanded, selected effect.
+	fn ofx_control_target(&self, _effect: EffectId, _cx: &App) -> Option<(u64, f64)> {
+		None
+	}
+	/// Refresh a plugin write-back already recorded by Quercus.
+	fn ofx_control_changed(&mut self, _finished: bool, cx: &mut Context<Self>) {
+		cx.notify()
 	}
 
 	/// Applies a node-editor edit request to the engine's model.
@@ -1645,6 +1699,14 @@ pub trait AppEngine:
 	fn set_waveform_mode(&mut self, mode: i32, cx: &mut Context<Self>) {
 		super::settings::set_waveform_mode(mode);
 		let _ = cx;
+	}
+
+	/// Real projects render a fresh F32 ticket. Synthetic viewers use save_frame.
+	fn program_capture(
+		&self,
+		_cx: &App,
+	) -> Option<Result<super::renderops::ProgramCapture, String>> {
+		None
 	}
 
 	/// Saves `monitor`'s current CPU frame as a BGRA PNG at `path` and

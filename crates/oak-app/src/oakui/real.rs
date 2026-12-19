@@ -206,6 +206,7 @@ struct FullResEntry {
 /// fill, and the identity of the in-flight background job.
 #[derive(Default)]
 struct MonitorFrameCache {
+	draft: bool,
 	/// The last proxy render (immediate display path).
 	proxy: Option<ProxyEntry>,
 	/// The last full-resolution fill (replaces the proxy when its frame
@@ -215,13 +216,32 @@ struct MonitorFrameCache {
 	/// one job runs per monitor; the drain re-schedules when the playhead
 	/// moves while a job is in flight.
 	pending: Option<(i64, u64)>,
+	failed: Option<(i64, String)>,
+	cancellation: Option<CancelFill>,
 	/// Last successfully displayed image. A transient preview-slot miss
 	/// (prefetch gap, loop wrap) must not flash the synthetic color bars;
 	/// keep showing the previous frame until the next one lands.
 	last: Option<Arc<RenderImage>>,
 }
 
+/// Dropping a monitor cache or retiring its pending frame never joins the SDK task.
+struct CancelFill(quercus_engine_rs::task::TaskCancellation);
+impl Drop for CancelFill {
+	fn drop(&mut self) {
+		self.0.cancel();
+	}
+}
+
 impl MonitorFrameCache {
+	fn matches_display(&self, frame: i64, image: &Arc<RenderImage>) -> bool {
+		self.proxy
+			.as_ref()
+			.is_some_and(|p| p.frame == frame && Arc::ptr_eq(&p.image, image))
+			|| self
+				.full
+				.as_ref()
+				.is_some_and(|p| p.frame == frame && Arc::ptr_eq(&p.image, image))
+	}
 	/// The image to display for `frame`: the full-resolution fill when the
 	/// worker has landed it, else the proxy frame, else None.
 	fn image_for(&self, frame: i64) -> Option<&Arc<RenderImage>> {
@@ -245,7 +265,10 @@ impl MonitorFrameCache {
 		// Proxy stays primary while playing (a full-res render would fight
 		// the moving playhead); a cached fill or an in-flight job mean no
 		// new job (the drain re-schedules once the job lands).
-		!playing && self.pending.is_none() && !self.full.as_ref().is_some_and(|f| f.frame == frame)
+		!playing
+			&& self.failed.as_ref().is_none_or(|(f, _)| *f != frame)
+			&& self.pending.is_none()
+			&& !self.full.as_ref().is_some_and(|f| f.frame == frame)
 	}
 
 	/// Installs a completed full-res frame. Returns false — and keeps the
@@ -257,6 +280,7 @@ impl MonitorFrameCache {
 			return false;
 		}
 		self.pending = None;
+		self.failed = None;
 		self.full = Some(FullResEntry { frame, image });
 		true
 	}
@@ -305,6 +329,10 @@ const LOOP_CACHE_FRAMES: i64 = 24;
 /// thread, but all rendering and waiting stays on engine workers.
 #[derive(Default)]
 struct PreviewWindow {
+	draft: bool,
+	raster: (i32, i32),
+	/// Terminal errors stay submitted until seek, eviction or invalidation.
+	failures: BTreeMap<i64, String>,
 	/// The node identity the window renders (sequence / footage).
 	sequence: u64,
 	/// The render-params generation the window was built for (bumped on
@@ -573,8 +601,8 @@ struct FullResEvent {
 	frame: i64,
 	/// The job's generation (see [`FullResRequest`]).
 	generation: u64,
-	/// The rendered viewer image.
-	image: Arc<RenderImage>,
+	/// Always report terminal outcomes to retire the matching request.
+	image: Result<Arc<RenderImage>, String>,
 }
 
 // ---------------------------------------------------------------------------
@@ -1149,6 +1177,8 @@ pub struct RealEngine {
 	pub source_clock: Entity<RealClock>,
 	/// The program monitor's clock.
 	pub program_clock: Entity<RealClock>,
+	ofx_attached: bool,
+	program_extent: Option<(f32, f32)>,
 	/// The timeline snapshot (rebuilt on open/edit).
 	tracks: Vec<RealTrack>,
 	/// Timeline waveform cache (M12 P4), created lazily at the current
@@ -1177,6 +1207,8 @@ pub struct RealEngine {
 	/// here because `EffectData` is a pure read and expansion is not
 	/// undoable).
 	expanded_effects: BTreeSet<u64>,
+	edit_error: Option<String>,
+	param_drag_open: bool,
 	/// Whether the program monitor is playing (mirrors the clock; kept here
 	/// because the audio-meter data source has no `App` to read the clock).
 	program_playing: bool,
@@ -1268,7 +1300,10 @@ pub struct RealEngine {
 	/// (without it a resync retriggers every tick while the fresh chunks
 	/// are still rendering).
 	last_audio_resync: Option<std::time::Instant>,
-	/// Debounced graph-snapshot upload: the last undo revision the workers
+	/// Independent of undo position, which can repeat across undo branches.
+	snapshot_revision: u64,
+	snapshot_failed: bool,
+	/// Debounced graph-snapshot upload: the pending revision the workers
 	/// were told about, and the time the latest push was requested. Rapid
 	/// edits (multicam switching) coalesce into ONE serialization + worker
 	/// load instead of blocking the UI tick on every edit (the "switch
@@ -1277,6 +1312,7 @@ pub struct RealEngine {
 	last_snapshot_push: Option<std::time::Instant>,
 }
 
+mod effect_time;
 impl RealEngine {
 	/// Render one tick's worth of audio at the program playhead and queue
 	/// it for playback (each chunk is mixed on an SDK engine worker — see
@@ -1521,6 +1557,8 @@ impl RealEngine {
 			sequence_info: None,
 			source_clock: cx.new(|_cx| RealClock::new(rate)),
 			program_clock: cx.new(|_cx| RealClock::new(rate)),
+			ofx_attached: false,
+			program_extent: None,
 			tracks: Vec::new(),
 			waveforms: Mutex::new(None),
 			selected_item: None,
@@ -1529,6 +1567,8 @@ impl RealEngine {
 			selected_graph_node: None,
 			clipboard: Vec::new(),
 			expanded_effects: BTreeSet::new(),
+			edit_error: None,
+			param_drag_open: false,
 			program_playing: false,
 			meter_phase: 0,
 			cpu_frame_cache: Mutex::new(HashMap::new()),
@@ -1557,6 +1597,8 @@ impl RealEngine {
 			audio_playback: None,
 			last_audio_resync: None,
 			pending_snapshot: None,
+			snapshot_revision: 0,
+			snapshot_failed: false,
 			last_snapshot_push: None,
 		}
 	}
@@ -1646,51 +1688,35 @@ impl RealEngine {
 		graphops::sequence_set_playhead(project, seq, graphops::ts_to_rational(frame, tb));
 	}
 
-	/// Ready proxies determine the preview size; without one, the sequence
-	/// determines it.
+	/// Request a sequence-relative raster. The SDK clamps it against the
+	/// proxies actually covering this frame. A bin selection or viewer zoom
+	/// must never choose the program monitor's render resolution.
 	fn proxy_render_size(&self, monitor: Monitor) -> Option<(i32, i32)> {
-		if super::renderops::use_proxy_media() {
-			let session = self.editor_session()?;
-			let candidates: Vec<u64> = match monitor {
-				Monitor::Source => vec![self.selected_footage_node()?.raw()],
-				Monitor::Program => session
-					.snapshot()
-					.footages
-					.into_iter()
-					.map(|footage| footage.id.raw())
-					.collect(),
-			};
-			for id in candidates {
-				if self.proxy_state(id) != Some(super::engine::ProxyMediaState::Ready) {
-					continue;
-				}
+		let info = self.sequence_info.as_ref()?;
+		let mut size = (info.format.width.max(1), info.format.height.max(1));
+		if matches!(monitor, Monitor::Source) && super::renderops::use_proxy_media() {
+			let id = self.selected_footage_node()?.raw();
+			if self.proxy_state(id) == Some(super::engine::ProxyMediaState::Ready) {
 				let params = self.proxy_effective_params(id);
 				if params.width > 0 && params.height > 0 {
-					return Some((params.width, params.height));
+					size = (params.width as u32, params.height as u32);
+				} else if let Some(media) = self
+					.editor_session()?
+					.project()
+					.footage_video_params(self.selected_footage_node()?, 0)
+				{
+					let d = params.divider.max(1);
+					size = (
+						(media.width / d).max(2) as u32,
+						(media.height / d).max(2) as u32,
+					);
 				}
-				let divider = params.divider.max(1);
-				let (width, height) = if let Some(node) = self.selected_footage_node() {
-					session
-						.project()
-						.footage_video_params(node, 0)
-						.map(|params| (params.width, params.height))
-						.unwrap_or((
-							self.sequence_info.as_ref()?.format.width as i32,
-							self.sequence_info.as_ref()?.format.height as i32,
-						))
-				} else {
-					(
-						self.sequence_info.as_ref()?.format.width as i32,
-						self.sequence_info.as_ref()?.format.height as i32,
-					)
-				};
-				return Some(((width / divider).max(2), (height / divider).max(2)));
 			}
 		}
-		let info = self.sequence_info.as_ref()?;
-		Some((
-			info.format.width.max(1) as i32,
-			info.format.height.max(1) as i32,
+		Some(super::renderops::full_res_render_size(
+			size.0,
+			size.1,
+			self.playback_divider().max(1) as u32,
 		))
 	}
 
@@ -1733,60 +1759,14 @@ impl RealEngine {
 		})
 	}
 
-	/// Runs one background full-resolution render (the worker thread of
-	/// the full-res path) and reports the finished frame through `tx`. The
-	/// request owns a project `Arc`, so the render stays valid even when
-	/// the engine's project is dropped mid-flight (the drain discards the
-	/// stale completion).
-	fn full_res_worker(request: FullResRequest, tx: mpsc::Sender<FullResEvent>) {
-		let FullResRequest {
-			monitor,
-			frame,
-			generation,
-			project,
-			target,
-			width,
-			height,
-			tb,
-		} = request;
-		let mut event = None;
-		if super::renderops::ensure_render_manager() {
-			let rendered = match target {
-				FullResTarget::Sequence(seq) => super::renderops::render_sequence_frame(
-					&project,
-					seq,
-					frame,
-					tb,
-					width,
-					height,
-					Some(quercus_engine_rs::types::PixelFormat::F32),
-				),
-				FullResTarget::Footage(node) => super::renderops::render_footage_frame(
-					&project,
-					node,
-					frame,
-					tb,
-					width,
-					height,
-					Some(quercus_engine_rs::types::PixelFormat::F32),
-				),
-			};
-			if let Ok(rendered) = rendered {
-				// The SDK owns and releases backend resources; the app only
-				// converts the owned pixels for its long-lived display cache.
-				let image = rendered_to_owned_image(&rendered);
-				if let Some(image) = image {
-					event = Some(FullResEvent {
-						monitor,
-						frame,
-						generation,
-						image,
-					});
-				}
-			}
-		}
-		if let Some(event) = event {
-			let _ = tx.send(event);
+	/// Cancel this monitor without waiting and reject late results, even after
+	/// a rapid seek away from and back to the same frame.
+	fn retire_full_res(&mut self, monitor: Monitor) {
+		self.full_res_generation = self.full_res_generation.wrapping_add(1);
+		if let Some(entry) = self.cpu_frame_cache.lock().unwrap().get_mut(&monitor) {
+			entry.cancellation = None;
+			entry.pending = None;
+			entry.failed = None;
 		}
 	}
 
@@ -1814,14 +1794,50 @@ impl RealEngine {
 		let Some(request) = self.build_full_res_request(monitor, frame) else {
 			return;
 		};
-		self.cpu_frame_cache
-			.lock()
-			.unwrap()
-			.entry(monitor)
-			.or_default()
-			.pending = Some((frame, request.generation));
+		let FullResRequest {
+			monitor,
+			frame,
+			generation,
+			project,
+			target,
+			width,
+			height,
+			tb,
+		} = request;
+		let viewer = match target {
+			FullResTarget::Sequence(id) | FullResTarget::Footage(id) => id,
+		};
+		let task = super::renderops::submit_video_frame(
+			&project,
+			viewer,
+			frame,
+			tb,
+			width,
+			height,
+			Some(quercus_engine_rs::types::PixelFormat::F32),
+		);
+		{
+			let mut cache = self.cpu_frame_cache.lock().unwrap();
+			let entry = cache.entry(monitor).or_default();
+			entry.failed = None;
+			entry.pending = Some((frame, generation));
+			entry.cancellation = task.as_ref().ok().map(|t| CancelFill(t.cancellation()));
+		}
 		let tx = self.full_res_tx.lock().unwrap().clone();
-		std::thread::spawn(move || Self::full_res_worker(request, tx));
+		std::thread::spawn(move || {
+			let image = task
+				.and_then(super::renderops::wait_video_frame)
+				.and_then(|rendered| {
+					rendered_to_owned_image(&rendered)
+						.ok_or_else(|| "Failed to read the rendered image".to_string())
+				});
+			let _ = tx.send(FullResEvent {
+				monitor,
+				frame,
+				generation,
+				image,
+			});
+		});
 	}
 
 	/// Installs completed full-res frames into the cache, discarding stale
@@ -1831,11 +1847,20 @@ impl RealEngine {
 		let mut cache = self.cpu_frame_cache.lock().unwrap();
 		let rx = self.full_res_rx.lock().unwrap();
 		while let Ok(event) = rx.try_recv() {
-			cache.entry(event.monitor).or_default().install_full_res(
-				event.frame,
-				event.generation,
-				event.image,
-			);
+			let entry = cache.entry(event.monitor).or_default();
+			if entry.pending == Some((event.frame, event.generation)) {
+				entry.cancellation = None;
+			}
+			match event.image {
+				Ok(image) => {
+					entry.install_full_res(event.frame, event.generation, image);
+				}
+				Err(error) if entry.pending == Some((event.frame, event.generation)) => {
+					entry.pending = None;
+					entry.failed = Some((event.frame, error));
+				}
+				Err(_) => {}
+			}
 		}
 	}
 
@@ -2082,14 +2107,21 @@ impl RealEngine {
 		);
 		window.last_playhead = Some(playhead);
 		window.seek_generation = self.preview_seek_generation;
-		if window.sequence != node_id || window.generation != self.preview_generation || jumped {
+		let changed = window.sequence != node_id
+			|| window.generation != self.preview_generation
+			|| window.raster != (width, height)
+			|| window.draft != playing;
+		if changed || jumped {
 			for (_, task) in std::mem::take(&mut window.requests) {
 				task.cancel();
 				window.retired.push(task);
 			}
 			stale_slots.extend(std::mem::take(&mut window.slots).into_values());
 			window.submitted.clear();
-			if window.sequence != node_id || window.generation != self.preview_generation {
+			window.failures.clear();
+			if changed {
+				window.raster = (width, height);
+				window.draft = playing;
 				window.loop_cache.clear();
 			}
 			window.sequence = node_id;
@@ -2114,6 +2146,7 @@ impl RealEngine {
 		// being displayed); the just-displayed frame was already consumed by
 		// `cpu_frame`. Prune the submitted set the same way.
 		let keep_from = (playhead - 2).max(0);
+		window.failures.retain(|&f, _| f >= keep_from);
 		let stale: Vec<i64> = window
 			.slots
 			.keys()
@@ -2143,14 +2176,25 @@ impl RealEngine {
 			let Some(task) = window.requests.remove(&frame) else {
 				continue;
 			};
-			if task.state() == quercus_engine_rs::task::TaskState::Succeeded {
-				if let Some(frame_data) = task.take_video() {
-					window.slots.insert(frame, frame_data);
-				} else {
-					window.submitted.remove(&frame);
-				}
-			} else {
+			use quercus_engine_rs::task::TaskState;
+			if frame < keep_from || frame >= end || task.state() == TaskState::Cancelled {
 				window.submitted.remove(&frame);
+				continue;
+			}
+			if task.state() == TaskState::Succeeded
+				&& let Some(data) = task.take_video()
+			{
+				window.slots.insert(frame, data);
+			} else {
+				let error = task.error();
+				window.failures.insert(
+					frame,
+					if error.is_empty() {
+						"Preview task returned no frame".into()
+					} else {
+						error
+					},
+				);
 			}
 		}
 		// Hard cap on the number of live preview tasks. The forward window
@@ -2169,25 +2213,42 @@ impl RealEngine {
 		drop(stale_slots);
 
 		for frame in new_frames {
-			let Ok(task) = super::renderops::submit_playback_video_frame(
-				&project,
-				node,
-				frame,
-				tb,
-				width,
-				height,
-				Some(quercus_engine_rs::types::PixelFormat::F32),
-				playhead,
-				self.preview_generation,
-			) else {
-				continue;
+			let task = if playing {
+				super::renderops::submit_playback_video_frame(
+					&project,
+					node,
+					frame,
+					tb,
+					width,
+					height,
+					Some(quercus_engine_rs::types::PixelFormat::F32),
+					playhead,
+					self.preview_generation,
+				)
+			} else {
+				super::renderops::submit_video_frame(
+					&project,
+					node,
+					frame,
+					tb,
+					width,
+					height,
+					Some(quercus_engine_rs::types::PixelFormat::F32),
+				)
 			};
 			let mut windows = self
 				.preview_windows
 				.lock()
 				.unwrap_or_else(|e| e.into_inner());
 			let window = windows.entry(monitor).or_default();
-			window.requests.insert(frame, task);
+			match task {
+				Ok(task) => {
+					window.requests.insert(frame, task);
+				}
+				Err(error) => {
+					window.failures.insert(frame, error);
+				}
+			}
 			window.submitted.insert(frame);
 		}
 	}
@@ -2195,7 +2256,7 @@ impl RealEngine {
 	/// Converts a cached SDK frame into the viewer image and matching scopes.
 	///
 	/// `monitor` selects the program sequence or the source monitor's selected
-	/// footage, and `frame` is the requested timeline frame; the nearest ready
+	/// footage. A paused viewer accepts only the requested frame. During playback the nearest ready
 	/// slot in that monitor's pre-render window is consumed (removed from the
 	/// window) and converted through `RenderedFrame::to_display`. For the
 	/// program monitor, consumed frames inside the first `LOOP_CACHE_FRAMES`
@@ -2208,7 +2269,9 @@ impl RealEngine {
 		&self,
 		monitor: Monitor,
 		frame: Frame,
+		playing: bool,
 	) -> Option<(
+		i64,
 		Arc<RenderImage>,
 		Option<ScopeData>,
 		Option<quercus_engine_rs::preview_video::VideoFrame>,
@@ -2219,15 +2282,29 @@ impl RealEngine {
 			Monitor::Source => self.selected_footage_node()?,
 		};
 		let node_id = node.raw();
+		let raster = self.proxy_render_size(monitor)?;
 		let mut windows = self
 			.preview_windows
 			.lock()
 			.unwrap_or_else(|e| e.into_inner());
 		let window = windows.get_mut(&monitor)?;
-		if window.sequence != node_id || window.generation != self.preview_generation {
+		if window.sequence != node_id
+			|| window.generation != self.preview_generation
+			|| window.draft != playing
+			|| window.raster != raster
+		{
 			return None;
 		}
-		let slot_frame = nearest_ready_preview_frame(&window.slots, frame.0)?;
+		if window.failures.contains_key(&frame.0)
+			|| window.seek_generation != self.preview_seek_generation
+		{
+			return None;
+		}
+		let slot_frame = if playing {
+			nearest_ready_preview_frame(&window.slots, frame.0)?
+		} else {
+			frame.0
+		};
 		if monitor == Monitor::Program && slot_frame >= 0 && slot_frame < LOOP_CACHE_FRAMES {
 			if let Some(slot) = window.slots.get(&slot_frame) {
 				window.loop_cache.insert(slot_frame, slot.clone());
@@ -2240,7 +2317,12 @@ impl RealEngine {
 		};
 		let scope_source = Some(slot.clone());
 		let rendered = super::renderops::RenderedFrame::Sdk(slot);
-		let (image, scope, samples) = rendered.to_display()?;
+		let Some((image, scope, samples)) = rendered.to_display() else {
+			window
+				.failures
+				.insert(slot_frame, "Could not read preview pixels".into());
+			return None;
+		};
 		if std::env::var_os("OAK_DEBUG_PREVIEW").is_some() {
 			let ms = _t0.elapsed().as_millis();
 			if ms > 20 {
@@ -2250,7 +2332,7 @@ impl RealEngine {
 		if let Some(samples) = samples {
 			super::gpu::register_display_frame(image.id.0, width, height, &samples);
 		}
-		Some((Arc::new(image), scope, scope_source))
+		Some((slot_frame, Arc::new(image), scope, scope_source))
 	}
 
 	/// Cancels every monitor's pre-render window and drops its owned frames.
@@ -2265,7 +2347,9 @@ impl RealEngine {
 				window.retired.push(task);
 			}
 			window.submitted.clear();
+			window.failures.clear();
 			window.slots.clear();
+			window.loop_cache.clear();
 		}
 	}
 
@@ -2285,6 +2369,7 @@ impl RealEngine {
 			window.retired.push(task);
 		}
 		window.submitted.clear();
+		window.failures.clear();
 		window.slots.clear();
 	}
 
@@ -2883,22 +2968,22 @@ impl RealEngine {
 	}
 
 	/// M16 S1 graph mode: pushes the current project state to the worker
-	/// pool (snapshot serialized once per undo-stack revision; the worker
+	/// pool (snapshot serialized once per edit burst; the worker
 	/// renders node-graph tickets from it).
 	fn push_graph_snapshot(&mut self) {
 		// Debounced: record the wanted revision, flush on the next tick
 		// after the debounce window (or immediately when no edit raced
 		// recently). Rapid edits coalesce instead of serializing +
 		// uploading the whole project snapshot on every keystroke.
-		let revision = quercus_engine_rs::node::undo_index().max(0) as u64;
-		self.pending_snapshot = Some(revision);
+		self.snapshot_revision = self.snapshot_revision.wrapping_add(1);
+		self.pending_snapshot = Some(self.snapshot_revision);
 	}
 
 	/// Flushes the pending snapshot upload when the debounce window passed
 	/// (called from the engine tick; the window lets a burst of edits
 	/// coalesce into one serialization + one worker load).
 	fn flush_snapshot_if_due(&mut self, cx: &mut Context<Self>) {
-		let Some(revision) = self.pending_snapshot.take() else {
+		let Some(revision) = self.pending_snapshot else {
 			return;
 		};
 		let due = match self.last_snapshot_push {
@@ -2911,17 +2996,18 @@ impl RealEngine {
 		let Some(project) = self.project.clone() else {
 			return;
 		};
-		if quercus_engine_rs::render::manager_set_graph_snapshot(&project, revision) {
-			{
-				// Every frame rendered since the edit went through workers
-				// holding the STALE snapshot (the debounce window — the
-				// proxy that just landed in the cache, a full-res fill,
-				// the pre-render window). Drop them so the next paint
-				// re-renders from the fresh snapshot; otherwise a paused
-				// viewer keeps the pre-edit picture until the playhead
-				// moves (the "edits only show during playback" report).
-				self.invalidate_rendered_frames();
-			}
+		self.snapshot_failed =
+			!quercus_engine_rs::render::manager_set_graph_snapshot(&project, revision);
+		if !self.snapshot_failed {
+			self.pending_snapshot = None;
+			// Every frame rendered since the edit went through workers
+			// holding the STALE snapshot (the debounce window — the
+			// proxy that just landed in the cache, a full-res fill,
+			// the pre-render window). Drop them so the next paint
+			// re-renders from the fresh snapshot; otherwise a paused
+			// viewer keeps the pre-edit picture until the playhead
+			// moves (the "edits only show during playback" report).
+			self.invalidate_rendered_frames();
 		}
 		self.last_snapshot_push = Some(std::time::Instant::now());
 		cx.notify();
@@ -2977,7 +3063,9 @@ impl RealEngine {
 		// The inline (test) render backend's node-graph source: the live
 		// project, so preview frames evaluate through the traverser just
 		// like the worker pool's process snapshot does.
-		let _ = quercus_engine_rs::render::manager_set_inline_project(&project);
+		if super::renderops::ensure_render_manager() {
+			let _ = quercus_engine_rs::render::manager_set_inline_project(&project);
+		}
 
 		// Footage loaded from a file may lack stream metadata (C++ projects
 		// have no `<streams>` segment; older Rust saves predate the probe
@@ -3016,6 +3104,16 @@ impl RealEngine {
 	/// cleared FIRST: its commands reference the marker/workarea
 	/// auxiliaries, so they must be gone before those handles release.
 	fn drop_project(&mut self) {
+		self.pending_snapshot = None;
+		self.snapshot_failed = false;
+		self.last_snapshot_push = None;
+		self.last_display
+			.lock()
+			.unwrap_or_else(|e| e.into_inner())
+			.clear();
+		self.detach_effects();
+		self.clipboard.clear();
+		crate::oakui::ofx::clear_project();
 		quercus_engine_rs::node::undo_clear();
 		quercus_engine_rs::render::manager_clear_graph_snapshot();
 		set_live_session(None);
@@ -3064,7 +3162,39 @@ impl RealEngine {
 	/// Makes `seq` the current sequence for both the app widgets and the
 	/// live editor session, so commands that omit an explicit sequence act
 	/// on the one the user sees.
+	fn copy_selected(&mut self, clips: &[ClipId]) -> Result<(), String> {
+		let project = self.project.as_ref().ok_or("No project open")?;
+		let blocks = clips
+			.iter()
+			.map(|clip| graphops::id_of(clip.0).ok_or("Invalid selection"))
+			.collect::<Result<Vec<_>, _>>()?;
+		self.clipboard = graphops::copy_clips(project, &blocks)?;
+		Ok(())
+	}
+	fn cancel_effect_edit(&mut self) {
+		crate::panels::ofx_params::release_controls();
+		super::ofx::sync_active_interact(None);
+		if std::mem::take(&mut self.param_drag_open) {
+			quercus_engine_rs::node::undo_group_abort();
+			self.invalidate_rendered_frames();
+			self.push_graph_snapshot();
+		}
+	}
+	fn detach_effects(&mut self) {
+		self.cancel_effect_edit();
+		quercus_engine_rs::ofx::clear_viewer();
+		self.expanded_effects.clear();
+		self.edit_error = None;
+	}
 	fn activate_sequence(&mut self, seq: NodeId) {
+		if self.sequence != Some(seq) {
+			self.last_display
+				.lock()
+				.unwrap_or_else(|e| e.into_inner())
+				.remove(&Monitor::Program);
+			self.invalidate_rendered_frames();
+			self.detach_effects();
+		}
 		self.sequence = Some(seq);
 		if let Some(session) = &self.session {
 			let _ = session.set_current_sequence(seq);
@@ -3082,6 +3212,7 @@ impl RealEngine {
 	/// undo/redo.
 	fn refresh_sequence_info(&mut self) {
 		let (Some(project), Some(seq)) = (self.project.clone(), self.sequence) else {
+			crate::oakui::ofx::clear_project();
 			self.sequence_info = None;
 			return;
 		};
@@ -3092,8 +3223,13 @@ impl RealEngine {
 		let (width, height) = graphops::sequence_video_params(&project, seq)
 			.map(|(w, h, _)| (w.max(1) as u32, h.max(1) as u32))
 			.unwrap_or((1920, 1080));
-		let seconds = graphops::sequence_length(&project, seq);
-		let seconds = seconds.num as f64 / seconds.den.max(1) as f64;
+		// The OFX snapshot uses the exact frame rate, independent of the worker budget.
+		let metadata = crate::oakui::ofx::publish_project(&project, seq);
+		self.program_extent = metadata.as_ref().map(|m| (m.width as f32, m.height as f32));
+		let seconds = metadata.map(|m| m.effect_duration).unwrap_or_else(|| {
+			let length = graphops::sequence_length(&project, seq);
+			length.num as f64 / length.den.max(1) as f64
+		});
 		let length = Frame((seconds * rate.num as f64 / rate.den as f64).round() as i64);
 		self.sequence_info = Some(Sequence {
 			name: if name.is_empty() {
@@ -3117,23 +3253,43 @@ impl RealEngine {
 		// update re-expands it.
 		let fps = (rate.num as f64 / rate.den.max(1) as f64).round().max(1.0) as u32;
 		quercus_engine_rs::render::manager_set_workspace_size(width as i32, height as i32, fps);
-		// Stage 6b: keep the OFX normalised-coordinate default conversion in
-		// sync with the current sequence's extent.
-		crate::oakui::ofx::update_project_extent(width as f64, height as f64);
 	}
 
 	/// Stage 6b: refreshes the OFX timeline-suite fallback time snapshot
 	/// from the program monitor's playhead (seconds) and the sequence
 	/// length (the range bounds). Called on seek and on every tick.
 	fn update_ofx_viewer_time(&self, cx: &App) {
-		let fps = self.frame_rate().as_f64();
-		if fps <= 0.0 {
+		use crate::widgets::timeline::time::frame_to_seconds;
+		let length = self.sequence_length().0;
+		if !self.ofx_attached || self.sequence.is_none() || length <= 0 {
+			quercus_engine_rs::ofx::clear_viewer();
 			return;
 		}
-		let frame = self.clock_frame(Monitor::Program, cx).0;
-		let time = frame as f64 / fps;
-		let length = self.sequence_length().0 as f64 / fps;
-		crate::oakui::ofx::update_viewer_time(time, 0.0, length);
+		let rate = self.frame_rate();
+		let frame = self.clock_frame(Monitor::Program, cx);
+		super::ofx::update_viewer_time(
+			frame_to_seconds(frame, rate),
+			0.,
+			frame_to_seconds(Frame(length - 1), rate),
+		);
+	}
+
+	/// The SDK coalesces requests. Consume once per UI tick, before preview
+	/// submission, so playback, audio and the Inspector share the new clock.
+	fn poll_ofx_viewer(&mut self, cx: &mut Context<Self>) {
+		self.update_ofx_viewer_time(cx);
+		let Some(seconds) = quercus_engine_rs::ofx::take_viewer_seek() else {
+			return;
+		};
+		let length = self.sequence_length().0;
+		if length <= 0 || !seconds.is_finite() {
+			return;
+		}
+		let frame = crate::widgets::timeline::time::seconds_to_frame(self.frame_rate(), seconds);
+		let frame = Frame(frame.0.clamp(0, length - 1));
+		if self.clock_frame(Monitor::Program, cx) != frame {
+			self.request_frame(Monitor::Program, frame, cx);
+		}
 	}
 
 	/// Rebuilds the timeline snapshot (`self.tracks`) from the graph.
@@ -3400,6 +3556,19 @@ impl RealEngine {
 	/// card. Without a node-graph selection the timeline-selected clip
 	/// (the existing behavior) is the target.
 	fn inspector_selection(&self) -> (Option<ClipId>, Option<EffectId>) {
+		// Keep the primary OFX card available for the explicit copy-keys action.
+		// Other edits still target just the named clip.
+		if self.selected_graph_node.is_none()
+			&& self.selected_clips.len() > 1
+			&& let Some(first) = self.selected_clips.first()
+			&& let Some(s) = self.editor_session()
+			&& s.project()
+				.effect_chain(quercus_engine_rs::node::NodeId::from_raw(first.0))
+				.iter()
+				.any(|n| s.project().plugin_instance_handle(*n).is_some())
+		{
+			return (Some(*first), None);
+		}
 		let Some(project) = self.project_ref() else {
 			return (self.selected_clip, None);
 		};
@@ -3431,7 +3600,8 @@ impl RealEngine {
 					project.node_kind(block),
 					Some(
 						NodeKind::Clip
-							| NodeKind::Gap | NodeKind::Transition
+							| NodeKind::Gap
+							| NodeKind::Transition
 							| NodeKind::Adjustment
 					)
 				) {
@@ -3484,24 +3654,39 @@ impl RealEngine {
 		let project = self.project_ref().expect("session requires a project");
 		let mut out: Vec<Arc<dyn EffectData>> = Vec::new();
 		for node in chain {
+			if session.project().effect_input_id(node).is_none() {
+				continue;
+			}
 			let identity = node.raw();
 			let node = graphops::id_of(identity).expect("SDK and app share node identities");
 			let type_id = graphops::node_type_id(project, node);
 			// `name_of` covers both static (built-in) and dynamic (OpenFX
 			// plugin) factory entries.
+			let context = if type_id.starts_with("ofx:tracker:") {
+				Some("Tracker")
+			} else if type_id.starts_with("ofx:paint:") {
+				Some("Paint")
+			} else {
+				None
+			};
 			let title = quercus_engine_rs::effect::factory_name(&type_id)
 				.filter(|n| !n.is_empty())
 				.unwrap_or(type_id);
+			let title = context
+				.map(|kind| format!("{title} · {kind}"))
+				.unwrap_or(title);
 			let plugin_handle = super::effectchain::plugin_instance_handle(project, node);
 			// The OpenFX plugin badge: the persistent-message count (the
 			// simplified 徽标/计数 of stage 6b). Built-in effects show none.
 			let badge = plugin_handle.and_then(|handle| {
 				quercus_engine_rs::ofx::persistent_message_count(handle).filter(|count| *count > 0)
 			});
-			let subtitle = plugin_handle.map(|_| {
-				// A muted secondary line identifying the plugin effect as an
-				// OpenFX entry.
-				crate::i18n::tr("inspector.badge.openfx").to_string()
+			let subtitle = plugin_handle.map(|handle| {
+				badge
+					.and_then(|_| quercus_engine_rs::ofx::persistent_message(handle, 0))
+					.map(|message| message.content)
+					.filter(|text| !text.is_empty())
+					.unwrap_or_else(|| crate::i18n::tr("inspector.badge.openfx").to_string())
 			});
 			out.push(Arc::new(RealEffect {
 				id: EffectId(identity),
@@ -3518,6 +3703,7 @@ impl RealEngine {
 	/// Applies an edit command's result, then refreshes the snapshots and
 	/// repaints.
 	fn apply_edit(&mut self, result: Result<(), String>, what: &str, cx: &mut Context<Self>) {
+		self.edit_error = result.as_ref().err().cloned();
 		let ok = result.is_ok();
 		if let Err(error) = result {
 			println!("[real engine] {what} failed: {error}");
@@ -3557,6 +3743,12 @@ impl EngineGateway for RealEngine {
 	}
 
 	fn request_frame(&mut self, monitor: Monitor, frame: Frame, cx: &mut Context<Self>) {
+		// A newer user scrub supersedes a queued plugin request.
+		if monitor == Monitor::Program {
+			let _ = quercus_engine_rs::ofx::take_viewer_seek();
+		}
+
+		self.retire_full_res(monitor);
 		self.preview_seek_generation = self.preview_seek_generation.wrapping_add(1);
 		let length = self.sequence_length();
 		let clock = self.clock(monitor).clone();
@@ -3599,6 +3791,7 @@ impl EngineGateway for RealEngine {
 	}
 
 	fn pause(&mut self, monitor: Monitor, cx: &mut Context<Self>) {
+		self.retire_full_res(monitor);
 		self.preview_seek_generation = self.preview_seek_generation.wrapping_add(1);
 		self.cancel_preview_window(monitor);
 		let clock = self.clock(monitor).clone();
@@ -3613,6 +3806,12 @@ impl EngineGateway for RealEngine {
 	}
 
 	fn step(&mut self, monitor: Monitor, delta: i64, cx: &mut Context<Self>) {
+		if monitor == Monitor::Program {
+			let _ = quercus_engine_rs::ofx::take_viewer_seek();
+		}
+
+		self.retire_full_res(monitor);
+		self.preview_seek_generation = self.preview_seek_generation.wrapping_add(1);
 		let length = self.sequence_length();
 		let clock = self.clock(monitor).clone();
 		clock.update(cx, |clock, cx| {
@@ -3717,7 +3916,7 @@ impl EngineGateway for RealEngine {
 			self.stop_program_playback(cx);
 		}
 		self.mirror_program_playhead(cx);
-		self.update_ofx_viewer_time(cx);
+		self.poll_ofx_viewer(cx);
 		self.meter_phase = self.meter_phase.wrapping_add(1);
 		// M15 S2: pump the process dispatcher — ticket completions (the
 		// pre-render window, full-res fills, synchronous renders) are
@@ -3901,6 +4100,7 @@ impl AudioMeterDataSource for RealEngine {
 impl Drop for RealEngine {
 	/// Cancel outstanding SDK previews before their project owner disappears.
 	fn drop(&mut self) {
+		self.detach_effects();
 		self.cancel_preview_windows();
 		set_live_session(None);
 	}
@@ -3933,6 +4133,20 @@ impl AppEngine for RealEngine {
 		self.clock(monitor).read(cx).transport.frame()
 	}
 
+	fn program_capture(
+		&self,
+		cx: &App,
+	) -> Option<Result<super::renderops::ProgramCapture, String>> {
+		Some((|| {
+			super::renderops::ProgramCapture::request(
+				self.project_ref().ok_or("No open project")?,
+				self.sequence.ok_or("No sequence")?,
+				self.clock_frame(Monitor::Program, cx).0,
+				self.time_base().ok_or("Missing frame rate")?,
+				self.pending_snapshot,
+			)
+		})())
+	}
 	fn cpu_frame(&self, monitor: Monitor, cx: &App) -> Arc<RenderImage> {
 		let _t0 = std::time::Instant::now();
 		let frame = self.clock_frame(monitor, cx);
@@ -3948,11 +4162,21 @@ impl AppEngine for RealEngine {
 		// Land the current proxy first, even when its full-res fill won the
 		// race: scopes are tied to this proxy pass and must not starve behind
 		// the full-resolution cache hit.
-		let presented = self.preview_slot_frame(monitor, frame);
-		if let Some((image, scope, scope_source)) = presented {
+		let playing = self.clock(monitor).read(cx).transport.is_playing();
+		let entry = cache.entry(monitor).or_default();
+		if entry.draft != playing {
+			entry.draft = playing;
+			entry.proxy = None;
+		}
+		let presented = self.preview_slot_frame(
+			monitor,
+			frame,
+			self.clock(monitor).read(cx).transport.is_playing(),
+		);
+		if let Some((slot_frame, image, scope, scope_source)) = presented {
 			let entry = cache.entry(monitor).or_default();
 			entry.proxy = Some(ProxyEntry {
-				frame: frame.0,
+				frame: slot_frame,
 				image: image.clone(),
 				scope,
 				scope_source,
@@ -4136,11 +4360,19 @@ impl AppEngine for RealEngine {
 	}
 
 	fn set_selected_clips(&mut self, clips: Vec<ClipId>, cx: &mut Context<Self>) {
-		// The effect stack targets exactly one clip: an empty or
-		// multi-clip selection keeps the empty state (see
-		// `EffectStackDataSource::target_label`). The node graph follows:
+		// Timeline sends a sorted set. Keep the original inspector source when extending it.
+		let mut clips = clips;
+		if let Some(first) = self.selected_clips.first()
+			&& let Some(index) = clips.iter().position(|c| c == first)
+		{
+			clips[..=index].rotate_right(1);
+		}
+		// The node graph follows a single selected clip.
 		// while one clip is selected it shows (and highlights) that clip's
 		// context chain, so its block node becomes the graph selection.
+		if self.selected_clips != clips {
+			self.cancel_effect_edit();
+		}
 		self.selected_clip = (clips.len() == 1).then(|| clips[0]);
 		self.selected_clips = clips;
 		self.selected_graph_node = self.selected_clip.map(|clip| clip.0);
@@ -4166,6 +4398,9 @@ impl AppEngine for RealEngine {
 		}
 	}
 
+	fn edit_error(&self) -> Option<&str> {
+		self.edit_error.as_deref()
+	}
 	fn addable_effects(&self) -> Vec<crate::oakui::engine::EffectEntry> {
 		super::effectchain::addable_effects()
 	}
@@ -4245,14 +4480,21 @@ impl AppEngine for RealEngine {
 				}
 			})
 			.unwrap_or_else(|| quercus_engine_rs::types::Rational::new(0, 1));
-		Some(super::effectchain::params_from_sdk_at(
+		let clock = self.effect_clock(node);
+		let mut params = super::effectchain::params_from_sdk_at(
 			&snapshot,
 			&type_id,
 			Some(&project),
 			node,
-			Some(time),
+			Some(clock.map_or(time, |c| c.local(time))),
 			tb,
-		))
+		);
+		if let Some(c) = clock {
+			for p in &mut params {
+				c.present(p, tb);
+			}
+		}
+		Some(params)
 	}
 
 	fn effect_params_at(
@@ -4268,14 +4510,21 @@ impl AppEngine for RealEngine {
 		let type_id = project.node_type_id(node).unwrap_or_default();
 		let tb = self.effective_time_base();
 		let time = self.frame_to_sdk_time(frame);
-		Some(super::effectchain::params_from_sdk_at(
+		let clock = self.effect_clock(node);
+		let mut params = super::effectchain::params_from_sdk_at(
 			&snapshot,
 			&type_id,
 			Some(&project),
 			node,
-			Some(time),
+			Some(clock.map_or(time, |c| c.local(time))),
 			tb,
-		))
+		);
+		if let Some(c) = clock {
+			for p in &mut params {
+				c.present(p, tb);
+			}
+		}
+		Some(params)
 	}
 
 	fn set_effect_param(
@@ -4295,13 +4544,65 @@ impl AppEngine for RealEngine {
 		let frame = self.clock_frame(Monitor::Program, cx);
 		let tb = self.effective_time_base();
 		let time = self.frame_to_sdk_time(frame);
-		let result = super::effectchain::set_sdk_input_value_at_time(
-			&session, node, input_id, time, frame, tb, value,
+		let clock = self.effect_clock(node);
+		let time = super::effectchain::resolve_key_time_for_frame(
+			|t| clock.map_or(t, |c| c.display(t)),
+			&session,
+			node,
+			input_id,
+			clock.map_or(time, |c| c.local(time)),
+			frame,
+			tb,
 		);
+		let result =
+			super::effectchain::set_sdk_input_value_at_time(&session, node, input_id, time, value);
 		self.apply_edit(result.clone(), "set parameter", cx);
 		result
 	}
 
+	fn set_extrapolation(
+		&mut self,
+		effect: EffectId,
+		id: &str,
+		pre: quercus_engine_rs::edit::Extrapolation,
+		post: quercus_engine_rs::edit::Extrapolation,
+		cx: &mut Context<Self>,
+	) {
+		let Some(s) = self.editor_session() else {
+			return;
+		};
+		let (pre, post) = if self
+			.effect_clock(quercus_engine_rs::node::NodeId::from_raw(effect.0))
+			.is_some_and(|c| c.reversed())
+		{
+			(post, pre)
+		} else {
+			(pre, post)
+		};
+		let result = s
+			.execute(EditCommand::SetNodeExtrapolation {
+				node: quercus_engine_rs::node::NodeId::from_raw(effect.0),
+				input_id: id.into(),
+				element: -1,
+				pre,
+				post,
+			})
+			.map(|_| ());
+		self.apply_edit(result, "animation", cx);
+	}
+	fn can_copy_animation(&self) -> bool {
+		self.selected_clips.len() > 1
+	}
+	fn copy_animation(
+		&mut self,
+		effect: EffectId,
+		input: &str,
+		frame: Frame,
+		cx: &mut Context<Self>,
+	) {
+		let result = self.copy_animation_to_selection(effect, input, frame);
+		self.apply_edit(result, "animation", cx);
+	}
 	fn upsert_effect_keyframe(
 		&mut self,
 		effect: EffectId,
@@ -4322,13 +4623,24 @@ impl AppEngine for RealEngine {
 		let node = quercus_engine_rs::node::NodeId::from_raw(node.raw());
 		let tb = self.effective_time_base();
 		let time = self.frame_to_sdk_time(frame);
+		let clock = self.effect_clock(node);
+		let time = super::effectchain::resolve_key_time_for_frame(
+			|t| clock.map_or(t, |c| c.display(t)),
+			&session,
+			node,
+			input_id,
+			clock.map_or(time, |c| c.local(time)),
+			frame,
+			tb,
+		);
+		let (bezier_in, bezier_out) = clock.map_or((bezier_in, bezier_out), |c| {
+			c.handles(bezier_in, bezier_out, true)
+		});
 		let result = super::effectchain::upsert_sdk_keyframe(
 			&session,
 			node,
 			input_id,
 			time,
-			frame,
-			tb,
 			value,
 			interpolation,
 			bezier_in,
@@ -4356,8 +4668,17 @@ impl AppEngine for RealEngine {
 		let node = quercus_engine_rs::node::NodeId::from_raw(node.raw());
 		let tb = self.effective_time_base();
 		let time = self.frame_to_sdk_time(frame);
-		let result =
-			super::effectchain::remove_sdk_keyframe(&session, node, input_id, time, frame, tb);
+		let clock = self.effect_clock(node);
+		let time = super::effectchain::resolve_key_time_for_frame(
+			|t| clock.map_or(t, |c| c.display(t)),
+			&session,
+			node,
+			input_id,
+			clock.map_or(time, |c| c.local(time)),
+			frame,
+			tb,
+		);
+		let result = super::effectchain::remove_sdk_keyframe(&session, node, input_id, time);
 		if result.is_ok() {
 			self.apply_edit(Ok(()), "remove keyframe", cx);
 		}
@@ -4379,6 +4700,11 @@ impl AppEngine for RealEngine {
 		};
 		let node = quercus_engine_rs::node::NodeId::from_raw(node.raw());
 		let tb = self.effective_time_base();
+		let mut keyframes = keyframes;
+		if let Some(c) = self.effect_clock(node) {
+			c.check_copy(c, false)?;
+			c.keys(&mut keyframes, tb, true);
+		}
 		let result =
 			super::effectchain::replace_sdk_keyframes(&session, node, input_id, &keyframes, tb);
 		if result.is_ok() {
@@ -4405,13 +4731,91 @@ impl AppEngine for RealEngine {
 				input_id: input_id.to_string(),
 			})
 			.map_err(|error| format!("push button \"{input_id}\" failed: {error}"))?;
-		// A button press can change the plugin's other parameters; refresh
-		// the snapshots and repaint.
-		cx.notify();
+		self.apply_stack_change(cx);
 		Ok(())
 	}
 
-	fn ofx_interact_target(&self, _cx: &App) -> Option<u64> {
+	fn program_render_error(&self, cx: &App) -> Option<String> {
+		if self.snapshot_failed {
+			return Some("Could not refresh the preview project. Retrying…".into());
+		}
+		let frame = self.clock_frame(Monitor::Program, cx).0;
+		let cache = self.cpu_frame_cache.lock().unwrap();
+		if let Some(entry) = cache.get(&Monitor::Program) {
+			if let Some((failed, why)) = &entry.failed
+				&& *failed == frame
+			{
+				return Some(format!("Frame {frame}: {why}"));
+			}
+			if entry.full.as_ref().is_some_and(|v| v.frame == frame) {
+				return None;
+			}
+		}
+		let windows = self
+			.preview_windows
+			.lock()
+			.unwrap_or_else(|e| e.into_inner());
+		let w = windows.get(&Monitor::Program)?;
+		if w.generation != self.preview_generation
+			|| w.seek_generation != self.preview_seek_generation
+			|| w.sequence != self.sequence?.raw()
+		{
+			return None;
+		}
+		w.failures
+			.get(&frame)
+			.map(|why| format!("Frame {frame}: {why}"))
+	}
+	fn program_extent(&self) -> Option<(f32, f32)> {
+		self.sequence_info.as_ref().and(self.program_extent)
+	}
+	fn set_ofx_viewer_attached(&mut self, attached: bool) {
+		if self.ofx_attached != attached {
+			self.ofx_attached = attached;
+			quercus_engine_rs::ofx::clear_viewer();
+			if !attached {
+				super::ofx::sync_active_interact(None);
+			}
+		}
+	}
+	fn ofx_control_target(&self, effect: EffectId, cx: &App) -> Option<(u64, f64)> {
+		let node = graphops::id_of(effect.0)?;
+		if !self.expanded_effects.contains(&node.raw())
+			|| !super::effectchain::is_enabled(self.project_ref()?, node)
+		{
+			return None;
+		}
+		let host = quercus_engine_rs::node::NodeId::from_raw(self.selected_clip_node()?.raw());
+		let p = self.editor_session()?.project();
+		let id = quercus_engine_rs::node::NodeId::from_raw(node.raw());
+		if !p.effect_chain(host).contains(&id) {
+			return None;
+		}
+		let time = self
+			.effect_clock(id)?
+			.local(self.frame_to_sdk_time(self.clock_frame(Monitor::Program, cx)))
+			.to_f64();
+		time.is_finite()
+			.then_some((p.plugin_instance_handle(id)?, time))
+	}
+	fn ofx_control_changed(&mut self, finished: bool, cx: &mut Context<Self>) {
+		if finished {
+			self.apply_stack_change(cx);
+		} else {
+			self.invalidate_rendered_frames();
+			self.push_graph_snapshot();
+			cx.notify();
+		}
+	}
+	fn ofx_frame_current(&self, image: &Arc<RenderImage>, cx: &App) -> bool {
+		let frame = self.clock_frame(Monitor::Program, cx).0;
+		self.cpu_frame_cache
+			.lock()
+			.unwrap()
+			.get(&Monitor::Program)
+			.is_some_and(|c| c.matches_display(frame, image))
+	}
+	fn ofx_interact_target(&self, cx: &App) -> Option<(u64, f64)> {
 		let Some(session) = self.editor_session() else {
 			return None;
 		};
@@ -4430,12 +4834,27 @@ impl AppEngine for RealEngine {
 			if !self.expanded_effects.contains(&node.raw()) {
 				continue;
 			}
-			return super::effectchain::plugin_instance_handle(project, node);
+			if super::effectchain::is_enabled(project, node)
+				&& let Some(target) = self.ofx_control_target(EffectId(node.raw()), cx)
+			{
+				return Some(target);
+			}
 		}
 		None
 	}
 
 	fn apply_effect_event(&mut self, event: &EffectStackEvent, cx: &mut Context<Self>) {
+		if matches!(
+			event,
+			EffectStackEvent::EnableToggled { enabled: false, .. }
+				| EffectStackEvent::ExpansionToggled {
+					expanded: false,
+					..
+				}
+				| EffectStackEvent::RemoveRequested(_)
+		) {
+			self.cancel_effect_edit();
+		}
 		match event {
 			EffectStackEvent::EnableToggled { effect, enabled } => {
 				let (Some(session), Some(_host)) =
@@ -4483,6 +4902,9 @@ impl AppEngine for RealEngine {
 						effect: quercus_engine_rs::node::NodeId::from_raw(node.raw()),
 					})
 					.map(|_| ());
+				if result.is_ok() {
+					self.expanded_effects.remove(&id.0);
+				}
 				self.apply_edit(result, "remove effect", cx);
 			}
 			EffectStackEvent::ReorderRequested { effect, new_index } => {
@@ -5084,25 +5506,47 @@ impl AppEngine for RealEngine {
 	/// Copy the selected clips to the engine clipboard (C++ Copy): the
 	/// clipboard holds footage/range/speed/track-kind per clip, in
 	/// timeline order.
-	fn clipboard_copy(&mut self, clips: Vec<ClipId>, _cx: &mut Context<Self>) {
-		let Some(project) = self.project.clone() else {
-			return;
-		};
-		let blocks: Vec<NodeId> = clips
-			.iter()
-			.filter_map(|id| graphops::id_of(id.0))
-			.collect();
-		self.clipboard = graphops::copy_clips(&project, &blocks);
+	fn clipboard_copy(&mut self, clips: Vec<ClipId>, cx: &mut Context<Self>) {
+		self.edit_error = self.copy_selected(&clips).err();
+		cx.notify();
 	}
 
 	/// Copy then gap-delete the selected clips (C++ Cut: copy + Delete,
 	/// leaving gaps — ripple deletion is the separate Ripple Delete
 	/// action).
 	fn clipboard_cut(&mut self, clips: Vec<ClipId>, cx: &mut Context<Self>) {
-		self.clipboard_copy(clips.clone(), cx);
-		for id in clips {
-			self.delete_clip(id, false, cx);
+		let Some(project) = self.project.clone() else {
+			return;
+		};
+		if clips.is_empty() {
+			return;
 		}
+		self.cancel_effect_edit();
+		let result = (|| {
+			let blocks = clips
+				.iter()
+				.map(|&id| {
+					self.clip_block(id)
+						.filter(|&block| !self.clip_track_locked(block))
+						.ok_or("Cannot cut a missing or locked clip")
+				})
+				.collect::<Result<Vec<_>, _>>()?;
+			self.copy_selected(&clips)?;
+			if !quercus_engine_rs::node::undo_group_begin("Cut Clips") {
+				return Err("Another edit is in progress".to_owned());
+			}
+			for block in blocks {
+				if let Err(error) = graphops::delete_clip(&project, block) {
+					quercus_engine_rs::node::undo_group_abort();
+					return Err(error);
+				}
+			}
+			if !quercus_engine_rs::node::undo_group_end() {
+				return Err("Could not complete cut".to_owned());
+			}
+			Ok(())
+		})();
+		self.apply_edit(result, "cut", cx);
 	}
 
 	/// Paste the clipboard at the program playhead (C++ Paste): one
@@ -5339,7 +5783,10 @@ impl AppEngine for RealEngine {
 	/// Open an undo group for a multi-write parameter gesture (a
 	/// color-wheel drag's per-move writes join it, closing as one entry).
 	fn begin_param_drag(&mut self, name: &str, cx: &mut Context<Self>) {
-		if !quercus_engine_rs::node::undo_group_begin(name) {
+		if !self.param_drag_open {
+			self.param_drag_open = quercus_engine_rs::node::undo_group_begin(name);
+		}
+		if !self.param_drag_open {
 			println!("[real engine] begin param drag: failed");
 		}
 		cx.notify();
@@ -5347,7 +5794,7 @@ impl AppEngine for RealEngine {
 
 	/// Close the gesture's undo group.
 	fn end_param_drag(&mut self, cx: &mut Context<Self>) {
-		if !quercus_engine_rs::node::undo_group_end() {
+		if std::mem::take(&mut self.param_drag_open) && !quercus_engine_rs::node::undo_group_end() {
 			println!("[real engine] end param drag: failed");
 		}
 		cx.notify();
@@ -5391,6 +5838,7 @@ impl AppEngine for RealEngine {
 	}
 
 	fn undo(&mut self, cx: &mut Context<Self>) {
+		self.cancel_effect_edit();
 		if self.project.is_some() {
 			quercus_engine_rs::node::undo();
 			self.apply_stack_change(cx);
@@ -5398,6 +5846,7 @@ impl AppEngine for RealEngine {
 	}
 
 	fn redo(&mut self, cx: &mut Context<Self>) {
+		self.cancel_effect_edit();
 		if self.project.is_some() {
 			quercus_engine_rs::node::redo();
 			self.apply_stack_change(cx);
@@ -5429,6 +5878,7 @@ impl AppEngine for RealEngine {
 	}
 
 	fn jump_history(&mut self, index: i64, cx: &mut Context<Self>) {
+		self.cancel_effect_edit();
 		if self.project.is_some() {
 			quercus_engine_rs::node::undo_jump(index);
 			self.apply_stack_change(cx);
@@ -6240,8 +6690,9 @@ impl AppEngine for RealEngine {
 		// revision (the manager dedups re-uploads on it), so push an explicit
 		// resync — the workers re-deserialize the rewritten snapshot, adopt
 		// the new working space/output spec and drop their cached frames.
-		let revision = quercus_engine_rs::node::undo_index().max(0) as u64;
-		let _ = quercus_engine_rs::render::manager_resync_graph_snapshot(&project, revision);
+		self.push_graph_snapshot();
+		self.last_snapshot_push = None;
+		self.flush_snapshot_if_due(cx);
 		// The pipeline colorspace changed: every cached frame (CPU image,
 		// GPU texture, preview slot) was rendered under the old space.
 		super::displaycolor::invalidate();
@@ -8120,6 +8571,205 @@ mod session_smoke_tests {
 	}
 
 	#[gpui_kit::test]
+	async fn ofx_preview_raster_switch_and_viewer_zoom(cx: &mut TestAppContext) {
+		use crate::widgets::viewer::{ViewerWidget, ViewerZoom};
+		let _lock = crate::oakui::graphops::test_lock();
+		assert!(crate::oakui::renderops::ensure_render_manager());
+		cx.update(|cx| {
+			gpui_kit::init(cx);
+			cx.init_colors();
+		});
+		let engine = cx.update(|cx| cx.new(RealEngine::create));
+		let clock = cx.update(|app| {
+			engine.update(app, |e, cx| {
+				e.new_project(cx);
+				let monitor = Monitor::Program;
+				let proxy = e.use_proxy_media();
+				let generation = e.preview_generation;
+				e.set_use_proxy_media(!proxy, cx);
+				assert_ne!(generation, e.preview_generation);
+				assert_eq!(e.use_proxy_media(), !proxy);
+				e.set_use_proxy_media(proxy, cx);
+				let old = e.playback_divider();
+				e.set_playback_divider(1, cx);
+				let original = e.proxy_render_size(monitor).unwrap();
+				let mut delayed = MonitorFrameCache::default();
+				let image = || Arc::new(f32_rgba_to_bgra_image(2, 2, &[0.; 16]));
+				let prior = image();
+				delayed.proxy = Some(ProxyEntry {
+					frame: 0,
+					image: prior.clone(),
+					scope: None,
+					scope_source: None,
+				});
+				assert!(delayed.matches_display(0, &prior));
+				assert!(!delayed.matches_display(8, &prior));
+				let fresh = image();
+				delayed.full = Some(FullResEntry {
+					frame: 8,
+					image: fresh.clone(),
+				});
+				assert!(!delayed.matches_display(8, &prior));
+				assert!(delayed.matches_display(8, &fresh));
+
+				e.update_preview_window(monitor, cx);
+				let generation = e.preview_generation;
+				{
+					let mut windows = e.preview_windows.lock().unwrap();
+					let window = windows.get_mut(&monitor).unwrap();
+					assert_eq!(window.raster, original);
+					window.draft = true;
+					window.failures.insert(0, "stale draft".into());
+				}
+				e.update_preview_window(monitor, cx);
+				{
+					let mut windows = e.preview_windows.lock().unwrap();
+					let window = windows.get_mut(&monitor).unwrap();
+					assert!(!window.draft && !window.failures.contains_key(&0));
+					window.failures.insert(0, "obsolete".into());
+				}
+				e.set_playback_divider(2, cx);
+				assert_ne!(generation, e.preview_generation);
+				assert!(e.preview_slot_frame(monitor, Frame(0), true).is_none());
+				e.update_preview_window(monitor, cx);
+				{
+					let windows = e.preview_windows.lock().unwrap();
+					let window = &windows[&monitor];
+					assert_ne!(window.raster, original);
+					assert!(window.loop_cache.is_empty());
+					assert!(window.failures.values().all(|v| v != "obsolete"));
+				}
+				e.set_playback_divider(old, cx);
+				e.program_clock.clone()
+			})
+		});
+		let window = cx.open_window(gpui_kit::size(px(480.), px(270.)), |window, cx| {
+			ViewerWidget::new(1, clock, window, cx)
+		});
+		let view = window.root(cx).unwrap();
+		let mut reference = None;
+		for zoom in [ViewerZoom::Fit, ViewerZoom::Level(4)] {
+			cx.update(|cx| {
+				view.update(cx, |v, cx| v.set_zoom(zoom, cx));
+				assert_eq!(view.read(cx).zoom(), zoom);
+				let e = engine.read(cx);
+				let params = crate::oakui::renderops::encoding_params(
+					e.project.as_ref().unwrap(),
+					e.sequence.unwrap(),
+					quercus_engine_rs::codec::Format::MPEG4Video as i32,
+					std::path::Path::new("zoom.mp4"),
+					None,
+					10,
+				)
+				.unwrap();
+				let geometry = (
+					params.video_width,
+					params.video_height,
+					e.proxy_render_size(Monitor::Program),
+					e.preview_generation,
+				);
+				assert_eq!(*reference.get_or_insert(geometry), geometry);
+			});
+		}
+	}
+	#[gpui_kit::test]
+	async fn ofx_preview_retires_failures_and_keeps_latest_snapshot(cx: &mut TestAppContext) {
+		let _lock = crate::oakui::graphops::test_lock();
+		assert!(crate::oakui::renderops::ensure_render_manager());
+		let engine = cx.update(|cx| cx.new(RealEngine::create));
+		cx.update(|app| {
+			engine.update(app, |e, cx| {
+				e.new_project(cx);
+				e.last_snapshot_push = Some(std::time::Instant::now());
+				e.push_graph_snapshot();
+				let first = e.pending_snapshot;
+				e.push_graph_snapshot();
+				let latest = e.pending_snapshot;
+				assert_ne!(latest, first);
+				e.flush_snapshot_if_due(cx);
+				assert_eq!(e.pending_snapshot, latest);
+				e.last_snapshot_push = None;
+				e.flush_snapshot_if_due(cx);
+				assert_eq!(e.pending_snapshot, None);
+				let monitor = Monitor::Program;
+				let generation = e.full_res_generation;
+				let frame = e.clock_frame(monitor, cx).0;
+				{
+					let mut windows = e.preview_windows.lock().unwrap();
+					let w = windows.entry(monitor).or_default();
+					w.sequence = e.sequence.unwrap().raw();
+					w.generation = e.preview_generation;
+					w.seek_generation = e.preview_seek_generation;
+					w.failures.insert(frame, "missing temporal input".into());
+					w.submitted.insert(frame);
+				}
+				assert!(
+					e.program_render_error(cx)
+						.unwrap()
+						.contains("missing temporal")
+				);
+				e.preview_seek_generation += 1;
+				assert!(e.program_render_error(cx).is_none());
+				e.cancel_preview_windows();
+
+				e.cpu_frame_cache
+					.lock()
+					.unwrap()
+					.entry(monitor)
+					.or_default()
+					.pending = Some((frame, generation));
+				for g in [generation.wrapping_sub(1), generation] {
+					e.full_res_tx
+						.lock()
+						.unwrap()
+						.send(FullResEvent {
+							monitor,
+							generation: g,
+							frame,
+							image: Err("missing neighbor".into()),
+						})
+						.unwrap();
+					e.drain_full_res();
+					assert_eq!(e.program_render_error(cx).is_some(), g == generation);
+				}
+				e.request_frame(monitor, Frame(frame + 1), cx);
+				e.request_frame(monitor, Frame(frame), cx);
+				assert!(e.program_render_error(cx).is_none());
+				let fresh = e.full_res_generation;
+				assert_ne!(generation, fresh);
+				e.cpu_frame_cache
+					.lock()
+					.unwrap()
+					.entry(monitor)
+					.or_default()
+					.pending = Some((frame, fresh));
+				e.full_res_tx
+					.lock()
+					.unwrap()
+					.send(FullResEvent {
+						monitor,
+						frame,
+						generation,
+						image: Err("late A".into()),
+					})
+					.unwrap();
+				e.drain_full_res();
+				assert!(e.program_render_error(cx).is_none());
+				assert_eq!(
+					e.cpu_frame_cache.lock().unwrap()[&monitor].pending,
+					Some((frame, fresh))
+				);
+				let _ = e.cpu_frame(monitor, cx);
+				e.push_graph_snapshot();
+				e.drop_project();
+				assert!(e.pending_snapshot.is_none());
+				assert!(e.last_display.lock().unwrap().is_empty());
+				assert!(e.program_render_error(cx).is_none());
+			})
+		});
+	}
+
+	#[gpui_kit::test]
 	async fn combined_audio_properties_commit_round_trips_clip_and_bus_as_one_undo_step(
 		cx: &mut TestAppContext,
 	) {
@@ -8316,6 +8966,471 @@ mod session_smoke_tests {
 
 				engine.close_project(cx);
 			});
+		});
+	}
+
+	#[gpui_kit::test]
+	async fn ofx_animation_controls_and_copy(cx: &mut TestAppContext) {
+		use crate::oakui::ofx::tests::{HOST_LOCK, scan_interact_plugin};
+		use crate::panels::ofx_params::OfxParamsView;
+		use gpui_kit::size;
+		let _lock = crate::oakui::graphops::test_lock();
+		let _host = HOST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+		assert!(scan_interact_plugin());
+		assert!(crate::oakui::renderops::ensure_render_manager());
+		cx.update(|cx| {
+			gpui_kit::init(cx);
+			cx.init_colors();
+		});
+		let engine = cx.update(|cx| cx.new(RealEngine::create));
+		let (effect, other) = cx.update(|app| {
+			engine.update(app, |e, cx| {
+				e.new_project(cx);
+				let p = e.project.clone().unwrap();
+				let seq = e.sequence.unwrap();
+				assert!(p.sequence_set_video_params(seq, 640, 360, 25, 1));
+				let footage = p.import_footage(test_media().to_str().unwrap()).unwrap();
+				let s = e.session.as_ref().unwrap();
+				let host = s
+					.execute(EditCommand::PlaceFootageClip {
+						footage,
+						kind: DomainTrackKind::Video,
+						track_index: 0,
+						in_ts: 0,
+						out_ts: 100,
+						media_in_ts: 25,
+					})
+					.unwrap()
+					.primary
+					.unwrap();
+				s.execute(EditCommand::EffectInsert {
+					host,
+					index: 0,
+					type_id: "org.oak.test-plugin.animation".into(),
+				})
+				.unwrap();
+				let other = s
+					.execute(EditCommand::PlaceFootageClip {
+						footage,
+						kind: DomainTrackKind::Video,
+						track_index: 1,
+						in_ts: 0,
+						out_ts: 50,
+						media_in_ts: 50,
+					})
+					.unwrap()
+					.primary
+					.unwrap();
+				let dest = s
+					.execute(EditCommand::EffectInsert {
+						host: other,
+						index: 0,
+						type_id: "org.oak.test-plugin.animation".into(),
+					})
+					.unwrap()
+					.primary
+					.unwrap();
+				s.execute(EditCommand::SetClipsSpeed {
+					clips: vec![other],
+					speed: 2.,
+				})
+				.unwrap();
+				let node = p
+					.effect_chain(host)
+					.into_iter()
+					.find(|n| p.plugin_instance_handle(*n).is_some())
+					.unwrap();
+				let effect = EffectId(node.raw());
+				e.apply_stack_change(cx);
+				e.set_selected_clips(vec![ClipId(other.raw())], cx);
+				e.set_selected_clips(vec![ClipId(host.raw()), ClipId(other.raw())], cx);
+				assert_eq!(e.selected_clip_node().unwrap().raw(), other.raw());
+				e.set_selected_clips(vec![ClipId(host.raw())], cx);
+				e.set_selected_clips(vec![ClipId(host.raw()), ClipId(other.raw())], cx);
+				assert_eq!(e.selected_clip_node().unwrap().raw(), host.raw());
+				e.expanded_effects.insert(node.raw());
+				use crate::oakui::engine::{EffectKeyframeInterpolation, EffectValue};
+				let gain = |e: &RealEngine| {
+					e.effect_params_at(effect, Frame(0))
+						.unwrap()
+						.into_iter()
+						.find(|p| p.input_id == "gain")
+						.unwrap()
+				};
+				use crate::panels::ofx_params::test_auto_key;
+				test_auto_key(e, effect, "gain", EffectValue::Float(0.5), true, cx).unwrap();
+				assert_eq!(gain(e).keyframes.len(), 1);
+				test_auto_key(e, effect, "gain", EffectValue::Float(0.75), false, cx).unwrap();
+				assert_eq!(gain(e).keyframes.len(), 1);
+				e.remove_effect_keyframe(effect, "gain", Frame(0), cx)
+					.unwrap();
+				assert!(gain(e).keyframes.is_empty());
+				assert_eq!(gain(e).value.to_double(), 0.75);
+				assert!(quercus_engine_rs::node::undo());
+				assert_eq!(gain(e).keyframes.len(), 1);
+				assert!(quercus_engine_rs::node::redo());
+				for f in [0, 10] {
+					e.upsert_effect_keyframe(
+						effect,
+						"position",
+						Frame(f),
+						EffectValue::Vec2([2., f as f64]),
+						EffectKeyframeInterpolation::Linear,
+						(0., 0.),
+						(0., 0.),
+						cx,
+					)
+					.unwrap();
+				}
+				use quercus_engine_rs::edit::Extrapolation as Mode;
+				e.set_extrapolation(effect, "position", Mode::Loop, Mode::PingPong, cx);
+				let before = quercus_engine_rs::node::undo_index();
+				e.copy_animation_to_selection(effect, "position", Frame(0))
+					.unwrap();
+				assert_eq!(quercus_engine_rs::node::undo_index(), before + 1);
+				assert_eq!(
+					p.value_at_time(
+						dest,
+						"position",
+						-1,
+						quercus_engine_rs::types::Rational::new(60, 25)
+					)
+					.unwrap()
+					.f[1],
+					5.
+				);
+				assert!(quercus_engine_rs::node::undo());
+				assert!(
+					e.session
+						.as_ref()
+						.unwrap()
+						.parameters(dest)
+						.unwrap()
+						.get("position")
+						.unwrap()
+						.track(-1)
+						.is_none_or(|t| t.is_empty())
+				);
+				assert!(quercus_engine_rs::node::redo());
+				(effect, EffectId(dest.raw()))
+			})
+		});
+		let window = cx.open_window(size(px(600.), px(900.)), |w, cx| {
+			OfxParamsView::new(effect, engine.clone(), w, cx)
+		});
+		cx.run_until_parked();
+		let view = window.root(cx).unwrap();
+		let visual = gpui_kit::VisualTestContext::from_window(window.into(), cx).into_mut();
+		visual.update(|w, cx| {
+			w.draw(cx).clear(cx);
+			assert!(!view.read(cx).animation_metadata_updated());
+			engine.update(cx, |e, cx| {
+				e.effect_push_button(effect, "configure", cx).unwrap()
+			});
+		});
+		visual.run_until_parked();
+		visual.update(|w, cx| {
+			let before = quercus_engine_rs::node::undo_index();
+			w.draw(cx).clear(cx);
+			assert!(view.read(cx).animation_metadata_updated());
+			assert_eq!(quercus_engine_rs::node::undo_index(), before);
+			assert!(
+				engine
+					.read(cx)
+					.effect_params_at(other, Frame(0))
+					.unwrap()
+					.iter()
+					.all(|p| p.input_id != "debug")
+			);
+		});
+	}
+
+	#[gpui_kit::test]
+	async fn ofx_live_custom_inspector(cx: &mut TestAppContext) {
+		use crate::oakui::ofx::tests::{HOST_LOCK, INTERACT_PLUGIN_ID, scan_interact_plugin};
+		use crate::panels::ofx_params::OfxParamsView;
+		use gpui_kit::{Modifiers, MouseButton, point, size};
+		let _lock = crate::oakui::graphops::test_lock();
+		let _host = HOST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+		assert!(scan_interact_plugin());
+		assert!(crate::oakui::renderops::ensure_render_manager());
+		cx.update(|cx| {
+			gpui_kit::init(cx);
+			cx.init_colors();
+		});
+		let engine = cx.update(|cx| cx.new(RealEngine::create));
+		let (effect, handle) = cx.update(|app| {
+			engine.update(app, |e, cx| {
+				e.new_project(cx);
+				let p = e.project.clone().unwrap();
+				let seq = e.sequence.unwrap();
+				assert!(p.sequence_set_video_params(seq, 640, 360, 25, 1));
+				let footage = p.import_footage(test_media().to_str().unwrap()).unwrap();
+				let s = e.session.as_ref().unwrap();
+				let host = s
+					.execute(EditCommand::PlaceFootageClip {
+						footage,
+						kind: DomainTrackKind::Video,
+						track_index: 0,
+						in_ts: 0,
+						out_ts: 100,
+						media_in_ts: 25,
+					})
+					.unwrap()
+					.primary
+					.unwrap();
+				s.execute(EditCommand::EffectInsert {
+					host,
+					index: 0,
+					type_id: INTERACT_PLUGIN_ID.into(),
+				})
+				.unwrap();
+				let node = p
+					.effect_chain(host)
+					.into_iter()
+					.find(|n| p.plugin_instance_handle(*n).is_some())
+					.unwrap();
+				let effect = EffectId(node.raw());
+				e.apply_stack_change(cx);
+				e.set_selected_clips(vec![ClipId(host.raw())], cx);
+				e.expanded_effects.insert(node.raw());
+				let handle = p.plugin_instance_handle(node).unwrap();
+				let params = e.effect_params_at(effect, Frame(0)).unwrap();
+				assert!(params.iter().any(|p| p.input_id == "shape"), "{params:?}");
+				assert_eq!(e.ofx_control_target(effect, cx), Some((handle, 1.)));
+				assert_eq!(e.ofx_interact_target(cx), Some((handle, 1.)));
+				(effect, handle)
+			})
+		});
+		let window = cx.open_window(size(px(500.), px(860.)), |window, cx| {
+			OfxParamsView::new(effect, engine.clone(), window, cx)
+		});
+		cx.run_until_parked();
+		let view = window.root(cx).unwrap();
+		let visual = gpui_kit::VisualTestContext::from_window(window.into(), cx).into_mut();
+		visual.update(|w, cx| {
+			w.draw(cx).clear(cx);
+		});
+		let bounds = visual.update(|_, cx| {
+			assert!(view.read(cx).has_control("shape"));
+			assert!(view.read(cx).has_control("gain"));
+			assert!(!view.read(cx).has_control("label"));
+			view.read(cx).control_bounds("gain", cx)
+		});
+		if std::env::var_os("OAK_GPU_TESTS").is_some() {
+			let b = bounds.unwrap();
+			let pos = |x| b.origin + point(px(x), px(15.));
+			let before = quercus_engine_rs::node::undo_index();
+			visual.simulate_mouse_down(pos(22.), MouseButton::Left, Modifiers::default());
+			visual.simulate_mouse_move(pos(73.), MouseButton::Left, Modifiers::default());
+			visual.simulate_mouse_up(pos(150.), MouseButton::Left, Modifiers::default());
+			visual.run_until_parked();
+			assert_eq!(quercus_engine_rs::node::undo_index(), before + 1);
+			visual.update(|_, cx| {
+				let params = engine.read(cx).effect_params_at(effect, Frame(0)).unwrap();
+				let gain = params.iter().find(|p| p.input_id == "gain").unwrap();
+				assert!(
+					matches!(gain.value,super::super::engine::EffectValue::Float(v) if (v-0.73).abs()<0.001)
+				);
+			});
+		}
+		visual.update(|_, cx| {
+			engine.update(cx, |e, cx| {
+				use crate::oakui::engine::{EffectKeyframeInterpolation, EffectValue};
+				for (frame, value) in [(0, 0.1), (10, 0.9)] {
+					e.upsert_effect_keyframe(
+						effect,
+						"gain",
+						Frame(frame),
+						EffectValue::Float(value),
+						EffectKeyframeInterpolation::Linear,
+						(0., 0.),
+						(0., 0.),
+						cx,
+					)
+					.unwrap();
+				}
+				let params = e.effect_params_at(effect, Frame(5)).unwrap();
+				let gain = params.iter().find(|p| p.input_id == "gain").unwrap();
+				assert_eq!(gain.keyframes[0].frame, Frame(0));
+				assert_eq!(gain.keyframes[1].frame, Frame(10));
+				assert!(
+					matches!(gain.value,EffectValue::Float(v) if (v-0.5).abs()<0.001),
+					"{gain:?}"
+				);
+				let snapshot = e
+					.session
+					.as_ref()
+					.unwrap()
+					.parameters(NodeId::from_raw(effect.0))
+					.unwrap();
+				assert_eq!(
+					snapshot.get("gain").unwrap().track(-1).unwrap()[0]
+						.time
+						.to_f64(),
+					1.
+				);
+				let host = NodeId::from_raw(e.selected_clip_node().unwrap().raw());
+				e.session
+					.as_ref()
+					.unwrap()
+					.execute(EditCommand::SetClipsSpeed {
+						clips: vec![host],
+						speed: 0.25,
+					})
+					.unwrap();
+				e.upsert_effect_keyframe(
+					effect,
+					"gain",
+					Frame(1),
+					EffectValue::Float(0.2),
+					EffectKeyframeInterpolation::Bezier,
+					(-0.01, 0.),
+					(0.01, 0.),
+					cx,
+				)
+				.unwrap();
+				let params = e.effect_params_at(effect, Frame(1)).unwrap();
+				let keys = &params
+					.iter()
+					.find(|p| p.input_id == "gain")
+					.unwrap()
+					.keyframes;
+				assert_eq!(
+					keys.iter().map(|k| k.frame.0).collect::<Vec<_>>(),
+					vec![0, 1, 40]
+				);
+				assert!((keys[1].bezier_out.0 - 0.01).abs() < 1e-6);
+				e.remove_effect_keyframe(effect, "gain", Frame(1), cx)
+					.unwrap();
+				let params = e.effect_params_at(effect, Frame(0)).unwrap();
+				assert_eq!(
+					params
+						.iter()
+						.find(|p| p.input_id == "gain")
+						.unwrap()
+						.keyframes[0]
+						.frame,
+					Frame(0)
+				);
+				e.expanded_effects.clear();
+				cx.notify();
+			})
+		});
+		visual.run_until_parked();
+		visual.update(|_, cx| assert!(!view.read(cx).has_control("shape")));
+		assert!(quercus_engine_rs::ofx::create_parameter_interact(handle, "gain").is_some());
+		visual.update(|_, cx| engine.update(cx, |e, cx| e.new_project(cx)));
+	}
+	#[gpui_kit::test]
+	async fn ofx_timeline_requests_drive_only_the_attached_program_clock(cx: &mut TestAppContext) {
+		use crate::oakui::ofx::tests::{HOST_LOCK, INTERACT_PLUGIN_ID, scan_interact_plugin};
+		use quercus_engine_rs::{node::undo_index, ofx};
+		let _lock = crate::oakui::graphops::test_lock();
+		let _host = HOST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+		assert!(scan_interact_plugin());
+		assert!(crate::oakui::renderops::ensure_render_manager());
+		let engine = cx.update(|cx| cx.new(RealEngine::create));
+		cx.update(|app| {
+			engine.update(app, |engine, cx| {
+				engine.new_project(cx);
+				let project = engine.project.clone().unwrap();
+				let seq = engine.sequence.unwrap();
+				assert!(project.sequence_set_video_params(seq, 640, 360, 30000, 1001));
+				let footage = project
+					.import_footage(test_media().to_str().unwrap())
+					.unwrap();
+				engine
+					.session
+					.as_ref()
+					.unwrap()
+					.execute(EditCommand::PlaceFootageClip {
+						footage,
+						kind: quercus_engine_rs::editor::TrackKind::Video,
+						track_index: 0,
+						in_ts: 0,
+						out_ts: 11,
+						media_in_ts: 0,
+					})
+					.unwrap();
+				engine.refresh_sequence_info();
+				assert_eq!(engine.sequence_length(), Frame(11));
+				let inst = ofx::Instance::create(INTERACT_PLUGIN_ID, None).unwrap();
+				let overlay = ofx::create_interact(inst.id()).unwrap();
+				let send = |key: u8| {
+					let string = char::from(key).to_string();
+					let result = overlay.key_down(i32::from(key), &string, 0.);
+					overlay.key_up(i32::from(key), &string, 0.);
+					result
+				};
+				let history = undo_index();
+				engine.poll_ofx_viewer(cx);
+				assert_ne!(send(b'2'), 0);
+				engine.set_ofx_viewer_attached(true);
+				engine.poll_ofx_viewer(cx);
+				for (key, expected) in [(b'2', 5), (b'1', 0), (b'3', 10), (b'4', 0), (b'5', 10)] {
+					assert_eq!(send(key), 0);
+					engine.poll_ofx_viewer(cx);
+					assert_eq!(engine.clock_frame(Monitor::Program, cx), Frame(expected));
+					assert_eq!(engine.program_playhead_ts(), expected);
+					// Wait for the same worker and display cache used by the panel.
+					let start = std::time::Instant::now();
+					loop {
+						engine.drain_full_res();
+						// Reading the viewer can invalidate an old display transform or
+						// present a newly ready proxy. Check the image actually presented.
+						let displayed = engine.cpu_frame(Monitor::Program, cx);
+						if engine
+							.cpu_frame_cache
+							.lock()
+							.unwrap()
+							.get(&Monitor::Program)
+							.is_some_and(|entry| entry.matches_display(expected, &displayed))
+						{
+							break;
+						}
+						assert!(start.elapsed().as_secs() < 15, "missing frame {expected}");
+						engine.schedule_full_res(Monitor::Program, cx);
+						std::thread::sleep(std::time::Duration::from_millis(5));
+					}
+					assert_eq!(engine.clock_frame(Monitor::Source, cx), Frame(0));
+				}
+				assert_eq!(send(b'1'), 0);
+				assert_eq!(send(b'2'), 0);
+				engine.poll_ofx_viewer(cx);
+				assert_eq!(engine.clock_frame(Monitor::Program, cx), Frame(5));
+				let generation = engine.preview_seek_generation;
+				assert_eq!(send(b'2'), 0);
+				engine.poll_ofx_viewer(cx);
+				assert_eq!(engine.preview_seek_generation, generation);
+				assert_eq!(send(b'3'), 0);
+				engine.request_frame(Monitor::Program, Frame(4), cx);
+				engine.poll_ofx_viewer(cx);
+				assert_eq!(engine.clock_frame(Monitor::Program, cx), Frame(4));
+				assert_eq!(send(b'1'), 0);
+				engine.set_ofx_viewer_attached(false);
+				assert_ne!(send(b'2'), 0);
+				engine.set_ofx_viewer_attached(true);
+				engine.poll_ofx_viewer(cx);
+				assert_eq!(engine.clock_frame(Monitor::Program, cx), Frame(4));
+				assert_eq!(send(b'2'), 0);
+				engine.play(Monitor::Program, cx);
+				engine.poll_ofx_viewer(cx);
+				assert_eq!(engine.clock_frame(Monitor::Program, cx), Frame(5));
+				assert!(engine.program_clock.read(cx).is_playing());
+				engine.pause(Monitor::Program, cx);
+				assert_eq!(history, undo_index());
+				let other = graphops::create_sequence(&project, "Switch");
+				assert_eq!(send(b'1'), 0);
+				engine.open_sequence_id(other.raw(), cx);
+				assert!(ofx::take_viewer_seek().is_none());
+				engine.open_sequence_id(seq.raw(), cx);
+				engine.poll_ofx_viewer(cx);
+				assert_eq!(send(b'3'), 0);
+				engine.drop_project();
+				assert!(ofx::take_viewer_seek().is_none());
+				assert_ne!(send(b'3'), 0);
+			})
 		});
 	}
 
@@ -8880,3 +9995,6 @@ mod session_smoke_tests {
 		});
 	}
 }
+
+#[cfg(test)]
+mod real_matrix;

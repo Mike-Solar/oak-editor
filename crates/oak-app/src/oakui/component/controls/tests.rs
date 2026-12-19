@@ -248,6 +248,14 @@ async fn combobox_and_checkbox_state_paths(cx: &mut TestAppContext) {
 			c.move_selection(1, cx);
 			assert_eq!(c.selected(), Some(0));
 
+			c.open = true;
+			c.sync_labels(vec!["Only".into()], cx);
+			assert!(c.open);
+			assert_eq!(c.selected(), Some(0));
+			c.sync_labels(vec!["Disconnected".into(), "Matte".into()], cx);
+			assert!(!c.open);
+			assert_eq!(c.option_label(1), Some("Matte"));
+			assert_eq!(c.selected(), None);
 			c.set_options(Vec::new(), cx);
 			c.move_selection(1, cx);
 			assert_eq!(c.selected(), None, "an empty list ignores moves");

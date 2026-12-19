@@ -24,14 +24,13 @@ use crate::panels::PanelFocused;
 use crate::widgets::audio_meter::AudioLevelMeter;
 use crate::widgets::scopes::{ChromaDataSource, Histogram, LumaDataSource, Vectorscope, Waveform};
 use crate::widgets::viewer::{
-	InteractPointerKind, PlaybackClock, SafeMargins, ViewerEvent, ViewerWidget, ViewerZoom,
-	WaveformMode,
+	InteractPointerKind, SafeMargins, ViewerEvent, ViewerWidget, ViewerZoom, WaveformMode,
 };
 use gpui_kit::colors::DefaultColors;
 use gpui_kit::component::dock::{BasePanel, Panel, PanelEvent};
 use gpui_kit::{
 	AnyElement, App, ClickEvent, Context, Entity, EventEmitter, MouseButton, Point, Render, Window,
-	div, prelude::*, px, size,
+	div, prelude::*, px,
 };
 use gpui_kit::{FocusHandle, Focusable};
 
@@ -123,6 +122,9 @@ pub struct ProgramViewerPanel<E: AppEngine> {
 	/// The cached overlay composite (active OFX interact only); `None` when
 	/// the viewer shows the raw engine frame.
 	overlay: Option<OverlayComposite>,
+	interact_error: Option<String>,
+	overlay_failure: Option<u64>,
+	dragging: Option<u64>,
 	/// The active body tab.
 	tab: ProgramViewTab,
 	/// The scope samples backing the three scope widgets.
@@ -152,6 +154,8 @@ impl<E: AppEngine> ProgramViewerPanel<E> {
 		window: &mut Window,
 		cx: &mut Context<Self>,
 	) -> Self {
+		cx.on_release(|_, _| crate::oakui::ofx::sync_active_interact(None))
+			.detach();
 		let viewer = cx.new(|cx| ViewerWidget::new(3, clock.clone(), window, cx));
 		// Route every transport request to the engine's program monitor, and
 		// forward the picture's pointer/key events to the active OFX interact
@@ -159,6 +163,16 @@ impl<E: AppEngine> ProgramViewerPanel<E> {
 		cx.subscribe(
 			&viewer,
 			|this, _viewer, event: &ViewerEvent, cx| match event {
+				ViewerEvent::InteractFocus(focused) => {
+					let status =
+						crate::oakui::ofx::set_interact_focus(*focused, this.interact_seconds(cx));
+					this.report_interact(status, cx);
+					if !*focused && this.dragging.take().is_some() {
+						this.engine
+							.update(cx, |e, cx| e.ofx_control_changed(true, cx));
+					}
+				}
+				ViewerEvent::PictureChanged => cx.notify(),
 				ViewerEvent::InteractPointer {
 					kind,
 					position,
@@ -170,8 +184,8 @@ impl<E: AppEngine> ProgramViewerPanel<E> {
 				}
 				// The widget already toggled its own overlay state; nothing to
 				// forward to the engine.
-				ViewerEvent::ToggleSafeFramesRequested { .. }
-				| ViewerEvent::ToggleZoomRequested { .. } => {}
+				ViewerEvent::ToggleSafeFramesRequested { .. } => {}
+				ViewerEvent::ToggleZoomRequested { .. } => cx.notify(),
 				// The loop in/out range is the shell-owned program workarea, so
 				// the panel re-emits the request.
 				ViewerEvent::InPointRequested { .. } => cx.emit(menu::ViewerPanelEvent::SetInPoint),
@@ -249,6 +263,9 @@ impl<E: AppEngine> ProgramViewerPanel<E> {
 			last_cpu_frame: None,
 			scope_frame: None,
 			overlay: None,
+			interact_error: None,
+			overlay_failure: None,
+			dragging: None,
 			tab: ProgramViewTab::Picture,
 			scope_state,
 			histogram,
@@ -328,13 +345,12 @@ impl<E: AppEngine> ProgramViewerPanel<E> {
 
 	/// Saves the current program-monitor frame to a PNG in `$HOME/Pictures`
 	/// (falling back to the working directory), named after the frame number
-	/// and a timestamp. The engine's shared capture path writes the BGRA CPU
-	/// frame; there is no save dialog yet.
+	/// and a timestamp. The program monitor requests a fresh frame for 16-bit PNG delivery.
 	fn save_frame(&mut self, cx: &mut Context<Self>) {
 		let frame = self.engine.read(cx).clock_frame(Monitor::Program, cx).0;
 		let ts = std::time::SystemTime::now()
 			.duration_since(std::time::UNIX_EPOCH)
-			.map(|duration| duration.as_secs())
+			.map(|duration| duration.as_nanos())
 			.unwrap_or(0);
 		let name = format!("oak-frame-program-{frame}-{ts}.png");
 		let dir = std::env::var_os("HOME")
@@ -343,6 +359,18 @@ impl<E: AppEngine> ProgramViewerPanel<E> {
 			.filter(|dir| std::fs::create_dir_all(dir).is_ok())
 			.unwrap_or_else(|| std::path::PathBuf::from("."));
 		let path = dir.join(name);
+		if let Some(capture) = self.engine.read(cx).program_capture(cx) {
+			let result = std::thread::Builder::new()
+				.name("oak-save-frame".into())
+				.spawn(move || match capture.and_then(|c| c.write_png(&path)) {
+					Ok(()) => log::info!("Saved frame to {}", path.display()),
+					Err(err) => log::error!("Save frame failed: {err}"),
+				});
+			if let Err(err) = result {
+				log::error!("Cannot start frame capture: {err}");
+			}
+			return;
+		}
 		match self
 			.engine
 			.read(cx)
@@ -376,7 +404,7 @@ impl<E: AppEngine> ProgramViewerPanel<E> {
 	/// composite is cached and only redrawn when the frame / playhead /
 	/// viewport changed or the plugin requested a repaint (so a paused
 	/// viewer stays inert).
-	fn sync_frame(&mut self, cx: &mut Context<Self>) {
+	fn sync_frame(&mut self, device: f32, cx: &mut Context<Self>) {
 		// Mirror the OFX color picker's eyedropper arm state into the viewer
 		// widget; while armed, clicking the frame samples the pixel under the
 		// cursor (the setter no-ops when the state is unchanged, so a paused
@@ -388,8 +416,25 @@ impl<E: AppEngine> ProgramViewerPanel<E> {
 		// Keep the main-process interact in sync with the inspector's
 		// current selection (creates/destroys the interact as the target
 		// moves; a no-op while it is unchanged).
-		let target = self.engine.read(cx).ofx_interact_target(cx);
-		crate::oakui::ofx::sync_active_interact(target);
+		let target = self.engine.read(cx).ofx_interact_target(cx).map(|x| x.0);
+		if target.is_none()
+			|| target != self.overlay_failure
+				&& target != crate::oakui::ofx::active_interact().map(|x| x.0)
+		{
+			self.interact_error = None;
+			self.dragging = None;
+			self.overlay = None;
+		}
+		if self.overlay_failure != target || target.is_none() {
+			if self.overlay_failure.take().is_some() {
+				self.interact_error = None;
+			}
+			if let Err(status) = crate::oakui::ofx::try_sync_active_interact(target) {
+				self.overlay_failure = target;
+				self.interact_error =
+					Some(format!("{} ({status})", crate::i18n::tr("viewer.ofxError")));
+			}
+		}
 
 		let frame = self.engine.read(cx).cpu_frame(Monitor::Program, cx);
 
@@ -414,7 +459,10 @@ impl<E: AppEngine> ProgramViewerPanel<E> {
 
 		// The picture actually shown: the raw frame, or the overlay
 		// composite while an interact is live.
-		let displayed = self.displayed_frame(&frame, cx);
+		let extent = self.engine.read(cx).program_extent();
+		self.viewer
+			.update(cx, |viewer, cx| viewer.set_canonical_size(extent, cx));
+		let displayed = self.displayed_frame(&frame, device, cx);
 
 		if self
 			.last_cpu_frame
@@ -448,16 +496,48 @@ impl<E: AppEngine> ProgramViewerPanel<E> {
 	fn displayed_frame(
 		&mut self,
 		frame: &std::sync::Arc<gpui_kit::RenderImage>,
+		device: f32,
 		cx: &mut Context<Self>,
 	) -> std::sync::Arc<gpui_kit::RenderImage> {
 		let Some((instance, interact, _)) = crate::oakui::ofx::active_interact() else {
 			self.overlay = None;
 			return frame.clone();
 		};
-		let frame_size = frame.size(0);
-		let viewport =
-			InteractViewport::at_frame_size(frame_size.width.0 as u32, frame_size.height.0 as u32);
-		let time = self.playhead_seconds(cx);
+		if self.tab == ProgramViewTab::Scopes {
+			self.overlay = None;
+			return frame.clone();
+		}
+		if !self.engine.read(cx).ofx_frame_current(frame, cx) {
+			if let Some(o) = self.overlay.as_ref().filter(|o| {
+				self.dragging == Some(instance)
+					&& o.instance == instance
+					&& o.time == self.interact_seconds(cx)
+			}) {
+				return o.image.clone();
+			}
+			self.overlay = None;
+			return frame.clone();
+		}
+		if !quercus_engine_rs::ofx::gl::available() {
+			self.interact_error = Some(format!("{} (OpenGL)", crate::i18n::tr("viewer.ofxError")));
+			self.overlay = None;
+			return frame.clone();
+		}
+		let Some(viewport) = self.viewer.read(cx).picture_rect().and_then(|rect| {
+			let engine = self.engine.read(cx);
+			let native = &engine.current_sequence()?.format;
+			let raster = frame.size(0);
+			let mut v = InteractViewport::displayed(rect, engine.program_extent()?, device)?;
+			v.render_scale = (
+				raster.width.0 as f64 / native.width as f64,
+				raster.height.0 as f64 / native.height as f64,
+			);
+			Some(v)
+		}) else {
+			self.overlay = None;
+			return frame.clone();
+		};
+		let time = self.interact_seconds(cx);
 
 		// Redraw when the base frame, the target instance, the playhead, or
 		// the viewport changed, or when the plugin asked for a repaint via
@@ -476,6 +556,13 @@ impl<E: AppEngine> ProgramViewerPanel<E> {
 			if let Some(image) = crate::oakui::ofx::draw_interact_composite(
 				instance, &interact, &viewport, time, frame,
 			) {
+				if self
+					.interact_error
+					.as_ref()
+					.is_some_and(|e| e.ends_with("(OpenGL)") || e.ends_with("(Draw)"))
+				{
+					self.interact_error = None;
+				}
 				self.overlay = Some(OverlayComposite {
 					frame: frame.clone(),
 					instance,
@@ -485,6 +572,7 @@ impl<E: AppEngine> ProgramViewerPanel<E> {
 				});
 				return image;
 			}
+			self.interact_error = Some(format!("{} (Draw)", crate::i18n::tr("viewer.ofxError")));
 			// The interact is inert (no GL / the plugin failed to draw):
 			// show the base frame. The next frame re-probes (cheap when GL
 			// is unavailable).
@@ -494,11 +582,13 @@ impl<E: AppEngine> ProgramViewerPanel<E> {
 		self.overlay.as_ref().unwrap().image.clone()
 	}
 
-	/// The program monitor's playhead in seconds (the interact's draw/pen
-	/// `time`).
-	fn playhead_seconds(&self, cx: &App) -> f64 {
-		let clock = self.clock.read(cx);
-		crate::widgets::timeline::frame_to_seconds(clock.current_frame(), clock.frame_rate())
+	/// Match Inspector keyframes and render actions after trims and retimes.
+	fn interact_seconds(&self, cx: &App) -> f64 {
+		self.engine
+			.read(cx)
+			.ofx_interact_target(cx)
+			.map(|v| v.1)
+			.unwrap_or_default()
 	}
 
 	/// Forwards a picture pointer event to the active OFX interact, mapping
@@ -515,32 +605,94 @@ impl<E: AppEngine> ProgramViewerPanel<E> {
 		pressed: bool,
 		cx: &mut Context<Self>,
 	) {
-		let Some((_, interact, _)) = crate::oakui::ofx::active_interact() else {
+		let Some((id, interact, v)) = crate::oakui::ofx::active_interact() else {
 			return;
 		};
-		let Some(bounds) = self.viewer.read(cx).picture_bounds() else {
+		if kind == InteractPointerKind::Up && self.dragging == Some(id) && self.overlay.is_none() {
+			self.dragging = None;
+			let status = crate::oakui::ofx::set_interact_focus(false, self.interact_seconds(cx));
+			self.report_interact(status, cx);
+			self.engine
+				.update(cx, |e, cx| e.ofx_control_changed(true, cx));
 			return;
-		};
-		let area = size(f32::from(bounds.size.width), f32::from(bounds.size.height));
-		let frame_size = self.engine.read(cx).cpu_frame(Monitor::Program, cx).size(0);
-		let frame = size(frame_size.width.0 as f32, frame_size.height.0 as f32);
-		let Some((px, py)) = crate::oakui::ofx::viewport_pixel_to_pen(position, area, frame) else {
-			// The pointer is in the letterbox (outside the frame rect).
-			return;
-		};
-		let time = self.playhead_seconds(cx);
-		match kind {
-			InteractPointerKind::Move => {
-				let _ = interact.pen_motion((px, py), pressed, time);
-			}
-			InteractPointerKind::Down if button == Some(MouseButton::Left) => {
-				let _ = interact.pen_down((px, py), time);
-			}
-			InteractPointerKind::Up if button == Some(MouseButton::Left) => {
-				let _ = interact.pen_up((px, py), time);
-			}
-			_ => {}
 		}
+		if !self
+			.overlay
+			.as_ref()
+			.is_some_and(|o| o.instance == id && o.viewport == v)
+		{
+			return;
+		}
+		let Some((current, time)) = self.engine.read(cx).ofx_interact_target(cx) else {
+			return;
+		};
+		if kind == InteractPointerKind::Down
+			&& !self.overlay.as_ref().is_some_and(|o| {
+				o.time == time && self.engine.read(cx).ofx_frame_current(&o.frame, cx)
+			}) {
+			return;
+		}
+		if current != id {
+			return;
+		}
+		let Some((u, y)) = self
+			.viewer
+			.read(cx)
+			.picture_rect()
+			.and_then(|r| r.uv(position.x, position.y))
+		else {
+			if kind == InteractPointerKind::Up && self.dragging.take() == Some(id) {
+				let status = crate::oakui::ofx::set_interact_focus(false, time);
+				self.report_interact(status, cx);
+				self.engine
+					.update(cx, |e, cx| e.ofx_control_changed(true, cx));
+			}
+			return;
+		};
+		let point = (u as f64 * v.width, y as f64 * v.height);
+		let dragging = self.dragging == Some(id);
+		let status = match kind {
+			InteractPointerKind::Down if button == Some(MouseButton::Left) => {
+				let status = crate::oakui::ofx::set_interact_focus(true, time);
+				if self.report_interact(status, cx) {
+					return;
+				}
+				let status = interact.pen_down(point, time);
+				if status == 0 {
+					self.dragging = Some(id);
+				}
+				self.interact_error = None;
+				status
+			}
+			InteractPointerKind::Move if !pressed || dragging => {
+				interact.pen_motion(point, pressed, time)
+			}
+			InteractPointerKind::Up if button == Some(MouseButton::Left) && dragging => {
+				self.dragging = None;
+				interact.pen_up(point, time)
+			}
+			_ => return,
+		};
+		if self.report_interact(status, cx) {
+			self.dragging = None;
+		}
+		if dragging || self.dragging.is_some() {
+			let finished = self.dragging.is_none();
+			self.engine
+				.update(cx, |e, cx| e.ofx_control_changed(finished, cx));
+		}
+	}
+
+	fn report_interact(&mut self, status: i32, cx: &mut Context<Self>) -> bool {
+		if matches!(
+			status,
+			quercus_engine_rs::ofx::status::OK | quercus_engine_rs::ofx::status::REPLY_DEFAULT
+		) {
+			return false;
+		}
+		self.interact_error = Some(format!("{} ({status})", crate::i18n::tr("viewer.ofxError")));
+		cx.notify();
+		true
 	}
 
 	/// Forwards a key event to the active OFX interact, for plugins that consume
@@ -566,16 +718,14 @@ impl<E: AppEngine> ProgramViewerPanel<E> {
 		keystroke: &gpui_kit::Keystroke,
 		cx: &mut Context<Self>,
 	) {
-		let Some((_, interact, _)) = crate::oakui::ofx::active_interact() else {
-			return;
-		};
-		let (sym, key_string) = crate::oakui::ofx::key_symbol(keystroke);
-		let time = self.playhead_seconds(cx);
-		if down {
-			let _ = interact.key_down(sym, &key_string, time);
-		} else {
-			let _ = interact.key_up(sym, &key_string, time);
+		let before = quercus_engine_rs::node::undo_index();
+		let status = crate::oakui::ofx::forward_key(down, keystroke, self.interact_seconds(cx));
+		self.report_interact(status, cx);
+		if before != quercus_engine_rs::node::undo_index() {
+			self.engine
+				.update(cx, |e, cx| e.ofx_control_changed(true, cx));
 		}
+		cx.notify();
 	}
 
 	/// Builds one viewer header tab button (picture / scopes).
@@ -625,7 +775,7 @@ impl<E: AppEngine> ProgramViewerPanel<E> {
 
 impl<E: AppEngine> Render for ProgramViewerPanel<E> {
 	fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-		self.sync_frame(cx);
+		self.sync_frame(_window.scale_factor(), cx);
 
 		let colors = cx.default_colors().clone();
 		let format = self
@@ -761,6 +911,15 @@ impl<E: AppEngine> Render for ProgramViewerPanel<E> {
 						&colors,
 						cx,
 					)),
+			)
+			.when_some(
+				self.engine
+					.read(cx)
+					.program_render_error(cx)
+					.or_else(|| self.interact_error.clone()),
+				|panel, error| {
+					panel.child(div().px_2().text_xs().text_color(colors.text).child(error))
+				},
 			)
 			.child(body)
 			// The right-click popup renders anchored above the panel.

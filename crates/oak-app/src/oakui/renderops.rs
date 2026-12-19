@@ -186,6 +186,85 @@ impl RenderedFrame {
 	}
 }
 
+/// A program-frame capture owns its render ticket and delivery transform.
+/// Encoding and waiting happen off the UI thread.
+pub struct ProgramCapture {
+	ticket: task::Task,
+	working: String,
+	gamut: String,
+	transfer: String,
+}
+impl ProgramCapture {
+	/// Capture the requested frame independently of the monitor cache and zoom.
+	pub fn request(
+		project: &ProjectRef,
+		sequence: NodeId,
+		frame: i64,
+		tb: (i64, i64),
+		pending_revision: Option<u64>,
+	) -> Result<Self, String> {
+		// A saved file cannot be invalidated later like a preview cache entry.
+		// Publish any debounced edit now. The normal tick still invalidates the
+		// old display frames and the manager deduplicates the same revision.
+		if let Some(revision) = pending_revision {
+			if !render::manager_set_graph_snapshot(project, revision) {
+				return Err("Cannot synchronize the latest edit for frame capture".into());
+			}
+		}
+		let (width, height, _) = super::graphops::sequence_video_params(project, sequence)
+			.ok_or("Missing sequence geometry")?;
+		let ticket = submit_video_frame(
+			project,
+			sequence,
+			frame,
+			tb,
+			width,
+			height,
+			Some(PixelFormat::F32),
+		)?;
+		Ok(Self {
+			ticket,
+			working: quercus_engine_rs::state::color_working_space(),
+			gamut: quercus_engine_rs::state::color_output_gamut(),
+			transfer: quercus_engine_rs::state::color_output_transfer(),
+		})
+	}
+	/// Convert the associated working RGBA to straight-alpha, output-referred
+	/// 16-bit PNG. No monitor ICC transform or 8-bit display buffer is involved.
+	pub fn write_png(self, path: &path::Path) -> Result<(), String> {
+		let RenderedFrame::Sdk(frame) = wait_video_frame(self.ticket)?;
+		let info = frame.info();
+		if info.pixel_format != preview_video::VideoPixelFormat::F32Rgba
+			|| info.width <= 0
+			|| info.height <= 0
+		{
+			return Err("Expected a floating-point RGBA frame".into());
+		}
+		let mut pixels = repack_f32_rows(info.width, info.height, info.linesize, &frame.bytes())
+			.ok_or("Invalid frame layout")?;
+		for px in pixels.chunks_exact_mut(4) {
+			let a = px[3];
+			for c in &mut px[..3] {
+				*c = if a > 0. { *c / a } else { 0. };
+			}
+		}
+		utils::working_to_display_target(&mut pixels, &self.working, &self.gamut, &self.transfer);
+		let data: Vec<u16> = pixels
+			.into_iter()
+			.map(|v| (v.clamp(0., 1.) * 65535.).round() as u16)
+			.collect();
+		let image = image::ImageBuffer::<image::Rgba<u16>, _>::from_raw(
+			info.width as u32,
+			info.height as u32,
+			data,
+		)
+		.ok_or("Invalid PNG dimensions")?;
+		image
+			.save_with_format(path, image::ImageFormat::Png)
+			.map_err(|err| err.to_string())
+	}
+}
+
 /// Applies the project's output transform before display-color conversion.
 pub(crate) fn apply_output_node_f32(samples: &mut [f32]) {
 	utils::working_to_display_target(
@@ -360,7 +439,7 @@ fn submit_video_frame_scheduled(
 	playback: Option<(i64, u64)>,
 ) -> Result<task::Task, String> {
 	validate_geometry(width, height, tb)?;
-	let session = real::editor_session_for_project(p)?;
+	// Use the supplied graph even if the UI switched projects since submission.
 	let pixel_format = if format == Some(PixelFormat::F32) {
 		preview_video::VideoPixelFormat::F32Rgba
 	} else {
@@ -371,7 +450,7 @@ fn submit_video_frame_scheduled(
 	let size = (width as u32, height as u32);
 	if let Some((playhead, generation)) = playback {
 		task::render_playback_video(
-			&session.project(),
+			p,
 			viewer,
 			time,
 			size,
@@ -381,7 +460,7 @@ fn submit_video_frame_scheduled(
 			generation,
 		)
 	} else {
-		task::render_video(&session.project(), viewer, time, size, pixel_format)
+		task::render_video(p, viewer, time, size, pixel_format)
 	}
 	.ok_or_else(|| "failed to start the video render task".to_string())
 }
@@ -399,7 +478,7 @@ fn submit_video_frame_scheduled(
 /// # Errors
 ///
 /// Returns an error string when the task fails/cancels or produces no frame.
-fn wait_video_frame(task: task::Task) -> Result<RenderedFrame, String> {
+pub(super) fn wait_video_frame(task: task::Task) -> Result<RenderedFrame, String> {
 	if !task.wait() {
 		let error = task.error();
 		return Err(if error.is_empty() {
@@ -867,7 +946,8 @@ pub fn encoding_params(
 /// Unlike [`encoding_params`], the container and codecs must match the user's
 /// selection, and size/frame rate/range/bit depth/color come from `settings`
 /// when set. A positive `settings.frame_rate` replaces the sequence rate with
-/// that integer rate (denominator 1); `settings.range` (seconds) wins over
+/// that integer rate except for PNG sequences, which preserve source timing.
+/// Explicit `settings.range` (seconds) wins over
 /// `workarea`; a 10-bit setting maps to pixel format code 1, otherwise 0.
 ///
 /// # Arguments
@@ -878,7 +958,7 @@ pub fn encoding_params(
 ///   frame rate, range in seconds, bit depth, bitrates and color metadata.
 /// * `_path` - reserved for per-output-path overrides; currently unused.
 /// * `workarea` - optional `(in_ts, out_ts)` frame range used when
-///   `settings.range` is absent or invalid.
+///   the dialog selects In/Out via the zero-length range sentinel.
 /// * `length_frames` - fallback length when neither range applies.
 ///
 /// # Errors
@@ -905,16 +985,21 @@ pub fn encoding_params_with_settings(
 				settings.video_codec
 			)
 		})?;
-	let audio_codec = container
-		.audio_codecs()
-		.iter()
-		.find(|c| *c == settings.audio_codec)
-		.ok_or_else(|| {
-			format!(
-				"audio codec {} not supported by {container:?}",
-				settings.audio_codec
-			)
-		})?;
+	let png = container == codec::Format::PNG;
+	let audio_codec = if png {
+		-1
+	} else {
+		container
+			.audio_codecs()
+			.iter()
+			.find(|c| *c == settings.audio_codec)
+			.ok_or_else(|| {
+				format!(
+					"audio codec {} not supported by {container:?}",
+					settings.audio_codec
+				)
+			})?
+	};
 	let (mut width, mut height, rate) = super::graphops::sequence_video_params(p, seq)
 		.ok_or_else(|| "the sequence has no video parameters".to_string())?;
 	if settings.size.0 > 0 && settings.size.1 > 0 {
@@ -923,7 +1008,7 @@ pub fn encoding_params_with_settings(
 	}
 	let mut rate_num = rate.num.max(1) as i32;
 	let mut rate_den = rate.den.max(1) as i32;
-	if settings.frame_rate > 0.0 {
+	if !png && settings.frame_rate > 0.0 {
 		rate_num = settings.frame_rate.round().max(1.0) as i32;
 		rate_den = 1;
 	}
@@ -937,7 +1022,7 @@ pub fn encoding_params_with_settings(
 				Rational::new(((out_s - in_s) * fps as f64).round().max(0.0) as i64, fps),
 			)
 		}
-		_ => match workarea.filter(|(s, e)| e > s) {
+		_ => match workarea.filter(|(s, e)| settings.range.is_some() && e > s) {
 			Some((in_ts, out_ts)) => (
 				true,
 				Rational::new(
@@ -974,7 +1059,7 @@ pub fn encoding_params_with_settings(
 		video_time_base_num: rate_den.max(1),
 		video_time_base_den: rate_num.max(1),
 		video_pixel_format: pixel_format,
-		audio_enabled: true,
+		audio_enabled: !png,
 		audio_codec,
 		audio_sample_rate: EXPORT_SAMPLE_RATE,
 		audio_channel_layout: EXPORT_CHANNEL_LAYOUT,
@@ -1081,7 +1166,44 @@ mod tests {
 	}
 
 	#[test]
+	fn export_png_respects_sequence_rate_and_range() {
+		let _lock = super::super::graphops::test_lock();
+		let p = super::super::graphops::create_project();
+		let seq = super::super::graphops::create_sequence(&p, "PNG");
+		assert!(p.sequence_set_video_params(seq, 64, 36, 25, 1));
+		let build = |range| {
+			encoding_params_with_settings(
+				&p,
+				seq,
+				&oakui::engine::ExportSettings {
+					format: 5,
+					video_codec: 5,
+					range,
+					frame_rate: 50.,
+					..Default::default()
+				},
+				path::Path::new("out.png"),
+				Some((10, 20)),
+				100,
+			)
+			.unwrap()
+		};
+		let all = build(None);
+		assert!(!all.has_custom_range && !all.audio_enabled);
+		assert_eq!(all.video_time_base_den, 25);
+		assert_eq!(all.export_length_num, 4 * all.export_length_den);
+		let part = build(Some((0., 0.)));
+		assert!(part.has_custom_range);
+		assert_eq!(part.custom_range_in_num * 25, 10 * part.custom_range_in_den);
+		assert_eq!(
+			part.custom_range_out_num * 25,
+			20 * part.custom_range_out_den
+		);
+	}
+
+	#[test]
 	fn encoding_params_with_settings_forwards_rate_control_and_quality() {
+		let _lock = super::super::graphops::test_lock();
 		let project = super::super::graphops::create_project();
 		let seq = super::super::graphops::create_sequence(&project, "ExportRateControlSeq");
 		let out_path = path::Path::new("out.mp4");

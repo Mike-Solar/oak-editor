@@ -805,7 +805,12 @@ impl<E: AppEngine> OakApp<E> {
 			.extension()
 			.map(|e| !e.to_string_lossy().is_empty())
 			.unwrap_or(false);
-		if !has_ext {
+		if settings.format == quercus_engine_rs::codec::Format::PNG as i32 && has_ext {
+			path = PathBuf::from(path)
+				.with_extension("png")
+				.to_string_lossy()
+				.into_owned();
+		} else if !has_ext {
 			path = format!("{path}.{ext}");
 		}
 

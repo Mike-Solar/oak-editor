@@ -224,6 +224,8 @@ pub struct X11ClientState {
     pub(crate) compose_state: Option<xkbc::compose::State>,
     pub(crate) pre_edit_text: Option<String>,
     pub(crate) composing: bool,
+    // Preserve the pressed key on release even if the keyboard layout or Shift changed.
+    pressed_keys: std::collections::HashMap<u8, String>,
     pub(crate) pre_key_char_down: Option<Keystroke>,
     pub(crate) cursor_handle: cursor::Handle,
     pub(crate) cursor_styles: HashMap<xproto::Window, CursorStyle>,
@@ -538,6 +540,7 @@ impl X11Connection {
 
                 compose_state,
                 pre_edit_text: None,
+                pressed_keys: Default::default(),
                 pre_key_char_down: None,
                 composing: false,
 
@@ -1074,6 +1077,7 @@ impl X11Client {
                 let mut state = self.0.borrow_mut();
                 // Set last scroll values to `None` so that a large delta isn't created if scrolling is done outside the window (the valuator is global)
                 reset_all_pointer_device_scroll_positions(&mut state.pointer_device_states);
+                state.pressed_keys.clear();
                 state.keyboard_focused_window = None;
                 if let Some(compose_state) = state.compose_state.as_mut() {
                     compose_state.reset();
@@ -1199,6 +1203,7 @@ impl X11Client {
                     }
                     keystroke
                 };
+                state.pressed_keys.entry(event.detail).or_insert_with(|| keystroke.key.clone());
                 drop(state);
                 window.handle_input(PlatformInput::KeyDown(gpui::KeyDownEvent {
                     keystroke,
@@ -1225,6 +1230,10 @@ impl X11Client {
 
                     keystroke
                 };
+                let mut keystroke = keystroke;
+                if let Some(pressed) = state.pressed_keys.remove(&event.detail) {
+                    keystroke.key = pressed;
+                }
                 drop(state);
                 window.handle_input(PlatformInput::KeyUp(gpui::KeyUpEvent { keystroke }));
             }

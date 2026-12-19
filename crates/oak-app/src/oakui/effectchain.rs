@@ -308,7 +308,7 @@ fn decode_pod_value(value: quercus_engine_rs::node::NodeValue) -> super::engine:
 		6 => EffectValue::Vec2([value.f[0], value.f[1]]),
 		7 => EffectValue::Vec3([value.f[0], value.f[1], value.f[2]]),
 		8 => EffectValue::Vec4(value.f),
-		16 => EffectValue::Combo(value.num),
+		9 => EffectValue::Combo(value.num),
 		kind => EffectValue::Unsupported(format!("POD kind {kind}")),
 	}
 }
@@ -358,7 +358,7 @@ fn pod_from_effect_value(
 		In::Vec2(v) => Ok(pod(6, 0, v)),
 		In::Vec3(v) => Ok(pod(7, 0, v)),
 		In::Vec4(v) => Ok(pod(8, 0, v)),
-		In::Combo(v) => Ok(pod(16, *v, &[])),
+		In::Combo(v) => Ok(pod(9, *v, &[])),
 		In::Text(_) | In::StrCombo(_) => Err("text parameters do not use POD values".into()),
 		In::PushButton => Err("push-button parameters have no value".into()),
 		In::None => Err("a null parameter value is not writable".into()),
@@ -439,8 +439,18 @@ pub fn params_from_sdk_at(
 	snapshot
 		.params
 		.iter()
+		.filter(|param| {
+			param.value_type != ParameterValueType::Binary
+				|| param.properties.iter().any(|p| p.key == "ofx_custom")
+		})
 		.map(|param| {
-			let display_name = if builtin {
+			let display_name = if param.input_id == "SourceTime"
+				&& param.properties.iter().any(|p| p.key == "ofx_source_time")
+			{
+				// Project-rate OFX frame numbers. Key positions already pass through
+				// EffectTime, so the source sample must not be scaled by clip speed.
+				crate::i18n::tr_or("ofx.source_time", "SourceTime (sequence frames)")
+			} else if builtin {
 				crate::i18n::tr_or(&input_name_key(type_id, &param.input_id), &param.label)
 			} else {
 				param.label.clone()
@@ -464,6 +474,41 @@ pub fn params_from_sdk_at(
 				&& !properties.iter().any(|(key, _)| key == "multiline")
 			{
 				properties.push(("multiline".into(), EffectValue::Boolean(true)));
+			}
+			if param.value_type == ParameterValueType::Texture
+				&& properties.iter().any(|(key, _)| key == "ofx_mask")
+			{
+				let selected = param
+					.properties
+					.iter()
+					.find(|v| v.key == "ofx_mask_source")
+					.and_then(|v| v.value.text.as_deref())
+					.and_then(|v| v.parse::<u64>().ok())
+					.map(NodeId::from_raw);
+				let choices = mask_choices(project);
+				let current = choices
+					.iter()
+					.find(|(id, _)| *id == selected)
+					.map(|(_, label)| label.clone())
+					.unwrap_or_else(|| format!("Unavailable mask #{}", selected.unwrap().raw()));
+				properties.extend(
+					choices
+						.into_iter()
+						.map(|(_, label)| ("combo_option".into(), EffectValue::Text(label))),
+				);
+				return super::engine::EffectParam {
+					input_id: param.input_id.clone(),
+					display_name: if display_name == param.input_id {
+						display_name
+					} else {
+						format!("{} ({})", display_name, param.input_id)
+					},
+					value_type: super::engine::EffectValueType::StrCombo,
+					value: EffectValue::StrCombo(current),
+					flags: param.flags,
+					properties,
+					keyframes: vec![],
+				};
 			}
 			let keyframes: Vec<EffectKeyframe> = param
 				.track(-1)
@@ -520,7 +565,8 @@ fn sdk_param_is_keyframable(param: &quercus_engine_rs::editor::Parameter) -> boo
 
 /// Resolves the rational timestamp stored on `param` for `frame`, falling
 /// back to `default_time` when no existing keyframe matches `frame`.
-fn resolve_key_time_for_frame(
+pub(super) fn resolve_key_time_for_frame(
+	display: impl Fn(quercus_engine_rs::types::Rational) -> quercus_engine_rs::types::Rational,
 	session: &quercus_engine_rs::editor::EditorSession,
 	node: quercus_engine_rs::node::NodeId,
 	input_id: &str,
@@ -542,11 +588,36 @@ fn resolve_key_time_for_frame(
 	}
 	if let Some(nearest) = track
 		.iter()
-		.find(|k| rational_to_frame_nearest(k.time, tb) == frame)
+		.find(|k| rational_to_frame_nearest(display(k.time), tb) == frame)
 	{
 		return nearest.time;
 	}
 	default_time
+}
+
+// Include the generation-bearing ID so duplicate filenames never alias.
+fn mask_choices(
+	project: Option<&quercus_engine_rs::node::Project>,
+) -> Vec<(Option<NodeId>, String)> {
+	let mut choices = vec![(None, crate::i18n::tr_or("ofx.mask.none", "Disconnected"))];
+	if let Some(p) = project {
+		for id in p.node_ids() {
+			if p.node_kind(id) != Some(quercus_engine_rs::node::NodeKind::Footage)
+				|| p.footage_video_stream_count(id) == 0
+			{
+				continue;
+			}
+			let Some(path) = p.footage_filename(id) else {
+				continue;
+			};
+			let label = std::path::Path::new(&path)
+				.file_name()
+				.and_then(|s| s.to_str())
+				.unwrap_or(&path);
+			choices.push((Some(id), format!("{label} [#{}]", id.raw())));
+		}
+	}
+	choices
 }
 
 /// Writes one app parameter value through the session's native command ABI.
@@ -558,11 +629,46 @@ pub fn set_sdk_input_value_at_time(
 	node: quercus_engine_rs::node::NodeId,
 	input_id: &str,
 	time: quercus_engine_rs::types::Rational,
-	frame: crate::widgets::timeline::Frame,
-	tb: (i64, i64),
+
 	value: super::engine::EffectValue,
 ) -> Result<(), String> {
 	use super::engine::EffectValue as In;
+	if let In::StrCombo(ref choice) = value {
+		if session.parameters(node).is_some_and(|snapshot| {
+			snapshot.params.iter().any(|p| {
+				p.input_id == input_id && p.properties.iter().any(|prop| prop.key == "ofx_mask")
+			})
+		}) {
+			let project = session.project();
+			let (source, _) = mask_choices(Some(&project))
+				.into_iter()
+				.find(|(_, label)| label == choice)
+				.ok_or(
+					"The selected mask is no longer available. Choose a video or still image.",
+				)?;
+			let command = if let Some(from) = source {
+				if !project
+					.footage_filename(from)
+					.is_some_and(|path| std::path::Path::new(&path).is_file())
+				{
+					return Err(
+						"Mask media is missing. Relink the file or choose another source.".into(),
+					);
+				}
+				EditCommand::Connect {
+					from,
+					to: node,
+					input_id: input_id.into(),
+				}
+			} else {
+				EditCommand::Disconnect {
+					to: node,
+					input_id: input_id.into(),
+				}
+			};
+			return session.execute(command).map(|_| ());
+		}
+	}
 	let command = match value {
 		In::Text(text) | In::StrCombo(text) => EditCommand::SetNodeTextValue {
 			node,
@@ -576,12 +682,12 @@ pub fn set_sdk_input_value_at_time(
 		},
 		other => {
 			let pod = pod_from_effect_value(&other)?;
-			let target_time = resolve_key_time_for_frame(session, node, input_id, time, frame, tb);
+
 			EditCommand::SetNodeValueAtTime {
 				node,
 				input_id: input_id.into(),
 				element: -1,
-				time: target_time,
+				time,
 				value: pod,
 			}
 		}
@@ -596,8 +702,7 @@ pub fn upsert_sdk_keyframe(
 	node: quercus_engine_rs::node::NodeId,
 	input_id: &str,
 	time: quercus_engine_rs::types::Rational,
-	frame: crate::widgets::timeline::Frame,
-	tb: (i64, i64),
+
 	value: super::engine::EffectValue,
 	interpolation: super::engine::EffectKeyframeInterpolation,
 	bezier_in: (f64, f64),
@@ -615,13 +720,13 @@ pub fn upsert_sdk_keyframe(
 		));
 	}
 	let pod = pod_from_effect_value(&value)?;
-	let target_time = resolve_key_time_for_frame(session, node, input_id, time, frame, tb);
+
 	session
 		.execute(EditCommand::UpsertNodeKeyframe {
 			node,
 			input_id: input_id.into(),
 			element: -1,
-			time: target_time,
+			time,
 			value: pod,
 			interpolation: interpolation.into(),
 			bezier_in,
@@ -636,8 +741,6 @@ pub fn remove_sdk_keyframe(
 	node: quercus_engine_rs::node::NodeId,
 	input_id: &str,
 	time: quercus_engine_rs::types::Rational,
-	frame: crate::widgets::timeline::Frame,
-	tb: (i64, i64),
 ) -> Result<(), String> {
 	let snapshot = session
 		.parameters(node)
@@ -650,31 +753,46 @@ pub fn remove_sdk_keyframe(
 			"keyframe: parameter \"{input_id}\" is not keyframable"
 		));
 	}
-	let target_time = resolve_key_time_for_frame(session, node, input_id, time, frame, tb);
-	session
-		.execute(EditCommand::RemoveNodeKeyframe {
+
+	let last = param
+		.track(-1)
+		.filter(|keys| keys.len() == 1)
+		.and_then(|keys| keys[0].value.pod);
+	let group = last
+		.map(|_| UndoGroupGuard::begin("Disable animation"))
+		.transpose()?;
+	session.execute(EditCommand::RemoveNodeKeyframe {
+		node,
+		input_id: input_id.into(),
+		element: -1,
+		time,
+	})?;
+	if let (Some(value), Some(group)) = (last, group) {
+		session.execute(EditCommand::SetNodeStandardValue {
 			node,
 			input_id: input_id.into(),
 			element: -1,
-			time: target_time,
-		})
-		.map(|_| ())
+			value,
+		})?;
+		group.commit()?;
+	}
+	Ok(())
 }
 
 /// Rolls back a multi-command keyframe edit unless explicitly committed.
-struct UndoGroupGuard {
+pub(super) struct UndoGroupGuard {
 	pending: bool,
 }
 
 impl UndoGroupGuard {
-	fn begin(name: &str) -> Result<Self, String> {
+	pub(super) fn begin(name: &str) -> Result<Self, String> {
 		if !quercus_engine_rs::node::undo_group_begin(name) {
 			return Err("keyframe: could not begin undo group".into());
 		}
 		Ok(Self { pending: true })
 	}
 
-	fn commit(mut self) -> Result<(), String> {
+	pub(super) fn commit(mut self) -> Result<(), String> {
 		self.pending = false;
 		quercus_engine_rs::node::undo_group_end()
 			.then_some(())
@@ -704,6 +822,19 @@ pub fn replace_sdk_keyframes(
 }
 
 fn replace_sdk_keyframes_with(
+	session: &quercus_engine_rs::editor::EditorSession,
+	node: NodeId,
+	input_id: &str,
+	keyframes: &[super::engine::EffectKeyframe],
+	tb: (i64, i64),
+	execute: impl FnMut(EditCommand) -> Result<(), String>,
+) -> Result<(), String> {
+	let group = UndoGroupGuard::begin("Edit Keyframes")?;
+	replace_ungrouped(session, node, input_id, keyframes, tb, execute)?;
+	group.commit()
+}
+
+pub(super) fn replace_ungrouped(
 	session: &quercus_engine_rs::editor::EditorSession,
 	node: NodeId,
 	input_id: &str,
@@ -740,7 +871,6 @@ fn replace_sdk_keyframes_with(
 		encoded.push((time, pod, kf.interpolation, kf.bezier_in, kf.bezier_out));
 	}
 
-	let group = UndoGroupGuard::begin("Edit Keyframes")?;
 	for old_time in old_times {
 		execute(EditCommand::RemoveNodeKeyframe {
 			node,
@@ -761,7 +891,7 @@ fn replace_sdk_keyframes_with(
 			bezier_out,
 		})?;
 	}
-	group.commit()
+	Ok(())
 }
 
 /// Returns the `combo_option` text properties of a parameter.
@@ -941,16 +1071,14 @@ pub fn insert_at_effect_index(
 		_ => 0,
 	};
 	let engine_index = match index {
-		Some(i) => i + source_offset,
+		Some(i) => i.saturating_add(source_offset),
 		None => ch.len(),
 	};
 	insert(p, host, engine_index, type_id)
 }
 
 /// Undoable removal of `effect` (a node in `host`'s chain), one SDK
-/// history row ("Remove Effect"). The node stays in the project graph,
-/// orphaned — the engine's node transfer is one-way (documented SDK
-/// limitation, same as upstream's `effect_chain_remove`).
+/// history row ("Remove Effect"). Unshared nodes detach into undo history.
 pub fn remove(p: &ProjectRef, host: NodeId, effect: NodeId) -> Result<(), String> {
 	let session = super::real::editor_session_for_project(p)?;
 	let node = quercus_engine_rs::node::NodeId::from_raw(effect.raw());
@@ -974,7 +1102,15 @@ pub fn move_effect(
 	let node = quercus_engine_rs::node::NodeId::from_raw(effect.raw());
 	session
 		.project()
-		.effect_chain_move(host, node, new_index)
+		.effect_chain_move(
+			host,
+			node,
+			new_index.saturating_add(usize::from(
+				chain(p, host)
+					.first()
+					.is_some_and(|&source| effect_input_of(p, source).is_none()),
+			)),
+		)
 		.then_some(())
 		.ok_or_else(|| "reorder effect: the node is not in the chain".to_string())
 }
@@ -1001,6 +1137,14 @@ mod tests {
 	use crate::widgets::timeline::Frame;
 	use quercus_engine_rs::editor::EditorSession;
 	use quercus_engine_rs::node::{Project, undo_count};
+
+	#[test]
+	fn ofx_choice_pod_uses_wire_tag_not_parameter_type() {
+		let v = EffectValue::Combo(2);
+		let pod = pod_from_effect_value(&v).unwrap();
+		assert_eq!(pod.kind, 9);
+		assert_eq!(decode_pod_value(pod), v);
+	}
 
 	#[test]
 	fn failed_keyframe_replacement_restores_track_and_leaves_no_history_entry() {

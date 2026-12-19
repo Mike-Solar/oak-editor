@@ -2081,6 +2081,9 @@ fn add_and_wire_in_view(
 				.map(|p| build_control(p, &mut control_id, window, cx))
 				.collect::<Vec<_>>();
 			let temp = OfxParamsView {
+				schema: vec![],
+				auto_key: false,
+				custom: Default::default(),
 				engine: view.engine.clone(),
 				effect: view.effect,
 				controls,
@@ -4690,8 +4693,8 @@ async fn multi_type_keyframes_int_vec_color_and_unbounded_vec4_spinbox_and_wheel
 			.is_some()
 	);
 	assert!(
-		visual.debug_bounds("ofx-kf-curve-toggle-tint_in").is_none(),
-		"Color keeps [prev][diamond][next] without inline curve toggle"
+		visual.debug_bounds("ofx-kf-curve-toggle-tint_in").is_some(),
+		"Color exposes a component curve"
 	);
 
 	// Scrub to frame 20: Vec2 spinbox channel edit preserves sibling channel at frame 20
@@ -5249,4 +5252,49 @@ async fn real_engine_curve_editor_drag_creates_single_undo_entry_and_parametric_
 			&& v.starts_with("Text(")),
 		"parametric curve editing must still commit JSON mirror writes"
 	);
+}
+
+#[test]
+fn ofx_component_curves_keep_siblings_and_time() {
+	for (kind, val) in [
+		(ValueType::Vec2, NodeValue::Vec2([0.2, 0.3])),
+		(ValueType::Vec3, NodeValue::Vec3([0.2, 0.3, 0.4])),
+		(ValueType::Color, NodeValue::Color([0.2, 0.3, 0.4, 0.5])),
+		(ValueType::Vec4, NodeValue::Vec4([0.2, 0.3, 0.4, 0.5])),
+	] {
+		let k = EffectKeyframe {
+			frame: Frame(5),
+			time_num: 21,
+			time_den: 100,
+			value: val.clone(),
+			interpolation: EffectKeyframeInterpolation::Bezier,
+			bezier_in: (-0.1, 0.2),
+			bezier_out: (0.2, 0.3),
+		};
+		let domain = (0., 10., 0., 1.);
+		// Media keys 20 and 21 at 4x speed both round to frame 5 at 25 fps.
+		let existing = [
+			EffectKeyframe {
+				time_num: 20,
+				..k.clone()
+			},
+			k,
+		];
+		for channel in 0..components(kind) {
+			let mut points =
+				keyframes_to_editor_points(&project_keys(&existing, channel), domain, (1, 25));
+			assert_eq!(points[0].y, value_components(&val)[channel]);
+			points[0].y = 0.85;
+			let got = merge_points(&points, &existing, domain, kind, (1, 25), channel);
+			assert_eq!(got[0].value, patch_component(&val, channel, 0.85));
+			assert!(points[0].x < points[1].x);
+			assert_eq!(got[0].time_num, 20);
+			assert_eq!(
+				(got[1].time_num, got[1].time_den, got[1].frame),
+				(21, 100, Frame(5))
+			);
+			assert_eq!(got[1].value, val);
+			assert_eq!(got[0].bezier_out, (0.2, 0.3));
+		}
+	}
 }

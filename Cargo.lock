@@ -6874,6 +6874,7 @@ name = "quercus-codec"
 version = "0.7.2"
 dependencies = [
  "ffmpeg-next",
+ "png 0.18.1",
  "quercus-core",
  "quercus-ffmpeg-link",
  "subparse",
@@ -6975,6 +6976,7 @@ name = "quercus-render"
 version = "0.7.2"
 dependencies = [
  "cosmic-text",
+ "fontdb",
  "libc",
  "naga",
  "quercus-codec",
@@ -7010,6 +7012,7 @@ dependencies = [
  "quercus-codec",
  "quercus-core",
  "quercus-node",
+ "quercus-ofx-plugin",
  "quercus-otio",
  "quercus-render",
  "quercus-undo",

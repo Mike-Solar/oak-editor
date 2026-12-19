@@ -70,10 +70,18 @@ static const char *marker_env(const char *name)
 #include "ofxProgress.h"
 #include "ofxProperty.h"
 
-/* GL 端到端测试的真实绘制需要 GL 命令（仅 macOS 有真实 CGL 桥；
- * Linux/Windows 的 GL 桥是 stub，绘制代码随 __APPLE__ 排除）。 */
 #ifdef __APPLE__
 #include <OpenGL/gl.h>
+#else
+#ifdef _WIN32
+#define GLCALL __stdcall
+#else
+#define GLCALL
+#endif
+extern void GLCALL glClearColor(float,float,float,float);
+extern void GLCALL glClear(unsigned int);
+extern const unsigned char *GLCALL glGetString(unsigned int);
+#define GL_COLOR_BUFFER_BIT 0x4000
 #endif
 
 /* kOfxImageEffectGLFormatRGBA 在 vendored ofxOpenGLRender.h 是 stub
@@ -194,10 +202,15 @@ static void setHost(OfxHost *host)
 
 /* ---------- action 实现 ---------- */
 
-static OfxStatus actionDescribe(const void *handle, int is_gl)
+static OfxStatus describeFilter(const void *handle, int is_gl, int temporal)
 {
+    if (temporal)
+        g_propSuite->propSetInt(handle, kOfxImageEffectPropTemporalClipAccess, 0, 1);
     const char *comps[] = { kOfxImageComponentRGBA, kOfxImageComponentRGB, kOfxImageComponentAlpha };
 
+    g_propSuite->propSetInt((OfxPropertySetHandle)handle, kOfxImageEffectPropSupportsMultipleClipPARs, 0, 1);
+    if (getenv("OAK_TEST_SINGLE"))
+        g_propSuite->propSetInt((OfxPropertySetHandle)handle, kOfxImageEffectPluginPropSingleInstance, 0, 1);
     propSetString(handle, kOfxPropLabel, 0, "Quercus Test Plugin");
     propSetStringN(handle, kOfxImageEffectPropSupportedContexts, 1,
                    &(const char *){ kOfxImageEffectContextFilter });
@@ -259,6 +272,12 @@ static OfxStatus actionDescribe(const void *handle, int is_gl)
         return st;
     propSetString(paramProps, kOfxPropLabel, 0, "Button");
 
+    if (getenv("OAK_TEST_LIFECYCLE")) {
+        st = g_paramSuite->paramDefine((OfxParamSetHandle)handle, kOfxParamTypeBytes, "private", &paramProps);
+        if (st != kOfxStatOK) return st;
+        g_propSuite->propSetInt(paramProps, kOfxParamPropSecret, 0, 1);
+    }
+
     /* clip：Source + Output。 */
     OfxPropertySetHandle clipProps = NULL;
     st = g_imageEffectSuite->clipDefine((OfxImageEffectHandle)handle, "Source", &clipProps);
@@ -266,12 +285,19 @@ static OfxStatus actionDescribe(const void *handle, int is_gl)
         return st;
     propSetStringN(clipProps, kOfxImageEffectPropSupportedComponents, 3, comps);
     propSetString(clipProps, kOfxPropLabel, 0, "Source");
+    if (temporal)
+        g_propSuite->propSetInt(clipProps, kOfxImageEffectPropTemporalClipAccess, 0, 1);
 
     st = g_imageEffectSuite->clipDefine((OfxImageEffectHandle)handle, "Output", &clipProps);
     if (st != kOfxStatOK)
         return st;
     propSetStringN(clipProps, kOfxImageEffectPropSupportedComponents, 3, comps);
     return kOfxStatOK;
+}
+
+static OfxStatus actionDescribe(const void *handle, int is_gl)
+{
+    return describeFilter(handle, is_gl, 0);
 }
 
 static OfxStatus actionGetClipPreferences(OfxPropertySetHandle outArgs)
@@ -312,6 +338,46 @@ static OfxStatus actionGetRoI(OfxImageEffectHandle inst, OfxPropertySetHandle in
     if (st != kOfxStatOK)
         return st;
     return kOfxStatOK;
+}
+
+static void record_project(const char *phase, OfxImageEffectHandle inst, OfxPropertySetHandle args)
+{
+    const char *path = getenv("OAK_TEST_PROJECT");
+    if (!path) return;
+    OfxPropertySetHandle props = NULL;
+    if (g_imageEffectSuite->getPropertySet(inst, &props) != kOfxStatOK) return;
+    double width = 0, height = 0, fps = 0, par = 0, duration = 0;
+    int interactive = -1;
+    propGetDouble(props, kOfxImageEffectPropProjectSize, 0, &width);
+    propGetDouble(props, kOfxImageEffectPropProjectSize, 1, &height);
+    propGetDouble(props, kOfxImageEffectPropFrameRate, 0, &fps);
+    propGetDouble(props, kOfxImageEffectPropProjectPixelAspectRatio, 0, &par);
+    propGetDouble(props, kOfxImageEffectInstancePropEffectDuration, 0, &duration);
+    g_propSuite->propGetInt(props, kOfxPropIsInteractive, 0, &interactive);
+    FILE *log = fopen(path, "a");
+    if (log) {
+        fprintf(log, "%s %.12g %.12g %.12g %.12g %.12g %d\n",
+                phase, width, height, fps, par, duration, interactive);
+        OfxImageClipHandle clip = NULL;
+        OfxPropertySetHandle source = NULL;
+        if (g_imageEffectSuite->clipGetHandle(inst, "Source", &clip, &source) == kOfxStatOK) {
+            double rate = 0, range[2] = {0, 0};
+            propGetDouble(source, kOfxImageEffectPropUnmappedFrameRate, 0, &rate);
+            g_propSuite->propGetDoubleN(source, kOfxImageEffectPropUnmappedFrameRange, 2, range);
+            double time = -1, mapped[2] = {-1, -1};
+            int continuous = -1;
+            char *depth = NULL, *components = NULL;
+            if (args) propGetDouble(args, kOfxPropTime, 0, &time);
+            g_propSuite->propGetDoubleN(source, kOfxImageEffectPropFrameRange, 2, mapped);
+            g_propSuite->propGetInt(source, kOfxImageClipPropContinuousSamples, 0, &continuous);
+            g_propSuite->propGetString(source, kOfxImageClipPropUnmappedPixelDepth, 0, &depth);
+            g_propSuite->propGetString(source, kOfxImageClipPropUnmappedComponents, 0, &components);
+            fprintf(log, "source %.12g %.12g %.12g %.12g %.12g %.12g %d %s %s\n",
+                    rate, range[0], range[1], time, mapped[0], mapped[1], continuous,
+                    depth ? depth : "?", components ? components : "?");
+        }
+        fclose(log);
+    }
 }
 
 static OfxStatus actionRender(OfxImageEffectHandle inst, OfxPropertySetHandle inArgs)
@@ -505,15 +571,16 @@ static OfxStatus actionGLDetached(OfxImageEffectHandle handle)
 
 /* GL render：经 OpenGL suite 取 Source 与 Output 纹理并上报索引
  * （宿主侧测试经 message 捕获断言）。GL 未使能时回退 CPU render。 */
-static void draw_gl_test_pattern(void)
-{
-#ifdef __APPLE__
-    /* 把当前绑定帧缓冲（宿主为输出帧挂的 FBO）清成已知颜色。 */
-    glClearColor(0.1f, 0.2f, 0.3f, 1.0f);
+static void interact_record(const char *fmt, ...);
+static int draw_gl_test_pattern(void) {
+    const unsigned char *renderer=glGetString(0x1f01);
+    const unsigned char *version=glGetString(0x1f02);
+    if (!renderer || !*renderer || !version || !*version) return 0;
+    fprintf(stderr,"OFX GL_RENDERER=%s GL_VERSION=%s\n",renderer,version);
+    interact_record("GL_RENDERER=%s GL_VERSION=%s\n",renderer,version);
+    glClearColor(0.1f,0.2f,0.3f,1.0f);
     glClear(GL_COLOR_BUFFER_BIT);
-#else
-    (void)0;
-#endif
+    return 1;
 }
 
 static OfxStatus actionRenderGL(OfxImageEffectHandle inst, OfxPropertySetHandle inArgs)
@@ -537,7 +604,7 @@ static OfxStatus actionRenderGL(OfxImageEffectHandle inst, OfxPropertySetHandle 
     if (st != kOfxStatOK)
         return st;
     OfxPropertySetHandle tex = NULL;
-    st = g_glSuite->clipLoadTexture(clip, time, GL_FORMAT_RGBA, NULL, &tex);
+    st = g_glSuite->clipLoadTexture(clip, time, kOfxBitDepthFloat, NULL, &tex);
     if (st != kOfxStatOK)
         return st;
     int src_index = 0;
@@ -569,7 +636,7 @@ static OfxStatus actionRenderGL(OfxImageEffectHandle inst, OfxPropertySetHandle 
     /* 真实绘制：把宿主已绑定的输出 FBO 清成已知颜色
      * (0.1, 0.2, 0.3, 1.0)——宿主 glReadPixels 回读后应得到该颜色，
      * 这是"插件真实走 GL 路径且输出正确"的端到端证据。 */
-    draw_gl_test_pattern();
+    if (!draw_gl_test_pattern()) return kOfxStatFailed;
 
     return kOfxStatOK;
 }
@@ -577,11 +644,41 @@ static OfxStatus actionRenderGL(OfxImageEffectHandle inst, OfxPropertySetHandle 
 static OfxStatus mainEntry(const char *action, const void *handle, OfxPropertySetHandle inArgs,
                            OfxPropertySetHandle outArgs)
 {
+    const char *marker = getenv("OAK_TEST_LIFECYCLE");
+    if (marker) {
+        FILE *log = fopen(marker, "a");
+        if (log) { fprintf(log, "%s\n", action); fclose(log); }
+        if (!strcmp(action, kOfxImageEffectActionRender)) slow_sleep_ms(250);
+        if (!strcmp(action, kOfxActionInstanceChanged)) {
+            const OfxMessageSuiteV2 *messages = (const OfxMessageSuiteV2 *)g_host->fetchSuite(g_host->host, kOfxMessageSuite, 2);
+            if (messages) messages->setPersistentMessage((void *)handle, kOfxMessageWarning, "fixture", "%s", "Fixture warning");
+        }
+        if (!strcmp(action, kOfxActionSyncPrivateData)) {
+            const char *refuse = getenv("OAK_TEST_REFUSE");
+            FILE *flag = refuse ? fopen(refuse, "r") : NULL;
+            if (flag) { fclose(flag); return kOfxStatFailed; }
+            OfxParamSetHandle params = NULL;
+            OfxParamHandle param = NULL;
+            if (g_imageEffectSuite->getParamSet((OfxImageEffectHandle)handle, &params) != kOfxStatOK ||
+                g_paramSuite->paramGetHandle(params, "private", &param, NULL) != kOfxStatOK)
+                return kOfxStatFailed;
+            static const unsigned char data[] = { 0, 42, 0, 255, 0 };
+            OfxBytes value = {data, sizeof(data)}, old = {NULL, 0};
+            if (g_paramSuite->paramGetValue(param, &old) == kOfxStatOK &&
+                old.length == sizeof(data) && old.data && !memcmp(old.data, data, sizeof(data))) {
+                log = fopen(marker, "a");
+                if (log) { fprintf(log, "restored-bytes\n"); fclose(log); }
+            }
+            return g_paramSuite->paramSetValue(param, &value);
+        }
+    }
+
     if (strcmp(action, kOfxActionDescribe) == 0 ||
         strcmp(action, kOfxImageEffectActionDescribeInContext) == 0) {
         return actionDescribe(handle, 0);
     }
     if (strcmp(action, kOfxActionCreateInstance) == 0) {
+        record_project("create", (OfxImageEffectHandle)handle, NULL);
         /* 经 message suite 发一条（facade 处理器断言用）。 */
         if (g_messageSuite) {
             g_messageSuite->message(handle, kOfxMessageMessage, "test-plugin",
@@ -610,6 +707,7 @@ static OfxStatus mainEntry(const char *action, const void *handle, OfxPropertySe
         return actionGetOutputColourspace(inArgs, outArgs);
     }
     if (strcmp(action, kOfxImageEffectActionRender) == 0) {
+        record_project("render", (OfxImageEffectHandle)handle, inArgs);
         return actionRender((OfxImageEffectHandle)handle, inArgs);
     }
     if (strcmp(action, kOfxActionInstanceChanged) == 0) {
@@ -696,7 +794,8 @@ static void interact_record(const char *fmt, ...)
     const char *marker = marker_env("OAK_TEST_PLUGIN_INTERACT_MARKER");
     if (!marker)
         return;
-    FILE *f = fopen(marker, "a");
+    /* Keep LF delimiters byte-exact on Windows too. */
+    FILE *f = fopen(marker, "ab");
     if (!f)
         return;
     va_list ap;
@@ -779,6 +878,13 @@ static OfxStatus actionInteractDraw(OfxPropertySetHandle inArgs)
     (void)0;
 #endif
 
+    if (g_drawSuite && drawCtx && t == 0.0 && vp[0] >= 96) {
+        double rs[2] = {0};
+        g_propSuite->propGetDoubleN(inArgs, kOfxImageEffectPropRenderScale, 2, rs);
+        interact_record("preview %gx%g\n", rs[0], rs[1]);
+        OfxPointD pos = { 32., 20. };
+        interact_record("label %d\n", g_drawSuite->drawText(drawCtx, "Oak", &pos, 0));
+    }
     interact_record("draw vp=%gx%g scale=%gx%g t=%g bg=%p setcol_st=%d setcol=%g,%g,%g,%g "
                     "getcol_st=%d getcol=%g,%g,%g,%g draw_st=%d\n",
                     vp[0], vp[1], scale[0], scale[1], t, bg, setcol_st, setcol[0], setcol[1],
@@ -797,6 +903,11 @@ static OfxStatus mainEntryInteract(const char *action, const void *handle,
     (void)outArgs;
     if (strcmp(action, kOfxActionDescribe) == 0) {
         interact_record("describe\n");
+        const char *reject = getenv("OAK_TEST_OVERLAY_REJECT");
+        if (reject) {
+            FILE *file = fopen(reject, "rb");
+            if (file) { fclose(file); return kOfxStatFailed; }
+        }
         return kOfxStatOK;
     }
     if (strcmp(action, kOfxActionCreateInstance) == 0) {
@@ -826,10 +937,32 @@ static OfxStatus mainEntryInteract(const char *action, const void *handle,
         int sym = 0;
         g_propSuite->propGetInt(inArgs, kOfxPropKeySym, 0, &sym);
         record_key("key_down", inArgs);
+        if (sym >= '1' && sym <= '5') {
+            typedef struct {
+                OfxStatus (*getTime)(void *, double *);
+                OfxStatus (*gotoTime)(void *, double);
+                OfxStatus (*getTimeBounds)(void *, double *, double *);
+            } Timeline;
+            const Timeline *tl = (const Timeline *)g_host->fetchSuite(g_host->host, "OfxTimeLineSuite", 1);
+            void *effect = NULL;
+            double lo = 0, hi = 0;
+            if (!tl || propGetPointer(inArgs, kOfxPropEffectInstance, 0, &effect) != kOfxStatOK ||
+                tl->getTimeBounds(effect, &lo, &hi) != kOfxStatOK) return kOfxStatFailed;
+            const double targets[] = { lo, 5, hi, -100, hi + 100 };
+            return tl->gotoTime(effect, targets[sym - '1']);
+        }
         /* Escape → ReplyDefault（宿主应透传该状态：插件未处理，事件
          * 可交视图中的其他对象）。 */
         if (sym == kOfxKey_Escape)
             return kOfxStatReplyDefault;
+        return kOfxStatOK;
+    }
+    if (strcmp(action, kOfxInteractActionKeyRepeat) == 0) {
+        record_key("key_repeat", inArgs);
+        return kOfxStatOK;
+    }
+    if (strcmp(action, kOfxInteractActionLoseFocus) == 0) {
+        interact_record("blur\n");
         return kOfxStatOK;
     }
     if (strcmp(action, kOfxInteractActionKeyUp) == 0) {
@@ -844,6 +977,31 @@ static OfxStatus mainEntryInteract(const char *action, const void *handle,
     return kOfxStatReplyDefault;
 }
 
+static OfxStatus gainControl(const char *action, const void *handle,
+                             OfxPropertySetHandle inArgs, OfxPropertySetHandle outArgs)
+{
+    if (!strcmp(action, kOfxInteractActionIdle)) {
+        double t = 0.;
+        return propGetDouble(inArgs, kOfxPropTime, 0, &t) == kOfxStatOK && t > 0.
+            ? kOfxStatOK : kOfxStatFailed;
+    }
+    if (!strcmp(action, kOfxInteractActionPenDown) || !strcmp(action, kOfxInteractActionPenMotion)) {
+        void *effect = NULL;
+        OfxParamHandle param = NULL;
+        double x = 0., pressure = 0.;
+        g_propSuite->propGetDouble(inArgs, kOfxInteractPropPenPressure, 0, &pressure);
+        if (pressure <= 0.)
+            return kOfxStatReplyDefault;
+        if (propGetPointer(inArgs, kOfxPropEffectInstance, 0, &effect) ||
+            g_paramSuite->paramGetHandle((OfxParamSetHandle)effect, "gain", &param, NULL) ||
+            g_propSuite->propGetDouble(inArgs, kOfxInteractPropPenPosition, 0, &x))
+            return kOfxStatFailed;
+        g_interactSuite->interactRedraw((OfxInteractHandle)handle);
+        return g_paramSuite->paramSetValue(param, x / 100.);
+    }
+    return mainEntryInteract(action, handle, inArgs, outArgs);
+}
+
 /* interact 变体的效果侧 main entry：describe 建参数/clip 并声明 overlay
  * interact V2 入口（指向 mainEntryInteract）；其余效果 action 委托 base
  * mainEntry。 */
@@ -855,6 +1013,20 @@ static OfxStatus mainEntryInteractEffect(const char *action, const void *handle,
         OfxStatus st = actionDescribe(handle, 0);
         if (st != kOfxStatOK)
             return st;
+        OfxParamHandle gain = NULL;
+        OfxPropertySetHandle props = NULL;
+        if (g_paramSuite->paramGetHandle((OfxParamSetHandle)handle, "gain", &gain, &props))
+            return kOfxStatFailed;
+        propSetPointer(props, kOfxParamPropInteractV1, 0, (void *)gainControl);
+        g_propSuite->propSetDouble(props, kOfxParamPropInteractSizeAspect, 0, 2.);
+        g_propSuite->propSetInt(props, kOfxParamPropInteractPreferedSize, 0, 120);
+        g_propSuite->propSetInt(props, kOfxParamPropInteractPreferedSize, 1, 60);
+        if (g_paramSuite->paramDefine((OfxParamSetHandle)handle, kOfxParamTypeCustom, "shape", &props))
+            return kOfxStatFailed;
+        propSetString(props, kOfxParamPropDefault, 0, "square");
+        propSetPointer(props, kOfxParamPropInteractV1, 0, (void *)mainEntryInteract);
+        g_propSuite->propSetInt(props, kOfxParamPropInteractPreferedSize, 0, 120);
+        g_propSuite->propSetInt(props, kOfxParamPropInteractPreferedSize, 1, 60);
         return propSetPointer(handle, kOfxImageEffectPluginPropOverlayInteractV2, 0,
                               (void *)mainEntryInteract);
     }
@@ -914,9 +1086,449 @@ static const OfxPlugin test_plugin_slow = {
     /* mainEntry */ mainEntrySlow,
 };
 
+/* Time code source and a three-tap temporal filter. Read a different source
+ * image for each channel so accidental current-frame substitution is visible. */
+static OfxStatus codedRender(OfxImageEffectHandle inst, OfxPropertySetHandle args, int temporal)
+{
+    double t = 0.;
+    if (propGetDouble(args, kOfxPropTime, 0, &t))
+        return kOfxStatFailed;
+    float rgb[3] = {0};
+    if (temporal == 4) {
+        OfxImageClipHandle matte = NULL;
+        OfxPropertySetHandle props = NULL, image = NULL;
+        int connected = 0;
+        if (g_imageEffectSuite->clipGetHandle(inst, "MatteA", &matte, &props) ||
+            propGetInt(props, "OfxImageClipPropConnected", 0, &connected)) return kOfxStatFailed;
+        if (connected) {
+            if (t > 6.99 && t < 7.01) {
+                interact_record("mask active\n");
+                slow_sleep_ms(150);
+            }
+            double par = 0.;
+            if (propGetDouble(props, kOfxImagePropPixelAspectRatio, 0, &par) || par != 1.25)
+                return kOfxStatFailed;
+            if (g_imageEffectSuite->clipGetImage(matte, t, NULL, &image)) return kOfxStatFailed;
+            int rect[4] = {0}, stride = 0;
+            void *data = NULL;
+            char *components = NULL;
+            propGetPointer(image, kOfxImagePropData, 0, &data);
+            propGetIntN(image, kOfxImagePropBounds, 4, rect);
+            propGetInt(image, kOfxImagePropRowBytes, 0, &stride);
+            g_propSuite->propGetString(image, kOfxImageEffectPropComponents, 0, &components);
+            if (data && components && !strcmp(components, kOfxImageComponentAlpha) && rect[2]>rect[0] && rect[3]>rect[1]) {
+                const float *row = (const float *)((const char *)data + ((rect[3]-rect[1])/2)*stride);
+                rgb[0] = row[(rect[2]-rect[0])/2];
+                rgb[1] = row[0];
+                rgb[2] = 1.f;
+            }
+            g_imageEffectSuite->clipReleaseImage(image);
+            if (!rgb[2]) return kOfxStatFailed;
+        }
+    } else if (temporal == 1 || temporal == 3) {
+        double target = t;
+        if (temporal == 3) {
+            OfxParamHandle param = NULL;
+            if (g_paramSuite->paramGetHandle((OfxParamSetHandle)inst, "SourceTime", &param, NULL) ||
+                g_paramSuite->paramGetValueAtTime(param, t, &target) || !(target >= 0. && target < 10000.))
+                return kOfxStatFailed;
+        }
+        OfxImageClipHandle source = NULL;
+        OfxPropertySetHandle props = NULL;
+        if (g_imageEffectSuite->clipGetHandle(inst, "Source", &source, &props))
+            return kOfxStatFailed;
+        for (int i = 0; i < 3; ++i) {
+            OfxPropertySetHandle sample = NULL;
+            double at = t + i - 1.;
+            if (temporal == 3) {
+                if (i == 1) continue;
+                at = (int)target + (i == 2 && target > (int)target);
+            }
+            if (g_imageEffectSuite->clipGetImage(source, at, NULL, &sample))
+                return kOfxStatFailed;
+            void *data = NULL;
+            propGetPointer(sample, kOfxImagePropData, 0, &data);
+            int rect[4] = {0}, step = 0;
+            propGetIntN(sample, kOfxImagePropBounds, 4, rect);
+            propGetInt(sample, kOfxImagePropRowBytes, 0, &step);
+            if (data && rect[2] > rect[0] && rect[3] > rect[1]) {
+                double sum = 0.;
+                for (int y = 0; y < rect[3]-rect[1]; ++y) {
+                    const float *row = (const float *)((const char *)data + y * step);
+                    for (int x = 0; x < rect[2]-rect[0]; ++x)
+                        sum += row[4*x];
+                }
+                rgb[i] = (float)(sum / ((rect[2]-rect[0]) * (rect[3]-rect[1])));
+            }
+            g_imageEffectSuite->clipReleaseImage(sample);
+            if (!data)
+                return kOfxStatFailed;
+        }
+        if (temporal == 3)
+            rgb[1] = (float)(rgb[0] + (target - (int)target) * (rgb[2] - rgb[0]));
+    } else {
+        double gain = 0.;
+        OfxParamHandle p = NULL;
+        if (g_paramSuite->paramGetHandle((OfxParamSetHandle)inst, "gain", &p, NULL) ||
+            g_paramSuite->paramGetValueAtTime(p, t, &gain))
+            return kOfxStatFailed;
+        if (gain > .7) return kOfxStatFailed;
+        rgb[0] = rgb[1] = rgb[2] = (float)(t / 32. + gain);
+    }
+    OfxImageClipHandle out = NULL;
+    OfxPropertySetHandle props = NULL, image = NULL;
+    if (g_imageEffectSuite->clipGetHandle(inst, "Output", &out, &props) ||
+        g_imageEffectSuite->clipGetImage(out, t, NULL, &image))
+        return kOfxStatFailed;
+    int bounds[4] = {0}, stride = 0;
+    void *data = NULL;
+    propGetPointer(image, kOfxImagePropData, 0, &data);
+    propGetInt(image, kOfxImagePropRowBytes, 0, &stride);
+    propGetIntN(image, kOfxImagePropBounds, 4, bounds);
+    for (int y = 0; data && y < bounds[3] - bounds[1]; ++y) {
+        float *row = (float *)((char *)data + y * stride);
+        for (int x = 0; x < bounds[2] - bounds[0]; ++x) {
+            /* On delivery frames, encode six bits per sample in monochrome
+             * stripes so transfer functions and chroma subsampling cannot
+             * hide a one-frame error. Keep the lower half as the RGB probe. */
+            if (temporal && y < (bounds[3] - bounds[1]) / 2 && bounds[2] - bounds[0] >= 180) {
+                int bit = 18 * x / (bounds[2] - bounds[0]);
+                int id = (int)(rgb[bit / 6] * (temporal == 3 ? 128.f : 32.f) + 0.5f);
+                float on = (float)((id >> (bit % 6)) & 1);
+                row[4*x] = row[4*x+1] = row[4*x+2] = on;
+            } else {
+                memcpy(row + 4*x, rgb, sizeof(rgb));
+            }
+            row[4*x + 3] = 1.f;
+        }
+    }
+    g_imageEffectSuite->clipReleaseImage(image);
+    return data ? kOfxStatOK : kOfxStatFailed;
+}
+
+static OfxStatus timeCode(const char *action, const void *handle, OfxPropertySetHandle in, OfxPropertySetHandle out)
+{
+    if (!strcmp(action, kOfxImageEffectActionRender))
+        return codedRender((OfxImageEffectHandle)handle, in, 0);
+    return mainEntry(action, handle, in, out);
+}
+
+static OfxStatus temporalFilter(const char *action, const void *handle, OfxPropertySetHandle in, OfxPropertySetHandle out)
+{
+    if (!strcmp(action, kOfxImageEffectActionDescribeInContext))
+        return describeFilter(handle, 0, 1);
+    if (!strcmp(action, kOfxImageEffectActionGetFramesNeeded)) {
+        double t = 0.;
+        propGetDouble(in, kOfxPropTime, 0, &t);
+        const double range[] = { t - 1., t + 1. };
+        return propSetDoubleN(out, "OfxImageClipPropFrameRange_Source", 2, range);
+    }
+    if (!strcmp(action, kOfxImageEffectActionRender))
+        return codedRender((OfxImageEffectHandle)handle, in, 1);
+    return mainEntry(action, handle, in, out);
+}
+
+/* One stateful effect in each isolated ordered-render test process. */
+static OfxStatus orderedFilter(const char *action, const void *handle, OfxPropertySetHandle in, OfxPropertySetHandle out)
+{
+    static int active, next;
+    double t = 0., last = 0.;
+    if (!strcmp(action, kOfxActionDescribe) || !strcmp(action, kOfxImageEffectActionDescribeInContext)) {
+        OfxStatus s = mainEntry(action, handle, in, out);
+        g_propSuite->propSetInt((OfxPropertySetHandle)handle, "OfxImageEffectInstancePropSequentialRender", 0, 1);
+        return s;
+    }
+    if (!strcmp(action, kOfxImageEffectActionBeginSequenceRender)) {
+        if (active || propGetDouble(in, kOfxImageEffectPropFrameRange, 0, &t) ||
+            propGetDouble(in, kOfxImageEffectPropFrameRange, 1, &last)) return kOfxStatFailed;
+        active = 1;
+        next = (int)(t + .5);
+        interact_record("B %g %g\n", t, last);
+        return kOfxStatOK;
+    }
+    if (!strcmp(action, kOfxImageEffectActionEndSequenceRender)) {
+        interact_record("E\n");
+        active = 0;
+        return kOfxStatOK;
+    }
+    if (!strcmp(action, kOfxImageEffectActionRender)) {
+        int sequential = 0;
+        propGetDouble(in, kOfxPropTime, 0, &t);
+        propGetInt(in, "OfxImageEffectPropSequentialRenderStatus", 0, &sequential);
+        interact_record("F %g %d\n", t, sequential);
+        if (!active || (int)(t + .5) != next++) return kOfxStatFailed;
+        const char *path = marker_env("OAK_TEST_REFUSE");
+        FILE *flag = path ? fopen(path, "r") : NULL;
+        if (flag) {
+            int mode = fgetc(flag);
+            fclose(flag);
+            if (mode == 'f' && t > 5.5) return kOfxStatFailed;
+            if (mode == 'c') slow_sleep_ms(100);
+        }
+        return codedRender((OfxImageEffectHandle)handle, in, 2);
+    }
+    return mainEntry(action, handle, in, out);
+}
+
+/* General is preferred for the bare ID. Only Retimer has SourceTime. */
+static OfxStatus retimerFilter(const char *action, const void *handle, OfxPropertySetHandle in, OfxPropertySetHandle out)
+{
+    if (!strcmp(action, kOfxActionDescribe) || !strcmp(action, kOfxImageEffectActionDescribeInContext)) {
+        const char *contexts[] = { "OfxImageEffectContextGeneral", "OfxImageEffectContextRetimer" };
+        OfxStatus st = describeFilter(handle, 0, 1);
+        if (st) return st;
+        return propSetStringN(handle, kOfxImageEffectPropSupportedContexts, 2, contexts);
+    }
+    if (!strcmp(action, kOfxImageEffectActionGetFramesNeeded)) return kOfxStatReplyDefault;
+    if (!strcmp(action, kOfxImageEffectActionRender))
+        return codedRender((OfxImageEffectHandle)handle, in, 3);
+    return mainEntry(action, handle, in, out);
+}
+static OfxStatus legacyFilter(const char *action, const void *handle, OfxPropertySetHandle in, OfxPropertySetHandle out)
+{
+    if (!strcmp(action, kOfxActionDescribe) || !strcmp(action, kOfxImageEffectActionDescribeInContext)) {
+        OfxStatus st = describeFilter(handle, 0, 1);
+        if (st) return st;
+        return propSetString(handle, kOfxImageEffectPropSupportedContexts, 0, "OfxImageEffectContextRetimer");
+    }
+    return retimerFilter(action, handle, in, out);
+}
+static OfxStatus maskFilter(const char *action, const void *handle, OfxPropertySetHandle in, OfxPropertySetHandle out)
+{
+    if (!strcmp(action,kOfxActionDescribe) || !strcmp(action,kOfxImageEffectActionDescribeInContext)) {
+        OfxPropertySetHandle props = NULL;
+        OfxStatus st = describeFilter(handle, 0, 0);
+        if (st) return st;
+        if (g_imageEffectSuite->clipDefine((OfxImageEffectHandle)handle, "MatteA", &props)) return kOfxStatFailed;
+        g_propSuite->propSetInt(props, "OfxImageClipPropOptional", 0, 1);
+        g_propSuite->propSetInt(props, "OfxImageClipPropIsMask", 0, 1);
+        return propSetString(props, kOfxImageEffectPropSupportedComponents, 0, kOfxImageComponentAlpha);
+    }
+    if (!strcmp(action,kOfxImageEffectActionRender))
+        return codedRender((OfxImageEffectHandle)handle, in, 4);
+    return mainEntry(action, handle, in, out);
+}
+static OfxStatus badMaskFilter(const char *action, const void *handle, OfxPropertySetHandle in, OfxPropertySetHandle out)
+{
+    if (!strcmp(action, kOfxImageEffectActionGetFramesNeeded)) {
+        const double range[] = { 0., 1000000. };
+        return propSetDoubleN(out, "OfxImageClipPropFrameRange_MatteA", 2, range);
+    }
+    OfxStatus st = maskFilter(action, handle, in, out);
+    if (!strcmp(action,kOfxActionDescribe) || !strcmp(action,kOfxImageEffectActionDescribeInContext))
+        g_propSuite->propSetInt((OfxPropertySetHandle)handle, kOfxImageEffectPropTemporalClipAccess, 0, 1);
+    return st;
+}
+#include "ofxMultiThread.h"
+typedef struct {
+    OfxImageClipHandle clip;
+    double t;
+    int w, h, ok[2];
+} GridWorker;
+static void gridWorker(unsigned int i, unsigned int n, void *arg) {
+    GridWorker *job=(GridWorker *)arg;
+    OfxPropertySetHandle img=NULL;
+    int b[4]={0};
+    if (i>=2 || n!=2 || g_imageEffectSuite->clipGetImage(job->clip,job->t,NULL,&img)) return;
+    propGetIntN(img,kOfxImagePropBounds,4,b);
+    job->ok[i]=b[2]==job->w && b[3]==job->h;
+    g_imageEffectSuite->clipReleaseImage(img);
+}
+static OfxStatus gridEntry(const char *action, const void *handle, OfxPropertySetHandle in, OfxPropertySetHandle out, int nativeOnly)
+{
+    if (!strcmp(action,kOfxActionDescribe) || !strcmp(action,kOfxImageEffectActionDescribeInContext)) {
+        OfxStatus st = nativeOnly ? maskFilter(action,handle,in,out) : describeFilter(handle, 0, 0);
+        g_propSuite->propSetInt(handle, "OfxImageEffectPropSupportsMultiResolution", 0, !nativeOnly);
+        g_propSuite->propSetInt(handle, "OfxImageEffectPropSupportsTiles", 0, 0);
+        return st;
+    }
+    if (strcmp(action,kOfxImageEffectActionRender)) return mainEntry(action, handle, in, out);
+    OfxImageEffectHandle inst = (OfxImageEffectHandle)handle;
+    OfxImageClipHandle source = NULL, dest = NULL;
+    OfxPropertySetHandle src = NULL, dst = NULL;
+    int window[4]={0}, bounds[4]={0}, stride=0;
+    double scale[2]={0}, t=0, par=0, sx=0;
+    OfxRectD region={40.5,20.5,681.,401.}, rod={0};
+    if (propGetDouble(in,kOfxPropTime,0,&t) ||
+        g_propSuite->propGetDoubleN(in,kOfxImageEffectPropRenderScale,2,scale) ||
+        propGetIntN(in,"OfxImageEffectPropRenderWindow",4,window) ||
+        g_imageEffectSuite->clipGetHandle(inst,"Source",&source,NULL) ||
+        g_imageEffectSuite->clipGetHandle(inst,"Output",&dest,NULL) ||
+        g_imageEffectSuite->clipGetRegionOfDefinition(source,t,&rod) ||
+        g_imageEffectSuite->clipGetImage(source,t,&region,&src)) return kOfxStatFailed;
+    propGetIntN(src,kOfxImagePropBounds,4,bounds);
+    propGetDouble(src,kOfxImagePropPixelAspectRatio,0,&par);
+    propGetDouble(src,kOfxImageEffectPropRenderScale,0,&sx);
+    int correct=1;
+    if (!nativeOnly && window[2]==160 && t>7.99 && t<8.01) {
+        float *data=NULL;
+        propGetPointer(src,kOfxImagePropData,0,(void **)&data);
+        correct=data && bounds[2]>=160 && data[4*40]<0.1f && data[4*120]>0.9f;
+    }
+    g_imageEffectSuite->clipReleaseImage(src);
+    if (!correct) return kOfxStatFailed;
+    GridWorker job={source,t,window[2],window[3],{0,0}};
+    const OfxMultiThreadSuiteV1 *threads=(const OfxMultiThreadSuiteV1 *)g_host->fetchSuite(g_host->host,kOfxMultiThreadSuite,1);
+    if (!threads || threads->multiThread(gridWorker,2,&job) || !job.ok[0] || !job.ok[1]) return kOfxStatFailed;
+    if (nativeOnly) {
+        OfxImageClipHandle mask=NULL;
+        OfxPropertySetHandle matte=NULL;
+        double aspect=0;
+        int b[4]={0};
+        float *alpha=NULL;
+        if (g_imageEffectSuite->clipGetHandle(inst,"MatteA",&mask,NULL) ||
+            g_imageEffectSuite->clipGetImage(mask,t,&region,&matte)) return kOfxStatFailed;
+        propGetDouble(matte,kOfxImagePropPixelAspectRatio,0,&aspect);
+        propGetIntN(matte,kOfxImagePropBounds,4,b);
+        propGetPointer(matte,kOfxImagePropData,0,(void **)&alpha);
+        correct=alpha && aspect==1.25 && b[2]==640 && b[3]==360 && alpha[100]<0.01f && alpha[140]>0.99f && alpha[500]>0.99f && alpha[540]<0.01f;
+        g_imageEffectSuite->clipReleaseImage(matte);
+        if (!correct) return kOfxStatFailed;
+    }
+    int w=window[2], h=window[3];
+    if (window[0] || window[1] || w<=0 || h<=0 || scale[0]*640!=w || scale[1]*360!=h ||
+        (nativeOnly && (w!=640 || h!=360)) || memcmp(bounds,window,sizeof(bounds)) ||
+        sx!=scale[0] || par!=1. || rod.x2!=640. || rod.y2!=360.) {
+        fprintf(stderr,"grid %d %d %d scale %g %g sx %g PAR %g rod %g %g bounds %d %d\n",
+                nativeOnly,w,h,scale[0],scale[1],sx,par,rod.x2,rod.y2,bounds[2],bounds[3]);
+        return kOfxStatFailed;
+    }
+    if (g_imageEffectSuite->clipGetImage(dest,t,NULL,&dst)) return kOfxStatFailed;
+    void *data=NULL;
+    propGetPointer(dst,kOfxImagePropData,0,&data);
+    propGetInt(dst,kOfxImagePropRowBytes,0,&stride);
+    propGetIntN(dst,kOfxImagePropBounds,4,bounds);
+    propGetDouble(dst,kOfxImagePropPixelAspectRatio,0,&par);
+    int valid=data && !memcmp(window,bounds,sizeof(bounds)) && par==1.25 && stride>=16*w;
+    for (int y=0; valid && y<h; y++) {
+        float *row=(float *)((char *)data+y*stride);
+        for (int x=0; x<w; x++) {
+            row[4*x]=row[4*x+1]=row[4*x+2]=(float)((x*8/w+y*6/h)%2);
+            row[4*x+3]=1.f;
+        }
+    }
+    g_imageEffectSuite->clipReleaseImage(dst);
+    return valid ? kOfxStatOK : kOfxStatFailed;
+}
+static OfxStatus gridFilter(const char *a,const void *h,OfxPropertySetHandle i,OfxPropertySetHandle o)
+{ return gridEntry(a,h,i,o,0); }
+static OfxStatus nativeFilter(const char *a,const void *h,OfxPropertySetHandle i,OfxPropertySetHandle o)
+{ return gridEntry(a,h,i,o,1); }
+static const OfxPlugin grid = { kOfxImageEffectPluginApi, 1, "org.oak.test-plugin.grid", 1, 0, setHost, gridFilter };
+static const OfxPlugin native = { kOfxImageEffectPluginApi, 1, "org.oak.test-plugin.native", 1, 0, setHost, nativeFilter };
+static const OfxPlugin badMask = { kOfxImageEffectPluginApi, 1, "org.oak.test-plugin.badmask", 1, 0, setHost, badMaskFilter };
+static const OfxPlugin maskPlugin = { kOfxImageEffectPluginApi, 1, "org.oak.test-plugin.mask", 1, 0, setHost, maskFilter };
+
+static const OfxPlugin legacy = { kOfxImageEffectPluginApi, 1, "org.oak.test-plugin.legacy", 1, 0, setHost, legacyFilter };
+static const OfxPlugin retimer = { kOfxImageEffectPluginApi, 1, "org.oak.test-plugin.retime", 1, 0, setHost, retimerFilter };
+
+static const OfxPlugin ordered = { kOfxImageEffectPluginApi, 1, "org.oak.test-plugin.ordered", 1, 0, setHost, orderedFilter };
+
+static const OfxPlugin coded = { kOfxImageEffectPluginApi, 1, "org.oak.test-plugin.code", 1, 0, setHost, timeCode };
+static const OfxPlugin temporal = { kOfxImageEffectPluginApi, 1, "org.oak.test-plugin.temporal", 1, 0, setHost, temporalFilter };
+
+/* An F32 ramp followed by depth-only copy effects. Reject unexpected
+ * negotiation before touching any buffer. The identity variant must never
+ * receive a render call. */
+static OfxStatus depthEntry(const char *action,const void *handle,OfxPropertySetHandle in,
+                            OfxPropertySetHandle out,const char *depth,int bytes,int mode)
+{
+    if (!strcmp(action,kOfxActionDescribe) || !strcmp(action,kOfxImageEffectActionDescribeInContext)) {
+        OfxStatus st=describeFilter(handle,0,0);
+        if (st) return st;
+        return propSetString(handle,"OfxImageEffectPropSupportedPixelDepths",0,depth);
+    }
+    if (!strcmp(action,kOfxImageEffectActionGetClipPreferences)) {
+        setClipPref(out,"OfxImageClipPropDepth","Source",depth);
+        setClipPref(out,"OfxImageClipPropDepth","Output",depth);
+        return kOfxStatOK;
+    }
+    if (!strcmp(action,"OfxImageEffectActionIsIdentity") && mode==2) {
+        double t=0;
+        if (propGetDouble(in,kOfxPropTime,0,&t)) return kOfxStatFailed;
+        g_propSuite->propSetDouble(out,kOfxPropTime,0,t);
+        return propSetString(out,"OfxPropName",0,"Source");
+    }
+    if (strcmp(action,kOfxImageEffectActionRender)) return mainEntry(action,handle,in,out);
+    if (mode==2) return kOfxStatFailed;
+    const char *names[]={"Source","Output"};
+    OfxPropertySetHandle img[2]={NULL,NULL};
+    void *data[2]={NULL,NULL};
+    int stride[2]={0},bounds[2][4]={{0}};
+    double t=0;
+    OfxStatus rc=kOfxStatFailed;
+    if (propGetDouble(in,kOfxPropTime,0,&t)) return rc;
+    for (int i=0;i<2;i++) {
+        char *actual=NULL, *comps=NULL;
+        OfxImageClipHandle clip=NULL;
+        if (g_imageEffectSuite->clipGetHandle((OfxImageEffectHandle)handle,names[i],&clip,NULL) ||
+            g_imageEffectSuite->clipGetImage(clip,t,NULL,&img[i]) ||
+            g_propSuite->propGetString(img[i],"OfxImageEffectPropPixelDepth",0,&actual) ||
+            !actual || strcmp(actual,depth) ||
+            g_propSuite->propGetString(img[i],kOfxImageEffectPropComponents,0,&comps) ||
+            !comps || strcmp(comps,kOfxImageComponentRGBA) ||
+            propGetPointer(img[i],kOfxImagePropData,0,&data[i]) || !data[i] ||
+            propGetInt(img[i],kOfxImagePropRowBytes,0,&stride[i]) ||
+            propGetIntN(img[i],kOfxImagePropBounds,4,bounds[i]) ||
+            bounds[i][0] || bounds[i][1] || stride[i]<4*bytes*bounds[i][2]) goto done;
+    }
+    if (memcmp(bounds[0],bounds[1],sizeof(bounds[0]))) goto done;
+    for (int y=0;y<bounds[0][3];y++) {
+        int w=bounds[0][2];
+        char *row=(char *)data[1]+y*stride[1];
+        if (mode==1) {
+            float *dst=(float *)row;
+            for (int x=0;x<w;x++) {
+                dst[4*x]=x<2 ? 0.f : (float)x/(float)w;
+                dst[4*x+1]=x<2 ? 0.f : 0.3333f;
+                dst[4*x+2]=x<2 ? 0.f : 1.375f;
+                dst[4*x+3]=x<2 ? 0.f : (x<w/2 ? 0.5f : 1.f);
+            }
+        } else memcpy(row,(char *)data[0]+y*stride[0],4*w*bytes);
+    }
+    rc=kOfxStatOK;
+done:
+    for (int i=0;i<2;i++) if (img[i]) g_imageEffectSuite->clipReleaseImage(img[i]);
+    return rc;
+}
+#define DEPTH_ENTRY(name,depth,bytes,mode) \
+static OfxStatus name##Entry(const char *a,const void *h,OfxPropertySetHandle i,OfxPropertySetHandle o) \
+{ return depthEntry(a,h,i,o,"OfxBitDepth" #depth,bytes,mode); } \
+static const OfxPlugin name##Plugin={kOfxImageEffectPluginApi,1,"org.oak.test-plugin." #name,1,0,setHost,name##Entry};
+DEPTH_ENTRY(ramp,Float,4,1)
+DEPTH_ENTRY(bytecopy,Byte,1,0)
+DEPTH_ENTRY(shortcopy,Short,2,0)
+DEPTH_ENTRY(halfcopy,Half,2,0)
+DEPTH_ENTRY(floatcopy,Float,4,0)
+DEPTH_ENTRY(byteidentity,Byte,1,2)
+
+#include "backend.h"
+#include "intent.h"
+static OfxParamHandle animation_param(const void *handle, const char *name)
+{
+    OfxParamHandle param = NULL;
+    if (g_paramSuite->paramGetHandle((OfxParamSetHandle)handle, name, &param, NULL) != kOfxStatOK)
+        return NULL;
+    return param;
+}
+static OfxStatus getClipPixels(OfxImageClipHandle clip, double time, OfxPropertySetHandle *image,
+                               float **data, int *rowBytes, int bounds[4])
+{
+    void *ptr = NULL;
+    OfxStatus st = g_imageEffectSuite->clipGetImage(clip, time, NULL, image);
+    if (st != kOfxStatOK)
+        return st;
+    propGetPointer(*image, kOfxImagePropData, 0, &ptr);
+    propGetInt(*image, kOfxImagePropRowBytes, 0, rowBytes);
+    propGetIntN(*image, kOfxImagePropBounds, 4, bounds);
+    *data = (float *)ptr;
+    return kOfxStatOK;
+}
+#include "../../../../quercus-engine/crates/quercus-ofx-plugin/cbits/interactive_fixtures.h"
+#include "animation.h"
 OfxExport int OfxGetNumberOfPlugins(void)
 {
-    return 5;
+    return 28;
 }
 
 OfxExport OfxPlugin *OfxGetPlugin(int nth)
@@ -929,6 +1541,29 @@ OfxExport OfxPlugin *OfxGetPlugin(int nth)
         return (OfxPlugin *)&test_plugin_id;
     if (nth == 3)
         return (OfxPlugin *)&test_plugin_interact;
+    if (nth == 5) return (OfxPlugin *)&coded;
+    if (nth == 25) return (OfxPlugin *)&tracker;
+    if (nth == 26) return (OfxPlugin *)&paint;
+    if (nth == 27) return (OfxPlugin *)&animationPlugin;
+    if (nth == 24) return (OfxPlugin *)&intentPlugin;
+    if (nth == 20) return (OfxPlugin *)&clcopyPlugin;
+    if (nth == 21) return (OfxPlugin *)&clonlyPlugin;
+    if (nth == 22) return (OfxPlugin *)&clfailPlugin;
+    if (nth == 23) return (OfxPlugin *)&cudacopyPlugin;
+    if (nth == 14) return (OfxPlugin *)&rampPlugin;
+    if (nth == 15) return (OfxPlugin *)&bytecopyPlugin;
+    if (nth == 16) return (OfxPlugin *)&shortcopyPlugin;
+    if (nth == 17) return (OfxPlugin *)&halfcopyPlugin;
+    if (nth == 18) return (OfxPlugin *)&floatcopyPlugin;
+    if (nth == 19) return (OfxPlugin *)&byteidentityPlugin;
+    if (nth == 12) return (OfxPlugin *)&grid;
+    if (nth == 13) return (OfxPlugin *)&native;
+    if (nth == 11) return (OfxPlugin *)&badMask;
+    if (nth == 10) return (OfxPlugin *)&maskPlugin;
+    if (nth == 9) return (OfxPlugin *)&legacy;
+    if (nth == 8) return (OfxPlugin *)&retimer;
+    if (nth == 7) return (OfxPlugin *)&ordered;
+    if (nth == 6) return (OfxPlugin *)&temporal;
     if (nth == 4)
         return (OfxPlugin *)&test_plugin_slow;
     return NULL;

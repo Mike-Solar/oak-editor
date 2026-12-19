@@ -23,6 +23,21 @@ impl<E: AppEngine> OakApp<E> {
 		.detach();
 	}
 
+	pub(crate) fn program_viewer_open(&self, cx: &App) -> bool {
+		self.floating_panels.contains_key(PROGRAM_VIEWER)
+			|| self
+				.dock
+				.read(cx)
+				.panel(DockPanelId::from(self.panels.program_viewer.entity_id()))
+				.is_some()
+	}
+
+	pub(crate) fn sync_program_viewer(&self, cx: &mut Context<Self>) {
+		let attached = self.program_viewer_open(cx);
+		self.engine
+			.update(cx, |engine, _| engine.set_ofx_viewer_attached(attached));
+	}
+
 	/// Runs `f` against the dock with the main window (gpui-kit's panel
 	/// adds/removes need both). No window (tests) skips the edit.
 	pub(crate) fn update_dock(
@@ -78,6 +93,7 @@ impl<E: AppEngine> OakApp<E> {
 			cx.defer(move |cx| {
 				let _ = this.update(cx, |this, cx| {
 					this.floating_panels.remove(&id);
+					this.sync_program_viewer(cx);
 					match id {
 						SOURCE_VIEWER => this.panels.source_viewer.update(cx, |panel, cx| {
 							panel.set_video_fullscreen(false, cx);
@@ -99,6 +115,7 @@ impl<E: AppEngine> OakApp<E> {
 			},
 		);
 		self.workspace_persistence_suspended = false;
+		self.sync_program_viewer(cx);
 		self.rebuild_menu_bar(cx);
 	}
 
@@ -106,6 +123,7 @@ impl<E: AppEngine> OakApp<E> {
 		let Some(floating) = self.floating_panels.remove(&id) else {
 			return;
 		};
+		self.sync_program_viewer(cx);
 		let _ = gpui_kit::WindowHandle::<FloatingPanel>::new(floating.window_id).update(
 			cx,
 			|_, window, _| {
@@ -181,6 +199,9 @@ impl<E: AppEngine> OakApp<E> {
 				_ => {}
 			}
 		});
+		if id == PROGRAM_VIEWER {
+			self.sync_program_viewer(cx);
+		}
 		self.rebuild_menu_bar(cx);
 		cx.notify();
 	}

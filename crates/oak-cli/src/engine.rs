@@ -194,6 +194,9 @@ pub fn render_manager_init() -> Result<(), String> {
 	let _ = state::color_set_up_default_config(None);
 	render::textengine_install();
 	let _ = audio::create_instance();
+	if let Some(policy) = ofx::backend_report(None) {
+		eprintln!("[ofx] {policy}");
+	}
 	let _ = ofx::scan();
 	ofx::register_plugin_nodes();
 	ofx::install_render_executor();
@@ -317,6 +320,8 @@ pub fn export_sequence(
 	if width <= 0 || height <= 0 {
 		return Err("the sequence has no video parameters".to_string());
 	}
+	// An export can target a different sequence from the saved playhead.
+	ofx::set_project_metadata(ofx::sequence_metadata(project, sequence, false).unwrap_or_default());
 	let params = EncodingParams {
 		format: codec::Format::MPEG4Video as i32,
 		video_enabled: true,

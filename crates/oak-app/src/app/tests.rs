@@ -853,7 +853,11 @@ async fn closing_a_floating_panel_restores_it_to_the_dock(cx: &mut TestAppContex
 			.is_none()
 	}));
 
-	root.update(cx, |app, cx| app.close_floating_panel(PROGRAM_VIEWER, cx));
+	assert!(cx.read(|cx| root.read(cx).program_viewer_open(cx)));
+	root.update(cx, |app, cx| {
+		app.close_floating_panel(PROGRAM_VIEWER, cx);
+		assert!(!app.program_viewer_open(cx));
+	});
 	cx.run_until_parked();
 	assert!(cx.read(|cx| root.read(cx).floating_panels.is_empty()));
 	assert!(cx.read(|cx| {
@@ -2930,6 +2934,13 @@ async fn plugin_progress_channel_drives_the_progress_modal(cx: &mut TestAppConte
 	// An empty drain is a no-op.
 	tick(cx);
 
+	// A bracket completed between UI ticks must not spawn a stale dialog.
+	tx.send(event(0.2)).unwrap();
+	tx.send(crate::oakui::ofx::PluginProgressEvent::end())
+		.unwrap();
+	tick(cx);
+	assert!(cx.read(|app| matches!(root.read(app).modal, ModalState::None)));
+	assert!(!cx.read(|app| root.read(app).plugin_progress_open));
 	// The first event opens the progress dialog.
 	tx.send(event(0.25)).unwrap();
 	tick(cx);
@@ -5735,4 +5746,24 @@ async fn exit_action_quits(cx: &mut TestAppContext) {
 	let (_window, root) = mock_shell(cx);
 	cx.update(|app| root.update(app, |app, cx| app.dispatch_action_id(ActionId::Exit, cx)));
 	cx.run_until_parked();
+}
+
+#[gpui_kit::test]
+async fn ofx_program_viewer_tracks_retained_dock_panel(cx: &mut TestAppContext) {
+	let _guard = crate::actions::shortcuts_test_lock()
+		.lock()
+		.unwrap_or_else(|e| e.into_inner());
+	let _lang = crate::i18n::lang_test_lock()
+		.lock()
+		.unwrap_or_else(|e| e.into_inner());
+	let (_window, root) = mock_shell(cx);
+	let retained = cx.read(|app| root.read(app).panels.program_viewer.entity_id());
+	for expected in [false, true] {
+		cx.update(|app| root.update(app, |app, cx| app.toggle_panel(PROGRAM_VIEWER, cx)));
+		cx.run_until_parked();
+		cx.read(|app| {
+			assert_eq!(retained, root.read(app).panels.program_viewer.entity_id());
+			assert_eq!(root.read(app).program_viewer_open(app), expected);
+		});
+	}
 }
