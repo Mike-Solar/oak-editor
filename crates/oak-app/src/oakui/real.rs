@@ -5890,6 +5890,28 @@ impl AppEngine for RealEngine {
 		cx.notify();
 	}
 
+	fn captions(&self) -> Result<quercus_engine_rs::captions::Captions, String> {
+		self.editor_session()
+			.ok_or("No active project")?
+			.captions(self.sequence.ok_or("No active sequence")?)
+	}
+	fn replace_captions(
+		&mut self,
+		sequence: u64,
+		before: &quercus_engine_rs::captions::Captions,
+		after: &quercus_engine_rs::captions::Captions,
+		cx: &mut Context<Self>,
+	) -> Result<(), String> {
+		let seq = self
+			.sequence
+			.filter(|s| s.raw() == sequence)
+			.ok_or("Sequence changed")?;
+		self.editor_session()
+			.ok_or("No active project")?
+			.replace_captions(seq, before, after)?;
+		self.apply_edit(Ok(()), "captions", cx);
+		Ok(())
+	}
 	fn import_subtitles(&mut self, path: PathBuf, cx: &mut Context<Self>) -> Result<usize, String> {
 		let Some(session) = self.editor_session() else {
 			return Err("no project open".into());
@@ -9027,6 +9049,43 @@ mod session_smoke_tests {
 
 	/// The live SDK session survives a full open → import → undo/redo →
 	/// marker → work-area round trip through the real engine.
+	#[gpui_kit::test]
+	async fn native_captions_extend_sequence(cx: &mut TestAppContext) {
+		use quercus_engine_rs::captions::{Cue, Track};
+		let _lock = crate::oakui::graphops::test_lock();
+		cx.update(|cx| {
+			gpui_kit::init(cx);
+			cx.init_colors();
+		});
+		let engine = cx.update(|cx| cx.new(RealEngine::create));
+		cx.update(|app| {
+			engine.update(app, |e, cx| {
+				e.new_project(cx);
+				let seq = e.current_sequence_id().unwrap();
+				let old = e.captions().unwrap();
+				let mut next = old.clone();
+				for language in ["zh", "en", "en"] {
+					let mut t = Track::new(language, language);
+					t.cues.push(Cue::new(7, 350, "dialogue"));
+					next.tracks.push(t);
+				}
+				assert!(e.replace_captions(seq + 1, &old, &next, cx).is_err());
+				e.replace_captions(seq, &old, &next, cx).unwrap();
+				assert_eq!(e.sequence_length().0, 350);
+				assert_eq!(
+					e.tracks
+						.iter()
+						.filter(|t| t.kind == TrackKind::Subtitle)
+						.count(),
+					3
+				);
+				e.undo(cx);
+				assert_eq!(e.captions().unwrap(), old);
+				e.redo(cx);
+				assert_eq!(e.captions().unwrap(), next);
+			})
+		});
+	}
 	#[gpui_kit::test]
 	async fn real_engine_edits_undo_and_auxiliary_state(cx: &mut TestAppContext) {
 		let _lock = crate::oakui::graphops::test_lock();

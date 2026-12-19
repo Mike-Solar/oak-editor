@@ -1216,6 +1216,21 @@ pub trait AppEngine:
 		None
 	}
 
+	/// Native subtitle tracks in the current sequence, back to front.
+	fn captions(&self) -> Result<quercus_engine_rs::captions::Captions, String> {
+		Err("No active caption sequence".into())
+	}
+	/// Apply an edit only to the sequence and snapshot that were opened.
+	fn replace_captions(
+		&mut self,
+		_sequence: u64,
+		_before: &quercus_engine_rs::captions::Captions,
+		_after: &quercus_engine_rs::captions::Captions,
+		_cx: &mut Context<Self>,
+	) -> Result<(), String> {
+		Err("No active caption sequence".into())
+	}
+
 	/// Imports an SRT file as Text clips on the current sequence's top
 	/// video track and returns the imported cue count.
 	///
