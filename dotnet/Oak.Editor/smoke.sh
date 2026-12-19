@@ -46,7 +46,7 @@ done
 test -S "$runtime/$WAYLAND_DISPLAY"
 export OAK_CAMERA_LEFT="$1" OAK_CAMERA_RIGHT="$(dirname "$1")/other.mkv"
 export OAK_LINKED_MEDIA="$(dirname "$1")/tone.mkv"
-cases=(welcome "$1" recover library cameras captions captions-zh tracks export exchange)
+cases=(welcome "$1" recover library cameras captions captions-zh tracks export exchange assistant)
 if [[ ${OAK_TEST_OPP:-} == 1 ]]; then
     cases+=(extension)
     export OAK_TEST_MANIFEST="$runtime/plugin.toml"
@@ -94,6 +94,7 @@ for input in "${cases[@]}"; do
     if [[ $input == captions ]]; then grep -x CAPTIONS_OK artifacts/editor.log; fi
     if [[ $input == export ]]; then grep -x EXPORT_UI_OK artifacts/editor.log; fi
     if [[ $input == exchange ]]; then grep -x EXCHANGE_UI_OK artifacts/editor.log; fi
+    if [[ $input == assistant ]]; then grep -x ASSISTANT_OK artifacts/editor.log; fi
     if [[ $input == extension ]]; then grep -x EXTENSION_OK artifacts/editor.log; fi
     if [[ $input == ofx ]]; then grep -x OPENFX_UI_OK artifacts/editor.log; fi
     if [[ $input == ofx && ${OAK_TEST_OVERLAY:-} == 1 ]]; then grep -x OVERLAY_UI_OK artifacts/editor.log; fi

@@ -4,6 +4,15 @@ internal static class Labels
 {
     private static bool Chinese => CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "zh";
 
+    public static string Ai => Chinese ? "AI 助手" : "AI assistant";
+    public static string Ask => Chinese ? "发送" : "Send";
+    public static string AiCancel => Chinese ? "取消" : "Cancel";
+    public static string AiPrompt => Chinese ? "询问剪辑建议…" : "Ask for editing advice…";
+    public static string AiBusy => Chinese ? "等待回复…" : "Waiting for response…";
+    public static string AiProject => Chinese ? "本次允许发送工程名、轨道与剪辑信息" : "Share project name, tracks and clips for this question";
+    public static string AiMedia => Chinese ? "本次允许发送素材清单和完整路径" : "Share media list and full paths for this question";
+    public static string AiConfig => Chinese ? "请配置 OAK_AI_API_KEY，并检查 OAK_AI_BASE_URL。" : "Configure OAK_AI_API_KEY and check OAK_AI_BASE_URL.";
+    public static string AiFailed => Chinese ? "请求失败，请检查网络、模型和服务配置。" : "Request failed. Check the network, model and service settings.";
     public static string ExtensionStopped => Chinese ? "扩展宿主已停止" : "Extension host stopped";
     public static string TimelineExport => Chinese ? "导出剪辑时间线（不含效果和字幕）" : "Export cuts (no effects or captions)";
     public static string ExchangeNotice => Chinese ? "仅交换基础剪辑。请另存 OVE 保留完整工程。" : "Basic cuts only. Save an OVE copy to keep the full project.";

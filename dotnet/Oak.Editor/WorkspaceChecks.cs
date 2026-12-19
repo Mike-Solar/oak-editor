@@ -1248,6 +1248,76 @@ internal sealed partial class Workspace
 
 internal sealed partial class Workspace
 {
+    private sealed class ChatFixture : HttpMessageHandler
+    {
+        protected override void Dispose(bool disposing) { }
+        internal int Count;
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancel)
+        {
+            var json = System.Text.Json.Nodes.JsonNode.Parse(await request.Content!.ReadAsStringAsync(cancel))!;
+            Count++;
+            if (Count == 1)
+            {
+                if (json["tools"]!.AsArray().Count != 2) throw new Exception("Missing tools");
+                return new HttpResponseMessage { Content = new StringContent("""
+                    {"choices":[{"message":{"tool_calls":[
+                      {"id":"1","type":"function","function":{"name":"project.get_overview","arguments":"{}"}},
+                      {"id":"2","type":"function","function":{"name":"media.list_footage","arguments":"{}"}}
+                    ]}}]}
+                    """) };
+            }
+            if (Count == 2)
+            {
+                var messages = json["messages"]!.AsArray();
+                var overview = System.Text.Json.Nodes.JsonNode.Parse(messages[2]!["content"]!.GetValue<string>())!;
+                var media = System.Text.Json.Nodes.JsonNode.Parse(messages[3]!["content"]!.GetValue<string>())!;
+                if (!media["ok"]!.GetValue<bool>() || !overview["ok"]!.GetValue<bool>()) throw new Exception("Tool envelope");
+                var path = media["result"]![0]!["path"]!.GetValue<string>();
+                overview = overview["result"]!;
+                if (!overview["dirty"]!.GetValue<bool>() || overview["sequences"]![0]!["length"]!["num"]!.GetValue<int>() != 1)
+                    throw new Exception("Project overview");
+                if (!path.EndsWith("tone.mkv") || overview.ToJsonString().Contains(path) ||
+                    overview["sequences"]![0]!["tracks"]![0]!["clips"]!.AsArray().Count != 1)
+                    throw new Exception("Assistant context");
+                return new HttpResponseMessage { Content = new StringContent("""{"choices":[{"message":{"content":"测试回复"}}]}""") };
+            }
+            if (json["tools"] != null) throw new Exception("Leaked grants");
+            await Task.Delay(Timeout.Infinite, cancel);
+            throw new Exception();
+        }
+    }
+
+    internal async Task VerifyAssistant()
+    {
+        Console.WriteLine($"UI_LANG={System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName}");
+        var fixture = new ChatFixture();
+        assistantSetting = k => k == "OAK_AI_BASE_URL" ? "https://example.invalid/v1" : "fixture";
+        assistantTransport = () => fixture;
+        SendKey(this, Key.N);
+        width.Text = "640";
+        height.Text = "360";
+        Create();
+        FileAction(Operation.Import, Environment.GetEnvironmentVariable("OAK_LINKED_MEDIA")!);
+        AppendMedia(document.Sources.Single());
+        right.Select(3);
+        void Click() => sendQuestion.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        Click();
+        if (fixture.Count != 0) throw new Exception("Empty prompt");
+        question.Text = "剪辑";
+        shareProject.IsChecked = shareMedia.IsChecked = true;
+        Click();
+        for (int i = 0; i < 100 && assistantCancel != null; i++) await Task.Delay(25);
+        if (answer.Text != "测试回复" || shareProject.IsChecked == true || shareMedia.IsChecked == true)
+            throw new Exception($"Assistant result {answer.Text}");
+        Click();
+        if (fixture.Count != 3 || question.IsEnabled) throw new Exception("Missing request");
+        Click();
+        for (int i = 0; i < 100 && assistantCancel != null; i++) await Task.Delay(25);
+        if (answer.Text != Labels.Cancelled || !question.IsEnabled) throw new Exception("Cancel assistant");
+        Console.WriteLine("ASSISTANT_OK");
+        Close();
+    }
+
     internal async Task VerifyExtension()
     {
         Console.WriteLine($"UI_LANG={System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName}");

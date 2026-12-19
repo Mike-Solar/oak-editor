@@ -84,6 +84,7 @@ internal sealed class App : Avalonia.Application
                     else if (media == "cameras") await window.VerifyCameras();
                     else if (media == "captions") await window.VerifyCaptions();
                     else if (media == "tracks") await window.VerifyTracks();
+                    else if (media == "assistant") await window.VerifyAssistant();
                     else if (media == "extension") await window.VerifyExtension();
                     else if (media == "exchange") await window.VerifyExchange();
                     else if (media == "export") await window.VerifyExport();
@@ -234,6 +235,7 @@ internal sealed partial class Workspace : Window
     internal bool StopClients()
     {
         encoding?.Cancel();
+        assistantCancel?.Cancel();
         pluginTimer.Stop();
         windowClosed = true;
         camerasVisible = false;

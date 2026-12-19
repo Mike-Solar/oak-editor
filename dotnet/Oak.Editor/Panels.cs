@@ -129,7 +129,7 @@ internal sealed partial class Workspace
         monitors.Children.Add(center);
         inspectorScroll = ListPanel(inspector);
         right = new Panels((Labels.Properties, inspectorScroll), (Labels.History, ListPanel(historyPanel)),
-            (Labels.Captions, BuildCaptions()));
+            (Labels.Captions, BuildCaptions()), (Labels.Ai, BuildAssistant()));
         var top = new Grid { ColumnDefinitions = new("22*,51*,27*"), ColumnSpacing = 4 };
         Grid.SetColumn(monitors, 1);
         Grid.SetColumn(right, 2);
