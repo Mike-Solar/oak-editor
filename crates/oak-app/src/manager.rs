@@ -401,7 +401,7 @@ impl<E: AppEngine> Render for ProjectManager<E> {
 								.flex_1()
 								.min_w_0()
 								.truncate()
-								.text_xs()
+								.text_color(colors.text)
 								.id("manager-database-path")
 								.child(path.display().to_string())
 								.tooltip(move |window, cx| {
