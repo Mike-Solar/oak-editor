@@ -22,6 +22,38 @@ internal static class AudioEffectChecks
         editor.AppendAudio(stale, volume);
         try { editor.AppendAudio(stale, volume); throw new Exception("Stale chain"); }
         catch (InvalidOperationException) {}
+        // Undo followed by a different edit can reuse the very same history index.
+        // An old inspector must not be allowed to remove the replacement effect.
+        void Diverge(Action first, Action replacement)
+        {
+            long start = EditHistory.Position;
+            first();
+            if (EditHistory.Position != start + 1) throw new Exception("Expected one audio edit");
+            var previous = Read();
+            EditHistory.Undo();
+            replacement();
+            if (EditHistory.Position != start + 1) throw new Exception("Expected a reused history index");
+            try { editor.RemoveAudio(previous, 0); throw new Exception("Removed replacement effect"); }
+            catch (InvalidOperationException) {}
+            if (EditHistory.Position != start + 1) throw new Exception("Rejected edit changed history");
+            EditHistory.Undo();
+            if (EditHistory.Position != start) throw new Exception("Unexpected branch undo");
+        }
+        const string pan = "org.olivevideoeditor.Olive.pan";
+        // Muting advances history without changing the effect chain.
+        void Mute() => editor.SetTrack(track.Id, TrackSwitch.Muted, true);
+        Diverge(() => editor.AppendAudio(Read(), pan), Mute);
+        Diverge(() => editor.AppendAudio(Read(), pan), () => editor.AppendAudio(Read(), volume));
+        Diverge(() => editor.EnableAudio(Read(), 0, false), Mute);
+        Diverge(() => editor.SetAudioValue(Read(), 0, "volume_in", .2), () => editor.SetAudioValue(Read(), 0, "volume_in", .6));
+        Diverge(() => editor.AudioKey(Read(), 0, new(0, 1), .2), () => editor.AudioKey(Read(), 0, new(0, 1), .8));
+        Expect(1);
+        editor.EnableAudio(Read(), 0, true);
+        try { editor.AppendAudio(Read(), "unknown"); throw new Exception("Unknown effect"); }
+        catch (ArgumentException) {}
+        try { editor.AudioKey(Read(), 0, new(0, 1), .75, (CurveMode)99); throw new Exception("Unknown curve"); }
+        catch (ArgumentOutOfRangeException) {}
+        if (EditHistory.Position != before + 1) throw new Exception("Unexpected audio edit");
         editor.SetAudioValue(Read(), 0, "volume_in", .25);
         Expect(.25);
         editor.EnableAudio(Read(), 0, false);
@@ -37,7 +69,7 @@ internal static class AudioEffectChecks
         Expect(.5);
         try { editor.SetAudioValue(Read(), 0, "volume_in", .8); throw new Exception("Ignored automation"); }
         catch (InvalidOperationException) {}
-        editor.AppendAudio(Read(), "org.olivevideoeditor.Olive.pan");
+        editor.AppendAudio(Read(), pan);
         editor.MoveAudio(Read(), 0, 1);
         var lane = Read().Effects[1].Keys;
         if (lane.Count != 2 || lane[0].Mode != CurveMode.Hold || lane[1].Value != "0.75")
