@@ -2,6 +2,16 @@ using System.Text.Json.Nodes;
 
 namespace Quercus;
 
+public readonly record struct CaptionLayout(int Alignment, double X, double Y, double Width, double MarginX, double MarginY)
+{
+    internal void Validate()
+    {
+        if ((uint)Alignment > 2 || X is not (>= -1 and <= 1) || Y is not (>= -1 and <= 1) ||
+            Width is not (> 0 and <= 1) || MarginX is not (>= 0 and < .5) || MarginY is not (>= 0 and < .5))
+            throw new ArgumentOutOfRangeException(nameof(CaptionLayout));
+    }
+}
+
 public sealed record CaptionCue(Guid Id, long Start, long End, string Text);
 public sealed record CaptionTrack(Guid Id, string Name, string Language, bool Visible, bool Locked,
     int Anchor, IReadOnlyList<CaptionCue> Cues);
@@ -58,6 +68,30 @@ public sealed class Captions
         if ((uint)anchor > 8) throw new ArgumentOutOfRangeException(nameof(anchor));
     }
 
+    public CaptionLayout Layout(int index)
+    {
+        var layout = root["tracks"]![index]!["layout"]!;
+        double Number(string key) => layout[key]!.AsValue().TryGetValue<double>(out var d) ? d : (int)layout[key]!;
+        return new((int)layout["align"]!, Number("x"), Number("y"), Number("width"), Number("margin_x"), Number("margin_y"));
+    }
+
+    public Captions Position(int index, int anchor, CaptionLayout position)
+    {
+        CheckAnchor(anchor);
+        position.Validate();
+        if (Tracks[index].Locked) throw new InvalidOperationException("Track locked");
+        var copy = root.DeepClone();
+        var layout = copy["tracks"]![index]!["layout"]!;
+        layout["anchor"] = anchor;
+        layout["align"] = position.Alignment;
+        layout["x"] = position.X;
+        layout["y"] = position.Y;
+        layout["width"] = position.Width;
+        layout["margin_x"] = position.MarginX;
+        layout["margin_y"] = position.MarginY;
+        return new(copy);
+    }
+
     public Captions Configure(int index, bool visible, bool locked, int anchor)
     {
         CheckAnchor(anchor);
@@ -71,22 +105,57 @@ public sealed class Captions
         return new(copy);
     }
 
-    public Captions Insert(int index, long start, long end, string text)
+    public Captions Insert(int index, long start, long end, string text) => Write(index, null, start, end, text);
+
+    public Captions Revise(int index, Guid id, long start, long end, string text) =>
+        Write(index, id, start, end, text);
+
+    public Captions Remove(int index, Guid id)
+    {
+        var track = Tracks[index];
+        if (track.Locked) throw new InvalidOperationException("Track locked");
+        var copy = root.DeepClone();
+        copy["tracks"]![index]!["cues"]!.AsArray().RemoveAt(CueIndex(track, id));
+        return new(copy);
+    }
+
+    private static int CueIndex(CaptionTrack track, Guid id)
+    {
+        for (int i = 0; i < track.Cues.Count; i++)
+            if (track.Cues[i].Id == id) return i;
+        throw new ArgumentException("Missing caption", nameof(id));
+    }
+
+    private Captions Write(int index, Guid? id, long start, long end, string text)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(text);
         if (text.Contains('\0')) throw new ArgumentException("Invalid caption text");
         if (start < 0 || end <= start || end > int.MaxValue) throw new ArgumentException("Invalid caption range");
         var track = Tracks[index];
         if (track.Locked) throw new InvalidOperationException("Track locked");
-        int i = 0;
-        while (i < track.Cues.Count && track.Cues[i].End <= start) i++;
-        if (i < track.Cues.Count && track.Cues[i].Start < end)
-            throw new InvalidOperationException("Overlapping captions on the same track");
         var copy = root.DeepClone();
-        copy["tracks"]![index]!["cues"]!.AsArray().Insert(i, new JsonObject
+        var cues = copy["tracks"]![index]!["cues"]!.AsArray();
+        JsonNode cue;
+        if (id.HasValue)
         {
-            ["id"] = Guid.NewGuid().ToString(), ["start"] = start, ["end"] = end, ["text"] = text
-        });
+            int old = CueIndex(track, id.Value);
+            cue = cues[old]!;
+            var previous = track.Cues[old];
+            bool timed = cue["words"] is JsonArray { Count: > 0 };
+            if ((text != previous.Text && (timed || cue["spans"] is JsonArray { Count: > 0 })) ||
+                (timed && (start != previous.Start || end != previous.End)))
+                throw new InvalidOperationException("Cannot change timed words or styled text without remapping");
+            cues.RemoveAt(old);
+        }
+        else cue = new JsonObject { ["id"] = Guid.NewGuid().ToString() };
+        int position = 0;
+        while (position < cues.Count && (long)cues[position]!["end"]! <= start) position++;
+        if (position < cues.Count && (long)cues[position]!["start"]! < end)
+            throw new InvalidOperationException("Overlapping captions on the same track");
+        cue["start"] = start;
+        cue["end"] = end;
+        cue["text"] = text;
+        cues.Insert(position, cue);
         return new(copy);
     }
 }

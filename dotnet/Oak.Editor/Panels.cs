@@ -103,7 +103,7 @@ internal sealed partial class Workspace
                 effectStack, Field(Labels.Name, title), Row(Field(Labels.Width, width), Field(Labels.Height, height)),
                 Row(Field(Labels.Numerator, numerator), Field(Labels.Denominator, denominator)), interlaced,
                 Row(ActionButton(Labels.Create, Create), apply),
-                ActionButton(Labels.Discard, () => Fill(selected))
+                ActionButton(Labels.Discard, () => ResetSequenceFields(selected ?? DefaultFormat))
             }
         };
         var project = new StackPanel
@@ -140,6 +140,7 @@ internal sealed partial class Workspace
         addAudio = ActionButton(Labels.NewAudio, () => AddTrack(TrackMedia.Audio));
         split = ActionButton(Labels.Split, SplitTargets, "Ctrl+K");
         timeline = new(document, frame => sequenceViewer.Seek(frame), addVideo, addAudio, addCaptionTrack, split);
+        timeline.OpenCue += id => Try(() => OpenCaption(id));
         timeline.Inspect += id => Try(() => Inspect(id));
         timeline.CommitTrim += (plan, frame) => Try(() => Change(() => document.Trim(plan, frame)));
         timeline.CommitMove += (plan, delta) => Try(() => Change(() => document.Move(plan, delta)));

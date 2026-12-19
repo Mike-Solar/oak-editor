@@ -1,3 +1,4 @@
+using System.Globalization;
 using Avalonia.Controls;
 using Avalonia.Media;
 using Quercus;
@@ -11,6 +12,78 @@ internal sealed partial class Workspace
     private readonly TextBox captionStart = new() { Text = "0", Width = 110 };
     private readonly TextBox captionLength = new() { Text = "60", Width = 110 };
 
+    private readonly StackPanel cueEditor = new() { Spacing = 4 };
+    private TextBox cueText = null!;
+    private TextBox cueStart = null!;
+    private TextBox cueLength = null!;
+
+    private CaptionCue? originalCue;
+
+    private void EnsureCueApplied()
+    {
+        if (originalCue is { } cue && (cueText.Text != cue.Text || cueStart.Text != cue.Start.ToString() ||
+            cueLength.Text != (cue.End - cue.Start).ToString()))
+        {
+            right.Select(2);
+            cueText.BringIntoView();
+            throw new InvalidOperationException(Labels.PendingCue);
+        }
+    }
+
+    private void CloseCue()
+    {
+        originalCue = null;
+        cueEditor.Children.Clear();
+    }
+
+    private void OpenCaption(Guid id)
+    {
+        if (selected is not { } seq) return;
+        EnsureCueApplied();
+        var before = document.ReadCaptions(seq.Id);
+        int index = Enumerable.Range(0, before.Tracks.Count).Single(i => before.Tracks[i].Cues.Any(c => c.Id == id));
+        var track = before.Tracks[index];
+        var cue = track.Cues.Single(c => c.Id == id);
+        right.Select(2);
+        CloseCue();
+        originalCue = cue;
+        cueEditor.IsEnabled = !track.Locked;
+        cueText = new() { AcceptsReturn = true, TextWrapping = TextWrapping.Wrap };
+        cueStart = new() { Width = 110 };
+        cueLength = new() { Width = 110 };
+        cueText.Text = cue.Text;
+        cueStart.Text = cue.Start.ToString();
+        cueLength.Text = (cue.End - cue.Start).ToString();
+        void Commit(Captions next, bool updating = false)
+        {
+            if (selected?.Id != seq.Id) throw new InvalidOperationException(Labels.Select);
+            Change(() => document.ReplaceCaptions(seq.Id, before, next), fromCue: updating);
+        }
+        var update = ActionButton(Labels.UpdateCaption, () =>
+        {
+            var (start, end, text) = CaptionInput(seq, cueStart, cueLength, cueText);
+            Commit(before.Revise(index, id, start, end, text), true);
+            sequenceViewer.Seek(start);
+        });
+        var delete = ActionButton(Labels.DeleteCaption, () => Commit(before.Remove(index, id)));
+        cueEditor.Children.Add(Field($"S{index + 1}  ·  {track.Name}", cueText));
+        cueEditor.Children.Add(Row(Field(Labels.StartFrame, cueStart), Field(Labels.FrameCount, cueLength)));
+        cueEditor.Children.Add(Row(update, delete, ActionButton(Labels.Discard, CloseCue)));
+        cueText.BringIntoView();
+        cueText.Focus();
+    }
+
+    private static (long Start, long End, string Text) CaptionInput(Sequence seq, TextBox first, TextBox duration, TextBox value)
+    {
+        if (!long.TryParse(first.Text, out long start) || start < 0 ||
+            !long.TryParse(duration.Text, out long length) || length <= 0 ||
+            start > int.MaxValue - length ||
+            (Int128)(start + length) * seq.FrameRate.Denominator * 48000 > (Int128)long.MaxValue * seq.FrameRate.Numerator ||
+            string.IsNullOrWhiteSpace(value.Text) || value.Text.Contains('\0'))
+            throw new ArgumentException(Labels.InvalidCaption);
+        return (start, start + length, value.Text);
+    }
+
     private Control BuildCaptions()
     {
         addCaptionTrack = ActionButton(Labels.AddCaptionTrack, AddCaptionTrack);
@@ -19,6 +92,7 @@ internal sealed partial class Workspace
             Spacing = 10,
             Children =
             {
+                cueEditor,
                 Field(Labels.Captions, captionText),
                 Row(Field(Labels.StartFrame, captionStart), Field(Labels.FrameCount, captionLength)),
                 ActionButton(Labels.UsePlayhead, () => captionStart.Text = sequenceViewer.Position.ToString()),
@@ -37,9 +111,22 @@ internal sealed partial class Workspace
         right.Select(2);
     }
 
+    private sealed record LayoutDraft(int Anchor, int Alignment, string[] Fields);
+    private readonly Dictionary<Guid, Func<LayoutDraft?>> layoutReaders = [];
+
+    private void EnsureLayoutApplied()
+    {
+        if (!layoutReaders.Values.Any(read => read() != null)) return;
+        right.Select(2);
+        throw new InvalidOperationException(Labels.PendingLayout);
+    }
+
     private void FillCaptions(Sequence? sequence, Captions? captions)
     {
         addCaptionTrack.IsEnabled = sequence.HasValue;
+        CloseCue();
+        var pending = layoutReaders.ToDictionary(p => p.Key, p => p.Value());
+        layoutReaders.Clear();
         captionRows.Children.Clear();
         if (sequence is not { } seq || captions == null) return;
         for (int i = 0; i < captions.Tracks.Count; i++)
@@ -57,19 +144,68 @@ internal sealed partial class Workspace
                 () => Commit(captions.Configure(index, track.Visible, !track.Locked, track.Anchor)));
             var anchor = new ComboBox { ItemsSource = Labels.Anchors, SelectedIndex = track.Anchor, IsEnabled = !track.Locked };
             Avalonia.Automation.AutomationProperties.SetName(anchor, Labels.Anchor);
+            var position = captions.Layout(index);
+            var alignment = new ComboBox { ItemsSource = Labels.Alignment, SelectedIndex = position.Alignment };
+            var fields = Labels.LayoutFields;
+            var values = new[] { position.X, position.Y, position.Width, position.MarginX, position.MarginY };
+            var boxes = values.Select((v, n) =>
+            {
+                var box = new TextBox { Width = 110, Text = v.ToString("R", CultureInfo.InvariantCulture), Tag = fields[n] };
+                Avalonia.Automation.AutomationProperties.SetName(box, fields[n]);
+                ToolTip.SetTip(box, n < 2 ? "−1 … 1" : n == 2 ? "0 < w ≤ 1" : "0 ≤ m < 0.5");
+                return box;
+            }).ToArray();
+            var details = new Expander
+            {
+                Header = Labels.LayoutDetails, IsEnabled = !track.Locked,
+                Content = new StackPanel
+                {
+                    Spacing = 4,
+                    Children =
+                    {
+                        Row(Field(fields[0], boxes[0]), Field(fields[1], boxes[1])),
+                        Row(Field(fields[2], boxes[2]), alignment),
+                        Row(Field(fields[3], boxes[3]), Field(fields[4], boxes[4]))
+                    }
+                }
+            };
+            var defaults = boxes.Select(b => b.Text ?? "").ToArray();
+            void Populate(int a, int align, string[] inputs)
+            {
+                anchor.SelectedIndex = a;
+                alignment.SelectedIndex = align;
+                for (int n = 0; n < boxes.Length; n++) boxes[n].Text = inputs[n];
+            }
+            if (pending.GetValueOrDefault(track.Id) is { } draft)
+            {
+                Populate(draft.Anchor, draft.Alignment, draft.Fields);
+                details.IsExpanded = true;
+            }
+            layoutReaders[track.Id] = () =>
+            {
+                var inputs = boxes.Select(b => b.Text ?? "").ToArray();
+                return anchor.SelectedIndex == track.Anchor && alignment.SelectedIndex == position.Alignment &&
+                    defaults.SequenceEqual(inputs) ? null : new(anchor.SelectedIndex, alignment.SelectedIndex, inputs);
+            };
+            var discard = ActionButton(Labels.Discard, () => Populate(track.Anchor, position.Alignment, defaults));
             var move = ActionButton(Labels.ApplyPosition, () =>
-                Commit(captions.Configure(index, track.Visible, track.Locked, anchor.SelectedIndex)));
+            {
+                double Read(int n) => double.Parse(boxes[n].Text ?? "", NumberStyles.Float, CultureInfo.InvariantCulture);
+                var next = captions.Position(index, anchor.SelectedIndex,
+                    new(alignment.SelectedIndex, Read(0), Read(1), Read(2), Read(3), Read(4)));
+                if (selected?.Id != seq.Id) throw new InvalidOperationException(Labels.Select);
+                Change(() =>
+                {
+                    document.ReplaceCaptions(seq.Id, captions, next);
+                    layoutReaders.Remove(track.Id);
+                }, fromLayout: true);
+            });
             var insert = ActionButton(Labels.InsertCaption, () =>
             {
-                if (!long.TryParse(captionStart.Text, out long start) || start < 0 ||
-                    !long.TryParse(captionLength.Text, out long length) || length <= 0 ||
-                    start > int.MaxValue - length ||
-                    (Int128)(start + length) * seq.FrameRate.Denominator * 48000 > (Int128)long.MaxValue * seq.FrameRate.Numerator ||
-                    string.IsNullOrWhiteSpace(captionText.Text) || captionText.Text.Contains('\0'))
-                    throw new ArgumentException(Labels.InvalidCaption);
-                Commit(captions.Insert(index, start, start + length, captionText.Text));
+                var (start, end, text) = CaptionInput(seq, captionStart, captionLength, captionText);
+                Commit(captions.Insert(index, start, end, text));
                 sequenceViewer.Seek(start);
-                captionStart.Text = (start + length).ToString();
+                captionStart.Text = end.ToString();
                 captionText.Clear();
             });
             insert.IsEnabled = move.IsEnabled = !track.Locked;
@@ -79,7 +215,7 @@ internal sealed partial class Workspace
                 Children =
                 {
                     new TextBlock { Text = $"S{i + 1}   {track.Name}   ·   {track.Language}", FontWeight = FontWeight.Bold },
-                    Row(visible, toggleLock, insert), Row(anchor, move)
+                    Row(visible, toggleLock, insert), details, Row(anchor, move), discard
                 }
             });
         }

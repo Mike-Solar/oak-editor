@@ -805,13 +805,32 @@ internal sealed partial class Workspace
         if (Track(0).Visible) throw new Exception("Hide locked track");
         Click(Find(0, Labels.Show));
         Click(Find(0, Labels.Unlock));
-        captionRows.Children[0].GetVisualDescendants().OfType<ComboBox>().Single().SelectedIndex = 3;
+        var layout = captionRows.Children[0].GetVisualDescendants().OfType<Expander>().Single();
+        layout.IsExpanded = true;
+        UpdateLayout();
+        var offset = ((StackPanel)layout.Content!).GetVisualDescendants().OfType<TextBox>()
+            .Single(b => Equals(b.Tag, Labels.LayoutFields[0]));
+        offset.Text = "NaN";
         Click(Find(0, Labels.ApplyPosition));
+        if (document.ReadCaptions(id).Layout(0).X != 0) throw new Exception("Nonfinite position");
+        offset.Text = "0.125";
+        ComboBox Anchor(int track) => captionRows.Children[track].GetVisualDescendants().OfType<ComboBox>()
+            .Single(c => AutomationProperties.GetName(c) == Labels.Anchor);
+        Anchor(1).SelectedIndex = 5;
+        Click(Find(0, Labels.Hide));
+        if (status.Text != Labels.PendingLayout || !Track(0).Visible) throw new Exception("Lost layout draft");
+        captionRows.Children[0].GetVisualDescendants().OfType<ComboBox>()
+            .Single(c => AutomationProperties.GetName(c) == Labels.Anchor).SelectedIndex = 3;
+        Click(Find(0, Labels.ApplyPosition));
+        UpdateLayout();
+        if (Anchor(1).SelectedIndex != 5 || Track(1).Anchor != 1) throw new Exception("Second track draft");
+        Click(Find(1, Labels.Discard));
         if (Track(0).Anchor != 3 || !Track(0).Visible || Track(0).Locked) throw new Exception("Reposition");
         Click(undo);
         if (Track(0).Anchor != 7) throw new Exception("Caption undo");
         Click(redo);
-        if (Track(0).Anchor != 3) throw new Exception("Caption redo");
+        if (Track(0).Anchor != 3 || document.ReadCaptions(id).Layout(0).X != .125 ||
+            document.ReadCaptions(id).Layout(1).X != 0) throw new Exception("Caption redo");
         timeline.Zoom(2);
         sequenceViewer.Seek(0);
         Click(timeline.GetVisualDescendants().OfType<Button>()
@@ -819,6 +838,36 @@ internal sealed partial class Workspace
         if (sequenceViewer.Position != 5) throw new Exception("Caption timeline seek");
         Click(right.GetVisualDescendants().OfType<Button>().Single(b => b.Content as string == Labels.UsePlayhead));
         if (captionStart.Text != "5") throw new Exception("Caption playhead");
+        Button EditButton(string label) => cueEditor.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content, label));
+        var original = Track(0).Cues.Single();
+        if (cueText.Text != original.Text || cueStart.Text != "5") throw new Exception("Caption editor");
+        cueText.Text = "草稿";
+        Click(undo);
+        if (status.Text != Labels.PendingCue || cueText.Text != "草稿") throw new Exception("Lost cue draft");
+        try { OpenCaption(original.Id); throw new Exception("Overwrote draft"); }
+        catch (InvalidOperationException e) when (e.Message == Labels.PendingCue) {}
+        Click(EditButton(Labels.Discard));
+        OpenCaption(original.Id);
+        UpdateLayout();
+        cueStart.Text = "-1";
+        Click(EditButton(Labels.UpdateCaption));
+        if (Track(0).Cues.Single() != original) throw new Exception("Negative start");
+        cueStart.Text = "8";
+        cueLength.Text = "10";
+        cueText.Text = "改字 🎬";
+        title.Text = "Draft sequence";
+        Click(EditButton(Labels.UpdateCaption));
+        if (Track(0).Cues.Single() != (original with { Text = "改字 🎬", Start = 8, End = 18 }))
+            throw new Exception($"Caption revision {status.Text}");
+        if (title.Text != "Draft sequence") throw new Exception("Sequence draft lost on cue update");
+        ResetSequenceFields(selected!.Value);
+        OpenCaption(original.Id);
+        UpdateLayout();
+        Click(EditButton(Labels.DeleteCaption));
+        if (Track(0).Cues.Count != 0) throw new Exception("Delete cue");
+        Click(undo);
+        Click(undo);
+        if (Track(0).Cues.Single() != original) throw new Exception("Undo cue edits");
         Console.WriteLine("CAPTIONS_OK");
     }
 

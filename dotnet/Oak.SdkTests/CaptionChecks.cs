@@ -40,8 +40,30 @@ internal static class CaptionChecks
         Check(0, true, true);
         EditHistory.Redo();
         Check(0, true, false);
+        var doc = session.ReadCaptions(seq);
+        var cue = doc.Tracks[0].Cues.Single();
+        session.ReplaceCaptions(seq, doc, doc.Revise(0, cue.Id, 2, 12, "更新 🎬"));
+        Check(0, false, false);
+        Check(2, true, false);
+        EditHistory.Undo();
+        Check(0, true, false);
+        EditHistory.Redo();
+        Check(0, false, false);
+        var revised = session.ReadCaptions(seq);
+        var shifted = revised.Layout(0) with { Y = .55, Width = .8, Alignment = 0 };
+        session.ReplaceCaptions(seq, revised, revised.Position(0, 1, shifted));
+        Check(2, false, true);
+        EditHistory.Undo();
+        Check(2, true, false);
+        EditHistory.Redo();
+        Check(2, false, true);
         using var copy = EditorSession.RestoreOve(session.CaptureOve());
-        var tracks = copy.ReadCaptions(copy.VideoSequences().Single().Id).Tracks;
+        var restored = copy.ReadCaptions(copy.VideoSequences().Single().Id);
+        if (restored.Layout(0) != shifted || restored.Layout(1) != revised.Layout(1))
+            throw new Exception("Lost per-track position");
+        var tracks = restored.Tracks;
+        if (tracks[0].Cues.Single() != (cue with { Start = 2, End = 12, Text = "更新 🎬" }))
+            throw new Exception("Lost cue identity or edits");
         if (!tracks[1].Locked || tracks[1].Visible || tracks[0].Id != current.Tracks[0].Id ||
             tracks[1].Cues.Single().Text != "B Bottom") throw new Exception("Caption restore");
         EditHistory.Clear();

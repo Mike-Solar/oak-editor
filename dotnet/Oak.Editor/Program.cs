@@ -13,15 +13,32 @@ using Quercus;
 
 internal sealed class App : Avalonia.Application
 {
+    private static Workspace? workspace;
+
     public static int Main(string[] args)
     {
         var wayland = new WaylandPlatformOptions();
+        int result;
+        bool stopped;
         try
         {
-            return AppBuilder.Configure<App>().With(wayland).UseWayland().UseSkia().UseHarfBuzz()
+            result = AppBuilder.Configure<App>().With(wayland).UseWayland().UseSkia().UseHarfBuzz()
                 .StartWithClassicDesktopLifetime(args);
         }
-        finally { wayland.ShutdownWorker(); }
+        finally
+        {
+            bool clientsStopped = false;
+            try { clientsStopped = workspace?.StopClients() ?? true; }
+            finally
+            {
+                workspace = null;
+                wayland.ShutdownWorker();
+                stopped = clientsStopped && EngineLifetime.Shutdown();
+            }
+        }
+        if (stopped) return result;
+        Console.Error.WriteLine("Editor clients or shared GPU did not shut down cleanly");
+        return result == 0 ? 1 : result;
     }
 
     public override void Initialize()
@@ -38,6 +55,7 @@ internal sealed class App : Avalonia.Application
             return;
         }
         var window = new Workspace();
+        workspace = window;
         desktop.MainWindow = window;
         if (desktop.Args is ["--smoke", var media])
             window.Opened += (_, _) => DispatcherTimer.RunOnce(async () =>
@@ -149,23 +167,20 @@ internal sealed partial class Workspace : Window
             }
             catch (Exception error) { status.Text = error.Message; e.Cancel = true; }
         };
-        Closed += (_, _) =>
-        {
-            windowClosed = true;
-            proxyCancel?.Cancel();
-            timer.Stop();
-            timeline?.Thumbnails.Stop();
-            timeline?.Waves.Stop();
-            camerasVisible = false;
-            ResetCameras();
-            try { transport.Dispose(); }
-            catch (Exception error) { Console.Error.WriteLine(error.Message); }
-            sourceViewer.Clear();
-            sequenceViewer.Clear();
-            ReleaseLibrary();
-            try { document?.Dispose(); }
-            catch (Exception error) { Console.Error.WriteLine(error.Message); }
-        };
+        Closed += (_, _) => StopClients();
+    }
+
+    // Also called if the desktop loop unwinds before Closed is delivered.
+    private readonly ClientShutdown shutdown = new();
+
+    internal bool StopClients()
+    {
+        windowClosed = true;
+        camerasVisible = false;
+        return shutdown.Stop(() => proxyCancel?.Cancel(), timer.Stop,
+            () => timeline?.Thumbnails.Stop(), () => timeline?.Waves.Stop(),
+            ResetCameras, transport.Dispose, sourceViewer.Clear, sequenceViewer.Clear,
+            ReleaseLibrary, () => document?.Dispose());
     }
 
     private void Try(Action action)
@@ -241,7 +256,7 @@ internal sealed partial class Workspace : Window
         timer.Start();
     }
 
-    private void Refresh()
+    private void Refresh(bool keepSequenceFields = false)
     {
         undoItem.IsEnabled = undo.IsEnabled = EditHistory.CanUndo;
         redoItem.IsEnabled = redo.IsEnabled = EditHistory.CanRedo;
@@ -249,7 +264,7 @@ internal sealed partial class Workspace : Window
         proxyButtons.Clear();
         var sequences = document.Sequences;
         selection ??= sequences.FirstOrDefault().Name != null ? sequences[0].Id : null;
-        Fill(sequences.FirstOrDefault(seq => seq.Id == selection) is { Name: not null } found ? found : null);
+        Fill(sequences.FirstOrDefault(seq => seq.Id == selection) is { Name: not null } found ? found : null, keepSequenceFields);
         foreach (var seq in sequences)
         {
             var button = ActionButton($"{seq.Name}    {seq.Width} × {seq.Height}    {seq.FrameRate.Numerator}/{seq.FrameRate.Denominator} fps", () =>
@@ -301,23 +316,14 @@ internal sealed partial class Workspace : Window
 
     private static readonly Sequence DefaultFormat = new(0, Labels.SequenceName, 1920, 1080, new Rational(30, 1));
 
-    private void Fill(Sequence? value)
+    private void Fill(Sequence? value, bool keepSequenceFields = false)
     {
         ResetCameras();
         if (selected?.Id != value?.Id) inspectedClip = null;
         selected = value;
         selection = value?.Id;
         var seq = value ?? DefaultFormat;
-        // A field's local undo history must not reach into a different sequence.
-        TextBox[] fields = [title, width, height, numerator, denominator];
-        foreach (var field in fields) field.IsUndoEnabled = false;
-        title.Text = seq.Name;
-        width.Text = seq.Width.ToString();
-        height.Text = seq.Height.ToString();
-        numerator.Text = seq.FrameRate.Numerator.ToString();
-        denominator.Text = seq.FrameRate.Denominator.ToString();
-        foreach (var field in fields) field.IsUndoEnabled = true;
-        interlaced.IsChecked = seq.Interlaced;
+        if (!keepSequenceFields) ResetSequenceFields(seq);
         apply.IsEnabled = value.HasValue;
         var length = value.HasValue ? document.Length(seq.Id) : default;
         var captions = value.HasValue ? document.ReadCaptions(seq.Id) : null;
@@ -331,7 +337,28 @@ internal sealed partial class Workspace : Window
         UpdateCameraButton();
     }
 
+    private void ResetSequenceFields(Sequence seq)
+    {
+        // A field's local undo history must not reach into a different sequence.
+        TextBox[] fields = [title, width, height, numerator, denominator];
+        foreach (var field in fields) field.IsUndoEnabled = false;
+        title.Text = seq.Name;
+        width.Text = seq.Width.ToString();
+        height.Text = seq.Height.ToString();
+        numerator.Text = seq.FrameRate.Numerator.ToString();
+        denominator.Text = seq.FrameRate.Denominator.ToString();
+        foreach (var field in fields) field.IsUndoEnabled = true;
+        interlaced.IsChecked = seq.Interlaced;
+    }
+
     private void EnsureApplied()
+    {
+        EnsureCueApplied();
+        EnsureLayoutApplied();
+        EnsureSequenceApplied();
+    }
+
+    private void EnsureSequenceApplied()
     {
         var seq = selected ?? DefaultFormat;
         if (title.Text != seq.Name || width.Text != seq.Width.ToString() || height.Text != seq.Height.ToString() ||
@@ -340,18 +367,20 @@ internal sealed partial class Workspace : Window
             throw new InvalidOperationException(Labels.Pending);
     }
 
-    private void Change(Action command, bool fromForm = false)
+    private void Change(Action command, bool fromForm = false, bool fromCue = false, bool fromLayout = false)
     {
-        if (!fromForm) EnsureApplied();
+        if (!fromCue) EnsureCueApplied();
+        if (!fromLayout && !fromCue) EnsureLayoutApplied();
+        if (!fromForm && !fromCue && !fromLayout) EnsureSequenceApplied();
         transport.Stop();
         try { command(); }
         catch (EditException)
         {
-            Refresh();
+            Refresh(keepSequenceFields: fromCue || fromLayout);
             throw;
         }
         status.Text = Labels.Changed;
-        Refresh();
+        Refresh(keepSequenceFields: fromCue || fromLayout);
     }
 
     private Sequence Format() => new(selected?.Id ?? 0, title.Text?.Trim() ?? "",
@@ -371,9 +400,10 @@ internal sealed partial class Workspace : Window
     private void ReleaseLibrary()
     {
         projects.Children.Clear();
-        try { library?.Dispose(); }
-        catch (Exception error) { Console.Error.WriteLine(error.Message); }
+        var previous = library;
         library = null;
+        try { previous?.Dispose(); }
+        catch (Exception error) when (!windowClosed) { Console.Error.WriteLine(error.Message); }
     }
 
     private Task? opening;

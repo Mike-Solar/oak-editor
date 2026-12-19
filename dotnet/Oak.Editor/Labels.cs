@@ -66,7 +66,15 @@ internal static class Labels
     public static string Hide => Chinese ? "隐藏" : "Hide";
     public static string Lock => Chinese ? "锁定" : "Lock";
     public static string Unlock => Chinese ? "解锁" : "Unlock";
+    public static string PendingLayout => Chinese ? "请先应用字幕位置或放弃修改" : "Apply or discard caption positioning first";
+    public static string PendingCue => Chinese ? "请先更新字幕或放弃修改" : "Update or discard the caption draft first";
+    public static string UpdateCaption => Chinese ? "更新字幕" : "Update caption";
+    public static string DeleteCaption => Chinese ? "删除字幕" : "Delete caption";
     public static string InsertCaption => Chinese ? "插入字幕" : "Insert caption";
+    public static string[] Alignment => Chinese ? ["左对齐", "居中", "右对齐"] : ["Left", "Center", "Right"];
+    public static string LayoutDetails => Chinese ? "精确位置（画面比例）" : "Position (frame fractions)";
+    public static string[] LayoutFields => Chinese ? ["水平偏移", "垂直偏移", "宽度", "水平边距", "垂直边距"] :
+        ["X offset", "Y offset", "Width", "X margin", "Y margin"];
     public static string Anchor => Chinese ? "字幕位置" : "Caption position";
     public static string ApplyPosition => Chinese ? "应用位置" : "Apply position";
     public static string InvalidCaption => Chinese ? "请填写字幕、非负起始帧和正的持续帧数" :

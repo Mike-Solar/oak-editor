@@ -29,6 +29,7 @@ internal sealed partial class TimelineView : DockPanel
     private Rational rate;
     private ulong? current;
     private Captions? captions;
+    internal event Action<Guid>? OpenCue;
 
     public TimelineView(ProjectDocument document, Action<long> seek, Button addVideo, Button addAudio, Button addCaptionTrack, Button split)
     {
@@ -141,7 +142,7 @@ internal sealed partial class TimelineView : DockPanel
         names.Children.Add(new TextBlock { Text = sequence?.Name, Height = RulerHeight, Padding = new Thickness(8, 5),
             TextTrimming = TextTrimming.CharacterEllipsis, Width = 168 });
         double y = RulerHeight, end = X(length);
-        void AddClip(double x, double width, string label, string color, long first, ulong? clipId = null)
+        void AddClip(double x, double width, string label, string color, long first, ulong? clipId = null, Guid? cueId = null)
         {
             end = Math.Max(end, x + width);
             var clip = new Button
@@ -154,7 +155,12 @@ internal sealed partial class TimelineView : DockPanel
             AutomationProperties.SetName(clip, label);
             ToolTip.SetTip(clip, label);
             if (clipId is ulong id) WireMove(project, clip, id, first);
-            clip.Click += (_, _) => { Inspect?.Invoke(clipId); seek(first); };
+            clip.Click += (_, _) =>
+            {
+                Inspect?.Invoke(clipId);
+                seek(first);
+                if (cueId.HasValue) OpenCue?.Invoke(cueId.Value);
+            };
             Canvas.SetLeft(clip, x);
             Canvas.SetTop(clip, y + 1);
             lanes.Children.Add(clip);
@@ -186,7 +192,7 @@ internal sealed partial class TimelineView : DockPanel
                 double unit = pixelsPerSecond * rate.Denominator / rate.Numerator;
                 foreach (var cue in layer.Cues)
                     AddClip(cue.Start * unit, (cue.End - cue.Start) * unit, cue.Text,
-                        layer.Visible ? color : "#544A5B", cue.Start);
+                        layer.Visible ? color : "#544A5B", cue.Start, cueId: cue.Id);
             }
             y += RowHeight;
         }

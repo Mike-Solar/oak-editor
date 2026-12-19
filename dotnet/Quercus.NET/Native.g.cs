@@ -359,6 +359,10 @@ internal static unsafe partial class Native
     internal static partial byte editor_set_clip_audio_effect_enabled(SessionHandle session, ulong clip, int index, byte enabled);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_editor_set_clip_audio_effect_param")]
     internal static partial byte editor_set_clip_audio_effect_param(SessionHandle session, ulong clip, int index, byte* input_id, nuint input_id_len, double value);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_render_gpu_shutdown")]
+    internal static partial byte render_gpu_shutdown();
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_render_manager_shutdown")]
+    internal static partial void render_manager_shutdown();
     [LibraryImport("quercus_engine", EntryPoint = "quercus_editor_add_ref")]
     internal static partial void editor_add_ref(SessionHandle session);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_editor_proxy_status")]
