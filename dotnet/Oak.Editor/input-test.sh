@@ -29,7 +29,7 @@ cleanup() {
     wait "$kwin" || true
 }
 trap cleanup EXIT
-trap 'tail -20 "$XDG_RUNTIME_DIR"/input*.log >&2' ERR
+trap 'tail -n 20 "$XDG_RUNTIME_DIR"/input*.log >&2' ERR
 for n in {1..100}; do
     kill -0 "$kwin"
     if [[ -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ]]; then break; fi

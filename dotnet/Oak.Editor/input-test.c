@@ -43,13 +43,35 @@ int main(int argc, char **argv) {
     org_kde_kwin_fake_input_authenticate(input, "Oak test", "Virtual timeline interaction");
     org_kde_kwin_fake_input_pointer_motion(input, wl_fixed_from_int(1), 0);
     if (wl_display_roundtrip(display) < 0) return 5;
-    const char *steps[] = {"target", "ruler", "cut", "wheel", "vertical", "undo"};
-    for (int i = 0; i < 6; ++i) {
+    const char *steps[] = {"target", "ruler", "cut", "wheel", "vertical", "undo",
+                           "select", "extend", "drag", "drop", "restore",
+                           "cancel-drag", "escape", "single", "overlap", "reject"};
+    for (size_t i = 0; i < sizeof steps / sizeof *steps; ++i) {
         if (!point(steps[i]) || wl_display_roundtrip(display) < 0) return 6;
         usleep(60000);
-        if (i < 2) {
+        if (i == 8 || i == 11 || i == 14) {
+            org_kde_kwin_fake_input_button(input, BTN_LEFT, WL_POINTER_BUTTON_STATE_PRESSED);
+            if (wl_display_roundtrip(display) < 0) return 8;
+            usleep(60000);
+            org_kde_kwin_fake_input_pointer_motion(input, wl_fixed_from_int(48), 0);
+        } else if (i == 12) {
+            org_kde_kwin_fake_input_keyboard_key(input, KEY_ESC, WL_KEYBOARD_KEY_STATE_PRESSED);
+            org_kde_kwin_fake_input_keyboard_key(input, KEY_ESC, WL_KEYBOARD_KEY_STATE_RELEASED);
+            if (wl_display_roundtrip(display) < 0) return 9;
+            usleep(60000);
+            org_kde_kwin_fake_input_button(input, BTN_LEFT, WL_POINTER_BUTTON_STATE_RELEASED);
+        } else if (i == 9 || i == 15) {
+            if (i == 9) {
+                org_kde_kwin_fake_input_axis(input, WL_POINTER_AXIS_HORIZONTAL_SCROLL, wl_fixed_from_int(90));
+                if (wl_display_roundtrip(display) < 0) return 10;
+                usleep(60000);
+            }
+            org_kde_kwin_fake_input_button(input, BTN_LEFT, WL_POINTER_BUTTON_STATE_RELEASED);
+        } else if (i < 2 || i == 6 || i == 7 || i == 13) {
+            if (i == 7 || i == 13) org_kde_kwin_fake_input_keyboard_key(input, KEY_LEFTCTRL, WL_KEYBOARD_KEY_STATE_PRESSED);
             org_kde_kwin_fake_input_button(input, BTN_LEFT, WL_POINTER_BUTTON_STATE_PRESSED);
             org_kde_kwin_fake_input_button(input, BTN_LEFT, WL_POINTER_BUTTON_STATE_RELEASED);
+            if (i == 7 || i == 13) org_kde_kwin_fake_input_keyboard_key(input, KEY_LEFTCTRL, WL_KEYBOARD_KEY_STATE_RELEASED);
         } else if (i == 3) {
             org_kde_kwin_fake_input_axis(input, WL_POINTER_AXIS_HORIZONTAL_SCROLL, wl_fixed_from_int(90));
         } else if (i == 4) {

@@ -1,0 +1,48 @@
+using Quercus;
+using Xunit;
+using Block = Quercus.ClipMove.Span;
+
+public class MoveTests
+{
+    private static readonly Block[] Items =
+    [
+        new(1, 10, 5, 10, false, true), new(2, 11, 2, 9, false, true),
+        new(3, 10, 18, 23, true, true), new(4, 11, 20, 28, false, false)
+    ];
+
+    private static ClipMove Plan(params ulong[] ids) => new(1, new(30, 1), Items, ids);
+
+    [Fact]
+    public void GroupClampSnapAndCollision()
+    {
+        var plan = Plan(1, 2, 1);
+        Assert.Equal(2, plan.Moving.Count);
+        Assert.Equal(-2L, plan.Preview(-10, 0, 0));
+        Assert.Equal(7L, plan.Preview(7, 0, 0));
+        Assert.Equal(8L, plan.Preview(7, 0, 1));
+        Assert.Equal(6L, plan.Preview(7, 15, 1));
+        Assert.Equal(8L, plan.Preview(9, 0, 1));
+        Assert.Null(plan.Preview(10, 0, 1));
+        Assert.Null(plan.Preview(19, 0, 0));
+        Assert.Equal(26L, plan.Preview(26, 0, 0));
+        Assert.Null(plan.Preview(long.MaxValue, 0, 0));
+        Assert.Throws<ArgumentOutOfRangeException>(() => plan.Preview(1, -1, 0));
+        Assert.Throws<ArgumentOutOfRangeException>(() => plan.Preview(1, 0, -1));
+    }
+
+    [Fact]
+    public void RejectInvalidGroupsAndSubframes()
+    {
+        Block first = Items[0];
+        foreach (var second in new[] { first with { Id = 5 }, first with { Id = 5, Start = 10 } })
+            Assert.Throws<InvalidOperationException>(() => new ClipMove(1, new(30, 1), [first, second], [1, 5]));
+        Assert.Throws<InvalidOperationException>(() => Plan());
+        Assert.Throws<InvalidOperationException>(() => Plan(1, 3));
+        Assert.Throws<InvalidOperationException>(() => Plan(4));
+        Assert.Throws<InvalidOperationException>(() => Plan(2, 99));
+        TimelineTrack Track(Rational start) => new(1, TrackMedia.Audio, 0,
+            [new(1, "", start, new(1, 1), true)], false, false, false);
+        foreach (var start in new Rational[] { default, new(-1, 30), new(1, 90) })
+            Assert.Throws<InvalidOperationException>(() => ClipMove.Spans([Track(start)], new(30, 1)));
+    }
+}

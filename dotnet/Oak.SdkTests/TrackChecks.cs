@@ -102,6 +102,51 @@ internal static class TrackChecks
         CheckPair(1);
         EditHistory.Redo();
         CheckPair(2);
+        var initial = Track(TrackMedia.Video).Blocks.ToArray();
+        var sounds = Track(TrackMedia.Audio).Blocks.ToArray();
+        var ids = initial.Select(b => b.Id).ToArray();
+        var prior = session.PlanMove(seq, ids);
+        session.AddTrack(TrackMedia.Video);
+        try { prior.Apply(session, 5); throw new Exception("Added empty track ignored"); }
+        catch (InvalidOperationException) { }
+        EditHistory.Undo();
+        var stale = session.PlanMove(seq, ids);
+        session.SetTrack(audio, TrackSwitch.Locked, true);
+        try { stale.Apply(session, 5); throw new Exception("Stale move"); }
+        catch (InvalidOperationException) { }
+        try { session.PlanMove(seq, ids); throw new Exception("Locked follower moved"); }
+        catch (InvalidOperationException) { }
+        EditHistory.Undo();
+        var plan = session.PlanMove(seq, ids);
+        long position = EditHistory.Position;
+        if (plan.Moving.Count != 4) throw new Exception("Missing linked group");
+        void Validate(long delta)
+        {
+            var v = Track(TrackMedia.Video).Blocks;
+            var a = Track(TrackMedia.Audio).Blocks;
+            if (v.Count != 2 || a.Count != 2) throw new Exception("Overwritten neighbor");
+            for (int i = 0; i < 2; i++)
+            {
+                long first = (delta + i * 14) * 1001;
+                if (v[i].Id != initial[i].Id || a[i].Id != sounds[i].Id ||
+                    first * v[i].Start.Denominator != v[i].Start.Numerator * 30000 ||
+                    !v[i].Start.Equals(a[i].Start) || v[i].Video != initial[i].Video ||
+                    a[i].Audio?.MediaIn != sounds[i].Audio?.MediaIn ||
+                    session.LinkedBlocks(a[i].Id).Single() != v[i].Id || session.LinkedBlocks(v[i].Id).Single() != a[i].Id)
+                    throw new Exception($"Move drift {delta} at {i}: {v[i]} {a[i]}");
+            }
+        }
+        plan.Apply(session, 0);
+        if (EditHistory.Position != position) throw new Exception("No-op move history");
+        plan.Apply(session, 5);
+        if (EditHistory.Position != position + 1) throw new Exception("Group move history");
+        Validate(5);
+        EditHistory.Undo();
+        Validate(0);
+        EditHistory.Redo();
+        Validate(5);
+        session.PlanMove(seq, ids).Apply(session, -5);
+        Validate(0);
         EditHistory.Clear();
         Console.WriteLine("PASS: track switches, mute output, exact targeted split, bidirectional links and redo");
     }

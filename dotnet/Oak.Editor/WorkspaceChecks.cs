@@ -378,6 +378,15 @@ internal sealed partial class Workspace
         {
             UpdateLayout();
             var p = control.TranslatePoint(offset, this) ?? throw new Exception("Detached control");
+            if (control is Button button && command is not ("drop" or "escape" or "reject"))
+            {
+                // Layout can already reflect the new clip positions while the compositor's
+                // input scene still targets the previous batch after undo or scrolling.
+                bool Ready() => this.InputHitTest(p) is Visual hit &&
+                    (hit == button || hit.GetVisualAncestors().Contains(button));
+                for (int i = 0; i < 120 && !Ready(); i++) await Task.Delay(20);
+                if (!Ready()) throw new Exception($"Input target not ready {command} {this.InputHitTest(p)}");
+            }
             Console.WriteLine($"INPUT {command} {p.X:0} {p.Y:0}");
             for (int i = 0; i < 150 && !done(); i++) await Task.Delay(20);
             if (!done()) throw new Exception($"Missing Wayland input {command} at {p} {status.Text} " +
@@ -408,6 +417,39 @@ internal sealed partial class Workspace
             throw new Exception("Undo did not restore clip identities");
         if (sequenceViewer.Position != 10 || timeline.Targets.Count != 1)
             throw new Exception("Input changed the playhead or targets");
+        scroll.Offset = default;
+        AppendMedia(document.Sources.Single());
+        await sequenceViewer.Pending;
+        UpdateLayout();
+        var originals = First(TrackMedia.Video).Blocks;
+        var pair = First(TrackMedia.Audio).Blocks;
+        var clips = lanes.Children.OfType<Button>().OrderBy(Canvas.GetTop).ThenBy(Canvas.GetLeft).Take(2).ToArray();
+        await Step("select", clips[0], new(15, 14), () => timeline.SelectedClipCount == 2);
+        await Step("extend", clips[1], new(15, 14), () => timeline.SelectedClipCount == 4);
+        var position = EditHistory.Position;
+        await Step("drag", clips[1], new(15, 14), () => timeline.PreviewCount == 4);
+        if (EditHistory.Position != position) throw new Exception("Drag changed the model before release");
+        await Step("drop", clips[1], new(63, 14), () => EditHistory.Position == position + 1);
+        var moved = First(TrackMedia.Video).Blocks;
+        var linked = First(TrackMedia.Audio).Blocks;
+        if (scroll.Offset.X != 0 || timeline.PreviewCount != 0 || moved.Count != 2 || linked.Count != 2 ||
+            FrameTime.Count(moved[0].Start, seq.FrameRate) != 15 ||
+            FrameTime.Count(moved[1].Start, seq.FrameRate) != 45 ||
+            !linked.Select(b => b.Start).SequenceEqual(moved.Select(b => b.Start)))
+            throw new Exception($"Group drop {string.Join(",", moved.Select(b => FrameTime.Count(b.Start, seq.FrameRate)))}");
+        await Step("restore", lanes, new(200, 12), () => EditHistory.Position == position);
+        if (!First(TrackMedia.Video).Blocks.SequenceEqual(originals) ||
+            !First(TrackMedia.Audio).Blocks.SequenceEqual(pair)) throw new Exception("Group undo did not restore clips");
+        UpdateLayout();
+        clips = lanes.Children.OfType<Button>().OrderBy(Canvas.GetTop).ThenBy(Canvas.GetLeft).Take(2).ToArray();
+        await Step("cancel-drag", clips[1], new(15, 14), () => timeline.PreviewCount == 4);
+        await Step("escape", clips[1], new(63, 14), () => timeline.PreviewCount == 0);
+        if (EditHistory.Position != position) throw new Exception("Escape mutated the timeline");
+        await Step("single", clips[1], new(15, 14), () => timeline.SelectedClipCount == 2);
+        await Step("overlap", clips[0], new(15, 14), () => timeline.PreviewCount == 2);
+        await Step("reject", clips[0], new(63, 14), () => timeline.PreviewCount == 0 && status.Text == Labels.Occupied);
+        if (EditHistory.Position != position || !First(TrackMedia.Video).Blocks.SequenceEqual(originals) ||
+            !First(TrackMedia.Audio).Blocks.SequenceEqual(pair)) throw new Exception("Overlap overwrote clips");
         Console.WriteLine("WAYLAND_INPUT_OK");
     }
 

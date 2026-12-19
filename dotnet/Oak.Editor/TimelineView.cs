@@ -10,6 +10,7 @@ using Quercus;
 
 internal sealed partial class TimelineView : DockPanel
 {
+    private readonly ProjectDocument project;
     private double pixelsPerSecond = 96;
     private long frame;
     private Sequence? loaded;
@@ -31,11 +32,13 @@ internal sealed partial class TimelineView : DockPanel
 
     public TimelineView(ProjectDocument document, Action<long> seek, Button addVideo, Button addAudio, Button addCaptionTrack, Button split)
     {
+        this.project = document;
         this.seek = seek;
+        InitializeDrag();
         var tools = new StackPanel
         {
             Orientation = Orientation.Horizontal, Spacing = 6,
-            Children = { addVideo, addAudio, addCaptionTrack, split, ZoomButton("−", Labels.ZoomOut, .5), ZoomButton("+", Labels.ZoomIn, 2), scale }
+            Children = { addVideo, addAudio, addCaptionTrack, split, magnet, ZoomButton("−", Labels.ZoomOut, .5), ZoomButton("+", Labels.ZoomIn, 2), scale }
         };
         SetDock(tools, Dock.Top);
         Children.Add(tools);
@@ -63,6 +66,8 @@ internal sealed partial class TimelineView : DockPanel
         lanes.PointerPressed += (_, e) =>
         {
             if (current == null || !e.GetCurrentPoint(lanes).Properties.IsLeftButtonPressed) return;
+            selectedClips.Clear();
+            PaintSelection();
             seek(FrameAt(e.GetPosition(lanes).X));
             e.Handled = true;
         };
@@ -91,6 +96,7 @@ internal sealed partial class TimelineView : DockPanel
 
     private void Scroll(object? sender, PointerWheelEventArgs e)
     {
+        if (drag != null) { e.Handled = true; return; }
         var d = e.Delta;
         if (e.KeyModifiers == KeyModifiers.Shift && d.X == 0) d = new Vector(d.Y, 0);
         scroll.Offset = new Vector(Math.Clamp(scroll.Offset.X - d.X * 48, 0,
@@ -108,10 +114,13 @@ internal sealed partial class TimelineView : DockPanel
     }
     internal double CanvasWidth => lanes.Width;
     internal double Head => Canvas.GetLeft(playhead);
-    internal int BlockCount => lanes.Children.Count - 4;
+    internal int BlockCount => lanes.Children.Count - 5;
 
     public void Load(Sequence? sequence, IReadOnlyList<TimelineTrack> tracks, Rational length, Captions? captions = null)
     {
+        CancelDrag();
+        clipButtons.Clear();
+        if (current != sequence?.Id) selectedClips.Clear();
         this.captions = captions;
         if (current != sequence?.Id) { scroll.Offset = default; frame = 0; }
         duration = length;
@@ -131,7 +140,7 @@ internal sealed partial class TimelineView : DockPanel
         names.Children.Add(new TextBlock { Text = sequence?.Name, Height = RulerHeight, Padding = new Thickness(8, 5),
             TextTrimming = TextTrimming.CharacterEllipsis, Width = 168 });
         double y = RulerHeight, end = X(length);
-        void AddClip(double x, double width, string label, string color, long first)
+        void AddClip(double x, double width, string label, string color, long first, ulong? clipId = null)
         {
             end = Math.Max(end, x + width);
             var clip = new Button
@@ -143,6 +152,7 @@ internal sealed partial class TimelineView : DockPanel
             };
             AutomationProperties.SetName(clip, label);
             ToolTip.SetTip(clip, label);
+            if (clipId is ulong id) WireMove(project, clip, id, first);
             clip.Click += (_, _) => seek(first);
             Canvas.SetLeft(clip, x);
             Canvas.SetTop(clip, y + 1);
@@ -166,7 +176,8 @@ internal sealed partial class TimelineView : DockPanel
                 string label = string.IsNullOrEmpty(block.Name) ? $"{name} · {block.Id}" : block.Name;
                 if (block.Audio is { } audio) Waves.Add(new(x, width, y, audio));
                 if (block.Video is { } video) Thumbnails.Add(x, y, width, video);
-                AddClip(x, width, label, color, FrameTime.Count(block.Start, rate));
+                AddClip(x, width, label, color, FrameTime.Count(block.Start, rate),
+                    block.IsClip && track.Media != TrackMedia.Subtitle ? block.Id : null);
             }
             if (track.Media == TrackMedia.Subtitle && captions != null)
             {
@@ -197,6 +208,11 @@ internal sealed partial class TimelineView : DockPanel
         lanes.Children.Add(Thumbnails);
         Thumbnails.Refresh();
         Waves.Refresh();
+        selectedClips.IntersectWith(clipButtons.Keys);
+        PaintSelection();
+        preview.Width = lanes.Width;
+        preview.Height = lanes.Height;
+        lanes.Children.Add(preview);
         lanes.Children.Add(playhead);
         MoveTo(frame);
     }

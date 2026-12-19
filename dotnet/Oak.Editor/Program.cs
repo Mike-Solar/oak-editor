@@ -491,6 +491,7 @@ internal sealed partial class Workspace : Window
             e.Handled = true;
             return;
         }
+        if (e.Key == Key.Escape && timeline.CancelDrag()) { e.Handled = true; return; }
         // An empty text undo stack must never fall through to project history.
         if (e.Key is Key.Z or Key.Y or Key.K && (e.Source is TextBox || FocusManager?.GetFocusedElement() is TextBox))
             return;

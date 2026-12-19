@@ -32,6 +32,7 @@ public enum EditOperation : uint
     SetTrackMuted = 3,
     SetTrackSolo = 75,
     SplitClipsPreservingLinks = 24,
+    MoveClipWithLinks = 32,
 }
 
 [StructLayout(LayoutKind.Sequential)]
