@@ -57,10 +57,31 @@ internal static class CaptionChecks
         Check(2, true, false);
         EditHistory.Redo();
         Check(2, false, true);
+        var plain = session.ReadCaptions(seq);
+        var red = plain.Style(0) with { Motion = CaptionMotion.Fade, Unit = CaptionUnit.Line,
+            Color = "FF0000FF", Size = .08, Duration = 6 };
+        var custom = plain.SetStyle(0, cue.Id, red);
+        session.ReplaceCaptions(seq, plain, custom);
+        double Energy(int tick, int channel)
+        {
+            var frame = session.RenderAsync(seq, new(tick * 1001, 30000), 640, 360).GetAwaiter().GetResult();
+            var data = frame.Pixels.Span;
+            double sum = 0;
+            for (int p = channel; p < data.Length; p += 4) sum += Math.Abs(data[p]);
+            return sum;
+        }
+        double early = Energy(2, 0), late = Energy(9, 0), green = Energy(9, 1);
+        if (!(late > 5 && early < late * .5 && green < late * .2))
+            throw new Exception($"Caption animation or color {early}, {late}, {green}");
+        EditHistory.Undo();
+        if (!(Energy(2, 1) > 5)) throw new Exception("Caption appearance undo");
+        EditHistory.Redo();
         using var copy = EditorSession.RestoreOve(session.CaptureOve());
         var restored = copy.ReadCaptions(copy.VideoSequences().Single().Id);
         if (restored.Layout(0) != shifted || restored.Layout(1) != revised.Layout(1))
             throw new Exception("Lost per-track position");
+        if (restored.Style(0, cue.Id) != red || restored.Style(0) != plain.Style(0))
+            throw new Exception("Caption override");
         var tracks = restored.Tracks;
         if (tracks[0].Cues.Single() != (cue with { Start = 2, End = 12, Text = "更新 🎬" }))
             throw new Exception("Lost cue identity or edits");

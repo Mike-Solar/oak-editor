@@ -68,6 +68,14 @@ internal static class Labels
     public static string Unlock => Chinese ? "解锁" : "Unlock";
     public static string PendingLayout => Chinese ? "请先应用字幕位置或放弃修改" : "Apply or discard caption positioning first";
     public static string PendingCue => Chinese ? "请先更新字幕或放弃修改" : "Update or discard the caption draft first";
+    public static string DetachStyle => Chinese ? "解除样式关联" : "Detach style";
+    public static string CaptionStyle => Chinese ? "字幕样式" : "Caption style";
+    public static string Inherit => Chinese ? "使用轨道样式" : "Use track style";
+    public static string[] StyleFields => Chinese ?
+        ["字体", "字号（画高比例）", "字重", "斜体", "下划线", "文字 RRGGBBAA", "背景 RRGGBBAA", "描边", "描边 RRGGBBAA", "发光", "动画", "单位", "持续帧数", "反向"] :
+        ["Font", "Size (frame fraction)", "Weight", "Italic", "Underline", "Text RRGGBBAA", "Fill RRGGBBAA", "Stroke", "Stroke RRGGBBAA", "Glow", "Motion", "Unit", "Duration (frames)", "Reverse"];
+    public static string[] Motions => Chinese ? ["静止", "淡入", "滑入", "逐步显示", "高亮"] : ["Still", "Fade", "Slide", "Reveal", "Highlight"];
+    public static string[] Units => Chinese ? ["逐字", "逐词", "逐行"] : ["Character", "Word", "Line"];
     public static string UpdateCaption => Chinese ? "更新字幕" : "Update caption";
     public static string DeleteCaption => Chinese ? "删除字幕" : "Delete caption";
     public static string InsertCaption => Chinese ? "插入字幕" : "Insert caption";

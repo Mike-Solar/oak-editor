@@ -868,6 +868,40 @@ internal sealed partial class Workspace
         Click(undo);
         Click(undo);
         if (Track(0).Cues.Single() != original) throw new Exception("Undo cue edits");
+        Window Dialog()
+        {
+            if (Avalonia.Application.Current?.ApplicationLifetime is not
+                Avalonia.Controls.ApplicationLifetimes.IClassicDesktopStyleApplicationLifetime lifetime)
+                throw new Exception("Desktop lifetime missing");
+            var dialog = lifetime.Windows.Single(w => w.Title == Labels.CaptionStyle);
+            dialog.UpdateLayout();
+            return dialog;
+        }
+        Button Submit(string label) => Dialog().GetVisualDescendants().OfType<Button>()
+            .Single(b => Equals(b.Content, label));
+        TextBox Property(string name) => Dialog().GetVisualDescendants().OfType<TextBox>()
+            .Single(b => Equals(b.Tag, name));
+        Click(Find(0, Labels.CaptionStyle));
+        await Task.Delay(40);
+        Property("rgba").Text = "bad";
+        Click(Submit(Labels.Apply));
+        Property("rgba").Text = "00FF00FF";
+        Click(Submit(Labels.Apply));
+        UpdateLayout();
+        if (document.ReadCaptions(id).Style(0).Color != "00FF00FF") throw new Exception("Track style");
+        OpenCaption(original.Id);
+        UpdateLayout();
+        Click(EditButton(Labels.CaptionStyle));
+        await Task.Delay(40);
+        Property("rgba").Text = "AA00AAFF";
+        Click(Submit(Labels.Apply));
+        if (document.ReadCaptions(id).Style(0, original.Id).Color != "AA00AAFF") throw new Exception("Cue style");
+        OpenCaption(original.Id);
+        UpdateLayout();
+        Click(EditButton(Labels.CaptionStyle));
+        await Task.Delay(40);
+        Click(Submit(Labels.Inherit));
+        if (document.ReadCaptions(id).Style(0, original.Id).Color != "00FF00FF") throw new Exception("Reset style");
         Console.WriteLine("CAPTIONS_OK");
     }
 

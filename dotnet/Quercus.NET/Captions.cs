@@ -18,7 +18,7 @@ public sealed record CaptionTrack(Guid Id, string Name, string Language, bool Vi
 
 /// <summary>Immutable snapshot of captions_v1. Edits retain native styling, metadata,
 /// and per-cue overrides. Times are sequence frames with an exclusive end.</summary>
-public sealed class Captions
+public sealed partial class Captions
 {
     private readonly JsonNode root;
     public IReadOnlyList<CaptionTrack> Tracks { get; }

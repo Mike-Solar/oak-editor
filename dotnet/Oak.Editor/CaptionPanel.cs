@@ -68,6 +68,7 @@ internal sealed partial class Workspace
         var delete = ActionButton(Labels.DeleteCaption, () => Commit(before.Remove(index, id)));
         cueEditor.Children.Add(Field($"S{index + 1}  ·  {track.Name}", cueText));
         cueEditor.Children.Add(Row(Field(Labels.StartFrame, cueStart), Field(Labels.FrameCount, cueLength)));
+        cueEditor.Children.Add(StyleButton(seq, before, index, id));
         cueEditor.Children.Add(Row(update, delete, ActionButton(Labels.Discard, CloseCue)));
         cueText.BringIntoView();
         cueText.Focus();
@@ -209,13 +210,17 @@ internal sealed partial class Workspace
                 captionText.Clear();
             });
             insert.IsEnabled = move.IsEnabled = !track.Locked;
+            var detach = ActionButton($"{Labels.DetachStyle}  {captions.StyleLink(index)}",
+                () => Commit(captions.DetachStyle(index)), Labels.DetachStyle);
+            detach.IsVisible = captions.StyleLink(index) != null;
+            detach.IsEnabled = !track.Locked;
             captionRows.Children.Add(new StackPanel
             {
                 Spacing = 5,
                 Children =
                 {
                     new TextBlock { Text = $"S{i + 1}   {track.Name}   ·   {track.Language}", FontWeight = FontWeight.Bold },
-                    Row(visible, toggleLock, insert), details, Row(anchor, move), discard
+                    Row(visible, toggleLock, insert), details, Row(anchor, move), Row(StyleButton(seq, captions, index, null), discard), detach
                 }
             });
         }
