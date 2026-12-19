@@ -136,7 +136,7 @@ them apart. They differ only where reality does:
 | undo | snapshot stack | the engine's undo groups (`oak_undo_group_*`) |
 | media metadata | fixed synthetic fixture (640×360, 30 fps, 10 s), flagged `"synthetic": true` | the engine's probe (real width/height/fps/duration) |
 | `render.get_frame` | solid colour derived from the file path | real decode + composite (`oak_render_frame_f32`) |
-| `render.get_audio_levels` | zeros, with a note | `UNSUPPORTED` (`GAP_RENDER_AUDIO_SAMPLES`) |
+| `render.get_audio_levels` | zeros, with a note | real sequence audio mix (`task::render_audio` + level analysis) |
 | `timeline.add_marker` | in-memory markers | `UNSUPPORTED` (`GAP_TIMELINE_MARKERS`) |
 | `export.start` | acknowledges only, writes nothing | real H.264/MP4 export, run to completion |
 | errors | identical codes/steps/`txn` markers | identical codes/steps/`txn` markers |
@@ -169,6 +169,17 @@ tag a caller sees, and it says which of the two produced the answer.
   (footage → media frame rate, sequence → sequence frame rate) and renders
   each thumbnail through `render.get_frame`; the mock resolves both against
   the sequence grid.
+* **`render.get_audio_levels`** mixes the sequence over `range` at 48 kHz
+  stereo through `task::render_audio` in bounded 10 s chunks (keeping peak RAM
+  bounded even for multi-hour ranges at `resolution = 1`; queries exceeding
+  24 h are rejected with `INVALID_PARAMS`) and accumulates bucketed linear
+  peaks (`levels`), bucketed RMS (`rms`), OPP/1 §8.6 base64 `f32le` channel
+  peaks (`peaks`), and overall/per-channel peak/RMS/dBFS/LUFS/silence stats in
+  one streaming pass (`resolution` defaults to `100`, capped at `16384` in both
+  the JSON Schema and parser). Negative timestamps and `out <= in` return
+  `INVALID_PARAMS`; valid ranges beyond the sequence's content end (or on an
+  empty sequence) succeed and report digital silence (`silence: true`, zero
+  levels/peaks, `-200.0` dBFS/LUFS).
 * **`export.start`** runs the engine export task to completion inside the
   call (the SDK's task handle must outlive the call) and reports
   `{started, completed, state, bytes}`; a failed task is a
@@ -330,7 +341,7 @@ method returns `UNSUPPORTED` with that gap id — never a silent success.
 | `node.list_types` | implemented for the type catalogue | gap `GAP_NODE_INPUT_ENUM` when `node` is given |
 | `render.get_frame` | implemented | real pixels, PNG or `bgra8` |
 | `render.get_thumbnails` | implemented | loops `render.get_frame` |
-| `render.get_audio_levels` | **gap** `GAP_RENDER_AUDIO_SAMPLES` | no sequence audio mix in the ABI |
+| `render.get_audio_levels` | implemented | bounded 10 s chunked `task::render_audio` (48 kHz stereo) + streaming bucketed peaks/RMS + OPP/1 base64 `peaks` + dBFS/LUFS/per-channel stats |
 | `export.start` | implemented | H.264/MP4, synchronous |
 | `edit.undo` | implemented | engine history |
 | `txn_begin` / `txn_commit` / `txn_abort` | implemented | `oak_undo_group_begin/end/abort` |
@@ -346,7 +357,6 @@ symbols — not "we did not get to it".
 | gap id | tool | what the SDK is missing | upstream issue candidate |
 |---|---|---|---|
 | `GAP_TIMELINE_MARKERS` | `timeline.add_marker` | no marker entry point at all (`oak_timeline_marker_*` does not exist; the undoable marker commands in `oak-timeline` are not exported) | "export the sequence marker add/remove/query commands over the C ABI" |
-| `GAP_RENDER_AUDIO_SAMPLES` | `render.get_audio_levels` | no sequence audio-mix render (`oak_render::eval::render_audio_samples` has no C wrapper; see `docs/zh/plans/engine-sdk-capability-gaps.md` "音频采样渲染") | "C wrapper for render_audio_samples" |
 | `GAP_NODE_INPUT_ENUM` | `node.list_types` with `node` (the `get_params` half) | no input enumeration: `standard_value` reads one *known* input id, but there is no "list the inputs of this node" call, hence no parameter name/min-max/choices inventory | "node input enumeration (id, display name, value type, range, choices)" |
 | `GAP_TRANSITION_SEAM` | `timeline.add_transition` | not an ABI hole: the SDK has `create_transition`, `transition_set_offsets` and `connect`, but an engine transition is a block spanning a **seam between two blocks** with the duration split into in/out offsets, while the frozen tool face names one clip edge plus a total duration and never says which neighbour is on the other side | "specify the seam model (neighbour + offset split) in the tool face, or add a transition-with-neighbours helper" |
 | `GAP_TRACK_INSERT_INDEX` | `timeline.add_track` with `index != append` | `oak_track_add(project, sequence, kind)` appends to the media-kind track list; no "insert track at index" command | "track insert-at-index command" |

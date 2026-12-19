@@ -12,7 +12,7 @@
     },
     "range": {
       "type": "object",
-      "description": "Analysis interval on the sequence timeline.",
+      "description": "Analysis interval on the sequence timeline, left-closed right-open [in, out). Negative times and empty/inverted ranges (out <= in) are rejected at runtime; regions past sequence content end evaluate as digital silence.",
       "properties": {
         "in": {
           "description": "Time value. Exactly two accepted forms: (a) rational seconds {num, den} (OPP/1 section 5 Rational - the only wire form of the protocol), or (b) a non-negative integer frame index on the target frame grid. Bare floating-point seconds such as 1.5 are rejected by design; a frame rate like 29.97 must be written as {num: 30000, den: 1001}.",
@@ -84,7 +84,8 @@
     "resolution": {
       "type": "integer",
       "minimum": 1,
-      "description": "Samples per channel window; defaults to 100 (OPP/1 section 8.6)."
+      "maximum": 16384,
+      "description": "Number of output level buckets per channel; defaults to 100, capped at 16384 (OPP/1 section 8.6)."
     }
   },
   "additionalProperties": false,

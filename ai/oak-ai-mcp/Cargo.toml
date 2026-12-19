@@ -45,11 +45,7 @@ default = []
 # explicitly instead of silently degrading to the mock backend.
 sdk = ["oak-ai-tools/sdk"]
 
-# Same reason as in `../oak-ai-tools/Cargo.toml`: a standalone workspace
-# does not inherit the repository root's `[patch.crates-io]`, so with the
-# `sdk` feature the engine would pull the crates.io `ocio-rs` release,
-# whose vendored yaml-cpp does not build on modern GCC. Mirror the root
-# patch (same fork, same rev) so both workspaces build the engine from
-# identical sources.
-[patch.crates-io]
-ocio-rs = { git = "https://github.com/Mike-Solar/ocio-rs.git", rev = "30338c6a169bbbada862fb3ac256e79b656159cf" }
+# ocio-rs: no patch. Quercus 0.7.2 requires ocio-rs 0.3, whose crates.io
+# release carries the GCC >= 16 (yaml-cpp <cstdint>), zlib-ng and aarch64
+# `c_char` fixes that the old 0.2.1 fork used to backport; see the root
+# Cargo.toml for the full rationale.

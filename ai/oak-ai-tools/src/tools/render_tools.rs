@@ -108,16 +108,25 @@ pub struct GetAudioLevelsArgs {
 	pub sequence: String,
 	/// Analysis interval.
 	pub range: RangeArg,
-	/// Resolution of the level buckets (>= 1).
+	/// Resolution of the level buckets (`1..=MAX_AUDIO_LEVEL_RESOLUTION`).
 	pub resolution: Option<u64>,
 }
 
 /// Parses `render.get_audio_levels`.
 pub fn parse_get_audio_levels(args: &Value) -> Result<GetAudioLevelsArgs, ToolError> {
+	let resolution = opt_positive(args, "resolution")?;
+	if let Some(res) = resolution
+		&& res > crate::render::MAX_AUDIO_LEVEL_RESOLUTION
+	{
+		return Err(ToolError::invalid_params(format!(
+			"resolution {res} exceeds maximum allowed {}",
+			crate::render::MAX_AUDIO_LEVEL_RESOLUTION
+		)));
+	}
 	Ok(GetAudioLevelsArgs {
 		sequence: req_str(args, "sequence")?.to_string(),
 		range: req_range(args, "range")?,
-		resolution: opt_positive(args, "resolution")?,
+		resolution,
 	})
 }
 
@@ -161,5 +170,21 @@ mod tests {
 		assert!(parse_get_thumbnails(&with_count).is_err());
 		with_count["count"] = json!(0);
 		assert!(parse_get_thumbnails(&with_count).is_err());
+	}
+
+	#[test]
+	fn audio_levels_resolution_is_bounded() {
+		let base = json!({"sequence": "seq-1", "range": {"in": 0, "out": 10}});
+		assert!(parse_get_audio_levels(&base).is_ok());
+
+		let mut with_res = base.clone();
+		with_res["resolution"] = json!(crate::render::MAX_AUDIO_LEVEL_RESOLUTION);
+		assert!(parse_get_audio_levels(&with_res).is_ok());
+
+		with_res["resolution"] = json!(crate::render::MAX_AUDIO_LEVEL_RESOLUTION + 1);
+		assert!(parse_get_audio_levels(&with_res).is_err());
+
+		with_res["resolution"] = json!(0);
+		assert!(parse_get_audio_levels(&with_res).is_err());
 	}
 }

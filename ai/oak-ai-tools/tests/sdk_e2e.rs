@@ -30,10 +30,12 @@ use std::process;
 use std::slice;
 use std::sync::{Mutex, MutexGuard};
 
+use oak_ai_tools::backend::EngineBackend;
 use oak_ai_tools::dispatch::execute;
-use oak_ai_tools::render::Frame;
+use oak_ai_tools::render::{AUDIO_DECIBEL_FLOOR, Frame, MAX_AUDIO_LEVEL_RANGE_SECONDS};
 use oak_ai_tools::sdk::SdkBackend;
 use oak_ai_tools::timecode::Rat;
+use oak_engine_rust_sdk::audio::SampleFormat;
 use oak_engine_rust_sdk::codec::{
 	Codec, EncoderSession, EncodingParams, Format, Frame as SdkFrame,
 };
@@ -104,6 +106,75 @@ fn encode_solid_clip(path: &Path, colour: [f32; 3], frames: i32, fps: i32, size:
 	}
 	session.flush().expect("flush the encoder");
 	session.close().expect("close the encoder");
+}
+
+/// Writes a 2 s MP4 clip with 48 kHz stereo PCM audio: `[0, 1)` is digital
+/// silence and `[1, 2)` is a 440 Hz sine wave with asymmetric stereo levels
+/// (`left_amp` on L, `right_amp` on R).
+fn encode_silence_then_tone_clip(path: &Path, left_amp: f32, right_amp: f32) {
+	let sample_rate = 48_000;
+	let fps = 10;
+	let frames = 20;
+	let size = 64;
+
+	let mut params = EncodingParams::new();
+	params
+		.set_filename(path.to_str().expect("utf-8 temp path"))
+		.expect("encoder filename");
+	params.format = Format::MPEG4Video as i32;
+	params.video_enabled = 1;
+	params.video_codec = Codec::H264 as i32;
+	params.video_width = size;
+	params.video_height = size;
+	params.video_time_base_num = 1;
+	params.video_time_base_den = fps;
+	params.video_pixel_format = PixelFormat::F32 as i32;
+	params.video_pixel_aspect_num = 1;
+	params.video_pixel_aspect_den = 1;
+	params.audio_enabled = 1;
+	params.audio_codec = Codec::PCM as i32;
+	params.audio_sample_rate = sample_rate;
+	params.audio_channel_layout = 0x3;
+	params.audio_sample_format = SampleFormat::F32 as i32;
+
+	let session = EncoderSession::create(&params).expect("create AV encoder");
+	session.open().expect("open AV encoder");
+	let mut video = VideoParams::new();
+	video.width = size;
+	video.height = size;
+	video.format = PixelFormat::F32 as i32;
+	video.channel_count = 4;
+	video.frame_rate_num = fps;
+	video.frame_rate_den = 1;
+	video.time_base_num = 1;
+	video.time_base_den = fps;
+
+	for index in 0..frames {
+		let mut frame = SdkFrame::with_params(&video);
+		frame.allocate().expect("allocate frame");
+		frame.set_timestamp(Rational::new(i64::from(index), i64::from(fps)));
+		session.write_video(&frame).expect("write video frame");
+	}
+
+	// 2 seconds of interleaved stereo F32: first second silent, second second tone.
+	let total_frames = (sample_rate as usize) * 2;
+	let split_frame = sample_rate as usize;
+	let mut samples = Vec::with_capacity(total_frames * 2);
+	for index in 0..total_frames {
+		if index < split_frame {
+			samples.extend_from_slice(&[0.0, 0.0]);
+		} else {
+			let phase =
+				(index - split_frame) as f32 * 440.0 * std::f32::consts::TAU / (sample_rate as f32);
+			let s = phase.sin();
+			samples.extend_from_slice(&[s * left_amp, s * right_amp]);
+		}
+	}
+	session
+		.write_audio(&samples, total_frames as i32)
+		.expect("write PCM audio");
+	session.flush().expect("flush AV encoder");
+	session.close().expect("close AV encoder");
 }
 
 /// A temp media path unique to this test binary.
@@ -511,6 +582,404 @@ fn a_rejected_edit_aborts_and_changes_nothing() {
 	assert_eq!(err.step.as_deref(), Some("validate"));
 	assert!(err.txn.is_none());
 	assert_eq!(backend.undo_index(), history);
+
+	let _ = fs::remove_file(&media);
+}
+
+#[test]
+fn render_get_audio_levels_measures_real_sequence_mix_and_edge_cases() {
+	let _guard = engine_lock();
+	let media = temp_media("audio_levels");
+	encode_silence_then_tone_clip(&media, 0.6, 0.25);
+	assert!(media.exists(), "AV fixture was generated");
+
+	// Without an open project, the backend reports STATE_ERROR.
+	let mut no_proj = SdkBackend::new();
+	let err = execute(
+		&mut no_proj,
+		"render.get_audio_levels",
+		json!({
+			"sequence": "sequence-1",
+			"range": {"in": {"num": 0, "den": 1}, "out": {"num": 1, "den": 1}},
+		}),
+	)
+	.expect_err("no project must fail");
+	assert_eq!(err.code, "STATE_ERROR");
+
+	let mut backend = SdkBackend::new();
+	call(
+		&mut backend,
+		"project.open",
+		json!({"name": "audio-e2e", "fps": 30}),
+	);
+	let sequence = call(&mut backend, "project.get_overview", json!({}))["active_sequence"]
+		.as_str()
+		.expect("active sequence id")
+		.to_string();
+
+	// --- empty sequence -> silence with default resolution (100) ------
+	let empty_out = call(
+		&mut backend,
+		"render.get_audio_levels",
+		json!({
+			"sequence": sequence,
+			"range": {"in": {"num": 0, "den": 1}, "out": {"num": 1, "den": 1}},
+		}),
+	);
+	assert_eq!(empty_out["backend"], "sdk");
+	assert_eq!(empty_out["sequence"], sequence);
+	assert_eq!(empty_out["resolution"], 100);
+	assert_eq!(empty_out["sample_rate"], 48_000);
+	assert_eq!(empty_out["channels"], 2);
+	assert_eq!(empty_out["silence"], true);
+	assert_eq!(empty_out["peak_linear"].as_f64().unwrap(), 0.0);
+	assert_eq!(empty_out["peak_db"].as_f64().unwrap(), AUDIO_DECIBEL_FLOOR);
+	assert_eq!(
+		empty_out["integrated_lufs"].as_f64().unwrap(),
+		AUDIO_DECIBEL_FLOOR
+	);
+	let empty_levels = empty_out["levels"].as_array().expect("levels array");
+	assert_eq!(empty_levels.len(), 100);
+	assert!(empty_levels.iter().all(|v| v.as_f64().unwrap() == 0.0));
+	let empty_peaks_bytes = b64_decode(empty_out["peaks"].as_str().expect("peaks base64"));
+	assert_eq!(empty_peaks_bytes.len(), 2 * 100 * 4);
+	assert!(empty_peaks_bytes.iter().all(|&b| b == 0));
+
+	// --- import & place AV clip onto an audio track -------------------
+	let imported = call(
+		&mut backend,
+		"media.import_footage",
+		json!({"paths": [media.display().to_string()]}),
+	);
+	let footage = imported["footage"][0]["id"]
+		.as_str()
+		.expect("footage id")
+		.to_string();
+	let audio_track = call(
+		&mut backend,
+		"timeline.add_track",
+		json!({"type": "audio", "sequence": sequence}),
+	)["track"]
+		.as_str()
+		.expect("audio track id")
+		.to_string();
+	call(
+		&mut backend,
+		"timeline.place_clip",
+		json!({"track": audio_track, "footage": footage, "in": 0}),
+	);
+
+	// --- full [0, 2) range: silent first half, tone second half -------
+	let out = call(
+		&mut backend,
+		"render.get_audio_levels",
+		json!({
+			"sequence": sequence,
+			"range": {"in": {"num": 0, "den": 1}, "out": {"num": 2, "den": 1}},
+			"resolution": 20,
+		}),
+	);
+	assert_eq!(out["backend"], "sdk");
+	assert_eq!(out["resolution"], 20);
+	assert_eq!(out["sample_rate"], 48_000);
+	assert_eq!(out["channels"], 2);
+	assert_eq!(out["frame_count"], 96_000);
+	assert_eq!(out["silence"], false);
+
+	let levels: Vec<f64> = out["levels"]
+		.as_array()
+		.expect("levels")
+		.iter()
+		.map(|v| v.as_f64().expect("finite float"))
+		.collect();
+	let rms: Vec<f64> = out["rms"]
+		.as_array()
+		.expect("rms")
+		.iter()
+		.map(|v| v.as_f64().expect("finite float"))
+		.collect();
+	assert_eq!(levels.len(), 20);
+	assert_eq!(rms.len(), 20);
+	// First half (buckets 0..9) is silent; second half (buckets 11..20) has the 0.6 sine.
+	assert!(
+		levels[..9].iter().all(|&v| v < 1e-4),
+		"expected silent first half, got {:?}",
+		&levels[..9]
+	);
+	assert!(
+		levels[11..].iter().all(|&v| v > 0.45 && v < 0.75),
+		"expected ~0.6 tone in second half, got {:?}",
+		&levels[11..]
+	);
+	assert!(
+		rms[11..].iter().all(|&v| v > 0.2),
+		"expected non-zero RMS in second half, got {:?}",
+		&rms[11..]
+	);
+
+	// Overall peak/dB/LUFS and per-channel asymmetry (L=0.6 vs R=0.25).
+	let peak_linear = out["peak_linear"].as_f64().unwrap();
+	assert!(
+		peak_linear > 0.5 && peak_linear < 0.7,
+		"expected ~0.6 peak, got {peak_linear}"
+	);
+	let peak_db = out["peak_db"].as_f64().unwrap();
+	assert!(
+		peak_db > -6.0 && peak_db < -3.0,
+		"expected ~-4.44 dBFS peak, got {peak_db}"
+	);
+	assert!(out["integrated_lufs"].as_f64().unwrap() > -30.0);
+
+	let channel_stats = out["channel_stats"].as_array().expect("channel_stats");
+	assert_eq!(channel_stats.len(), 2);
+	let left_peak = channel_stats[0]["peak_linear"].as_f64().unwrap();
+	let right_peak = channel_stats[1]["peak_linear"].as_f64().unwrap();
+	assert!(
+		left_peak > right_peak + 0.2,
+		"expected L (~0.6) clearly above R (~0.25), got L={left_peak}, R={right_peak}"
+	);
+
+	// Verify OPP/1 channel-major f32le base64 peaks decode consistently.
+	let peaks_bytes = b64_decode(out["peaks"].as_str().expect("peaks base64"));
+	assert_eq!(peaks_bytes.len(), 2 * 20 * 4);
+	let peaks: Vec<f32> = peaks_bytes
+		.chunks_exact(4)
+		.map(|c| f32::from_le_bytes(c.try_into().unwrap()))
+		.collect();
+	let left_active_peak = peaks[11..20].iter().copied().fold(0.0f32, f32::max);
+	let right_active_peak = peaks[31..40].iter().copied().fold(0.0f32, f32::max);
+	assert!(
+		left_active_peak > right_active_peak + 0.2,
+		"OPP peaks channel mismatch: L={left_active_peak}, R={right_active_peak}"
+	);
+
+	// --- silent sub-range [0, 1) --------------------------------------
+	let silent_half = call(
+		&mut backend,
+		"render.get_audio_levels",
+		json!({
+			"sequence": sequence,
+			"range": {"in": {"num": 0, "den": 1}, "out": {"num": 9, "den": 10}},
+			"resolution": 8,
+		}),
+	);
+	assert_eq!(silent_half["silence"], true);
+	assert!(silent_half["peak_linear"].as_f64().unwrap() < 1e-4);
+
+	// --- frame-index range [30, 60) at 30 fps == [1, 2) s, resolution=1
+	let frame_indexed = call(
+		&mut backend,
+		"render.get_audio_levels",
+		json!({
+			"sequence": sequence,
+			"range": {"in": 30, "out": 60},
+			"resolution": 1,
+		}),
+	);
+	assert_eq!(frame_indexed["range"]["in"], json!({"num": 1, "den": 1}));
+	assert_eq!(frame_indexed["range"]["out"], json!({"num": 2, "den": 1}));
+	assert_eq!(frame_indexed["resolution"], 1);
+	assert_eq!(frame_indexed["levels"].as_array().unwrap().len(), 1);
+	assert!(frame_indexed["levels"][0].as_f64().unwrap() > 0.45);
+	assert_eq!(frame_indexed["silence"], false);
+
+	// --- very short range (1 ms = 48 frames < resolution 100) ---------
+	let short_range = call(
+		&mut backend,
+		"render.get_audio_levels",
+		json!({
+			"sequence": sequence,
+			"range": {"in": {"num": 1500, "den": 1000}, "out": {"num": 1501, "den": 1000}},
+			"resolution": 100,
+		}),
+	);
+	let short_levels = short_range["levels"].as_array().unwrap();
+	assert_eq!(short_levels.len(), 100);
+	assert!(short_levels.iter().all(|v| v.as_f64().unwrap().is_finite()));
+	assert_eq!(short_range["silence"], false);
+
+	// --- nonempty 2 s sequence queried beyond content end [2s, 3s) ----
+	let beyond_end = call(
+		&mut backend,
+		"render.get_audio_levels",
+		json!({
+			"sequence": sequence,
+			"range": {"in": {"num": 2, "den": 1}, "out": {"num": 3, "den": 1}},
+			"resolution": 10,
+		}),
+	);
+	assert_eq!(beyond_end["backend"], "sdk");
+	assert_eq!(beyond_end["range"]["in"], json!({"num": 2, "den": 1}));
+	assert_eq!(beyond_end["range"]["out"], json!({"num": 3, "den": 1}));
+	assert_eq!(beyond_end["resolution"], 10);
+	assert_eq!(beyond_end["sample_rate"], 48_000);
+	assert_eq!(beyond_end["channels"], 2);
+	assert_eq!(beyond_end["frame_count"], 48_000);
+	assert_eq!(beyond_end["silence"], true);
+	assert_eq!(beyond_end["peak_linear"].as_f64().unwrap(), 0.0);
+	assert_eq!(beyond_end["peak_db"].as_f64().unwrap(), AUDIO_DECIBEL_FLOOR);
+	assert_eq!(beyond_end["rms_linear"].as_f64().unwrap(), 0.0);
+	assert_eq!(beyond_end["rms_db"].as_f64().unwrap(), AUDIO_DECIBEL_FLOOR);
+	assert_eq!(
+		beyond_end["integrated_lufs"].as_f64().unwrap(),
+		AUDIO_DECIBEL_FLOOR
+	);
+	let beyond_levels = beyond_end["levels"].as_array().expect("levels");
+	let beyond_rms = beyond_end["rms"].as_array().expect("rms");
+	assert_eq!(beyond_levels.len(), 10);
+	assert_eq!(beyond_rms.len(), 10);
+	assert!(beyond_levels.iter().all(|v| v.as_f64().unwrap() == 0.0));
+	assert!(beyond_rms.iter().all(|v| v.as_f64().unwrap() == 0.0));
+	let beyond_peaks = b64_decode(beyond_end["peaks"].as_str().expect("peaks base64"));
+	assert_eq!(beyond_peaks.len(), 2 * 10 * 4);
+	assert!(beyond_peaks.iter().all(|&b| b == 0));
+	for ch in beyond_end["channel_stats"].as_array().unwrap() {
+		assert_eq!(ch["peak_linear"].as_f64().unwrap(), 0.0);
+		assert_eq!(ch["peak_db"].as_f64().unwrap(), AUDIO_DECIBEL_FLOOR);
+		assert_eq!(ch["rms_linear"].as_f64().unwrap(), 0.0);
+		assert_eq!(ch["rms_db"].as_f64().unwrap(), AUDIO_DECIBEL_FLOOR);
+	}
+
+	// --- multi-chunk cross-boundary query [0, 25) s, resolution=5 -----
+	// Spans 3 bounded 10 s/10 s/5 s chunks; bucket 0 covers [0, 5) s (active
+	// clip in [1, 2)), buckets 1..5 cover [5, 25) s (silent across chunk 0/1/2).
+	let multi_chunk = call(
+		&mut backend,
+		"render.get_audio_levels",
+		json!({
+			"sequence": sequence,
+			"range": {"in": {"num": 0, "den": 1}, "out": {"num": 25, "den": 1}},
+			"resolution": 5,
+		}),
+	);
+	assert_eq!(multi_chunk["frame_count"], 25 * 48_000);
+	assert_eq!(multi_chunk["silence"], false);
+	let mc_levels: Vec<f64> = multi_chunk["levels"]
+		.as_array()
+		.unwrap()
+		.iter()
+		.map(|v| v.as_f64().unwrap())
+		.collect();
+	assert_eq!(mc_levels.len(), 5);
+	assert!(
+		(mc_levels[0] - peak_linear).abs() < 1e-6,
+		"bucket 0 peak must match full-clip peak: {} vs {}",
+		mc_levels[0],
+		peak_linear
+	);
+	assert!(mc_levels[1..].iter().all(|&v| v == 0.0));
+
+	// --- oversized 1-hour query at resolution=1 (bounded streaming) ---
+	// A single-shot render of [0, 3600) s at 48 kHz stereo F32 would allocate
+	// ~1.38 GB per copy (>4 GB total); bounded 10 s chunking keeps RAM tiny
+	// while preserving exact aggregate peak, diluted RMS, and channel peaks.
+	let one_hour = call(
+		&mut backend,
+		"render.get_audio_levels",
+		json!({
+			"sequence": sequence,
+			"range": {"in": {"num": 0, "den": 1}, "out": {"num": 3600, "den": 1}},
+			"resolution": 1,
+		}),
+	);
+	assert_eq!(one_hour["frame_count"], 3_600 * 48_000);
+	assert_eq!(one_hour["resolution"], 1);
+	assert_eq!(one_hour["silence"], false);
+	let hour_peak = one_hour["peak_linear"].as_f64().unwrap();
+	assert!(
+		(hour_peak - peak_linear).abs() < 1e-6,
+		"1-hour peak must preserve the 2 s clip's exact peak: {hour_peak} vs {peak_linear}"
+	);
+	let two_sec_rms = out["rms_linear"].as_f64().unwrap();
+	let expected_hour_rms = two_sec_rms / (1_800.0f64).sqrt();
+	let actual_hour_rms = one_hour["rms_linear"].as_f64().unwrap();
+	assert!(
+		(actual_hour_rms - expected_hour_rms).abs() < 1e-5,
+		"1-hour RMS mismatch: actual={actual_hour_rms}, expected={expected_hour_rms}"
+	);
+	let hour_ch = one_hour["channel_stats"].as_array().unwrap();
+	assert!((hour_ch[0]["peak_linear"].as_f64().unwrap() - left_peak).abs() < 1e-6);
+	assert!((hour_ch[1]["peak_linear"].as_f64().unwrap() - right_peak).abs() < 1e-6);
+
+	// --- error paths --------------------------------------------------
+	let err = execute(
+		&mut backend,
+		"render.get_audio_levels",
+		json!({
+			"sequence": "sequence-999",
+			"range": {"in": {"num": 0, "den": 1}, "out": {"num": 1, "den": 1}},
+		}),
+	)
+	.expect_err("unknown sequence must fail");
+	assert_eq!(err.code, "NOT_FOUND");
+
+	let err = execute(
+		&mut backend,
+		"render.get_audio_levels",
+		json!({
+			"sequence": sequence,
+			"range": {"in": {"num": -1, "den": 1}, "out": {"num": 1, "den": 1}},
+		}),
+	)
+	.expect_err("negative range start must fail");
+	assert_eq!(err.code, "INVALID_PARAMS");
+
+	let err = execute(
+		&mut backend,
+		"render.get_audio_levels",
+		json!({
+			"sequence": sequence,
+			"range": {"in": {"num": 2, "den": 1}, "out": {"num": 1, "den": 1}},
+		}),
+	)
+	.expect_err("inverted range must fail");
+	assert_eq!(err.code, "INVALID_PARAMS");
+
+	let err = execute(
+		&mut backend,
+		"render.get_audio_levels",
+		json!({
+			"sequence": sequence,
+			"range": {"in": {"num": 1, "den": 1}, "out": {"num": 1, "den": 1}},
+		}),
+	)
+	.expect_err("empty range must fail");
+	assert_eq!(err.code, "INVALID_PARAMS");
+
+	let err = execute(
+		&mut backend,
+		"render.get_audio_levels",
+		json!({
+			"sequence": sequence,
+			"range": {
+				"in": {"num": 0, "den": 1},
+				"out": {"num": MAX_AUDIO_LEVEL_RANGE_SECONDS + 1, "den": 1},
+			},
+			"resolution": 1,
+		}),
+	)
+	.expect_err("range exceeding hard duration cap must fail");
+	assert_eq!(err.code, "INVALID_PARAMS");
+
+	// Oversized resolution is rejected at the JSON Schema gate via dispatch...
+	let oversized_res_args = json!({
+		"sequence": sequence,
+		"range": {"in": {"num": 0, "den": 1}, "out": {"num": 1, "den": 1}},
+		"resolution": 100_000,
+	});
+	let err = execute(
+		&mut backend,
+		"render.get_audio_levels",
+		oversized_res_args.clone(),
+	)
+	.expect_err("oversized resolution must fail schema validation");
+	assert_eq!(err.code, "SCHEMA_VALIDATION_FAILED");
+	assert_eq!(err.step.as_deref(), Some("validate"));
+	// ...and also rejected by the parser/backend if schema validation is bypassed.
+	let direct_err = backend
+		.render_get_audio_levels(&oversized_res_args)
+		.expect_err("oversized resolution must also fail direct backend calls");
+	assert_eq!(direct_err.code, "INVALID_PARAMS");
 
 	let _ = fs::remove_file(&media);
 }

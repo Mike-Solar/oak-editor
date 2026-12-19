@@ -31,7 +31,7 @@ use oak_engine_rust_sdk::render::{
 };
 use oak_engine_rust_sdk::task::{self, TaskState};
 use oak_engine_rust_sdk::timeline;
-use oak_engine_rust_sdk::types::PixelFormat;
+use oak_engine_rust_sdk::types::{PixelFormat, TimeRange as SdkTimeRange};
 use serde_json::{Value, json};
 use std::fs;
 
@@ -39,21 +39,30 @@ use crate::backend::EngineBackend;
 use crate::error::{
 	CODE_BACKEND, CODE_INTERNAL, CODE_IO, CODE_NOTHING_TO_UNDO, CODE_STATE, ToolError,
 };
-use crate::render::frame_summary;
+use crate::render::{
+	AUDIO_LEVEL_CHUNK_SECONDS, AudioLevelsAccumulator, DEFAULT_AUDIO_LEVEL_RESOLUTION,
+	MAX_AUDIO_LEVEL_RANGE_SECONDS, MAX_AUDIO_LEVEL_RESOLUTION, expected_audio_frame_count,
+	frame_summary, iter_audio_chunks, range_exceeds_seconds,
+};
 use crate::timecode::{Rat, TimeContext};
 use crate::tools;
 use crate::tools::render_tools::FrameTarget;
 use crate::tools::timeline::{Side, TransitionType};
 
 use super::{
-	GAP_NODE_INPUT_ENUM, GAP_NODE_STRING_PARAM, GAP_RENDER_AUDIO_SAMPLES, GAP_TIMELINE_MARKERS,
-	GAP_TRACK_INSERT_INDEX, GAP_TRANSITION_SEAM, SdkBackend,
+	GAP_NODE_INPUT_ENUM, GAP_NODE_STRING_PARAM, GAP_TIMELINE_MARKERS, GAP_TRACK_INSERT_INDEX,
+	GAP_TRANSITION_SEAM, SdkBackend,
 };
 
 /// Default frame size when `max_size` is omitted (16:9, like the mock).
 const DEFAULT_FRAME_SIZE: (u32, u32) = (320, 180);
 /// Default thumbnail height when `height` is omitted.
 const DEFAULT_THUMB_HEIGHT: u32 = 90;
+/// Default sequence mix sample rate for `render.get_audio_levels` (Hz).
+const DEFAULT_AUDIO_SAMPLE_RATE: i32 = 48_000;
+/// Default sequence mix channel layout mask for `render.get_audio_levels`
+/// (stereo left + right, matching the engine's sequence default).
+const DEFAULT_AUDIO_CHANNEL_LAYOUT: u64 = 0x3;
 /// The engine's `TrackType` codes (`OakNodeTrackType`).
 const TRACK_TYPE_VIDEO: i32 = 0;
 const TRACK_TYPE_AUDIO: i32 = 1;
@@ -1072,13 +1081,156 @@ impl EngineBackend for SdkBackend {
 		}))
 	}
 
-	fn render_get_audio_levels(&mut self, _args: &Value) -> Result<Value, ToolError> {
-		Err(ToolError::unsupported(
-			GAP_RENDER_AUDIO_SAMPLES,
-			"the engine exports no sequence audio-mix renderer (render_audio_samples has no C \
-			 wrapper), and the SDK's per-file DecoderSession cannot be combined into a \
-			 sequence mix because a block's connected source cannot be read back",
-		))
+	fn render_get_audio_levels(&mut self, args: &Value) -> Result<Value, ToolError> {
+		let parsed = tools::render_tools::parse_get_audio_levels(args)?;
+		let project = self.handle()?;
+		let sequence = self.require_node(&parsed.sequence, NodeKind::Sequence, "sequence")?;
+		let ctx = TimeContext::Sequence(parsed.sequence.clone());
+		let (in_r, _) = self.resolve_time(ctx.clone(), parsed.range.in_)?;
+		let (out_r, _) = self.resolve_time(ctx, parsed.range.out)?;
+		if out_r <= in_r {
+			return Err(ToolError::invalid_params(format!(
+				"range out {} must be greater than in {}",
+				parsed.range.out, parsed.range.in_
+			)));
+		}
+		if range_exceeds_seconds(in_r, out_r, MAX_AUDIO_LEVEL_RANGE_SECONDS) {
+			return Err(ToolError::invalid_params(format!(
+				"range [{in_r}, {out_r}) exceeds maximum allowed duration of \
+				 {MAX_AUDIO_LEVEL_RANGE_SECONDS} seconds"
+			)));
+		}
+		let resolution_u64 = parsed.resolution.unwrap_or(DEFAULT_AUDIO_LEVEL_RESOLUTION);
+		if resolution_u64 > MAX_AUDIO_LEVEL_RESOLUTION {
+			return Err(ToolError::invalid_params(format!(
+				"resolution {resolution_u64} exceeds maximum allowed {MAX_AUDIO_LEVEL_RESOLUTION}"
+			)));
+		}
+		let resolution = resolution_u64 as usize;
+
+		if !manager_is_initialized() && !manager_init(RenderBackend::Threads) {
+			return Err(ToolError::backend(
+				"the engine's render manager could not be initialized (inline backend)",
+			));
+		}
+
+		// Render in bounded time chunks so even multi-hour queries at low
+		// resolution stay within a small fixed memory budget instead of
+		// materialising the entire range at once.
+		let mut sample_rate: Option<i32> = None;
+		let mut channels: Option<usize> = None;
+		let mut accumulator: Option<AudioLevelsAccumulator> = None;
+
+		for (chunk_in, chunk_out) in iter_audio_chunks(in_r, out_r, AUDIO_LEVEL_CHUNK_SECONDS) {
+			let handle = task::render_audio(
+				&project,
+				sequence,
+				SdkTimeRange::new(Self::sdk_rat(chunk_in), Self::sdk_rat(chunk_out)),
+				DEFAULT_AUDIO_SAMPLE_RATE,
+				DEFAULT_AUDIO_CHANNEL_LAYOUT,
+			)
+			.ok_or_else(|| {
+				ToolError::backend("the engine refused to start the audio render task")
+			})?;
+			let ok = handle.wait();
+			let state = handle.state();
+			if !ok || state != TaskState::Succeeded {
+				return Err(ToolError::backend(format!(
+					"the audio render task finished in state {:?} ({}): {}",
+					state,
+					handle.title(),
+					handle.error()
+				)));
+			}
+			let block = handle.take_audio().ok_or_else(|| {
+				ToolError::backend("the audio render task succeeded but produced no audio block")
+			})?;
+			let info = block.info();
+			let chunk_channels = usize::try_from(info.channel_count)
+				.ok()
+				.filter(|&count| count > 0)
+				.ok_or_else(|| {
+					ToolError::backend(format!(
+						"the engine returned an audio block with invalid channel count {}",
+						info.channel_count
+					))
+				})?;
+			if info.sample_rate <= 0 {
+				return Err(ToolError::backend(format!(
+					"the engine returned an audio block with invalid sample rate {}",
+					info.sample_rate
+				)));
+			}
+
+			match (sample_rate, channels) {
+				(None, None) => {
+					sample_rate = Some(info.sample_rate);
+					channels = Some(chunk_channels);
+					let expected_frames = expected_audio_frame_count(in_r, out_r, info.sample_rate);
+					accumulator = Some(AudioLevelsAccumulator::new(
+						chunk_channels,
+						resolution,
+						expected_frames,
+					));
+				}
+				(Some(expected_sr), Some(expected_ch))
+					if info.sample_rate == expected_sr && chunk_channels == expected_ch => {}
+				(Some(expected_sr), Some(expected_ch)) => {
+					return Err(ToolError::backend(format!(
+						"audio render chunk format changed mid-range: expected \
+						 {expected_sr} Hz/{expected_ch} ch, got {} Hz/{chunk_channels} ch",
+						info.sample_rate
+					)));
+				}
+				_ => unreachable!(),
+			}
+
+			let samples = block.samples();
+			if let Some(acc) = accumulator.as_mut() {
+				acc.push_interleaved(&samples);
+			}
+		}
+
+		let sample_rate = sample_rate.unwrap_or(DEFAULT_AUDIO_SAMPLE_RATE);
+		let channels = channels.unwrap_or(DEFAULT_AUDIO_CHANNEL_LAYOUT.count_ones() as usize);
+		let summary = accumulator
+			.unwrap_or_else(|| AudioLevelsAccumulator::new(channels, resolution, 0))
+			.finish();
+		let channel_stats: Vec<Value> = summary
+			.channel_stats
+			.iter()
+			.map(|ch| {
+				json!({
+					"peak_linear": ch.peak_linear,
+					"peak_db": ch.peak_db,
+					"rms_linear": ch.rms_linear,
+					"rms_db": ch.rms_db,
+				})
+			})
+			.collect();
+
+		Ok(json!({
+			"sequence": parsed.sequence,
+			"range": {
+				"in": in_r.to_json(),
+				"out": out_r.to_json(),
+			},
+			"resolution": resolution,
+			"sample_rate": sample_rate,
+			"channels": channels,
+			"frame_count": summary.frame_count,
+			"levels": summary.levels,
+			"rms": summary.rms,
+			"peaks": summary.peaks_base64(),
+			"peak_linear": summary.peak_linear,
+			"peak_db": summary.peak_db,
+			"rms_linear": summary.rms_linear,
+			"rms_db": summary.rms_db,
+			"integrated_lufs": summary.integrated_lufs,
+			"silence": summary.silence,
+			"channel_stats": channel_stats,
+			"backend": "sdk",
+		}))
 	}
 
 	// --- export / edit -------------------------------------------------
