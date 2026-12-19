@@ -113,6 +113,8 @@ internal sealed partial class Workspace : Window
     private readonly TextBox denominator = new() { Text = "1", Width = 80 };
     private readonly CheckBox interlaced = new() { Content = Labels.Interlaced };
     private double pluginDuration;
+    private readonly Button cancelPlugin;
+    private OpenFxRender? shownRender;
     private readonly DispatcherTimer pluginTimer = new() { Interval = TimeSpan.FromMilliseconds(40) };
     private readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromSeconds(2) };
     private readonly Button undo, redo, apply;
@@ -147,6 +149,13 @@ internal sealed partial class Workspace : Window
         UpdateMenu();
         DockPanel.SetDock(status, Dock.Bottom);
         shell.Children.Add(status);
+        cancelPlugin = ActionButton(Labels.CancelPlugin, () =>
+        {
+            if (shownRender?.Cancel() == true) cancelPlugin!.IsEnabled = false;
+        });
+        cancelPlugin.IsVisible = false;
+        DockPanel.SetDock(cancelPlugin, Dock.Bottom);
+        shell.Children.Add(cancelPlugin);
         shellBody.Children.Add(new ScrollViewer { Content = body, Margin = new Thickness(24) });
         shell.Children.Add(shellBody);
         Content = shell;
@@ -172,11 +181,34 @@ internal sealed partial class Workspace : Window
             {
                 EnsureApplied();
                 transport.Stop();
+                if (EditorSession.OpenFxEnabled && document.PreviewPending)
+                {
+                    e.Cancel = true;
+                    CloseAfterPreview();
+                    return;
+                }
                 document.Flush();
             }
             catch (Exception error) { status.Text = error.Message; e.Cancel = true; }
         };
         Closed += (_, _) => StopClients();
+    }
+
+    private async void CloseAfterPreview()
+    {
+        picking = true;
+        menu.IsEnabled = shellBody.IsEnabled = false;
+        try
+        {
+            do
+            {
+                OpenFxRender.Active?.Cancel();
+                await Task.Delay(40);
+            } while (!windowClosed && document.PreviewPending);
+        }
+        catch (Exception error) { status.Text = error.Message; return; }
+        finally { picking = false; menu.IsEnabled = shellBody.IsEnabled = true; }
+        if (!windowClosed) Close();
     }
 
     // Also called if the desktop loop unwinds before Closed is delivered.
@@ -268,6 +300,15 @@ internal sealed partial class Workspace : Window
         {
             pluginTimer.Tick += (_, _) => Try(() =>
             {
+                var active = OpenFxRender.Active is { ElapsedMilliseconds: >= 150 } running ? running : null;
+                if (active != shownRender)
+                {
+                    shownRender = active;
+                    cancelPlugin.IsEnabled = true;
+                    cancelPlugin.IsVisible = active != null;
+                }
+                if (active != null)
+                    cancelPlugin.Content = $"{Labels.CancelPlugin} · {active.Fraction:P0}";
                 if (!picking && selected is { } seq && EditorSession.TakeOpenFxSeek() is { } seconds)
                 {
                     double frame = Math.Round(Math.Clamp(seconds, 0, pluginDuration) *
@@ -525,7 +566,15 @@ internal sealed partial class Workspace : Window
             if (op == Operation.Library) await LoadLibrary(path);
             else if (op is Operation.ImportCaptions or Operation.ExportCaptions)
                 await TransferCaptions(path, trackId);
-            else FileAction(op, path);
+            else
+            {
+                if (op == Operation.Save && EditorSession.OpenFxEnabled)
+                {
+                    transport.Stop();
+                    while (document.PreviewPending) await Task.Delay(40);
+                }
+                FileAction(op, path);
+            }
         }
         catch (Exception error) { status.Text = error.Message; }
         finally { picking = false; menu.IsEnabled = shellBody.IsEnabled = true; }

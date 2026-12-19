@@ -233,6 +233,9 @@ internal sealed partial class Viewer : DockPanel
     {
         try
         {
+            // Finish the editor command and project queries before the worker takes the project lock.
+            if (EditorSession.OpenFxEnabled) await Task.Yield();
+            cancel.Token.ThrowIfCancellationRequested();
             var time = new Rational(checked(position * rate.Denominator), rate.Numerator);
             var frame = await project.RenderAsync(id, time, width, height, cancel.Token);
             cancel.Token.ThrowIfCancellationRequested();
@@ -261,7 +264,7 @@ internal sealed partial class Viewer : DockPanel
                 transport.Stop(this);
                 counter.Text = "—";
                 plane.IsVisible = false;
-                report(error.Message);
+                report(error is OperationCanceledException ? Labels.Cancelled : error.Message);
             }
         }
         finally

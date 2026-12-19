@@ -354,6 +354,10 @@ internal unsafe struct QuercusEditResult
 
 internal static unsafe partial class Native
 {
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_ofx_set_progress_handler")]
+    internal static partial void ofx_set_progress_handler(
+        delegate* unmanaged<byte*, byte*, double, nint, byte> update,
+        delegate* unmanaged<nint, void> end, nint userData);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_editor_edit_subscribe")]
     internal static partial ulong editor_edit_subscribe(SessionHandle session,
         delegate* unmanaged<nint, uint, long, void> callback, nint userData,
@@ -384,6 +388,8 @@ internal static unsafe partial class Native
     internal static partial void render_textengine_install();
     [LibraryImport("quercus_engine", EntryPoint = "quercus_render_manager_init_ofx_worker")]
     internal static partial byte render_manager_init_ofx_worker(byte* worker, nuint worker_len);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_ofx_cancel_render")]
+    internal static partial void ofx_cancel_render();
     [LibraryImport("quercus_engine", EntryPoint = "quercus_ofx_scan")]
     internal static partial int ofx_scan();
     [LibraryImport("quercus_engine", EntryPoint = "quercus_ofx_register_plugin_nodes")]

@@ -83,12 +83,18 @@ public sealed unsafe partial class EditorSession
                     var pixels = new float[checked(width * height * 4)];
                     fixed (float* data = pixels)
                     {
-                        if (thumbnail)
-                            RenderThumbnail(reference, viewer, time, width, height, data, (nuint)pixels.Length, cancel);
-                        else if (track is ulong source)
-                            RenderTrack(reference, viewer, source, time, width, height, data, cancel);
-                        else if (Native.render_frame_f32(reference, viewer, time, width, height, data,
-                            (nuint)pixels.Length) != pixels.Length) throw new InvalidDataException("Render failed");
+                        var render = new OpenFxRender.Scope(OpenFxEnabled);
+                        try
+                        {
+                            if (thumbnail)
+                                RenderThumbnail(reference, viewer, time, width, height, data, (nuint)pixels.Length, cancel);
+                            else if (track is ulong source)
+                                RenderTrack(reference, viewer, source, time, width, height, data, cancel);
+                            else if (Native.render_frame_f32(reference, viewer, time, width, height, data,
+                                (nuint)pixels.Length) != pixels.Length)
+                                throw new InvalidDataException("Render failed");
+                        }
+                        finally { render.Finish(); }
                         cancel.ThrowIfCancellationRequested();
                         fixed (byte* output = thumbnail ? "srgb"u8 : "bt2020"u8, curve = thumbnail ? "srgb"u8 : "pq"u8)
                             if (pq && Native.core_colormath_working_to_display_target(data, (nuint)pixels.Length,

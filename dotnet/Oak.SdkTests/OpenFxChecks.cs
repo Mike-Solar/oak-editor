@@ -54,6 +54,22 @@ internal static class OpenFxChecks
             if (saved.Single(f => f.Id == "gain").Value != "0.25" ||
                 saved.Single(f => f.Id == "animatedGain").Keys.Single().Value != "0.5")
                 throw new Exception("Lost OFX parameter");
+            session.InsertEffect(Read(), plugin + ".slow");
+            using var journal = new Oak.Application.RecoveryJournal(session, Path.GetTempPath(), TimeSpan.FromTicks(1));
+            var pending = session.RenderAsync(sequence, new(1, 2), 64, 32);
+            if (!SpinWait.SpinUntil(() => OpenFxRender.Active is { Fraction: > 0 }, 5000) ||
+                OpenFxRender.Active is not { } render || journal.Tick() || !render.Cancel() || render.Cancel())
+                throw new Exception("Missing OFX progress or duplicate cancellation");
+            try { pending.GetAwaiter().GetResult(); throw new Exception("Not cancelled"); }
+            catch (OperationCanceledException) { }
+            if (OpenFxRender.Active != null) throw new Exception("Stale progress");
+            var retry = session.RenderAsync(sequence, new(1, 1), 64, 32);
+            if (!SpinWait.SpinUntil(() => OpenFxRender.Active != null, 5000) || render.Cancel())
+                throw new Exception("Stale cancel affected next render");
+            retry.GetAwaiter().GetResult();
+            if (OpenFxRender.Active != null) throw new Exception("Progress after completion");
+            if (!journal.Tick()) throw new Exception("Missed deferred autosave");
+            journal.Close(discard: true);
             session.PublishOpenFxProject(null);
             Console.WriteLine("OPENFX_SDK_OK");
         }

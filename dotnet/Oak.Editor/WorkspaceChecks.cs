@@ -772,6 +772,25 @@ internal sealed partial class Workspace
             throw new Exception($"OFX parameter {status.Text}");
         await sequenceViewer.Pending;
         if (pluginDuration <= 0) throw new Exception("Missing OFX metadata");
+        var slow = effectLibrary.Children.OfType<Button>().Single(b => Equals(b.Tag, "org.quercus.test-plugin.slow"));
+        slow.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        for (int i = 0; i < 100 && (!cancelPlugin.IsVisible || shownRender != OpenFxRender.Active); i++) await Task.Delay(40);
+        if (!cancelPlugin.IsVisible || !cancelPlugin.IsEnabled || shownRender == null)
+            throw new Exception($"Missing progress button {status.Text}");
+        string copy = Path.Combine(Path.GetTempPath(), $"ofx-{Guid.NewGuid():N}.ove");
+        try
+        {
+            chooseFile = _ => Task.FromResult<string?>(copy);
+            Pick(Operation.Save);
+            if (!picking || File.Exists(copy)) throw new Exception($"Save did not yield to preview {status.Text} {document.PreviewPending}");
+            cancelPlugin.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+            if (cancelPlugin.IsEnabled) throw new Exception("Duplicate plugin cancel allowed");
+            await sequenceViewer.Pending;
+            for (int i = 0; i < 50 && (cancelPlugin.IsVisible || picking); i++) await Task.Delay(40);
+            if (cancelPlugin.IsVisible || picking || !File.Exists(copy) || new FileInfo(copy).Length == 0)
+                throw new Exception($"Plugin cancel and save {status.Text}");
+        }
+        finally { chooseFile = ChooseFile; File.Delete(copy); }
         Console.WriteLine("OPENFX_UI_OK");
     }
 

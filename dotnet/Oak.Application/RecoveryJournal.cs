@@ -67,8 +67,10 @@ public sealed class RecoveryJournal : IDisposable
         long position = EditHistory.Position;
         if (position != undoPosition) pending = true;
         if (!pending || (!force && clock.GetElapsedTime(checkpoint) < interval)) return false;
+        var snapshot = force ? editor.CaptureOve() : editor.TryCaptureOve();
+        if (snapshot == null) return false;
         Directory.CreateDirectory(directory);
-        WriteSnapshot(Location(directory, Id), replace: true);
+        WriteSnapshot(Location(directory, Id), snapshot, replace: true);
         undoPosition = position;
         pending = false;
         checkpoint = clock.GetTimestamp();
@@ -81,12 +83,11 @@ public sealed class RecoveryJournal : IDisposable
         ObjectDisposedException.ThrowIf(closed, this);
         if (!string.Equals(Path.GetExtension(path), ".ove", StringComparison.OrdinalIgnoreCase))
             throw new ArgumentException("Expected an .ove path", nameof(path));
-        WriteSnapshot(Path.GetFullPath(path), replace: false);
+        WriteSnapshot(Path.GetFullPath(path), editor.CaptureOve(), replace: false);
     }
 
-    private void WriteSnapshot(string target, bool replace)
+    private static void WriteSnapshot(string target, byte[] data, bool replace)
     {
-        var data = editor.CaptureOve();
         var temp = Path.Combine(Path.GetDirectoryName(target)!, $".oak-{Guid.NewGuid():N}.tmp");
         var options = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write, Share = FileShare.None };
         if (!OperatingSystem.IsWindows()) options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;

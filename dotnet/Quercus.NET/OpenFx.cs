@@ -21,6 +21,7 @@ public sealed unsafe partial class EditorSession
             if (Native.ofx_scan() < 0) throw new IOException("Cannot scan OpenFX plugins");
             int count = Native.ofx_register_plugin_nodes();
             if (count < 0) throw new InvalidOperationException("Cannot register OpenFX effects");
+            OpenFxRender.Register();
             OpenFxEnabled = true;
             return count;
         }
@@ -72,5 +73,63 @@ public sealed unsafe partial class EditorSession
     {
         double time;
         return OpenFxEnabled && Native.ofx_take_viewer_seek(&time) != 0 && double.IsFinite(time) ? time : null;
+    }
+}
+
+/// <summary>One serialized preview render. A stale progress button cannot cancel the next frame.</summary>
+public sealed unsafe class OpenFxRender
+{
+    private static readonly object gate = new();
+    private static OpenFxRender? current;
+    private double fraction = -1;
+    private readonly long started = Environment.TickCount64;
+    public long ElapsedMilliseconds => Environment.TickCount64 - started;
+    private volatile bool cancelled;
+
+    private OpenFxRender() { }
+
+    internal readonly struct Scope
+    {
+        private readonly OpenFxRender? render;
+
+        internal Scope(bool enabled)
+        {
+            render = enabled ? new OpenFxRender() : null;
+            if (enabled) Volatile.Write(ref current, render);
+        }
+
+        internal void Finish()
+        {
+            // Detach under the same lock as Cancel before deciding whether to deliver the frame.
+            if (render == null) return;
+            lock (gate) Interlocked.CompareExchange(ref current, null, render);
+            if (render.cancelled) throw new OperationCanceledException("OpenFX");
+        }
+    }
+
+    internal static void Register() => Native.ofx_set_progress_handler(&Update, null, 0);
+
+    // The worker sends updates without an end event. Viewer owns the lifetime under renderLock.
+    // Avoid allocation, blocking, plugin string lifetimes and UI access on the IPC reader.
+    [System.Runtime.InteropServices.UnmanagedCallersOnly]
+    private static byte Update(byte* label, byte* message, double value, nint data)
+    {
+        var active = Volatile.Read(ref current);
+        if (active != null && double.IsFinite(value))
+            Volatile.Write(ref active.fraction, Math.Clamp(value, 0, 1));
+        return 1;
+    }
+
+    public static OpenFxRender? Active => Volatile.Read(ref current) is { Fraction: >= 0 } render ? render : null;
+    public double Fraction => Volatile.Read(ref fraction);
+    public bool Cancel()
+    {
+        lock (gate)
+        {
+            if (current != this || cancelled) return false;
+            cancelled = true;
+            Native.ofx_cancel_render();
+            return true;
+        }
     }
 }

@@ -10,6 +10,15 @@ public sealed unsafe partial class EditorSession
         lock (renderLock) return CaptureExclusive();
     }
 
+    /// <summary>Defer automatic recovery snapshots while another thread renders.</summary>
+    public byte[]? TryCaptureOve()
+    {
+        CheckAccess();
+        if (!Monitor.TryEnter(renderLock)) return null;
+        try { return CaptureExclusive(); }
+        finally { Monitor.Exit(renderLock); }
+    }
+
     private byte[] CaptureExclusive()
     {
         int size = Native.editor_save_to_bytes(session, null, 0);

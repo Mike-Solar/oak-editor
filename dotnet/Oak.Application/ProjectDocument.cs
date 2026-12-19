@@ -42,6 +42,7 @@ public sealed class ProjectDocument : IDisposable
         return work;
     }
 
+    public bool PreviewPending => workers.Any(t => t != generating && !t.IsCompleted);
     public Guid Id => journal.Id;
     public IReadOnlyList<Sequence> Sequences => session.VideoSequences();
     public IReadOnlyList<string> Media => session.FootagePaths();

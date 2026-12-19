@@ -9,7 +9,7 @@ editor_clip_audio_effect_keys editor_move_clip_audio_effect
 editor_clip_audio_state editor_clip_audio_effect_info editor_clip_audio_effect_param editor_add_clip_audio_effect
 editor_remove_clip_audio_effect editor_set_clip_audio_effect_enabled editor_set_clip_audio_effect_param
 render_gpu_shutdown render_manager_shutdown render_textengine_install
-render_manager_init_ofx_worker ofx_scan ofx_register_plugin_nodes ofx_shutdown
+render_manager_init_ofx_worker ofx_cancel_render ofx_scan ofx_register_plugin_nodes ofx_shutdown
 effect_factory_dynamic_count effect_factory_dynamic_type_id_at effect_factory_dynamic_name_at effect_factory_dynamic_sub_category_at
 ofx_sequence_metadata ofx_set_project_metadata ofx_set_viewer_time ofx_clear_viewer ofx_take_viewer_seek
 editor_add_ref editor_proxy_status editor_proxy_path editor_proxy_generate editor_proxy_complete
@@ -104,8 +104,19 @@ signature = ("uint64_t quercus_editor_edit_subscribe(void* session, void (* call
              "void* user_data, void (* drop_callback)(void*));")
 if signature not in header.splitlines():
     raise ValueError("Edit callback signature changed")
+for declaration in (
+    "typedef bool (*ProgressFn)(const char* label, const char* message, double fraction, void* userdata);",
+    "typedef void (*ProgressEndFn)(void* userdata);",
+    "void quercus_ofx_set_progress_handler(ProgressFn cb, ProgressEndFn end_cb, void* userdata);",
+):
+    if declaration not in header.splitlines():
+        raise ValueError("OpenFX progress signature changed")
 print("""internal static unsafe partial class Native
 {
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_ofx_set_progress_handler")]
+    internal static partial void ofx_set_progress_handler(
+        delegate* unmanaged<byte*, byte*, double, nint, byte> update,
+        delegate* unmanaged<nint, void> end, nint userData);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_editor_edit_subscribe")]
     internal static partial ulong editor_edit_subscribe(SessionHandle session,
         delegate* unmanaged<nint, uint, long, void> callback, nint userData,
