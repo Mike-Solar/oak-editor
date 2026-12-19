@@ -30,7 +30,7 @@ uuid = c.create_string_buffer(128)
 if not 0 < create(uri, len(uri), name, len(name), uuid, len(uuid)) < len(uuid):
     raise RuntimeError("Cannot create test library")
 FIXTURE
-dbus-run-session -- bash -euo pipefail -s -- "$media" <<'SESSION'
+dbus-run-session --config-file="$PWD/../test-bus.conf" -- bash -euo pipefail -s -- "$media" <<'SESSION'
 cleanup() {
     if [[ -n ${kwin:-} ]]; then kill "$kwin" 2>/dev/null || true; wait "$kwin" || true; fi
 }

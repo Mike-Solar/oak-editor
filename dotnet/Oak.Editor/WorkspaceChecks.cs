@@ -349,6 +349,68 @@ internal sealed partial class Workspace
         Console.WriteLine($"PLAYBACK_OK paused={paused} last={lastFrame}");
     }
 
+    internal async Task VerifyInput()
+    {
+        WindowState = WindowState.FullScreen;
+        Begin(EditorSession.Create());
+        width.Text = "64";
+        height.Text = "32";
+        Create();
+        FileAction(Operation.Import, Environment.GetEnvironmentVariable("OAK_LINKED_MEDIA")!);
+        AppendMedia(document.Sources.Single());
+        for (int i = 0; i < 4; i++) AddTrack(TrackMedia.Audio);
+        await sequenceViewer.Pending;
+        for (int i = 0; i < 120 && (Bounds.Width != 1600 || Bounds.Height != 1000 || !IsActive); i++)
+            await Task.Delay(25);
+        if (Bounds.Width != 1600 || Bounds.Height != 1000 || !IsActive)
+            throw new Exception($"Expected focused virtual output {Bounds} active={IsActive}");
+        // Wait for the compositor to acknowledge the fullscreen content before
+        // mapping window coordinates to the private virtual output.
+        for (int i = 0; i < 100 && !sequenceViewer.Presented; i++)
+        {
+            await Task.Delay(40);
+            sequenceViewer.RequestFeedback();
+        }
+        if (!sequenceViewer.Presented) throw new Exception("Input fixture not presented");
+        await Task.Delay(200);
+        var scroll = timeline.Children.OfType<ScrollViewer>().Single();
+        async Task Step(string command, Control control, Point offset, Func<bool> done)
+        {
+            UpdateLayout();
+            var p = control.TranslatePoint(offset, this) ?? throw new Exception("Detached control");
+            Console.WriteLine($"INPUT {command} {p.X:0} {p.Y:0}");
+            for (int i = 0; i < 150 && !done(); i++) await Task.Delay(20);
+            if (!done()) throw new Exception($"Missing Wayland input {command} at {p} {status.Text} " +
+                $"frame={sequenceViewer.Position} blocks={timeline.BlockCount} scroll={scroll.Offset}");
+        }
+        var target = timeline.GetVisualDescendants().OfType<Avalonia.Controls.Primitives.ToggleButton>()
+            .Single(b => b.Content as string == "V1");
+        var seq = selected!.Value;
+        TimelineTrack First(TrackMedia kind) => document.Tracks(seq.Id).Single(t => t.Media == kind && t.Index == 0);
+        var video = First(TrackMedia.Video);
+        var audio = First(TrackMedia.Audio);
+        await Step("target", target, new(20, 12), () => timeline.Targets.SetEquals([video.Id]));
+        var lanes = (Canvas)scroll.Content!;
+        await Step("ruler", lanes, new(34, 12), () => sequenceViewer.Position == 10);
+        await Step("cut", scroll, new(200, 15), () => timeline.BlockCount == 3);
+        var cut = First(TrackMedia.Video).Blocks;
+        var point = SequenceTime(seq, 10);
+        if (cut.Count != 2 || cut[0].Id != video.Blocks.Single().Id ||
+            cut[0].End.Numerator * point.Denominator != point.Numerator * cut[0].End.Denominator ||
+            !cut[1].Start.Equals(cut[0].End) || !First(TrackMedia.Audio).Blocks.SequenceEqual(audio.Blocks))
+            throw new Exception("Wrong track or split frame");
+        await Step("wheel", scroll, new(200, 15), () => scroll.Offset.X > timeline.Head && scroll.Offset.Y == 0);
+        double horizontal = scroll.Offset.X;
+        await Step("vertical", scroll, new(200, 15), () => scroll.Offset.Y > 0 && scroll.Offset.X == horizontal);
+        await Step("undo", scroll, new(200, 15), () => timeline.BlockCount == 2);
+        if (!First(TrackMedia.Video).Blocks.SequenceEqual(video.Blocks) ||
+            !First(TrackMedia.Audio).Blocks.SequenceEqual(audio.Blocks))
+            throw new Exception("Undo did not restore clip identities");
+        if (sequenceViewer.Position != 10 || timeline.Targets.Count != 1)
+            throw new Exception("Input changed the playhead or targets");
+        Console.WriteLine("WAYLAND_INPUT_OK");
+    }
+
     internal async Task VerifyTracks()
     {
         Console.WriteLine($"UI_LANG={System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName}");

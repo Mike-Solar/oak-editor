@@ -39,6 +39,7 @@ internal sealed class App : Avalonia.Application
                     if (media == "cameras") await window.VerifyCameras();
                     else if (media == "captions") await window.VerifyCaptions();
                     else if (media == "tracks") await window.VerifyTracks();
+                    else if (media == "input") await window.VerifyInput();
                     else if (media == "recover") window.VerifyRecovery();
                     else if (media == "library") await window.VerifyLibrary();
                     else await window.Verify(media);

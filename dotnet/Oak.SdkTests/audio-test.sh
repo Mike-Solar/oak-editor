@@ -22,18 +22,7 @@ CONF
 ffmpeg -v error -nostdin -f lavfi -i color=red:s=64x32:r=30:d=1 -f lavfi -i 'sine=frequency=440:sample_rate=48000:duration=1' -ac 2 -c:a pcm_s16le -c:v ffv1 -y artifacts/tone.mkv
 ffmpeg -v error -nostdin -f lavfi -i 'sine=frequency=880:sample_rate=48000:duration=1' -ac 2 -c:a pcm_s16le -y artifacts/tone.wav
 # Do not activate desktop services (portal, wallet) on the temporary bus.
-cat >"$runtime/bus.conf" <<'BUS'
-<busconfig>
-  <type>session</type>
-  <listen>unix:tmpdir=/tmp</listen>
-  <policy context="default">
-    <allow send_destination="*"/>
-    <allow receive_sender="*"/>
-    <allow own="*"/>
-  </policy>
-</busconfig>
-BUS
-dbus-run-session --config-file="$runtime/bus.conf" -- bash -euo pipefail -s -- "$@" <<'SESSION'
+dbus-run-session --config-file="$PWD/../test-bus.conf" -- bash -euo pipefail -s -- "$@" <<'SESSION'
 cleanup() {
     for pid in ${kwin:-} ${record:-} ${policy:-} ${server:-}; do
         kill "$pid" 2>/dev/null || true

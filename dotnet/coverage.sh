@@ -11,7 +11,7 @@ export DOTNET_ROLL_FORWARD=Major LD_LIBRARY_PATH="$QUERCUS_LIB${LD_LIBRARY_PATH:
 ulimit -c 0
 out="$PWD/artifacts/coverage"
 mkdir -p "$out"
-for stage in unit sdk cameras afv audio windows playback total; do
+for stage in unit sdk cameras afv audio windows input playback total; do
     rm -f -- "$out/$stage.json" "$out/$stage.cobertura.xml"
 done
 bin=bin/Release/net10.0/linux-x64
@@ -42,5 +42,6 @@ measure cameras "$sdk" "$sdk" "--angles \"$fixture\" Oak.SdkTests/artifacts/othe
 measure afv "$sdk" "$sdk" "--afv Oak.SdkTests/artifacts/tone.mkv Oak.SdkTests/artifacts/blue.mkv"
 measure audio "$sdk" bash "Oak.SdkTests/audio-test.sh $bin/Oak.SdkTests"
 measure windows "$editor" bash "Oak.Editor/smoke.sh \"../$fixture\" $bin/Oak.Editor"
+measure input "$editor" bash "Oak.Editor/input-test.sh $bin/Oak.Editor"
 measure playback "$editor" bash "Oak.SdkTests/audio-test.sh --editor ../$editor"
 measure total "$editor" bash "Oak.SdkTests/audio-test.sh --cameras ../$editor" --threshold 80 --threshold-type branch --threshold-stat Total
