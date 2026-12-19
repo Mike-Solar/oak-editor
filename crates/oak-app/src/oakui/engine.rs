@@ -971,6 +971,12 @@ pub trait AppEngine:
 		false
 	}
 	fn delete_clip(&mut self, clip: ClipId, ripple: bool, cx: &mut Context<Self>);
+	/// Delete a selection in one operation when supported by the backend.
+	fn delete_clips(&mut self, clips: &[ClipId], ripple: bool, cx: &mut Context<Self>) {
+		for &id in clips {
+			self.delete_clip(id, ripple, cx);
+		}
+	}
 
 	/// Copy the selected clips to the engine clipboard (C++ Copy).
 	///
@@ -1803,6 +1809,12 @@ pub trait AppEngine:
 	/// not a sequence. The explorer uses this to pick the sequence
 	/// context menu; it pairs with [`Self::open_sequence_id`].
 	fn entry_is_sequence(&self, id: u64) -> bool {
+		let _ = id;
+		false
+	}
+
+	/// Whether the project-explorer entry is a Text generator node.
+	fn entry_is_text(&self, id: u64) -> bool {
 		let _ = id;
 		false
 	}

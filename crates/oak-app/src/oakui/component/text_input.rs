@@ -35,9 +35,13 @@ use gpui_kit::{
 	Styled, WeakEntity, Window, colors::DefaultColors, div,
 };
 
-/// A no-op kept for source compatibility: gpui-kit's input keymap is
-/// installed by `gpui_kit::init`, so there is nothing to do here.
-pub fn install_text_input_bindings(_cx: &mut App) {}
+/// Install gpui-kit's input keymap after Oak's global shortcuts so the
+/// focused field's editing bindings (arrows, Home/End, Delete, …) win.
+pub fn install_text_input_bindings(cx: &mut App) {
+	// Re-run only the base layer: gpui_kit::init would also reset the
+	// component theme that OakApp has just configured.
+	gpui_kit::base::init(cx);
+}
 
 /// The app's text input component.
 ///
@@ -77,7 +81,7 @@ impl TextInput {
 impl RenderOnce for TextInput {
 	fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
 		let colors = cx.default_colors().clone();
-		let base = div().id(self.id).text_color(colors.text);
+		let base = div().id(self.id).w_full().text_color(colors.text);
 		let Some(state) = self.state.and_then(|state| state.upgrade()) else {
 			return base;
 		};
@@ -132,4 +136,23 @@ pub fn set_input_text(state: &Entity<InputState>, text: &str, cx: &mut App) {
 			state.update(cx, |state, cx| state.set_value(text, window, cx));
 		});
 	});
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[gpui_kit::test]
+	async fn installing_input_bindings_preserves_the_component_theme(
+		cx: &mut gpui_kit::TestAppContext,
+	) {
+		cx.update(|cx| {
+			use gpui_kit::component::theme::{Theme, ThemeMode};
+
+			gpui_kit::init(cx);
+			Theme::change(ThemeMode::Dark, None, cx);
+			install_text_input_bindings(cx);
+			assert_eq!(Theme::global(cx).mode, ThemeMode::Dark);
+		});
+	}
 }

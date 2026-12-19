@@ -332,6 +332,13 @@ impl<E: AppEngine> OakApp<E> {
 		dock_skin.set_close_button_visible(true, cx);
 
 		let project = cx.new(|cx| ProjectExplorerPanel::new(engine.clone(), window, cx));
+		cx.subscribe(
+			&project,
+			|this, _panel, event: &crate::panels::project_explorer::TextEditRequested, cx| {
+				this.open_text_node_editor(event.0, cx);
+			},
+		)
+		.detach();
 		let effect_library = cx.new(|cx| EffectLibraryPanel::new(engine.clone(), window, cx));
 		let source_viewer =
 			cx.new(|cx| SourceViewerPanel::new(engine.clone(), source_clock.clone(), window, cx));

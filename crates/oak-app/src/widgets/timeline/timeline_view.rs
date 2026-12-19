@@ -434,6 +434,8 @@ pub struct TimelineView<D: TimelineDataSource> {
 	/// The clip area's width, captured on the same layout (Show-All fits
 	/// the sequence into it).
 	clip_area_width: f32,
+	/// The clip area's viewport height, used by the vertical scrollbar.
+	clip_area_height: f32,
 	/// The in-progress clip-move drag, recorded by the drag constructor:
 	/// the move ghost's geometry follows it during render. gpui-kit keeps
 	/// `App::active_drag` private, so the timeline tracks its own.
@@ -475,6 +477,7 @@ impl<D: TimelineDataSource> TimelineView<D> {
 			focus_handle,
 			clip_area_origin: Point::default(),
 			clip_area_width: 0.0,
+			clip_area_height: 0.0,
 			active_clip_drag: None,
 		}
 	}
@@ -726,7 +729,7 @@ impl<D: TimelineDataSource> TimelineView<D> {
 		let wrapper_x = self.state.point_at_frame(drag.original_start).as_f32();
 		let dx = now.x.as_f32() - (wrapper_x + press.x.as_f32());
 		let mut new_start = Frame(drag.original_start.0 + (dx / self.state.zoom).round() as i64);
-		let new_track = self.track_at_y(now.y.as_f32(), cx);
+		let new_track = self.track_at_y(now.y.as_f32() + self.state.scroll_offset.y.as_f32(), cx);
 		if self.state.snap_enabled {
 			if let Some(result) = snap(
 				new_start,
@@ -827,8 +830,8 @@ impl<D: TimelineDataSource> TimelineView<D> {
 		if frame_start > frame_end {
 			std::mem::swap(&mut frame_start, &mut frame_end);
 		}
-		let y0 = press.y.min(now.y).as_f32();
-		let y1 = press.y.max(now.y).as_f32();
+		let y0 = press.y.min(now.y).as_f32() + self.state.scroll_offset.y.as_f32();
+		let y1 = press.y.max(now.y).as_f32() + self.state.scroll_offset.y.as_f32();
 		let mut ids = BTreeSet::new();
 		for row in rows {
 			if y1 >= row.y && y0 <= row.y + row.height {
@@ -1419,14 +1422,16 @@ impl<D: TimelineDataSource> Render for TimelineView<D> {
 		// footage-drop ghost in the host panel. `None` outside a clip drag.
 		let clip_ghost = self.active_clip_drag.as_ref().and_then(|drag| {
 			let drag = drag.read().ok()?;
-			Some(clip_ghost_rect(
+			let mut rect = clip_ghost_rect(
 				drag.new_start,
 				drag.new_track,
 				drag.original_length,
 				state.zoom,
 				state.scroll_offset.x,
 				&rows,
-			))
+			);
+			rect.y -= state.scroll_offset.y;
+			Some(rect)
 		});
 		let clip_ghost_element: AnyElement = match clip_ghost {
 			Some(rect) => {
@@ -1450,6 +1455,8 @@ impl<D: TimelineDataSource> Render for TimelineView<D> {
 		};
 
 		let playhead_x = state.point_at_frame(state.playhead).as_f32();
+		let content_height = y;
+		let scroll_y = state.scroll_offset.y;
 		let decorator = self.decorator.clone();
 
 		// Sequence markers → ruler paint data (the data source provides them
@@ -1545,6 +1552,8 @@ impl<D: TimelineDataSource> Render for TimelineView<D> {
 			.flex_shrink_0()
 			.flex()
 			.flex_col()
+			.relative()
+			.top(-scroll_y)
 			.id("timeline-track-headers")
 			.on_drag_move(cx.listener(
 				|this, event: &DragMoveEvent<Arc<RwLock<HeightDrag>>>, _window, cx| {
@@ -1659,6 +1668,8 @@ impl<D: TimelineDataSource> Render for TimelineView<D> {
 		// (the rows are consumed), so they cannot borrow `cx` for
 		// `cx.listener`; they go through this weak handle instead.
 		let weak_view = cx.weak_entity();
+		let max_scroll_x = (seq_len.0 as f32 * state.zoom - self.clip_area_width).max(0.0);
+		let max_scroll_y = (content_height - self.clip_area_height).max(0.0);
 
 		let mut clip_area = div()
 			.flex_1()
@@ -1668,29 +1679,38 @@ impl<D: TimelineDataSource> Render for TimelineView<D> {
 			.overflow_hidden()
 			.flex()
 			.flex_col()
-			.on_scroll_wheel(cx.listener(|this, event: &ScrollWheelEvent, _window, cx| {
-				if event.modifiers.control || event.modifiers.platform {
-					let anchor = event.position.x - px(HEADER_WIDTH);
-					let factor = match event.delta {
-						ScrollDelta::Pixels(delta) => 1.0 + delta.y.as_f32() * 0.01,
-						ScrollDelta::Lines(delta) => 1.0 + delta.y * 0.01,
+			.on_scroll_wheel(
+				cx.listener(move |this, event: &ScrollWheelEvent, _window, cx| {
+					if event.modifiers.control || event.modifiers.platform {
+						let anchor = event.position.x - px(HEADER_WIDTH);
+						let factor = match event.delta {
+							ScrollDelta::Pixels(delta) => 1.0 + delta.y.as_f32() * 0.01,
+							ScrollDelta::Lines(delta) => 1.0 + delta.y * 0.01,
+						}
+						.clamp(0.5, 2.0);
+						let old = this.state.zoom;
+						this.state.set_zoom(old * factor, anchor);
+						if (this.state.zoom - old).abs() > f32::EPSILON {
+							cx.emit(TimelineEvent::ZoomChanged(this.state.zoom));
+						}
+					} else if event.modifiers.shift {
+						let dy = match event.delta {
+							ScrollDelta::Pixels(delta) => delta.y.as_f32(),
+							ScrollDelta::Lines(delta) => delta.y * 24.0,
+						};
+						this.state.scroll_offset.y =
+							px((this.state.scroll_offset.y.as_f32() - dy).clamp(0.0, max_scroll_y));
+					} else {
+						let dx = match event.delta {
+							ScrollDelta::Pixels(delta) => -delta.y.as_f32() - delta.x.as_f32(),
+							ScrollDelta::Lines(delta) => -(delta.y + delta.x) * 24.0,
+						};
+						this.state.scroll_offset.x =
+							px((this.state.scroll_offset.x.as_f32() + dx).clamp(0.0, max_scroll_x));
 					}
-					.clamp(0.5, 2.0);
-					let old = this.state.zoom;
-					this.state.set_zoom(old * factor, anchor);
-					if (this.state.zoom - old).abs() > f32::EPSILON {
-						cx.emit(TimelineEvent::ZoomChanged(this.state.zoom));
-					}
-				} else {
-					let dx = match event.delta {
-						ScrollDelta::Pixels(delta) => delta.y.as_f32(),
-						ScrollDelta::Lines(delta) => delta.y * 24.0,
-					};
-					this.state.scroll_offset.x =
-						px((this.state.scroll_offset.x.as_f32() + dx).max(0.0));
-				}
-				cx.notify();
-			}))
+					cx.notify();
+				}),
+			)
 			.on_pinch(cx.listener(|this, event: &PinchEvent, _window, cx| {
 				let anchor = event.position.x - px(HEADER_WIDTH);
 				let old = this.state.zoom;
@@ -1708,7 +1728,8 @@ impl<D: TimelineDataSource> Render for TimelineView<D> {
 					// track area with the track and frame under the pointer.
 					let local = event.position - this.clip_area_origin;
 					let frame = this.state.frame_at_point(local.x);
-					let track = this.track_at_y(f32::from(local.y), cx);
+					let track =
+						this.track_at_y(f32::from(local.y + this.state.scroll_offset.y), cx);
 					cx.emit(TimelineEvent::ContextMenuRequested {
 						position: event.position,
 						hit: TimelineHit::Empty { track, frame },
@@ -1723,6 +1744,14 @@ impl<D: TimelineDataSource> Render for TimelineView<D> {
 				cx.listener(|this, event: &MouseDownEvent, _window, cx| {
 					let local = event.position - this.clip_area_origin;
 					match this.tool {
+						TimelineTool::Select => {
+							// A press that reaches the clip area itself hit no clip
+							// (clip handlers stop propagation): clear both the visual
+							// selection and the engine's copy through SelectionChanged.
+							this.state.clear_selection();
+							cx.emit(TimelineEvent::SelectionChanged);
+							cx.notify();
+						}
 						TimelineTool::Zoom => {
 							// Zoom in on the pointed frame; secondary (ctrl/cmd)
 							// zooms out instead. Anchored at the cursor, like
@@ -1744,7 +1773,8 @@ impl<D: TimelineDataSource> Render for TimelineView<D> {
 							// pointer on the pointed track; secondary selects
 							// the whole track.
 							let frame = this.state.frame_at_point(local.x);
-							let track = this.track_at_y(f32::from(local.y), cx);
+							let track = this
+								.track_at_y(f32::from(local.y + this.state.scroll_offset.y), cx);
 							let whole = event.modifiers.secondary();
 							let ids: Vec<ClipId> = this
 								.source
@@ -1830,6 +1860,7 @@ impl<D: TimelineDataSource> Render for TimelineView<D> {
 						view.update(cx, |this, _cx| {
 							this.clip_area_origin = bounds.origin;
 							this.clip_area_width = f32::from(bounds.size.width);
+							this.clip_area_height = f32::from(bounds.size.height);
 						});
 					},
 					|_bounds, (), _window, _cx| {},
@@ -1861,147 +1892,60 @@ impl<D: TimelineDataSource> Render for TimelineView<D> {
 		if tool == TimelineTool::Zoom {
 			clip_area = clip_area.cursor_crosshair();
 		}
+		let row_state = state.clone();
 		let clip_area = clip_area
-			.children(rows.into_iter().map(move |row| {
-				let height = row.height;
-				let row_locked = row.locked;
-				let row_solo_silenced = row.solo_silenced;
-				let kind = row.kind;
-				let row_index = row.index;
-				let state = &state;
-				let decorator = &decorator;
-				// Per-row clone: the per-clip closures below are built once
-				// per row and move this handle in.
-				let weak_view = weak_view.clone();
-				// Roll edits reshape the shared boundary between adjacent
-				// clips: precompute each boundary's partners so the per-clip
-				// closure can attach a roll handle to the left clip of each
-				// adjacent pair.
-				let roll_info: Vec<Option<RollPair>> = (0..row.clips.len())
-					.map(|i| roll_pair(&row.clips, i))
-					.collect();
-				let mut row_div = div().h(px(height)).relative();
-				if row_solo_silenced {
-					row_div = row_div.opacity(0.45);
-				}
-				row_div.children(row.clips.into_iter().enumerate().map(
-					move |(clip_index, clip)| {
-						let x0 = state.point_at_frame(clip.range.start).as_f32();
-						let x1 = state.point_at_frame(clip.range.end).as_f32();
-						let width = (x1 - x0).max(1.0);
-						let clip_height = (height - TrackHeader::SEPARATOR_HEIGHT).max(1.0);
-						let mut children: Vec<AnyElement> = vec![
-							ClipElement::new(
-								clip.id,
-								clip.label.clone(),
-								clip.color,
-								clip.in_transition,
-								clip.out_transition,
-								decorator.clone(),
-							)
-							.selected(state.is_selected(clip.id))
-							.enabled(clip.enabled)
-							.locked(row_locked)
-							.multicam(clip.multicam)
-							.content(match kind {
-								TrackKind::Video => ClipContent::Thumbnails,
-								TrackKind::Audio => ClipContent::Waveform,
-								TrackKind::Subtitle => ClipContent::None,
-							})
-							.into_any_element(),
-						];
-						if !row_locked
-							&& (tool == TimelineTool::Select || tool == TimelineTool::Ripple)
-						{
-							children.push(
-								div()
-									.absolute()
-									.left(px(0.))
-									.top(px(0.))
-									.bottom(px(0.))
-									.w(px(TRIM_HANDLE_WIDTH))
-									.id(ElementId::named_usize(
-										"timeline-trim-start",
-										clip.id.0 as usize,
-									))
-									.cursor_ew_resize()
-									.on_drag(
-										Arc::new(RwLock::new(TrimDrag {
-											press: Point::default(),
-											clip: clip.id,
-											edge: TrimEdge::Start,
-											original_frame: clip.range.start,
-											new_frame: clip.range.start,
-										})),
-										drag_ghost,
-									)
-									.into_any_element(),
-							);
-							children.push(
-								div()
-									.absolute()
-									.right(px(0.))
-									.top(px(0.))
-									.bottom(px(0.))
-									.w(px(TRIM_HANDLE_WIDTH))
-									.id(ElementId::named_usize(
-										"timeline-trim-end",
-										clip.id.0 as usize,
-									))
-									.cursor_ew_resize()
-									.on_drag(
-										Arc::new(RwLock::new(TrimDrag {
-											press: Point::default(),
-											clip: clip.id,
-											edge: TrimEdge::End,
-											original_frame: clip.range.end,
-											new_frame: clip.range.end,
-										})),
-										drag_ghost,
-									)
-									.into_any_element(),
-							);
-						}
-
-						// The roll tool draws a handle on the right edge of the
-						// left clip of each adjacent pair; dragging it reshapes
-						// the shared boundary.
-						if tool == TimelineTool::Roll {
-							if let Some(pair) = roll_info[clip_index] {
-								children.push(
-									div()
-										.absolute()
-										.right(px(0.))
-										.top(px(0.))
-										.bottom(px(0.))
-										.w(px(TRIM_HANDLE_WIDTH))
-										.id(ElementId::named_usize(
-											"timeline-roll-handle",
-											clip.id.0 as usize,
-										))
-										.cursor_ew_resize()
-										.on_drag(
-											Arc::new(RwLock::new(RollDrag {
-												press: Point::default(),
-												clip_a: pair.a,
-												clip_b: pair.b,
-												boundary: pair.boundary,
-												new_frame: pair.boundary,
-												min: pair.min,
-												max: pair.max,
-											})),
-											drag_ghost,
-										)
-										.into_any_element(),
-								);
-							}
-						}
-
-						// Transition-resize handles sit at the wedges' edges,
-						// select tool only (they are selection affordances, not
-						// trim handles).
-						if tool == TimelineTool::Select {
-							if let Some(transition) = clip.in_transition {
+			.child(div().absolute().top(-scroll_y).flex().flex_col().children(
+				rows.into_iter().map(move |row| {
+					let height = row.height;
+					let row_locked = row.locked;
+					let row_solo_silenced = row.solo_silenced;
+					let kind = row.kind;
+					let row_index = row.index;
+					let state = &row_state;
+					let decorator = &decorator;
+					// Per-row clone: the per-clip closures below are built once
+					// per row and move this handle in.
+					let weak_view = weak_view.clone();
+					// Roll edits reshape the shared boundary between adjacent
+					// clips: precompute each boundary's partners so the per-clip
+					// closure can attach a roll handle to the left clip of each
+					// adjacent pair.
+					let roll_info: Vec<Option<RollPair>> = (0..row.clips.len())
+						.map(|i| roll_pair(&row.clips, i))
+						.collect();
+					let mut row_div = div().h(px(height)).relative();
+					if row_solo_silenced {
+						row_div = row_div.opacity(0.45);
+					}
+					row_div.children(row.clips.into_iter().enumerate().map(
+						move |(clip_index, clip)| {
+							let x0 = state.point_at_frame(clip.range.start).as_f32();
+							let x1 = state.point_at_frame(clip.range.end).as_f32();
+							let width = (x1 - x0).max(1.0);
+							let clip_height = (height - TrackHeader::SEPARATOR_HEIGHT).max(1.0);
+							let mut children: Vec<AnyElement> = vec![
+								ClipElement::new(
+									clip.id,
+									clip.label.clone(),
+									clip.color,
+									clip.in_transition,
+									clip.out_transition,
+									decorator.clone(),
+								)
+								.selected(state.is_selected(clip.id))
+								.enabled(clip.enabled)
+								.locked(row_locked)
+								.multicam(clip.multicam)
+								.content(match kind {
+									TrackKind::Video => ClipContent::Thumbnails,
+									TrackKind::Audio => ClipContent::Waveform,
+									TrackKind::Subtitle => ClipContent::None,
+								})
+								.into_any_element(),
+							];
+							if !row_locked
+								&& (tool == TimelineTool::Select || tool == TimelineTool::Ripple)
+							{
 								children.push(
 									div()
 										.absolute()
@@ -2010,24 +1954,22 @@ impl<D: TimelineDataSource> Render for TimelineView<D> {
 										.bottom(px(0.))
 										.w(px(TRIM_HANDLE_WIDTH))
 										.id(ElementId::named_usize(
-											"timeline-transition-handle",
+											"timeline-trim-start",
 											clip.id.0 as usize,
 										))
 										.cursor_ew_resize()
 										.on_drag(
-											Arc::new(RwLock::new(TransitionDrag {
+											Arc::new(RwLock::new(TrimDrag {
 												press: Point::default(),
 												clip: clip.id,
 												edge: TrimEdge::Start,
-												original_length: transition.end,
-												new_length: transition.end,
+												original_frame: clip.range.start,
+												new_frame: clip.range.start,
 											})),
 											drag_ghost,
 										)
 										.into_any_element(),
 								);
-							}
-							if let Some(transition) = clip.out_transition {
 								children.push(
 									div()
 										.absolute()
@@ -2036,126 +1978,226 @@ impl<D: TimelineDataSource> Render for TimelineView<D> {
 										.bottom(px(0.))
 										.w(px(TRIM_HANDLE_WIDTH))
 										.id(ElementId::named_usize(
-											"timeline-transition-handle",
+											"timeline-trim-end",
 											clip.id.0 as usize,
 										))
 										.cursor_ew_resize()
 										.on_drag(
-											Arc::new(RwLock::new(TransitionDrag {
+											Arc::new(RwLock::new(TrimDrag {
 												press: Point::default(),
 												clip: clip.id,
 												edge: TrimEdge::End,
-												original_length: transition.end,
-												new_length: transition.end,
+												original_frame: clip.range.end,
+												new_frame: clip.range.end,
 											})),
 											drag_ghost,
 										)
 										.into_any_element(),
 								);
 							}
-						}
-						let mut wrapper = div()
-							.absolute()
-							.left(px(x0))
-							// Slight vertical inset: the design's clips read
-							// as rounded bars with a small gap between rows,
-							// not full-height slabs. The corners are rounded
-							// in ClipElement's painted quads (content masks
-							// are rectangular only).
-							.top(px(2.))
-							.w(px(width))
-							.h(px((clip_height - 4.0).max(1.0)))
-							.overflow_hidden()
-							.id(ElementId::named_usize("timeline-clip", clip.id.0 as usize))
-							.on_mouse_down(MouseButton::Left, {
-								let view = weak_view.clone();
-								let id = clip.id;
-								move |event: &MouseDownEvent, _window, cx| {
-									if let Some(view) = view.upgrade() {
-										view.update(cx, |this, cx| {
-											// A press means different things per tool: select runs the
-											// NLE selection logic, razor splits the clip at the pointer.
-											// Zoom and track-select leave the press to the clip area; the
-											// other tools act on their own handles.
-											match this.tool {
-												TimelineTool::Select => {
-													// NLE selection on press: a plain press on an unselected
-													// clip selects just it; a press on an already-selected clip
-													// keeps the multi-selection (group drags work); Ctrl/Cmd
-													// toggles membership.
-													let changed = if event.modifiers.secondary() {
-														!this.state.selection.remove(&id) && {
-															this.state.selection.insert(id);
-															true
+
+							// The roll tool draws a handle on the right edge of the
+							// left clip of each adjacent pair; dragging it reshapes
+							// the shared boundary.
+							if tool == TimelineTool::Roll {
+								if let Some(pair) = roll_info[clip_index] {
+									children.push(
+										div()
+											.absolute()
+											.right(px(0.))
+											.top(px(0.))
+											.bottom(px(0.))
+											.w(px(TRIM_HANDLE_WIDTH))
+											.id(ElementId::named_usize(
+												"timeline-roll-handle",
+												clip.id.0 as usize,
+											))
+											.cursor_ew_resize()
+											.on_drag(
+												Arc::new(RwLock::new(RollDrag {
+													press: Point::default(),
+													clip_a: pair.a,
+													clip_b: pair.b,
+													boundary: pair.boundary,
+													new_frame: pair.boundary,
+													min: pair.min,
+													max: pair.max,
+												})),
+												drag_ghost,
+											)
+											.into_any_element(),
+									);
+								}
+							}
+
+							// Transition-resize handles sit at the wedges' edges,
+							// select tool only (they are selection affordances, not
+							// trim handles).
+							if tool == TimelineTool::Select {
+								if let Some(transition) = clip.in_transition {
+									children.push(
+										div()
+											.absolute()
+											.left(px(0.))
+											.top(px(0.))
+											.bottom(px(0.))
+											.w(px(TRIM_HANDLE_WIDTH))
+											.id(ElementId::named_usize(
+												"timeline-transition-handle",
+												clip.id.0 as usize,
+											))
+											.cursor_ew_resize()
+											.on_drag(
+												Arc::new(RwLock::new(TransitionDrag {
+													press: Point::default(),
+													clip: clip.id,
+													edge: TrimEdge::Start,
+													original_length: transition.end,
+													new_length: transition.end,
+												})),
+												drag_ghost,
+											)
+											.into_any_element(),
+									);
+								}
+								if let Some(transition) = clip.out_transition {
+									children.push(
+										div()
+											.absolute()
+											.right(px(0.))
+											.top(px(0.))
+											.bottom(px(0.))
+											.w(px(TRIM_HANDLE_WIDTH))
+											.id(ElementId::named_usize(
+												"timeline-transition-handle",
+												clip.id.0 as usize,
+											))
+											.cursor_ew_resize()
+											.on_drag(
+												Arc::new(RwLock::new(TransitionDrag {
+													press: Point::default(),
+													clip: clip.id,
+													edge: TrimEdge::End,
+													original_length: transition.end,
+													new_length: transition.end,
+												})),
+												drag_ghost,
+											)
+											.into_any_element(),
+									);
+								}
+							}
+							let mut wrapper = div()
+								.absolute()
+								.left(px(x0))
+								// Slight vertical inset: the design's clips read
+								// as rounded bars with a small gap between rows,
+								// not full-height slabs. The corners are rounded
+								// in ClipElement's painted quads (content masks
+								// are rectangular only).
+								.top(px(2.))
+								.w(px(width))
+								.h(px((clip_height - 4.0).max(1.0)))
+								.overflow_hidden()
+								.id(ElementId::named_usize("timeline-clip", clip.id.0 as usize))
+								.on_mouse_down(MouseButton::Left, {
+									let view = weak_view.clone();
+									let id = clip.id;
+									move |event: &MouseDownEvent, _window, cx| {
+										if let Some(view) = view.upgrade() {
+											view.update(cx, |this, cx| {
+												// A press means different things per tool: select runs the
+												// NLE selection logic, razor splits the clip at the pointer.
+												// Zoom and track-select leave the press to the clip area; the
+												// other tools act on their own handles.
+												match this.tool {
+													TimelineTool::Select => {
+														// NLE selection on press: a plain press on an unselected
+														// clip selects just it; a press on an already-selected clip
+														// keeps the multi-selection (group drags work); Ctrl/Cmd
+														// toggles membership.
+														let changed = if event.modifiers.secondary()
+														{
+															!this.state.selection.remove(&id) && {
+																this.state.selection.insert(id);
+																true
+															}
+														} else if !this
+															.state
+															.selection
+															.contains(&id)
+														{
+															this.state.selection.clear();
+															this.state.selection.insert(id)
+														} else {
+															false
+														};
+														if changed {
+															cx.emit(
+																TimelineEvent::SelectionChanged,
+															);
+															cx.notify();
 														}
-													} else if !this.state.selection.contains(&id) {
-														this.state.selection.clear();
-														this.state.selection.insert(id)
-													} else {
-														false
-													};
-													if changed {
-														cx.emit(TimelineEvent::SelectionChanged);
-														cx.notify();
+														cx.stop_propagation();
 													}
-												}
-												TimelineTool::Razor => {
-													// Split the clip at the clicked frame (only inside the clip;
-													// the edges are trim territory).
-													let local =
-														event.position - this.clip_area_origin;
-													let frame = this.state.frame_at_point(local.x);
-													let range = this.clip_range(id, cx);
-													if frame.0 > range.start.0
-														&& frame.0 < range.end.0
-													{
-														cx.emit(
-															TimelineEvent::ClipSplitRequested {
-																clip: id,
-																time: frame,
-															},
-														);
-														cx.notify();
+													TimelineTool::Razor => {
+														// Split the clip at the clicked frame (only inside the clip;
+														// the edges are trim territory).
+														let local =
+															event.position - this.clip_area_origin;
+														let frame =
+															this.state.frame_at_point(local.x);
+														let range = this.clip_range(id, cx);
+														if frame.0 > range.start.0
+															&& frame.0 < range.end.0
+														{
+															cx.emit(
+																TimelineEvent::ClipSplitRequested {
+																	clip: id,
+																	time: frame,
+																},
+															);
+															cx.notify();
+														}
 													}
+													_ => {}
 												}
-												_ => {}
-											}
-										});
-									}
-								}
-							})
-							.on_mouse_down(MouseButton::Right, {
-								let view = weak_view.clone();
-								let id = clip.id;
-								move |event: &MouseDownEvent, _window, cx| {
-									if let Some(view) = view.upgrade() {
-										view.update(cx, |_this, cx| {
-											cx.emit(TimelineEvent::ContextMenuRequested {
-												position: event.position,
-												hit: TimelineHit::Clip(id),
 											});
-											cx.stop_propagation();
-										});
+										}
 									}
-								}
-							});
-						match tool {
-							TimelineTool::Select => {
-								wrapper = wrapper.on_drag(
-									Arc::new(RwLock::new(ClipDrag {
-										press: Point::default(),
-										clip: clip.id,
-										original_start: clip.range.start,
-										original_track: row_index,
-										new_start: clip.range.start,
-										new_track: row_index,
-										original_length: clip.range.len(),
-									})),
-									{
-										// The clip-move ghost follows the view's own record of
-										// the drag (gpui-kit keeps `App::active_drag` private).
-										let view = weak_view.clone();
-										move |drag: &Arc<RwLock<ClipDrag>>,
+								})
+								.on_mouse_down(MouseButton::Right, {
+									let view = weak_view.clone();
+									let id = clip.id;
+									move |event: &MouseDownEvent, _window, cx| {
+										if let Some(view) = view.upgrade() {
+											view.update(cx, |_this, cx| {
+												cx.emit(TimelineEvent::ContextMenuRequested {
+													position: event.position,
+													hit: TimelineHit::Clip(id),
+												});
+												cx.stop_propagation();
+											});
+										}
+									}
+								});
+							match tool {
+								TimelineTool::Select => {
+									wrapper = wrapper.on_drag(
+										Arc::new(RwLock::new(ClipDrag {
+											press: Point::default(),
+											clip: clip.id,
+											original_start: clip.range.start,
+											original_track: row_index,
+											new_start: clip.range.start,
+											new_track: row_index,
+											original_length: clip.range.len(),
+										})),
+										{
+											// The clip-move ghost follows the view's own record of
+											// the drag (gpui-kit keeps `App::active_drag` private).
+											let view = weak_view.clone();
+											move |drag: &Arc<RwLock<ClipDrag>>,
 										      offset: Point<Pixels>,
 										      window: &mut Window,
 										      cx: &mut App| {
@@ -2167,37 +2209,38 @@ impl<D: TimelineDataSource> Render for TimelineView<D> {
 											}
 											drag_ghost(drag, offset, window, cx)
 										}
-									},
-								);
+										},
+									);
+								}
+								TimelineTool::Slide => {
+									wrapper = wrapper.on_drag(
+										Arc::new(RwLock::new(SlideDrag {
+											press: Point::default(),
+											clip: clip.id,
+											original_start: clip.range.start,
+											new_start: clip.range.start,
+										})),
+										drag_ghost,
+									);
+								}
+								TimelineTool::Slip => {
+									wrapper = wrapper.on_drag(
+										Arc::new(RwLock::new(SlipDrag {
+											press: Point::default(),
+											clip: clip.id,
+											original_media_in: clip.media_in,
+											new_media_in: clip.media_in,
+										})),
+										drag_ghost,
+									);
+								}
+								_ => {}
 							}
-							TimelineTool::Slide => {
-								wrapper = wrapper.on_drag(
-									Arc::new(RwLock::new(SlideDrag {
-										press: Point::default(),
-										clip: clip.id,
-										original_start: clip.range.start,
-										new_start: clip.range.start,
-									})),
-									drag_ghost,
-								);
-							}
-							TimelineTool::Slip => {
-								wrapper = wrapper.on_drag(
-									Arc::new(RwLock::new(SlipDrag {
-										press: Point::default(),
-										clip: clip.id,
-										original_media_in: clip.media_in,
-										new_media_in: clip.media_in,
-									})),
-									drag_ghost,
-								);
-							}
-							_ => {}
-						}
-						wrapper.children(children)
-					},
-				))
-			}))
+							wrapper.children(children)
+						},
+					))
+				}),
+			))
 			// The clip-move ghost overlays the rows (an absolute child of the
 			// clip area; an empty div when no clip drag is active).
 			.child(clip_ghost_element)
@@ -2215,15 +2258,45 @@ impl<D: TimelineDataSource> Render for TimelineView<D> {
 					.child(PlayheadElement::new(px(0.), playhead_color())),
 			);
 
-		div().size_full().flex().flex_col().child(ruler).child(
-			div()
-				.flex()
-				.flex_row()
-				.flex_1()
-				.relative()
-				.child(headers)
-				.child(clip_area),
-		)
+		let bar_state = state.clone();
+		let vertical_scrollbar = timeline_scrollbar(
+			false,
+			content_height,
+			self.clip_area_height.max(1.0),
+			bar_state.scroll_offset.y.as_f32(),
+			cx,
+		);
+		let horizontal_scrollbar = timeline_scrollbar(
+			true,
+			(seq_len.0 as f32 * state.zoom).max(1.0),
+			self.clip_area_width.max(1.0),
+			bar_state.scroll_offset.x.as_f32(),
+			cx,
+		);
+		div()
+			.size_full()
+			.flex()
+			.flex_col()
+			.child(ruler)
+			.child(
+				div()
+					.flex()
+					.flex_row()
+					.flex_1()
+					.relative()
+					.overflow_hidden()
+					.child(headers)
+					.child(clip_area)
+					.child(vertical_scrollbar),
+			)
+			.child(
+				div()
+					.flex()
+					.flex_row()
+					.h(px(8.0))
+					.child(div().w(px(HEADER_WIDTH)))
+					.child(horizontal_scrollbar),
+			)
 	}
 }
 
@@ -2499,6 +2572,115 @@ fn track_select_clips(clips: &[ClipRenderData], frame: Frame) -> Vec<ClipId> {
 		.collect()
 }
 
+/// Drag state for one scrollbar thumb.
+#[derive(Debug, Clone)]
+struct ScrollBarDrag {
+	horizontal: bool,
+	press: Point<Pixels>,
+	offset: f32,
+	max_scroll: f32,
+	scroll_travel: f32,
+}
+
+/// Builds a proportional, draggable scrollbar for the clip area.
+fn timeline_scrollbar<D: TimelineDataSource>(
+	horizontal: bool,
+	content: f32,
+	viewport: f32,
+	scroll: f32,
+	cx: &mut Context<TimelineView<D>>,
+) -> gpui_kit::Stateful<gpui_kit::Div> {
+	let colors = cx.default_colors().clone();
+	let max_scroll = (content - viewport).max(0.0);
+	let thumb_max = viewport.max(1.0);
+	let thumb_min = 24.0_f32.min(thumb_max);
+	let thumb_length = if content <= 0.0 {
+		thumb_max
+	} else {
+		(viewport / content * viewport).clamp(thumb_min, thumb_max)
+	};
+	let travel = (viewport - thumb_length).max(0.0);
+	let fraction = if max_scroll > 0.0 {
+		(scroll / max_scroll).clamp(0.0, 1.0)
+	} else {
+		0.0
+	};
+	let thumb_offset = travel * fraction;
+	let drag = Arc::new(RwLock::new(ScrollBarDrag {
+		horizontal,
+		press: Point::default(),
+		offset: scroll,
+		max_scroll,
+		scroll_travel: travel,
+	}));
+	let mut root = div()
+		.id(if horizontal {
+			ElementId::from("timeline-horizontal-scrollbar")
+		} else {
+			ElementId::from("timeline-vertical-scrollbar")
+		})
+		.debug_selector(|| {
+			if horizontal {
+				"timeline-horizontal-scrollbar".to_string()
+			} else {
+				"timeline-vertical-scrollbar".to_string()
+			}
+		})
+		.relative()
+		.bg(colors.container)
+		.on_drag(drag, drag_ghost)
+		.on_drag_move(cx.listener(
+			|this, event: &DragMoveEvent<Arc<RwLock<ScrollBarDrag>>>, _window, cx| {
+				let drag = event.drag(cx).read().expect("scrollbar drag lock");
+				let press = drag.press;
+				let delta = event.event.position - press;
+				let amount = if drag.horizontal { delta.x } else { delta.y };
+				let next = if drag.scroll_travel > 0.0 {
+					drag.offset + amount.as_f32() / drag.scroll_travel * drag.max_scroll
+				} else {
+					0.0
+				}
+				.clamp(0.0, drag.max_scroll);
+				if drag.horizontal {
+					this.state.scroll_offset.x = px(next);
+				} else {
+					this.state.scroll_offset.y = px(next);
+				}
+				drop(drag);
+				cx.notify();
+			},
+		));
+	root = root.child(
+		div()
+			.absolute()
+			.bg(colors.selected)
+			.rounded_sm()
+			.when(horizontal, |thumb| {
+				thumb
+					.left(px(thumb_offset))
+					.top(px(1.0))
+					.bottom(px(1.0))
+					.w(px(thumb_length))
+			})
+			.when(!horizontal, |thumb| {
+				thumb
+					.top(px(thumb_offset))
+					.left(px(1.0))
+					.right(px(1.0))
+					.h(px(thumb_length))
+			}),
+	);
+	if horizontal {
+		root.flex_1().h(px(8.0))
+	} else {
+		root.absolute()
+			.right(px(0.0))
+			.top(px(0.0))
+			.bottom(px(0.0))
+			.w(px(8.0))
+	}
+}
+
 /// The ghost rendered under the cursor during any timeline drag.
 struct DragPreview;
 
@@ -2537,6 +2719,7 @@ impl_record_press!(
 	RollDrag,
 	TransitionDrag,
 	HeightDrag,
+	ScrollBarDrag,
 );
 
 impl RecordPress for MarqueeDrag {

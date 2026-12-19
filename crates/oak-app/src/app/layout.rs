@@ -119,6 +119,36 @@ impl<E: AppEngine> OakApp<E> {
 		self.rebuild_menu_bar(cx);
 	}
 
+	pub(crate) fn open_text_node_editor(&mut self, id: u64, cx: &mut Context<Self>) {
+		let engine = self.engine.clone();
+		let _ = cx.open_window(
+			WindowOptions {
+				window_bounds: Some(WindowBounds::Windowed(Bounds {
+					origin: gpui_kit::point(px(160.0), px(120.0)),
+					size: size(px(720.0), px(640.0)),
+				})),
+				titlebar: Some(TitlebarOptions {
+					title: Some(crate::i18n::tr("node.text3.name").into()),
+					appears_transparent: false,
+					traffic_light_position: None,
+				}),
+				focus: true,
+				show: true,
+				..Default::default()
+			},
+			move |window, cx| {
+				cx.new(|cx| {
+					crate::panels::ofx_params::TextNodeWindow::new(
+						crate::widgets::effect_stack::EffectId(id),
+						engine.clone(),
+						window,
+						cx,
+					)
+				})
+			},
+		);
+	}
+
 	pub(crate) fn close_floating_panel(&mut self, id: PanelId, cx: &mut Context<Self>) {
 		let Some(floating) = self.floating_panels.remove(&id) else {
 			return;

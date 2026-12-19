@@ -250,6 +250,86 @@ impl TimelineDataSource for OneTrackSource {
 	}
 }
 
+struct ManyTracksSource;
+
+struct ManyTracksHost {
+	timeline: Entity<TimelineView<ManyTracksSource>>,
+}
+
+impl Render for ManyTracksHost {
+	fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+		div().size_full().child(self.timeline.clone())
+	}
+}
+
+impl TimelineDataSource for ManyTracksSource {
+	type Track = StubTrack;
+
+	fn frame_rate(&self) -> FrameRate {
+		FrameRate::new(25, 1)
+	}
+
+	fn sequence_length(&self) -> Frame {
+		Frame(1000)
+	}
+
+	fn track_count(&self) -> usize {
+		10
+	}
+
+	fn track(&self, _index: usize) -> Option<Self::Track> {
+		Some(StubTrack(TrackKind::Video))
+	}
+}
+
+#[test]
+fn scrollbars_are_visible_and_wheel_directions_stay_natural() {
+	use gpui_kit::{Modifiers, TestAppContext, VisualTestContext, size};
+
+	let mut test_app = TestAppContext::single();
+	test_app.update(|cx| cx.init_colors());
+	let window = test_app.open_window(size(px(800.0), px(120.0)), |window, cx| {
+		let source = cx.new(|_cx| ManyTracksSource);
+		let timeline = cx.new(|cx| TimelineView::new(source, window, cx));
+		ManyTracksHost { timeline }
+	});
+	test_app.run_until_parked();
+	let timeline = window.root(&mut test_app).expect("timeline root");
+	let cx = VisualTestContext::from_window(window.into(), &test_app).into_mut();
+	cx.update(|window, cx| {
+		window.draw(cx).clear(cx);
+	});
+	assert!(cx.debug_bounds("timeline-horizontal-scrollbar").is_some());
+	assert!(cx.debug_bounds("timeline-vertical-scrollbar").is_some());
+	let timeline_view = cx.read(|app| timeline.read(app).timeline.clone());
+	cx.update(|_window, app| {
+		timeline_view.update(app, |timeline, _| {
+			timeline.state.scroll_offset.x = px(100.0);
+			timeline.state.scroll_offset.y = px(100.0);
+		});
+	});
+	cx.simulate_event(ScrollWheelEvent {
+		position: gpui_kit::point(px(400.0), px(60.0)),
+		delta: ScrollDelta::Lines(gpui_kit::point(0.0, 1.0)),
+		modifiers: Modifiers::none(),
+		touch_phase: gpui_kit::TouchPhase::Ended,
+	});
+	assert_eq!(
+		cx.read(|app| timeline_view.read(app).state.scroll_offset.x),
+		px(76.0)
+	);
+	cx.simulate_event(ScrollWheelEvent {
+		position: gpui_kit::point(px(400.0), px(60.0)),
+		delta: ScrollDelta::Lines(gpui_kit::point(0.0, 1.0)),
+		modifiers: Modifiers::shift(),
+		touch_phase: gpui_kit::TouchPhase::Ended,
+	});
+	assert_eq!(
+		cx.read(|app| timeline_view.read(app).state.scroll_offset.y),
+		px(76.0)
+	);
+}
+
 /// Clicking a track header's toggle glyph emits a
 /// `TrackToggleRequested` edit request (and does NOT toggle the header's
 /// track selection).
@@ -385,5 +465,51 @@ fn audio_solo_toggle_click_emits_request() {
 		TrackKind::Audio,
 		"track-toggle-0-S",
 		TrackHeaderEvent::ToggleSolo,
+	);
+}
+
+#[test]
+fn empty_clip_area_click_clears_selection() {
+	use gpui_kit::{Modifiers, TestAppContext, VisualTestContext, size};
+	use std::ops::Deref;
+
+	let mut test_app = TestAppContext::single();
+	test_app.update(|cx| cx.init_colors());
+	let window = test_app.open_window(size(px(800.), px(200.)), |window, cx| {
+		let source = cx.new(|_cx| OneTrackSource(TrackKind::Video));
+		let timeline = cx.new(|cx| TimelineView::new(source, window, cx));
+		let host = Host {
+			events: Vec::new(),
+			timeline,
+		};
+		cx.subscribe(
+			&host.timeline,
+			|host: &mut Host,
+			 _t: Entity<TimelineView<OneTrackSource>>,
+			 event: &TimelineEvent,
+			 _cx: &mut Context<Host>| {
+				host.events.push(event.clone());
+			},
+		)
+		.detach();
+		host
+	});
+	let any_window = *window.deref();
+	let host = window.root(&mut test_app).expect("host root");
+	let cx = VisualTestContext::from_window(any_window, &test_app).into_mut();
+	let timeline = cx.read(|app| host.read(app).timeline.clone());
+	cx.update(|_window, cx| {
+		timeline.update(cx, |timeline, _cx| {
+			timeline.state.select_range([ClipId(1), ClipId(2)]);
+		});
+	});
+
+	cx.simulate_click(gpui_kit::point(px(400.0), px(100.0)), Modifiers::none());
+	cx.run_until_parked();
+
+	assert!(cx.read(|app| timeline.read(app).state.selection.is_empty()));
+	assert!(
+		cx.read(|app| host.read(app).events.clone())
+			.contains(&TimelineEvent::SelectionChanged)
 	);
 }

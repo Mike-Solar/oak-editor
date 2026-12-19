@@ -996,6 +996,32 @@ struct RealEffect {
 	/// The persistent-message badge count (plugin nodes only; `None`
 	/// otherwise).
 	badge: Option<usize>,
+	removable: bool,
+	reorderable: bool,
+}
+
+/// Media and block nodes are the stack's editable source, not effects that
+/// can be removed or reordered. Keep their cards expandable so text and
+/// footage parameters remain editable in the inspector.
+fn effect_node_is_source(project: &ProjectRef, node: NodeId) -> bool {
+	if matches!(
+		project.node_kind(node),
+		Some(
+			NodeKind::Footage
+				| NodeKind::Clip
+				| NodeKind::Gap
+				| NodeKind::Transition
+				| NodeKind::Adjustment
+		)
+	) {
+		return true;
+	}
+	matches!(
+		graphops::node_type_id(project, node).as_str(),
+		graphops::TEXT_FOOTAGE_TYPE_ID
+			| "org.olivevideoeditor.Olive.text2"
+			| "org.olivevideoeditor.Olive.textgenerator"
+	)
 }
 
 impl EffectData for RealEffect {
@@ -1025,6 +1051,14 @@ impl EffectData for RealEffect {
 
 	fn badge_count(&self) -> Option<usize> {
 		self.badge
+	}
+
+	fn is_removable(&self) -> bool {
+		self.removable
+	}
+
+	fn is_reorderable(&self) -> bool {
+		self.reorderable
 	}
 }
 
@@ -1497,13 +1531,7 @@ impl RealEngine {
 		self.audio_playback = None;
 		let _ = quercus_engine_rs::audio::clear_buffered_output();
 		let _ = quercus_engine_rs::audio::reset_output_clock();
-		let (audio_tx, audio_rx) = mpsc::channel();
-		*self.audio_tx.lock().unwrap_or_else(|e| e.into_inner()) = audio_tx;
-		*self.audio_rx.lock().unwrap_or_else(|e| e.into_inner()) = audio_rx;
-		self.audio_prefetch
-			.lock()
-			.unwrap_or_else(|e| e.into_inner())
-			.reset(frame, 1);
+		self.reset_audio_prefetch(frame);
 	}
 
 	/// Stop program playback: clear the play flag and silence the audio
@@ -1521,11 +1549,7 @@ impl RealEngine {
 		// re-renders it: `last_consumed` would otherwise suppress the
 		// re-push of the very frame still on screen.
 		let frame = self.program_clock.read(cx).transport.frame().0;
-		let mut st = self
-			.audio_prefetch
-			.lock()
-			.unwrap_or_else(|e| e.into_inner());
-		st.reset(frame, 1);
+		self.reset_audio_prefetch(frame);
 	}
 
 	/// Builds an engine with no project open.
@@ -2390,6 +2414,19 @@ impl RealEngine {
 		self.clear_multicam_frames();
 	}
 
+	/// Restart audio prefetch at `frame` and detach every completion channel
+	/// cloned by already-running jobs. A late chunk from the old montage can
+	/// therefore never win the timestamp dedup against the new mix.
+	fn reset_audio_prefetch(&mut self, frame: i64) {
+		self.audio_prefetch
+			.lock()
+			.unwrap_or_else(|e| e.into_inner())
+			.reset(frame, 1);
+		let (audio_tx, audio_rx) = mpsc::channel();
+		*self.audio_tx.lock().unwrap_or_else(|e| e.into_inner()) = audio_tx;
+		*self.audio_rx.lock().unwrap_or_else(|e| e.into_inner()) = audio_rx;
+	}
+
 	/// The bin entry's proxy badge (角标): the footage's proxy lifecycle
 	/// mapped onto the widget's badge enum; folders and footage without
 	/// proxy state get none.
@@ -2997,6 +3034,7 @@ impl RealEngine {
 		if !due {
 			return;
 		}
+		self.pending_snapshot = None;
 		let Some(project) = self.project.clone() else {
 			return;
 		};
@@ -3167,6 +3205,50 @@ impl RealEngine {
 	/// Makes `seq` the current sequence for both the app widgets and the
 	/// live editor session, so commands that omit an explicit sequence act
 	/// on the one the user sees.
+	fn linked_edit_targets(&self, clips: &[ClipId]) -> Result<Vec<NodeId>, String> {
+		let project = self.project.as_ref().ok_or("Missing project")?;
+		let mut stack = clips
+			.iter()
+			.map(|&id| {
+				self.clip_block(id)
+					.filter(|&n| !self.clip_track_locked(n))
+					.ok_or("Missing or locked clip")
+			})
+			.collect::<Result<Vec<_>, _>>()?;
+		let mut seen = BTreeSet::new();
+		let mut targets = vec![];
+		while let Some(node) = stack.pop() {
+			if !seen.insert(node) {
+				continue;
+			}
+			if !self.clip_track_locked(node) {
+				targets.push(node)
+			}
+			stack.extend(project.block_links(node).into_iter().filter(|&other| {
+				project.node_kind(other) == Some(NodeKind::Clip)
+					&& self.clip_block(ClipId(other.raw())).is_some()
+			}));
+		}
+		Ok(targets)
+	}
+	fn delete_group(
+		targets: &[NodeId],
+		mut delete: impl FnMut(NodeId) -> Result<(), String>,
+	) -> Result<(), String> {
+		use quercus_engine_rs::node::{undo_group_abort, undo_group_begin, undo_group_end};
+		if targets.is_empty() || !undo_group_begin("Delete linked clips") {
+			return Err("Unable to start delete".into());
+		}
+		for &block in targets {
+			if let Err(e) = delete(block) {
+				undo_group_abort();
+				return Err(e);
+			}
+		}
+		undo_group_end()
+			.then_some(())
+			.ok_or_else(|| "Could not complete delete".into())
+	}
 	fn copy_selected(&mut self, clips: &[ClipId]) -> Result<(), String> {
 		let project = self.project.as_ref().ok_or("No project open")?;
 		let blocks = clips
@@ -3648,9 +3730,6 @@ impl RealEngine {
 		let project = self.project_ref().expect("session requires a project");
 		let mut out: Vec<Arc<dyn EffectData>> = Vec::new();
 		for node in chain {
-			if session.project().effect_input_id(node).is_none() {
-				continue;
-			}
 			let identity = node.raw();
 			let node = graphops::id_of(identity).expect("SDK and app share node identities");
 			let type_id = graphops::node_type_id(project, node);
@@ -3689,6 +3768,8 @@ impl RealEngine {
 				enabled: super::effectchain::is_enabled(project, node),
 				expanded: self.expanded_effects.contains(&identity),
 				badge,
+				removable: !effect_node_is_source(project, node),
+				reorderable: !effect_node_is_source(project, node),
 			}) as Arc<dyn EffectData>);
 		}
 		out
@@ -3940,11 +4021,11 @@ impl EngineGateway for RealEngine {
 		self.drain_thumbnails();
 		self.drain_proxy_runs(cx);
 		self.drain_multicam_frames(cx);
-		self.schedule_full_res(Monitor::Source, cx);
-		self.schedule_full_res(Monitor::Program, cx);
 		// Debounced snapshot upload: burst edits (multicam switching)
 		// coalesce into one worker load instead of per-edit serialization.
 		self.flush_snapshot_if_due(cx);
+		self.schedule_full_res(Monitor::Source, cx);
+		self.schedule_full_res(Monitor::Program, cx);
 		cx.notify();
 	}
 }
@@ -4389,13 +4470,21 @@ impl AppEngine for RealEngine {
 		let Some(project) = self.project.clone() else {
 			return Vec::new();
 		};
-		match project.graph_endpoints() {
+		let mut protected = match project.graph_endpoints() {
 			Some((input, output)) => vec![
 				crate::widgets::node_graph::NodeId(input.raw()),
 				crate::widgets::node_graph::NodeId(output.raw()),
 			],
 			None => Vec::new(),
+		};
+		for node in project.node_ids() {
+			if effect_node_is_source(&project, node) {
+				protected.push(crate::widgets::node_graph::NodeId(node.raw()));
+			}
 		}
+		protected.sort_unstable_by_key(|node| node.0);
+		protected.dedup();
+		protected
 	}
 
 	fn edit_error(&self) -> Option<&str> {
@@ -4896,6 +4985,10 @@ impl AppEngine for RealEngine {
 					cx.notify();
 					return;
 				};
+				if effect_node_is_source(&session.project(), node) {
+					cx.notify();
+					return;
+				}
 				let result = session
 					.execute(EditCommand::EffectRemove {
 						host: quercus_engine_rs::node::NodeId::from_raw(host.raw()),
@@ -4918,6 +5011,10 @@ impl AppEngine for RealEngine {
 					cx.notify();
 					return;
 				};
+				if effect_node_is_source(&session.project(), node) {
+					cx.notify();
+					return;
+				}
 				let result = session
 					.execute(EditCommand::EffectMove {
 						host: quercus_engine_rs::node::NodeId::from_raw(host.raw()),
@@ -5496,20 +5593,25 @@ impl AppEngine for RealEngine {
 		})
 	}
 	fn delete_clip(&mut self, clip: ClipId, ripple: bool, cx: &mut Context<Self>) {
-		if self.delete_captions(&[clip], cx) {
+		self.delete_clips(&[clip], ripple, cx);
+	}
+	fn delete_clips(&mut self, clips: &[ClipId], ripple: bool, cx: &mut Context<Self>) {
+		if self.delete_captions(clips, cx) {
 			return;
 		}
-		let (Some(block), Some(project)) = (self.clip_block(clip), self.project.clone()) else {
+		let Some(project) = self.project.clone() else {
 			return;
 		};
-		if self.clip_track_locked(block) {
-			return;
-		}
-		let result = if ripple {
-			graphops::ripple_delete_clip(&project, block)
-		} else {
-			graphops::delete_clip(&project, block)
-		};
+		self.cancel_effect_edit();
+		let result = self.linked_edit_targets(clips).and_then(|targets| {
+			Self::delete_group(&targets, |target| {
+				if ripple {
+					graphops::ripple_delete_clip(&project, target)
+				} else {
+					graphops::delete_clip(&project, target)
+				}
+			})
+		});
 		self.apply_edit(
 			result,
 			if ripple {
@@ -5519,6 +5621,13 @@ impl AppEngine for RealEngine {
 			},
 			cx,
 		);
+		let selected = self.selected_clips.clone();
+		self.selected_clips = selected
+			.into_iter()
+			.filter(|id| self.clip_block(*id).is_some())
+			.collect();
+		self.selected_clip = (self.selected_clips.len() == 1).then(|| self.selected_clips[0]);
+		self.selected_graph_node = self.selected_clip.map(|clip| clip.0);
 	}
 
 	/// Copy the selected clips to the engine clipboard (C++ Copy): the
@@ -5541,27 +5650,13 @@ impl AppEngine for RealEngine {
 		}
 		self.cancel_effect_edit();
 		let result = (|| {
-			let blocks = clips
-				.iter()
-				.map(|&id| {
-					self.clip_block(id)
-						.filter(|&block| !self.clip_track_locked(block))
-						.ok_or("Cannot cut a missing or locked clip")
-				})
-				.collect::<Result<Vec<_>, _>>()?;
-			self.copy_selected(&clips)?;
-			if !quercus_engine_rs::node::undo_group_begin("Cut Clips") {
-				return Err("Another edit is in progress".to_owned());
+			let blocks = self.linked_edit_targets(&clips)?;
+			let copied = graphops::copy_clips(&project, &blocks)?;
+			if copied.len() != blocks.len() {
+				return Err("Some linked clips cannot be copied".into());
 			}
-			for block in blocks {
-				if let Err(error) = graphops::delete_clip(&project, block) {
-					quercus_engine_rs::node::undo_group_abort();
-					return Err(error);
-				}
-			}
-			if !quercus_engine_rs::node::undo_group_end() {
-				return Err("Could not complete cut".to_owned());
-			}
+			Self::delete_group(&blocks, |block| graphops::delete_clip(&project, block))?;
+			self.clipboard = copied;
 			Ok(())
 		})();
 		self.apply_edit(result, "cut", cx);
@@ -6664,7 +6759,13 @@ impl AppEngine for RealEngine {
 	fn footage_length_frames(&self, id: u64) -> Option<i64> {
 		let project = self.project_ref()?;
 		let node = graphops::id_of(id)?;
-		let seconds = graphops::footage_duration_seconds(project, node)?;
+		let seconds = if graphops::node_type_id(project, node) == graphops::TEXT_FOOTAGE_TYPE_ID {
+			5.0
+		} else if project.node_kind(node) == Some(NodeKind::Sequence) {
+			graphops::sequence_length(project, node).to_f64()
+		} else {
+			graphops::footage_duration_seconds(project, node)?
+		};
 		let fps = self.frame_rate();
 		let fps_f = fps.num as f64 / fps.den.max(1) as f64;
 		Some((seconds * fps_f).round().max(1.0) as i64)
@@ -6893,6 +6994,16 @@ impl AppEngine for RealEngine {
 			return false;
 		};
 		project.node_kind(node) == Some(NodeKind::Sequence)
+	}
+
+	fn entry_is_text(&self, id: u64) -> bool {
+		let Some(project) = self.project_ref() else {
+			return false;
+		};
+		let Some(node) = graphops::id_of(id) else {
+			return false;
+		};
+		graphops::node_type_id(project, node) == graphops::TEXT_FOOTAGE_TYPE_ID
 	}
 
 	fn open_sequence_id(&mut self, id: u64, cx: &mut Context<Self>) {
@@ -8539,6 +8650,7 @@ mod session_smoke_tests {
 	use crate::widgets::project_explorer::ProjectDataSource;
 	use crate::widgets::timeline::{Frame, TimelineDataSource};
 	use gpui_kit::TestAppContext;
+	use std::time::Duration;
 
 	/// Serializes the tests that generate media files and render frames
 	/// (process-global engine state: FFmpeg encode + render manager).
@@ -9504,6 +9616,806 @@ mod session_smoke_tests {
 	/// sequence starts empty, so the picture is black; with a clip of real
 	/// media on the video track the same render produces the decoded
 	/// footage (known content, non-black).
+	#[gpui_kit::test]
+	async fn deleting_a_clip_also_deletes_its_link_group(cx: &mut gpui_kit::TestAppContext) {
+		let _lock = crate::oakui::graphops::test_lock();
+		let engine = cx.update(|cx| cx.new(RealEngine::create));
+		cx.update(|app| engine.update(app, |engine, cx| engine.new_project(cx)));
+		cx.update(|app| {
+			engine.update(app, |engine, cx| {
+				engine.import_footage(test_media(), cx).expect("import")
+			})
+		});
+		let name = test_media()
+			.file_name()
+			.unwrap()
+			.to_string_lossy()
+			.into_owned();
+		let entry = cx
+			.read(|app| {
+				engine
+					.read(app)
+					.roots()
+					.into_iter()
+					.find(|e| e.name.as_ref() == name)
+			})
+			.expect("imported footage is listed")
+			.id;
+		cx.update(|app| {
+			engine.update(app, |engine, cx| {
+				engine.drop_footage(entry, TrackKind::Video, 0, Frame(40), cx)
+			})
+		});
+		let (video, video_idx, audio_idx) = cx.read(|app| {
+			let engine = engine.read(app);
+			let video_idx = engine
+				.tracks
+				.iter()
+				.position(|t| t.kind == TrackKind::Video && !t.clips.is_empty())
+				.expect("video track");
+			let audio_idx = engine
+				.tracks
+				.iter()
+				.position(|t| t.kind == TrackKind::Audio && !t.clips.is_empty())
+				.expect("linked audio track");
+			(engine.tracks[video_idx].clips[0].id, video_idx, audio_idx)
+		});
+		cx.update(|app| {
+			engine.update(app, |engine, cx| {
+				engine.set_selected_clips(vec![video], cx);
+				let targets = engine.linked_edit_targets(&[video]).unwrap();
+				assert_eq!(targets.len(), 2);
+				let project = engine.project.clone().unwrap();
+				let mut count = 0;
+				assert!(
+					RealEngine::delete_group(&targets, |block| {
+						count += 1;
+						if count == 2 {
+							Err("injected failure".into())
+						} else {
+							graphops::delete_clip(&project, block)
+						}
+					})
+					.is_err()
+				);
+				engine.rebuild_timeline();
+				assert_eq!(count, 2);
+				assert_eq!(engine.tracks[video_idx].clips.len(), 1);
+				assert_eq!(engine.tracks[audio_idx].clips.len(), 1);
+				engine.clipboard_cut(vec![video], cx);
+				assert_eq!(engine.clipboard.len(), 2);
+				assert!(
+					engine.tracks[video_idx].clips.is_empty()
+						&& engine.tracks[audio_idx].clips.is_empty()
+				);
+				engine.clipboard_paste(cx);
+				assert_eq!(engine.tracks[video_idx].clips.len(), 1);
+				assert_eq!(engine.tracks[audio_idx].clips.len(), 1);
+				engine.undo(cx);
+				engine.undo(cx);
+				let restored = engine.linked_edit_targets(&[video]).unwrap();
+				assert_eq!(restored.len(), 2);
+				let ids: Vec<_> = restored.iter().map(|id| ClipId(id.raw())).collect();
+				engine.delete_clips(&ids, false, cx);
+				assert!(engine.edit_error.is_none());
+				assert!(
+					engine.tracks[video_idx].clips.is_empty()
+						&& engine.tracks[audio_idx].clips.is_empty()
+				);
+				engine.undo(cx);
+				assert_eq!(engine.tracks[video_idx].clips.len(), 1);
+				assert_eq!(engine.tracks[audio_idx].clips.len(), 1);
+				engine.set_selected_clips(vec![video], cx);
+				engine.delete_clip(video, false, cx);
+			})
+		});
+		assert!(cx.read(|app| engine.read(app).tracks[video_idx].clips.is_empty()));
+		assert!(cx.read(|app| engine.read(app).tracks[audio_idx].clips.is_empty()));
+		assert!(cx.read(|app| engine.read(app).selected_clips.is_empty()));
+	}
+
+	#[gpui_kit::test]
+	async fn moving_a_multi_selection_drags_the_whole_group(cx: &mut gpui_kit::TestAppContext) {
+		let _lock = crate::oakui::graphops::test_lock();
+		let engine = cx.update(|cx| cx.new(RealEngine::create));
+		cx.update(|app| engine.update(app, |engine, cx| engine.new_project(cx)));
+		cx.update(|app| {
+			engine.update(app, |engine, cx| {
+				engine.import_footage(test_media(), cx).expect("import")
+			})
+		});
+		let name = test_media()
+			.file_name()
+			.unwrap()
+			.to_string_lossy()
+			.into_owned();
+		let entry = cx
+			.read(|app| {
+				engine
+					.read(app)
+					.roots()
+					.into_iter()
+					.find(|e| e.name.as_ref() == name)
+			})
+			.expect("imported footage is listed")
+			.id;
+		for start in [40, 600] {
+			cx.update(|app| {
+				engine.update(app, |engine, cx| {
+					engine.drop_footage(entry, TrackKind::Video, 0, Frame(start), cx)
+				})
+			});
+		}
+		let (v1, v2, a1, a2, video_idx, audio_idx) = cx.read(|app| {
+			let engine = engine.read(app);
+			let video_idx = engine
+				.tracks
+				.iter()
+				.position(|t| t.kind == TrackKind::Video && t.clips.len() == 2)
+				.expect("video track");
+			let audio_idx = engine
+				.tracks
+				.iter()
+				.position(|t| t.kind == TrackKind::Audio && t.clips.len() == 2)
+				.expect("audio track");
+			let mut videos: Vec<(i64, ClipId)> = engine.tracks[video_idx]
+				.clips
+				.iter()
+				.map(|c| (c.range.start.0, c.id))
+				.collect();
+			videos.sort();
+			let mut audios: Vec<(i64, ClipId)> = engine.tracks[audio_idx]
+				.clips
+				.iter()
+				.map(|c| (c.range.start.0, c.id))
+				.collect();
+			audios.sort();
+			(
+				videos[0].1,
+				videos[1].1,
+				audios[0].1,
+				audios[1].1,
+				video_idx,
+				audio_idx,
+			)
+		});
+		cx.update(|app| {
+			engine.update(app, |engine, cx| {
+				engine.set_selected_clips(vec![v1, v2], cx);
+				engine.apply_timeline_event(
+					&TimelineEvent::ClipMoveRequested {
+						clip: v1,
+						new_track: video_idx,
+						new_start: Frame(80),
+					},
+					cx,
+				);
+			})
+		});
+		let starts = |cx: &mut gpui_kit::TestAppContext, id: ClipId, track: usize| {
+			cx.read(|app| {
+				engine.read(app).tracks[track]
+					.clips
+					.iter()
+					.find(|c| c.id == id)
+					.map(|c| c.range.start.0)
+			})
+		};
+		assert_eq!(starts(cx, v1, video_idx), Some(80));
+		assert_eq!(starts(cx, v2, video_idx), Some(640));
+		assert_eq!(starts(cx, a1, audio_idx), Some(80));
+		assert_eq!(starts(cx, a2, audio_idx), Some(640));
+	}
+
+	#[gpui_kit::test]
+	async fn media_and_text_source_cards_cannot_be_removed(cx: &mut gpui_kit::TestAppContext) {
+		let _engine_lock = crate::oakui::graphops::test_lock();
+		let _media = media_lock();
+		let engine = cx.update(|cx| cx.new(RealEngine::create));
+		cx.update(|app| engine.update(app, |engine, cx| engine.new_project(cx)));
+		cx.update(|app| {
+			engine.update(app, |engine, cx| {
+				engine.import_footage(test_media(), cx).expect("import")
+			})
+		});
+		let name = test_media()
+			.file_name()
+			.unwrap()
+			.to_string_lossy()
+			.into_owned();
+		let entry = cx
+			.read(|app| {
+				engine
+					.read(app)
+					.roots()
+					.into_iter()
+					.find(|e| e.name.as_ref() == name)
+			})
+			.expect("imported footage is listed")
+			.id;
+		cx.update(|app| {
+			engine.update(app, |engine, cx| {
+				engine.drop_footage(entry, TrackKind::Video, 0, Frame(0), cx)
+			})
+		});
+		let (video, audio) = cx.read(|app| {
+			let engine = engine.read(app);
+			let video = engine
+				.tracks
+				.iter()
+				.filter(|track| track.kind == TrackKind::Video)
+				.find_map(|track| track.clips.first())
+				.expect("video clip")
+				.id;
+			let audio = engine
+				.tracks
+				.iter()
+				.filter(|track| track.kind == TrackKind::Audio)
+				.find_map(|track| track.clips.first())
+				.expect("audio clip")
+				.id;
+			(video, audio)
+		});
+		let assert_protected = |cx: &mut gpui_kit::TestAppContext, clip, source| {
+			cx.update(|app| {
+				engine.update(app, |engine, cx| engine.set_selected_clips(vec![clip], cx))
+			});
+			let cards = cx.read(|app| engine.read(app).selected_effect_cards());
+			let card = cards
+				.iter()
+				.find(|card| card.id() == EffectId(source))
+				.expect("the media source has a card");
+			assert_eq!(
+				card.kind(),
+				EffectCardKind::Effect,
+				"parameters stay editable"
+			);
+			assert!(!card.is_removable());
+			assert!(!card.is_reorderable());
+			let history = cx.read(|app| engine.read(app).history_index());
+			cx.update(|app| {
+				engine.update(app, |engine, cx| {
+					engine.apply_effect_event(
+						&EffectStackEvent::ReorderRequested {
+							effect: EffectId(source),
+							new_index: 0,
+						},
+						cx,
+					);
+					engine.apply_effect_event(
+						&EffectStackEvent::RemoveRequested(EffectId(source)),
+						cx,
+					)
+				})
+			});
+			assert_eq!(cx.read(|app| engine.read(app).history_index()), history);
+			assert!(
+				cx.read(|app| engine.read(app).selected_effect_cards())
+					.iter()
+					.any(|card| card.id() == EffectId(source))
+			);
+		};
+		assert_protected(cx, video, entry);
+		assert_protected(cx, audio, entry);
+
+		let text = cx.read(|app| {
+			let engine = engine.read(app);
+			let project = engine.project.clone().unwrap();
+			graphops::create_text_footage_node(&project).expect("text source")
+		});
+		let text_id = text.raw();
+		assert!(cx.read(|app| engine.read(app).entry_is_text(text_id)));
+		assert_eq!(
+			cx.read(|app| engine.read(app).footage_length_frames(text_id)),
+			Some(150)
+		);
+		cx.update(|app| {
+			engine.update(app, |engine, cx| {
+				engine.drop_footage(text_id, TrackKind::Video, 1, Frame(0), cx)
+			})
+		});
+		let text_clip = cx.read(|app| {
+			engine
+				.read(app)
+				.tracks
+				.iter()
+				.filter(|track| track.kind == TrackKind::Video)
+				.flat_map(|track| track.clips.iter())
+				.map(|clip| clip.id)
+				.find(|id| *id != video)
+				.expect("text clip")
+		});
+		assert_protected(cx, text_clip, text_id);
+
+		let added = cx.update(|app| {
+			engine.update(app, |engine, cx| {
+				engine.add_effect(usize::MAX, "org.olivevideoeditor.Olive.opacity", cx)
+			})
+		});
+		assert!(added.is_ok(), "an ordinary effect can still be added");
+		let ordinary = cx.read(|app| {
+			engine
+				.read(app)
+				.selected_effect_cards()
+				.into_iter()
+				.find(|card| card.is_removable())
+				.expect("ordinary effects remain removable")
+				.id()
+		});
+		cx.update(|app| {
+			engine.update(app, |engine, cx| {
+				engine.apply_effect_event(&EffectStackEvent::RemoveRequested(ordinary), cx)
+			})
+		});
+		assert!(
+			!cx.read(|app| engine.read(app).selected_effect_cards())
+				.iter()
+				.any(|card| card.id() == ordinary)
+		);
+		let protected = cx.read(|app| engine.read(app).protected_graph_nodes());
+		assert!(protected.contains(&crate::widgets::node_graph::NodeId(entry)));
+		assert!(protected.contains(&crate::widgets::node_graph::NodeId(text_id)));
+		assert!(protected.contains(&crate::widgets::node_graph::NodeId(video.0)));
+		assert!(protected.contains(&crate::widgets::node_graph::NodeId(audio.0)));
+	}
+
+	#[gpui_kit::test]
+	async fn moving_overlapping_selection_restores_the_original_layout_on_undo(
+		cx: &mut gpui_kit::TestAppContext,
+	) {
+		let _engine_lock = crate::oakui::graphops::test_lock();
+		let _media = media_lock();
+		let engine = cx.update(|cx| cx.new(RealEngine::create));
+		cx.update(|app| engine.update(app, |engine, cx| engine.new_project(cx)));
+		cx.update(|app| {
+			engine.update(app, |engine, cx| {
+				engine.import_footage(test_media(), cx).expect("import")
+			})
+		});
+		let name = test_media()
+			.file_name()
+			.unwrap()
+			.to_string_lossy()
+			.into_owned();
+		let entry = cx
+			.read(|app| {
+				engine
+					.read(app)
+					.roots()
+					.into_iter()
+					.find(|e| e.name.as_ref() == name)
+			})
+			.expect("imported footage is listed")
+			.id;
+		let clips = cx.update(|app| {
+			engine.update(app, |engine, _cx| {
+				let project = engine.project.clone().unwrap();
+				let seq = engine.sequence.unwrap();
+				let footage = graphops::id_of(entry).unwrap();
+				let clips = [0, 30, 60].map(|start| {
+					graphops::place_footage_clip(
+						&project,
+						seq,
+						footage,
+						DomainTrackKind::Video,
+						0,
+						start,
+						start + 20,
+						0,
+					)
+					.expect("place a 20-frame clip")
+				});
+				engine.rebuild_timeline();
+				clips
+			})
+		});
+		let ids = clips.map(|clip| ClipId(clip.raw()));
+		let video_idx = cx.read(|app| {
+			engine
+				.read(app)
+				.tracks
+				.iter()
+				.position(|track| track.kind == TrackKind::Video && track.clips.len() == 3)
+				.expect("video track with three clips")
+		});
+		let layout = |cx: &mut gpui_kit::TestAppContext| {
+			cx.read(|app| {
+				let mut clips = engine.read(app).tracks[video_idx]
+					.clips
+					.iter()
+					.map(|clip| (clip.range.start.0, clip.id))
+					.collect::<Vec<_>>();
+				clips.sort();
+				clips
+			})
+		};
+		cx.update(|app| {
+			engine.update(app, |engine, cx| {
+				engine.set_selected_clips(ids.to_vec(), cx);
+				engine.apply_timeline_event(
+					&TimelineEvent::ClipMoveRequested {
+						clip: ids[0],
+						new_track: video_idx,
+						new_start: Frame(20),
+					},
+					cx,
+				);
+			})
+		});
+		assert_eq!(layout(cx), vec![(20, ids[0]), (50, ids[1]), (80, ids[2])]);
+		cx.update(|app| engine.update(app, |engine, cx| engine.undo(cx)));
+		assert_eq!(layout(cx), vec![(0, ids[0]), (30, ids[1]), (60, ids[2])]);
+		cx.update(|app| engine.update(app, |engine, cx| engine.redo(cx)));
+		assert_eq!(layout(cx), vec![(20, ids[0]), (50, ids[1]), (80, ids[2])]);
+	}
+
+	#[gpui_kit::test]
+	async fn dropped_clips_on_every_track_reach_the_viewer_and_mixer(
+		cx: &mut gpui_kit::TestAppContext,
+	) {
+		fn write_solid(path: &std::path::Path, color: &str) {
+			let status = std::process::Command::new("ffmpeg")
+				.args(["-y", "-hide_banner", "-loglevel", "error"])
+				.args(["-f", "lavfi"])
+				.arg("-i")
+				.arg(format!("color=c={color}:s=64x64:r=10:d=1"))
+				.args(["-frames:v", "10", "-pix_fmt", "yuv420p"])
+				.arg(path)
+				.status()
+				.expect("run ffmpeg");
+			assert!(status.success(), "solid clip generation failed");
+		}
+		fn write_tone_wav(path: &std::path::Path) {
+			const RATE: u32 = 48_000;
+			const FRAMES: u32 = 4_800;
+			let mut pcm = Vec::with_capacity(FRAMES as usize * 4);
+			for i in 0..FRAMES {
+				let sample = ((i as f32 * 440.0 * std::f32::consts::TAU / RATE as f32).sin()
+					* 0.5
+					* i16::MAX as f32) as i16;
+				pcm.extend_from_slice(&sample.to_le_bytes());
+				pcm.extend_from_slice(&sample.to_le_bytes());
+			}
+			let mut wav = Vec::new();
+			wav.extend_from_slice(b"RIFF");
+			wav.extend_from_slice(&(36 + pcm.len() as u32).to_le_bytes());
+			wav.extend_from_slice(b"WAVEfmt ");
+			wav.extend_from_slice(&16u32.to_le_bytes());
+			wav.extend_from_slice(&1u16.to_le_bytes());
+			wav.extend_from_slice(&2u16.to_le_bytes());
+			wav.extend_from_slice(&RATE.to_le_bytes());
+			wav.extend_from_slice(&(RATE * 4).to_le_bytes());
+			wav.extend_from_slice(&4u16.to_le_bytes());
+			wav.extend_from_slice(&16u16.to_le_bytes());
+			wav.extend_from_slice(b"data");
+			wav.extend_from_slice(&(pcm.len() as u32).to_le_bytes());
+			wav.extend_from_slice(&pcm);
+			std::fs::write(path, wav).expect("write stereo WAV");
+		}
+
+		let _engine_lock = crate::oakui::graphops::test_lock();
+		let _media = media_lock();
+		let engine = cx.update(|cx| cx.new(RealEngine::create));
+		cx.update(|app| engine.update(app, |engine, cx| engine.new_project(cx)));
+		let green =
+			std::env::temp_dir().join(format!("oakapp_mt_ui_green_{}.mp4", std::process::id()));
+		let red = std::env::temp_dir().join(format!("oakapp_mt_ui_red_{}.mp4", std::process::id()));
+		let blue =
+			std::env::temp_dir().join(format!("oakapp_mt_ui_blue_{}.mp4", std::process::id()));
+		let tone =
+			std::env::temp_dir().join(format!("oakapp_mt_ui_tone_{}.wav", std::process::id()));
+		write_solid(&green, "green");
+		write_solid(&red, "red");
+		write_solid(&blue, "blue");
+		write_tone_wav(&tone);
+
+		let (green_id, red_id, blue_id, tone_id) = cx.update(|app| {
+			engine.update(app, |engine, cx| {
+				engine
+					.import_footage(green.clone(), cx)
+					.expect("green import");
+				engine.import_footage(red.clone(), cx).expect("red import");
+				engine
+					.import_footage(blue.clone(), cx)
+					.expect("blue import");
+				engine
+					.import_footage(tone.clone(), cx)
+					.expect("tone import");
+				let entry_id = |path: &std::path::Path| {
+					let name = path.file_name().unwrap().to_string_lossy().into_owned();
+					engine
+						.roots()
+						.into_iter()
+						.find(|entry| entry.name.as_ref() == name)
+						.expect("imported footage is listed")
+						.id
+				};
+				(
+					entry_id(&green),
+					entry_id(&red),
+					entry_id(&blue),
+					entry_id(&tone),
+				)
+			})
+		});
+		cx.update(|app| {
+			engine.update(app, |engine, cx| {
+				engine.add_track(TrackKind::Video, cx);
+				engine.add_track(TrackKind::Audio, cx);
+				engine.drop_footage(green_id, TrackKind::Video, 0, Frame(0), cx);
+				engine.drop_footage(red_id, TrackKind::Video, 1, Frame(0), cx);
+				engine.drop_footage(blue_id, TrackKind::Video, 2, Frame(0), cx);
+				engine.drop_footage(tone_id, TrackKind::Audio, 0, Frame(0), cx);
+				engine.drop_footage(tone_id, TrackKind::Audio, 4, Frame(0), cx);
+				engine.drop_footage(tone_id, TrackKind::Audio, 5, Frame(0), cx);
+			})
+		});
+		let top = cx.read(|app| {
+			let engine = engine.read(app);
+			let project = engine.project.clone().unwrap();
+			let seq = engine.sequence.unwrap();
+			let tracks = graphops::track_ids(&project, seq, DomainTrackKind::Video);
+			[
+				project.track_block_at(tracks[1], 0),
+				project.track_block_at(tracks[2], 0),
+			]
+		});
+		for top in top {
+			cx.read(|app| {
+				let engine = engine.read(app);
+				let project = engine.project.clone().unwrap();
+				let opacity = crate::oakui::effectchain::insert(
+					&project,
+					top,
+					usize::MAX,
+					"org.olivevideoeditor.Olive.opacity",
+				)
+				.expect("opacity on the top track");
+				crate::oakui::effectchain::set_input_value(
+					&project,
+					opacity,
+					"opacity_in",
+					quercus_engine_rs::node::NodeValue::float(0.5),
+				)
+				.expect("half opacity");
+			});
+		}
+
+		let mut pumps = 0usize;
+		loop {
+			pumps += 1;
+			cx.update(|app| engine.update(app, |engine, cx| engine.tick(cx)));
+			let bytes = cx.read(|app| {
+				engine
+					.read(app)
+					.cpu_frame(Monitor::Program, app)
+					.as_bytes(0)
+					.expect("frame bytes")
+					.to_vec()
+			});
+			if bytes
+				.chunks_exact(4)
+				.all(|px| px[0] > 5 && px[1] > 5 && px[2] > 5)
+			{
+				break;
+			}
+			assert!(
+				pumps < 5000,
+				"the viewer never displayed all three video tracks after {pumps} ticks: {:?}",
+				bytes.chunks_exact(4).take(4).collect::<Vec<_>>()
+			);
+			std::thread::sleep(Duration::from_millis(10));
+		}
+
+		let (project, seq, tb) = cx.read(|app| {
+			let engine = engine.read(app);
+			let project = engine.project.clone().unwrap();
+			let seq = engine.sequence.unwrap();
+			let tb = graphops::sequence_time_base(&project, seq).unwrap();
+			(project, seq, tb)
+		});
+		let audio_tracks = graphops::track_ids(&project, seq, DomainTrackKind::Audio);
+		let clip_counts: Vec<usize> = audio_tracks
+			.iter()
+			.map(|track| project.track_block_count(*track))
+			.collect();
+		assert_eq!(
+			clip_counts,
+			vec![1, 1, 1],
+			"all audio drops must land on distinct tracks"
+		);
+		let both = crate::oakui::renderops::render_audio_range(&project, seq, 0, 1, tb)
+			.expect("mix both audio tracks");
+		let audio_tracks = graphops::track_ids(&project, seq, DomainTrackKind::Audio);
+		graphops::remove_track(&project, audio_tracks[1]).expect("remove the second audio track");
+		graphops::remove_track(&project, audio_tracks[2]).expect("remove the third audio track");
+		let one = crate::oakui::renderops::render_audio_range(&project, seq, 0, 1, tb)
+			.expect("mix one audio track");
+		let energy = |audio: &crate::oakui::renderops::RenderedAudio| {
+			audio.data.iter().map(|sample| sample * sample).sum::<f32>()
+		};
+		assert!(
+			energy(&both) > energy(&one) * 2.0,
+			"the second audio track must add audible energy (one={}, both={})",
+			energy(&one),
+			energy(&both)
+		);
+		quercus_engine_rs::node::undo_clear();
+		let _ = std::fs::remove_file(&green);
+		let _ = std::fs::remove_file(&red);
+		let _ = std::fs::remove_file(&blue);
+		let _ = std::fs::remove_file(&tone);
+	}
+
+	#[gpui_kit::test]
+	async fn timeline_edits_invalidate_audio_already_in_flight(cx: &mut gpui_kit::TestAppContext) {
+		let _engine_lock = crate::oakui::graphops::test_lock();
+		let _media = media_lock();
+		let engine = cx.update(|cx| cx.new(RealEngine::create));
+		cx.update(|app| engine.update(app, |engine, cx| engine.new_project(cx)));
+		let stale_tx = cx.update(|app| {
+			engine.update(app, |engine, cx| {
+				let silent = super::super::renderops::RenderedAudio {
+					data: vec![0.0; 1920],
+					sample_rate: 48_000,
+					channel_count: 2,
+				};
+				let mut prefetch = engine.audio_prefetch.lock().unwrap();
+				prefetch.reset(0, 1);
+				prefetch.next_submit = AUDIO_PREFETCH_CHUNKS;
+				prefetch.insert(0, silent);
+				drop(prefetch);
+				let stale_tx = engine.audio_tx.lock().unwrap().clone();
+				engine.apply_edit(Ok(()), "multi-track content edit", cx);
+				stale_tx
+			})
+		});
+		cx.read(|app| {
+			let engine = engine.read(app);
+			let prefetch = engine.audio_prefetch.lock().unwrap();
+			assert_eq!(prefetch.next_submit, 0);
+			assert!(prefetch.buffered.is_empty());
+		});
+		let late_silence = super::super::renderops::RenderedAudio {
+			data: vec![0.0; 1920],
+			sample_rate: 48_000,
+			channel_count: 2,
+		};
+		assert!(
+			stale_tx.send((0, late_silence)).is_err(),
+			"a chunk rendered from the pre-edit montage must not enter the new prefetch"
+		);
+	}
+
+	#[gpui_kit::test]
+	async fn snapshot_debounce_keeps_the_revision_until_it_is_due(
+		cx: &mut gpui_kit::TestAppContext,
+	) {
+		let engine = cx.update(|cx| cx.new(RealEngine::create));
+		cx.update(|app| {
+			engine.update(app, |engine, cx| {
+				engine.pending_snapshot = Some(7);
+				engine.last_snapshot_push = Some(std::time::Instant::now());
+				engine.flush_snapshot_if_due(cx);
+			})
+		});
+		assert_eq!(
+			cx.read(|app| engine.read(app).pending_snapshot),
+			Some(7),
+			"an edit inside the debounce window must remain queued for a later tick"
+		);
+	}
+
+	#[gpui_kit::test]
+	async fn deleted_and_replaced_clips_update_the_paused_frame(cx: &mut gpui_kit::TestAppContext) {
+		let _engine_lock = crate::oakui::graphops::test_lock();
+		let _media = media_lock();
+		let engine = cx.update(|cx| cx.new(RealEngine::create));
+		cx.update(|app| engine.update(app, |engine, cx| engine.new_project(cx)));
+
+		let media =
+			std::env::temp_dir().join(format!("oakapp_ghostclip_{}.mp4", std::process::id()));
+		crate::testmedia::write_test_clip(&media, 64, 64, 10, 10).expect("test clip");
+		let (clip, footage) = cx.update(|app| {
+			engine.update(app, |engine, _cx| {
+				let project = engine.project.clone().unwrap();
+				let seq = engine.sequence.unwrap();
+				let footage = graphops::import_footage(&project, &media).expect("import");
+				let clip = graphops::place_footage_clip(
+					&project,
+					seq,
+					footage,
+					DomainTrackKind::Video,
+					0,
+					0,
+					10,
+					0,
+				)
+				.expect("place the clip");
+				engine.refresh_sequence_info();
+				engine.rebuild_timeline();
+				(ClipId(clip.raw()), footage)
+			})
+		});
+		cx.update(|app| {
+			engine.update(app, |engine, cx| {
+				engine.push_graph_snapshot();
+				engine.flush_snapshot_if_due(cx);
+			})
+		});
+		let frame_bytes = |cx: &mut gpui_kit::TestAppContext| -> Vec<u8> {
+			cx.read(|app| {
+				engine
+					.read(app)
+					.cpu_frame(Monitor::Program, app)
+					.as_bytes(0)
+					.expect("frame bytes")
+					.to_vec()
+			})
+		};
+		let original = frame_bytes(cx);
+
+		cx.update(|app| {
+			engine.update(app, |engine, cx| {
+				engine.delete_clip(clip, false, cx);
+				engine.last_snapshot_push = Some(std::time::Instant::now());
+			})
+		});
+		let mut pumps = 0usize;
+		loop {
+			pumps += 1;
+			cx.update(|app| engine.update(app, |engine, cx| engine.tick(cx)));
+			if frame_bytes(cx) != original {
+				break;
+			}
+			assert!(
+				pumps < 5000,
+				"deleted clip is still visible after {pumps} ticks"
+			);
+			std::thread::sleep(Duration::from_millis(10));
+		}
+
+		cx.update(|app| {
+			engine.update(app, |engine, cx| {
+				let project = engine.project.clone().unwrap();
+				let seq = engine.sequence.unwrap();
+				graphops::place_footage_clip(
+					&project,
+					seq,
+					footage,
+					DomainTrackKind::Video,
+					0,
+					0,
+					10,
+					0,
+				)
+				.expect("cover the gap with the same clip");
+				engine.apply_edit(Ok(()), "replace clip", cx);
+				engine.last_snapshot_push = Some(std::time::Instant::now());
+			})
+		});
+		let mut pumps = 0usize;
+		loop {
+			pumps += 1;
+			cx.update(|app| engine.update(app, |engine, cx| engine.tick(cx)));
+			let bytes = frame_bytes(cx);
+			if bytes
+				.chunks_exact(4)
+				.any(|px| px[..3].iter().any(|&channel| channel != 0))
+			{
+				break;
+			}
+			assert!(
+				pumps < 5000,
+				"covered gap is still black after {pumps} ticks"
+			);
+			std::thread::sleep(Duration::from_millis(10));
+		}
+
+		quercus_engine_rs::node::undo_clear();
+		let _ = std::fs::remove_file(&media);
+	}
+
 	#[test]
 	fn real_render_frame_e2e() {
 		// The render manager and `create_project` reach the same process-global
@@ -9594,6 +10506,76 @@ mod session_smoke_tests {
 
 		quercus_engine_rs::node::undo_clear();
 		let _ = std::fs::remove_file(&media);
+	}
+
+	/// A text generator on the timeline must produce visible glyph pixels
+	/// through the real in-process Pipeline backend, not just a valid graph.
+	#[test]
+	fn text_clip_pipeline_render_displays_glyph_pixels() {
+		let _engine = crate::oakui::graphops::test_lock();
+		let _media = media_lock();
+		if !crate::oakui::renderops::ensure_render_manager() {
+			panic!("the render manager failed to start");
+		}
+		crate::oakui::textengine::install();
+
+		let project = graphops::create_project();
+		let seq = graphops::create_sequence(&project, "Text Clip Render");
+		let text = graphops::create_text_footage_node(&project).expect("create text footage");
+		let session = editor_session_for_project(&project).expect("editor session");
+		session
+			.execute(quercus_engine_rs::edit::EditCommand::SetNodeTextValue {
+				node: text,
+				input_id: "plain_text_in".into(),
+				element: -1,
+				value: "O".to_string(),
+			})
+			.expect("set the glyph text");
+		crate::oakui::effectchain::set_input_value(
+			&project,
+			text,
+			"size_in",
+			quercus_engine_rs::node::NodeValue {
+				kind: 6,
+				num: 0,
+				den: 0,
+				f: [128.0, 128.0, 0.0, 0.0],
+			},
+		)
+		.expect("set the text-box size");
+		graphops::place_text_clip(&project, seq, text, 0, 0, 30).expect("place text clip");
+		let tb = graphops::sequence_time_base(&project, seq).expect("sequence time base");
+		assert!(
+			quercus_engine_rs::render::manager_set_inline_project(&project),
+			"install the live text-clip graph"
+		);
+		let revision = quercus_engine_rs::node::undo_index().max(0) as u64;
+		assert!(
+			quercus_engine_rs::render::manager_set_graph_snapshot(&project, revision),
+			"upload the text-clip graph snapshot"
+		);
+
+		let frame = crate::oakui::renderops::render_sequence_frame(
+			&project,
+			seq,
+			15,
+			tb,
+			480,
+			270,
+			Some(quercus_engine_rs::types::PixelFormat::F32),
+		)
+		.expect("render the text clip through the Pipeline backend");
+		let (image, _scope, _samples) = frame.to_display().expect("display-ready text frame");
+		let pixels = image.as_bytes(0).expect("text-frame pixels");
+		let ink = pixels
+			.chunks_exact(4)
+			.filter(|pixel| pixel[3] > 12 && pixel[..3].iter().any(|&channel| channel > 12))
+			.count();
+		assert!(
+			ink > 20,
+			"the text clip produced no visible glyph pixels: {ink}"
+		);
+		quercus_engine_rs::node::undo_clear();
 	}
 
 	/// M15 S2 acceptance **withdrawn in the P7 merge**: upstream's

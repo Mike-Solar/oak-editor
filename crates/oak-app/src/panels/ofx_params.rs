@@ -53,6 +53,7 @@ use crate::oakui::component::text_input;
 use animation::*;
 pub(crate) use interact::release_controls;
 use std::sync::Arc;
+use std::{cell::RefCell, collections::HashSet, rc::Rc};
 
 use crate::oakui::component::controls::{CheckBox, CheckBoxEvent, CheckState};
 use crate::oakui::component::controls::{ComboBox, ComboBoxEvent, ComboBoxOption};
@@ -232,6 +233,7 @@ pub struct OfxParamsView<E: AppEngine> {
 	custom: interact::Controls<E>,
 	schema: Vec<Shape>,
 	auto_key: bool,
+	dirty_text: Rc<RefCell<HashSet<String>>>,
 }
 
 impl<E: AppEngine> OfxParamsView<E> {
@@ -262,6 +264,7 @@ impl<E: AppEngine> OfxParamsView<E> {
 		let program_clock = engine.read(cx).program_clock().clone();
 		let this = Self {
 			custom: Default::default(),
+			dirty_text: Default::default(),
 			schema: shape(&params),
 			auto_key: false,
 			engine,
@@ -529,7 +532,9 @@ impl<E: AppEngine> OfxParamsView<E> {
 					// in-progress text (the "cannot type into the text
 					// field" report). The field re-syncs on blur, and
 					// the row's explicit commit writes the edit back.
-					if editor.is_focused(window, cx) {
+					if editor.is_focused(window, cx)
+						|| self.dirty_text.borrow().contains(&control.input_id)
+					{
 						continue;
 					}
 					// `set_value` lays out against a window, which render
@@ -1039,6 +1044,29 @@ fn combo_haystack(param: &EffectParam) -> Vec<String> {
 	haystack
 }
 
+/// Display labels aligned with [`combo_haystack`]'s stored values.
+fn combo_option_labels(param: &EffectParam) -> Vec<String> {
+	let values = combo_haystack(param);
+	if param.value_type == ValueType::StrCombo {
+		let declared_values = crate::oakui::effectchain::combo_values(param);
+		let declared_labels = crate::oakui::effectchain::combo_options(param);
+		if !declared_values.is_empty() && declared_values.len() == declared_labels.len() {
+			let mut labels = declared_labels;
+			if values.len() == declared_values.len() + 1 {
+				let current = match &param.value {
+					NodeValue::StrCombo(s) | NodeValue::Text(s) => s.clone(),
+					_ => String::new(),
+				};
+				labels.insert(0, current);
+			}
+			if labels.len() == values.len() {
+				return labels;
+			}
+		}
+	}
+	values
+}
+
 /// The selected option index of a combo/string-combo parameter. Integer
 /// combos carry the index directly; string combos are matched against the
 /// [`combo_haystack`] list by value.
@@ -1439,12 +1467,15 @@ fn build_control<E: AppEngine>(
 				};
 				ControlKind::ReadOnly(text.into())
 			} else {
-				let options = options
+				let labels = combo_option_labels(param);
+				let options = labels
 					.iter()
 					.enumerate()
 					.map(|(i, label)| ComboBoxOption::new(i, label.clone()))
 					.collect();
-				let combo = cx.new(|cx| ComboBox::new(*next_id, options, window, cx));
+				let searchable = param.input_id == "font_family_in";
+				let combo = cx
+					.new(|cx| ComboBox::new(*next_id, options, window, cx).searchable(searchable));
 				let index = combo_index_for(param);
 				combo.update(cx, |combo, cx| combo.set_selected(Some(index), cx));
 				*next_id += 1;
@@ -1633,6 +1664,7 @@ fn wire_controls<E: AppEngine>(view: &OfxParamsView<E>, cx: &mut Context<OfxPara
 		let input_id = control.input_id.clone();
 		let effect = view.effect;
 		let engine = view.engine.clone();
+		let dirty_text = view.dirty_text.clone();
 		match &control.kind {
 			ControlKind::WheelGroup(wheels) => {
 				for band in wheels {
@@ -1824,13 +1856,78 @@ fn wire_controls<E: AppEngine>(view: &OfxParamsView<E>, cx: &mut Context<OfxPara
 				)
 				.detach();
 			}
-			ControlKind::Text { .. } => {
-				// The text field commits explicitly (the commit button in the
-				// row). No event subscription here: the params view is rebuilt
-				// on every card render, so committing on TextChanged would
-				// re-enter the engine update on the same frame the value is
-				// re-synced (an endless re-render loop).
-			}
+			ControlKind::Text { editor, .. } => match editor {
+				TextEditor::Line(state) => {
+					let dirty = dirty_text.clone();
+					let id = input_id.clone();
+					let engine = engine.clone();
+					cx.subscribe(state, move |_, state, event: &InputEvent, cx| {
+						match event {
+							InputEvent::Change => {
+								dirty.borrow_mut().insert(id.clone());
+							}
+							InputEvent::PressEnter { .. } | InputEvent::Blur => {
+								if !dirty.borrow().contains(&id) {
+									return;
+								}
+								let text = state.read(cx).value().to_string();
+								let result = engine.update(cx, |engine, cx| {
+									engine.set_effect_param(effect, &id, NodeValue::Text(text), cx)
+								});
+								if result.is_ok() {
+									dirty.borrow_mut().remove(&id);
+									// Input commits its transaction after PressEnter and can emit
+									// one final Change for that same edit. Clear it after dispatch
+									// so the following Blur does not create a second undo entry.
+									let dirty = dirty.clone();
+									let id = id.clone();
+									cx.defer(move |_| {
+										dirty.borrow_mut().remove(&id);
+									});
+								} else if let Err(err) = &result {
+									eprintln!("[ofx params] set {id:?} failed: {err}");
+								}
+							}
+							_ => {}
+						}
+					})
+					.detach();
+				}
+				TextEditor::Area(state) => {
+					let dirty = dirty_text.clone();
+					let id = input_id.clone();
+					let engine = engine.clone();
+					cx.subscribe(state, move |_, state, event: &InputEvent, cx| {
+						match event {
+							InputEvent::Change => {
+								dirty.borrow_mut().insert(id.clone());
+							}
+							// A multiline Enter inserts a newline; only Blur commits.
+							InputEvent::Blur => {
+								if !dirty.borrow().contains(&id) {
+									return;
+								}
+								let text = state.read(cx).value().to_string();
+								let result = engine.update(cx, |engine, cx| {
+									engine.set_effect_param(effect, &id, NodeValue::Text(text), cx)
+								});
+								if result.is_ok() {
+									dirty.borrow_mut().remove(&id);
+									let dirty = dirty.clone();
+									let id = id.clone();
+									cx.defer(move |_| {
+										dirty.borrow_mut().remove(&id);
+									});
+								} else if let Err(err) = &result {
+									eprintln!("[ofx params] set {id:?} failed: {err}");
+								}
+							}
+							_ => {}
+						}
+					})
+					.detach();
+				}
+			},
 			ControlKind::Curve(editors) => {
 				// Any point/handle edit on any dimension's editor rebuilds
 				// the whole curve set and commits it as the JSON mirror
@@ -2377,6 +2474,35 @@ fn render_keyframe_curve_drawer<E: AppEngine>(
 	)
 }
 
+/// A standalone Text-node editor using the exact same parameter controls as
+/// the inspector (opened by double-clicking text in the project browser).
+pub struct TextNodeWindow<E: AppEngine> {
+	params: Entity<OfxParamsView<E>>,
+}
+
+impl<E: AppEngine> TextNodeWindow<E> {
+	/// Opens the parameter set of `effect` without requiring a timeline clip.
+	pub fn new(
+		effect: EffectId,
+		engine: Entity<E>,
+		window: &mut Window,
+		cx: &mut Context<Self>,
+	) -> Self {
+		let params = cx.new(|cx| OfxParamsView::new(effect, engine, window, cx));
+		Self { params }
+	}
+}
+
+impl<E: AppEngine> Render for TextNodeWindow<E> {
+	fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+		div()
+			.size_full()
+			.id("text-node-window")
+			.overflow_y_scroll()
+			.child(self.params.clone())
+	}
+}
+
 impl<E: AppEngine> Render for OfxParamsView<E> {
 	fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
 		let colors = cx.default_colors().clone();
@@ -2616,6 +2742,7 @@ impl<E: AppEngine> Render for OfxParamsView<E> {
 							multiline: _,
 						} => {
 							let engine = self.engine.clone();
+							let dirty_text = self.dirty_text.clone();
 							let effect = self.effect;
 							let input_id = control.input_id.clone();
 							let editor_commit = editor.clone();
@@ -2674,19 +2801,27 @@ impl<E: AppEngine> Render for OfxParamsView<E> {
 											colors.text,
 										))
 										.on_click(move |_event: &ClickEvent, _window, cx| {
+											if !dirty_text.borrow().contains(&input_id) {
+												return;
+											}
 											let text = editor_commit.value(cx);
-											engine.update(cx, |engine, cx| {
-												if let Err(err) = engine.set_effect_param(
+											let result = engine.update(cx, |engine, cx| {
+												let result = engine.set_effect_param(
 													effect,
 													&input_id,
 													NodeValue::Text(text),
 													cx,
-												) {
+												);
+												if let Err(err) = &result {
 													eprintln!(
 														"[ofx params] set {input_id:?} failed: {err}"
 													);
 												}
+												result
 											});
+											if result.is_ok() {
+												dirty_text.borrow_mut().remove(&input_id);
+											}
 										}),
 								)
 								.into_any_element()

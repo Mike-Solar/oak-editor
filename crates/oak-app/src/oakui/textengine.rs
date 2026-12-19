@@ -18,7 +18,8 @@
 //! same implementation in their own processes.
 
 use quercus_engine_rs::render::{
-	font_families as sdk_font_families, textengine_install as sdk_textengine_install,
+	font_families as sdk_font_families, font_options as sdk_font_options,
+	textengine_install as sdk_textengine_install,
 };
 
 /// Installs this process's text measure/render backends into the shared engine,
@@ -43,4 +44,9 @@ pub fn install() {
 /// the underlying font database is created on first use.
 pub fn font_families() -> Vec<String> {
 	sdk_font_families()
+}
+
+/// `(display name, shaping family)` choices for the text inspector.
+pub fn font_options() -> Vec<(String, String)> {
+	sdk_font_options()
 }
