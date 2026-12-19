@@ -94,8 +94,24 @@ if int(sys.argv[2]) > 8000:
     if any(n > 0 for n in cycles[-4:]):
         raise SystemExit("Audio tail after shutdown")
     if int(sys.argv[2]) == 39000:
-        low = [i for i,n in enumerate(cycles) if 21 <= n <= 23]
-        high = [i for i,n in enumerate(cycles) if 43 <= n <= 45]
+        def matches(window, hz):
+            # Half a window of 880 Hz also has 22 crossings. Require the
+            # expected period as well as a sustained tone across the window.
+            edges = [i for i,(a,b) in enumerate(zip(window, window[1:])) if a <= 0 < b]
+            return abs(len(edges) - hz // 20) <= 1 and all(
+                abs((b - a) - 48000 / hz) <= 1.5 for a,b in zip(edges, edges[1:]))
+
+        import math
+        def tone(hz, n):
+            return [round(3000 * math.sin(2 * math.pi * hz * i / 48000)) for i in range(n)]
+        for hz in (440, 880):
+            if not matches(tone(hz, 2400), hz) or matches(tone(hz, 2400), 1320 - hz):
+                raise SystemExit("Tone classification regression")
+        half = tone(880, 1200)
+        if matches(half + [0]*1200, 440) or matches([0]*1200 + half, 440):
+            raise SystemExit("Partial high tone misclassified as a low tone")
+        low = [i for i,w in enumerate(windows) if matches(w, 440)]
+        high = [i for i,w in enumerate(windows) if matches(w, 880)]
         if len(low) < 4 or len(high) < 8 or max(low) >= min(high):
             raise SystemExit(f"Missing AFV transition: {cycles}")
         print(f"PASS: camera audio followed switch, 440 Hz windows={len(low)}, 880 Hz windows={len(high)}")
