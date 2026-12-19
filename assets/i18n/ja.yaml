@@ -1133,3 +1133,29 @@
 "captions.replace": "再確認して上書き"
 
 "captions.legacy": "旧テキスト（タイトル含む）"
+
+"captions.panel": "字幕"
+
+"captions.filter": "トラック / 言語"
+
+"captions.find": "検索"
+
+"captions.replaceText": "置換"
+
+"captions.follow": "追従"
+
+"captions.split": "分割"
+
+"captions.merge": "結合"
+
+"captions.gap": "間隔"
+
+"captions.offset": "移動"
+
+"captions.apply": "適用"
+
+"captions.matches": "検索結果"
+
+"captions.selected": "選択"
+
+"captions.duration": "長さ"

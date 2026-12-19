@@ -294,6 +294,7 @@ pub(crate) struct ShellPanels<E: AppEngine> {
 	pub(crate) node_editor: Entity<NodeEditorPanel<E>>,
 	pub(crate) inspector: Entity<InspectorPanel<E>>,
 	pub(crate) history: Entity<HistoryPanel<E>>,
+	pub(crate) captions: Entity<CaptionsPanel<E>>,
 	pub(crate) timeline: Entity<TimelinePanel<E>>,
 	pub(crate) effect_library: Entity<EffectLibraryPanel<E>>,
 	pub(crate) multicam: Entity<MulticamPanel<E>>,
@@ -309,6 +310,7 @@ impl<E: AppEngine> Clone for ShellPanels<E> {
 			node_editor: self.node_editor.clone(),
 			inspector: self.inspector.clone(),
 			history: self.history.clone(),
+			captions: self.captions.clone(),
 			timeline: self.timeline.clone(),
 			effect_library: self.effect_library.clone(),
 			multicam: self.multicam.clone(),
@@ -331,6 +333,7 @@ impl<E: AppEngine> ShellPanels<E> {
 		register!(NODE_EDITOR, self.node_editor);
 		register!(INSPECTOR, self.inspector);
 		register!(HISTORY, self.history);
+		register!(CAPTION_PANEL, self.captions);
 		register!(TIMELINE, self.timeline);
 		register!(EFFECT_LIBRARY, self.effect_library);
 		register!(MULTICAM, self.multicam);
@@ -344,6 +347,7 @@ impl<E: AppEngine> ShellPanels<E> {
 			(NODE_EDITOR, self.node_editor.entity_id().as_u64()),
 			(INSPECTOR, self.inspector.entity_id().as_u64()),
 			(HISTORY, self.history.entity_id().as_u64()),
+			(CAPTION_PANEL, self.captions.entity_id().as_u64()),
 			(TIMELINE, self.timeline.entity_id().as_u64()),
 			(EFFECT_LIBRARY, self.effect_library.entity_id().as_u64()),
 			(MULTICAM, self.multicam.entity_id().as_u64()),
@@ -361,6 +365,7 @@ impl<E: AppEngine> ShellPanels<E> {
 			NODE_EDITOR => panel_handle(self.node_editor.clone()).view(),
 			INSPECTOR => panel_handle(self.inspector.clone()).view(),
 			HISTORY => panel_handle(self.history.clone()).view(),
+			CAPTION_PANEL => panel_handle(self.captions.clone()).view(),
 			EFFECT_LIBRARY => panel_handle(self.effect_library.clone()).view(),
 			MULTICAM => panel_handle(self.multicam.clone()).view(),
 			_ => return None,
@@ -377,6 +382,7 @@ impl<E: AppEngine> ShellPanels<E> {
 			NODE_EDITOR => self.node_editor.entity_id(),
 			INSPECTOR => self.inspector.entity_id(),
 			HISTORY => self.history.entity_id(),
+			CAPTION_PANEL => self.captions.entity_id(),
 			TIMELINE => self.timeline.entity_id(),
 			EFFECT_LIBRARY => self.effect_library.entity_id(),
 			MULTICAM => self.multicam.entity_id(),

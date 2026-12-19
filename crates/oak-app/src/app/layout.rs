@@ -192,6 +192,7 @@ impl<E: AppEngine> OakApp<E> {
 				NODE_EDITOR => toggle!(panels.node_editor),
 				INSPECTOR => toggle!(panels.inspector),
 				HISTORY => toggle!(panels.history),
+				CAPTION_PANEL => toggle!(panels.captions),
 				EFFECT_LIBRARY => toggle!(panels.effect_library),
 				MULTICAM => toggle!(panels.multicam),
 				AI_ASSISTANT => toggle!(panels.ai_assistant),
@@ -226,6 +227,7 @@ impl<E: AppEngine> OakApp<E> {
 			remove!(panels.node_editor);
 			remove!(panels.inspector);
 			remove!(panels.history);
+			remove!(panels.captions);
 			remove!(panels.timeline);
 			remove!(panels.effect_library);
 			remove!(panels.multicam);
@@ -305,6 +307,13 @@ impl<E: AppEngine> OakApp<E> {
 		);
 		dock.add_panel_view(
 			panel_handle(panels.history.clone()),
+			DockPlacement::Right,
+			None,
+			window,
+			cx,
+		);
+		dock.add_panel_view(
+			panel_handle(panels.captions.clone()),
 			DockPlacement::Right,
 			None,
 			window,

@@ -1131,3 +1131,29 @@
 "captions.replace": "Confirm again to replace these files"
 
 "captions.legacy": "Legacy video Text (includes titles)"
+
+"captions.panel": "Captions"
+
+"captions.filter": "Track / language"
+
+"captions.find": "Find"
+
+"captions.replaceText": "Replace"
+
+"captions.follow": "Follow"
+
+"captions.split": "Split"
+
+"captions.merge": "Merge"
+
+"captions.gap": "Gap"
+
+"captions.offset": "Offset"
+
+"captions.apply": "Apply"
+
+"captions.matches": "All results"
+
+"captions.selected": "Selection"
+
+"captions.duration": "Duration"

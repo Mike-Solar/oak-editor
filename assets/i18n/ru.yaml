@@ -1133,3 +1133,29 @@
 "captions.replace": "Подтвердите замену ещё раз"
 
 "captions.legacy": "Старый текст (включая титры)"
+
+"captions.panel": "Субтитры"
+
+"captions.filter": "Дорожка / язык"
+
+"captions.find": "Поиск"
+
+"captions.replaceText": "Замена"
+
+"captions.follow": "Следить"
+
+"captions.split": "Разрезать"
+
+"captions.merge": "Склеить"
+
+"captions.gap": "Зазор"
+
+"captions.offset": "Сдвиг"
+
+"captions.apply": "Применить"
+
+"captions.matches": "Результаты"
+
+"captions.selected": "Выбор"
+
+"captions.duration": "Длина"

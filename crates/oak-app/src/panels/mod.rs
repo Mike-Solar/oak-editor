@@ -25,6 +25,7 @@
 //! widget request event that the panel forwards through the gateway.
 
 pub mod ai_assistant;
+pub mod captions;
 pub mod commands;
 pub mod effect_library;
 pub mod history;
@@ -62,6 +63,7 @@ pub mod ids {
 	pub const INSPECTOR: PanelId = "inspector";
 	/// The undo history (历史记录).
 	pub const HISTORY: PanelId = "history";
+	pub const CAPTION_PANEL: PanelId = "captions";
 	/// The timeline (时间线).
 	pub const TIMELINE: PanelId = "timeline";
 	/// The effect library (效果库).

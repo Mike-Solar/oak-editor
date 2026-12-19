@@ -43,6 +43,9 @@ impl<E: AppEngine> OakApp<E> {
 			INSPECTOR => self.panels.inspector.update(cx, |panel, cx| {
 				panel_commands::dispatch_to(panel, action, cx)
 			}),
+			CAPTION_PANEL => self.panels.captions.update(cx, |panel, cx| {
+				panel_commands::dispatch_to(panel, action, cx)
+			}),
 			HISTORY => self.panels.history.update(cx, |panel, cx| {
 				panel_commands::dispatch_to(panel, action, cx)
 			}),
@@ -241,6 +244,7 @@ impl<E: AppEngine> OakApp<E> {
 			A::FocusNodeEditor => self.toggle_panel(NODE_EDITOR, cx),
 			A::FocusInspector => self.toggle_panel(INSPECTOR, cx),
 			A::FocusHistory => self.toggle_panel(HISTORY, cx),
+			A::FocusCaptions => self.toggle_panel(CAPTION_PANEL, cx),
 			A::FocusTimeline => self.toggle_panel(TIMELINE, cx),
 			A::FocusEffectLibrary => self.toggle_panel(EFFECT_LIBRARY, cx),
 			A::FocusMulticam => self.toggle_panel(MULTICAM, cx),

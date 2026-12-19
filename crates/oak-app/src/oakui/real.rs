@@ -1188,6 +1188,7 @@ pub struct RealEngine {
 	/// selection event). Also drives the node graph's scope: while a single
 	/// clip is selected, the editor shows that clip's context chain only.
 	selected_clip: Option<ClipId>,
+	caption_revision: u64,
 	caption_target: Option<super::engine::CaptionTarget>,
 	caption_individual: bool,
 	/// The whole timeline selection (the effect stack only ever sees
@@ -1563,6 +1564,7 @@ impl RealEngine {
 			waveforms: Mutex::new(None),
 			selected_item: None,
 			selected_clip: None,
+			caption_revision: 0,
 			caption_target: None,
 			caption_individual: false,
 			selected_clips: Vec::new(),
@@ -3303,6 +3305,7 @@ impl RealEngine {
 	/// requested from the shared cache (asynchronously). Leaves `self.tracks`
 	/// empty when no project or sequence is open.
 	fn rebuild_timeline(&mut self) {
+		self.caption_revision = self.caption_revision.wrapping_add(1);
 		let (Some(project), Some(seq)) = (self.project_ref(), self.sequence) else {
 			self.tracks.clear();
 			self.caption_target = None;
@@ -5960,6 +5963,9 @@ impl AppEngine for RealEngine {
 			self.edit_error = Some(e);
 			cx.notify()
 		}
+	}
+	fn caption_revision(&self) -> u64 {
+		self.caption_revision
 	}
 	fn captions_for(&self, seq: u64) -> Result<quercus_engine_rs::captions::Captions, String> {
 		self.editor_session()

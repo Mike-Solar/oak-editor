@@ -1131,3 +1131,29 @@
 "captions.replace": "再次确认以覆盖以下文件"
 
 "captions.legacy": "旧视频文本（含标题）"
+
+"captions.panel": "字幕"
+
+"captions.filter": "轨道或语言"
+
+"captions.find": "查找"
+
+"captions.replaceText": "替换"
+
+"captions.follow": "跟随"
+
+"captions.split": "拆分"
+
+"captions.merge": "合并"
+
+"captions.gap": "插空"
+
+"captions.offset": "偏移"
+
+"captions.apply": "应用"
+
+"captions.matches": "全部结果"
+
+"captions.selected": "选中项"
+
+"captions.duration": "时长"

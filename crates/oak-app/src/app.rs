@@ -67,6 +67,7 @@ use crate::dialogs::{
 };
 use crate::oakui::{AppEngine, ExportSession, MockEngine, Monitor, RealEngine};
 use crate::panels::ai_assistant::AiAssistantPanel;
+use crate::panels::captions::CaptionsPanel;
 use crate::panels::commands as panel_commands;
 use crate::panels::effect_library::EffectLibraryPanel;
 use crate::panels::history::HistoryPanel;
@@ -346,6 +347,7 @@ impl<E: AppEngine> OakApp<E> {
 		let node_editor = cx.new(|cx| NodeEditorPanel::new(engine.clone(), window, cx));
 		let inspector = cx.new(|cx| InspectorPanel::new(engine.clone(), window, cx));
 		let history = cx.new(|cx| HistoryPanel::new(engine.clone(), window, cx));
+		let captions = cx.new(|cx| CaptionsPanel::new(engine.clone(), window, cx));
 		let timeline_panel =
 			cx.new(|cx| TimelinePanel::new(engine.clone(), timeline.clone(), window, cx));
 		let multicam_panel =
@@ -361,6 +363,7 @@ impl<E: AppEngine> OakApp<E> {
 			node_editor: node_editor.clone(),
 			inspector: inspector.clone(),
 			history: history.clone(),
+			captions: captions.clone(),
 			timeline: timeline_panel.clone(),
 			effect_library: effect_library.clone(),
 			multicam: multicam_panel.clone(),
@@ -529,6 +532,7 @@ impl<E: AppEngine> OakApp<E> {
 		Self::wire_panel_focus(cx, &panels.node_editor, NODE_EDITOR);
 		Self::wire_panel_focus(cx, &panels.inspector, INSPECTOR);
 		Self::wire_panel_focus(cx, &panels.history, HISTORY);
+		Self::wire_panel_focus(cx, &panels.captions, CAPTION_PANEL);
 		Self::wire_panel_focus(cx, &panels.timeline, TIMELINE);
 		Self::wire_panel_focus(cx, &panels.effect_library, EFFECT_LIBRARY);
 		Self::wire_panel_focus(cx, &panels.multicam, MULTICAM);
@@ -924,7 +928,7 @@ impl Render for TimelineStripGhost {
 
 /// The ten dockable panels in the 窗口 menu's order, each with the registry
 /// action that toggles it.
-const WINDOW_PANELS: [(PanelId, crate::actions::ActionId); 10] = [
+const WINDOW_PANELS: [(PanelId, crate::actions::ActionId); 11] = [
 	(PROJECT, crate::actions::ActionId::FocusProject),
 	(SOURCE_VIEWER, crate::actions::ActionId::FocusSourceViewer),
 	(PROGRAM_VIEWER, crate::actions::ActionId::FocusProgramViewer),
@@ -935,6 +939,7 @@ const WINDOW_PANELS: [(PanelId, crate::actions::ActionId); 10] = [
 	(EFFECT_LIBRARY, crate::actions::ActionId::FocusEffectLibrary),
 	(MULTICAM, crate::actions::ActionId::FocusMulticam),
 	(AI_ASSISTANT, crate::actions::ActionId::FocusAiAssistant),
+	(CAPTION_PANEL, crate::actions::ActionId::FocusCaptions),
 ];
 
 /// The bit for panel `index` (the [`WINDOW_PANELS`] order) in
@@ -959,7 +964,9 @@ fn panel_bit_for(id: PanelId) -> u16 {
 fn default_dock_placement(id: PanelId) -> (DockPlacement, Option<gpui_kit::Pixels>) {
 	match id {
 		PROJECT | EFFECT_LIBRARY => (DockPlacement::Left, Some(px(280.0))),
-		INSPECTOR | HISTORY | AI_ASSISTANT => (DockPlacement::Right, Some(px(340.0))),
+		INSPECTOR | HISTORY | CAPTION_PANEL | AI_ASSISTANT => {
+			(DockPlacement::Right, Some(px(340.0)))
+		}
 		TIMELINE => (DockPlacement::Bottom, Some(px(320.0))),
 		_ => (DockPlacement::Center, None),
 	}

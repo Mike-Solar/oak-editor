@@ -1133,3 +1133,29 @@
 "captions.replace": "Zum Ersetzen erneut bestätigen"
 
 "captions.legacy": "Alter Videotext (inkl. Titel)"
+
+"captions.panel": "Untertitel"
+
+"captions.filter": "Spur / Sprache"
+
+"captions.find": "Suchen"
+
+"captions.replaceText": "Ersetzen"
+
+"captions.follow": "Folgen"
+
+"captions.split": "Teilen"
+
+"captions.merge": "Verbinden"
+
+"captions.gap": "Lücke"
+
+"captions.offset": "Versatz"
+
+"captions.apply": "Anwenden"
+
+"captions.matches": "Alle Treffer"
+
+"captions.selected": "Auswahl"
+
+"captions.duration": "Dauer"

@@ -1231,6 +1231,9 @@ pub trait AppEngine:
 	) {
 	}
 	/// Native subtitle tracks in the current sequence, back to front.
+	fn caption_revision(&self) -> u64 {
+		self.history_index() as u64
+	}
 	fn captions_for(&self, _seq: u64) -> Result<quercus_engine_rs::captions::Captions, String> {
 		Ok(Default::default())
 	}

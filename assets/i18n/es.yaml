@@ -1133,3 +1133,29 @@
 "captions.replace": "Confirme de nuevo para reemplazar"
 
 "captions.legacy": "Texto antiguo (incluye títulos)"
+
+"captions.panel": "Subtítulos"
+
+"captions.filter": "Pista / idioma"
+
+"captions.find": "Buscar"
+
+"captions.replaceText": "Reemplazar"
+
+"captions.follow": "Seguir"
+
+"captions.split": "Dividir"
+
+"captions.merge": "Unir"
+
+"captions.gap": "Hueco"
+
+"captions.offset": "Desfase"
+
+"captions.apply": "Aplicar"
+
+"captions.matches": "Resultados"
+
+"captions.selected": "Selección"
+
+"captions.duration": "Duración"
