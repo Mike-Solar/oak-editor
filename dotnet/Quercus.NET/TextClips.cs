@@ -1,0 +1,100 @@
+namespace Quercus;
+
+public sealed unsafe partial class EditorSession
+{
+    internal const string TextType = "org.olivevideoeditor.Olive.text3";
+
+    internal static void CheckTitle(string value)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(value);
+        if (value.Contains('\0')) throw new ArgumentException("NUL in title");
+    }
+
+    internal static void CheckTitleRange(Rational rate, long start, long end)
+    {
+        if (start < 0 || end <= start || end > int.MaxValue || rate.Numerator <= 0 || rate.Denominator <= 0 ||
+            (Int128)end * rate.Denominator * 48000 > (Int128)long.MaxValue * rate.Numerator)
+            throw new ArgumentOutOfRangeException(nameof(end));
+        // The native timeline stores reduced fractions with signed 32-bit components.
+        void Exact(long frame) => KeyTime(new(checked(frame * rate.Denominator), rate.Numerator));
+        Exact(start);
+        Exact(end);
+        Exact(end - start);
+    }
+
+    internal static void CheckTitleGaps(IEnumerable<ClipMove.Span> blocks, Rational rate, long start, long end)
+    {
+        long left = 0, right = long.MaxValue;
+        foreach (var block in blocks)
+        {
+            if (block.End <= start) left = Math.Max(left, block.End);
+            else if (block.Start >= end) right = Math.Min(right, block.Start);
+            else throw new InvalidOperationException("Occupied video track");
+        }
+        if (start > left) CheckTitleRange(rate, 0, start - left);
+        if (right != long.MaxValue && end < right) CheckTitleRange(rate, 0, right - end);
+    }
+
+    /// <summary>Use an unoccupied video range or append one new video track in the same undo step.</summary>
+    public ulong PlaceTitle(ulong sequence, ulong? track, long start, long end, string value)
+    {
+        CheckAccess();
+        CheckTitle(value);
+        var rate = VideoSequences().Single(s => s.Id == sequence).FrameRate;
+        CheckTitleRange(rate, start, end);
+        var lanes = Tracks(sequence).Where(t => t.Media == TrackMedia.Video).ToArray();
+        int index = lanes.Length;
+        if (track.HasValue)
+        {
+            var lane = lanes.Single(t => t.Id == track);
+            if (lane.Locked) throw new InvalidOperationException("Locked video track");
+            CheckTitleGaps(ClipMove.Spans([lane], rate), rate, start, end);
+            index = lane.Index;
+        }
+        SelectSequence(sequence);
+        ReadOnlySpan<byte> label = "Create text clip"u8;
+        fixed (byte* p = label)
+            if (Native.undo_group_begin(p, (nuint)label.Length) == 0)
+                throw new InvalidOperationException("An undo group is already open");
+        ulong clip;
+        try
+        {
+            if (!track.HasValue) AddTrack(TrackMedia.Video);
+            var text = RunEdit(EditOperation.CreateTextFootage, new(), "").primary;
+            var key = "plain_text_in"u8;
+            fixed (byte* p = key)
+                RunEdit(EditOperation.SetNodeTextValue, new() { a = text, element = -1,
+                    input_id = (nint)p, input_id_len = (nuint)key.Length }, value);
+            clip = RunEdit(EditOperation.PlaceTextClip, new() { a = text, in_ts = start, out_ts = end,
+                track_index = (nuint)index }, "").primary;
+        }
+        catch
+        {
+            if (Native.undo_group_abort() == 0) throw new InvalidOperationException("Text rollback failed");
+            throw;
+        }
+        if (Native.undo_group_end() == 0) throw new InvalidOperationException("Text history commit failed");
+        return clip;
+    }
+
+    public (ulong Node, string Text)? Title(EffectGraph graph)
+    {
+        CheckAccess();
+        if (graph.Owner != this) throw new ArgumentException("Different session");
+        var titles = graph.Nodes.Where(n => n.Type == TextType && graph.Chain.Contains(n.Id)).ToArray();
+        if (titles.Length != 1) return null;
+        var node = titles[0].Id;
+        if (Native.editor_text_has_caption_design(session, node) != 0) return null;
+        var field = Parameters(graph, node).Single(p => p.Id == "plain_text_in" && p.Element == -1);
+        return (node, field.Value);
+    }
+
+    public void ReviseTitle(EffectGraph graph, string original, string value)
+    {
+        CheckTitle(value);
+        graph.Validate(this);
+        if (Title(graph) is not { } title || title.Text != original)
+            throw new InvalidOperationException("Text clip changed");
+        SetParameter(graph, title.Node, "plain_text_in", -1, value);
+    }
+}

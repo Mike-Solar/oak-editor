@@ -101,10 +101,18 @@ public sealed unsafe partial class EditorSession
         return new(n / a, d / a);
     }
 
+    private void CheckEditableParameter(EffectGraph graph, ulong node)
+    {
+        graph.Validate(this);
+        if (graph.Nodes.Any(n => n.Id == node && n.Type == TextType) &&
+            Native.editor_text_has_caption_design(session, node) != 0)
+            throw new InvalidOperationException("Edit the caption design instead of plain text parameters");
+    }
+
     public void SetParameter(EffectGraph graph, ulong node, string id, int element, string text,
         Rational? time = null, CurveMode mode = CurveMode.Linear)
     {
-        graph.Validate(this);
+        CheckEditableParameter(graph, node);
         var field = Parameters(graph, node).Single(p => p.Id == id && p.Element == element);
         if (time.HasValue && (!field.Animatable || !Enum.IsDefined(mode)))
             throw new ArgumentException("Invalid keyframe");
@@ -142,7 +150,7 @@ public sealed unsafe partial class EditorSession
 
     public void RemoveKey(EffectGraph graph, ulong node, string id, int element, Rational time)
     {
-        graph.Validate(this);
+        CheckEditableParameter(graph, node);
         var field = Parameters(graph, node).Single(p => p.Id == id && p.Element == element);
         time = KeyTime(time);
         if (!field.Keys.Any(k => k.Time.Equals(time))) throw new ArgumentException("Missing key");

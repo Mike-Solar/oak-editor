@@ -378,12 +378,13 @@ internal sealed partial class Workspace
         {
             UpdateLayout();
             var p = control.TranslatePoint(offset, this) ?? throw new Exception("Detached control");
-            if (control is Button button && command is not ("drop" or "escape" or "reject" or "trim-drop" or "trim-end"))
+            if (command is "effect-drop" or "graph-drop" ||
+                control is Button && command is not ("drop" or "escape" or "reject" or "trim-drop" or "trim-end"))
             {
                 // Layout can already reflect the new clip positions while the compositor's
                 // input scene still targets the previous batch after undo or scrolling.
                 bool Ready() => this.InputHitTest(p) is Visual hit &&
-                    (hit == button || hit.GetVisualAncestors().Contains(button));
+                    (hit == control || hit.GetVisualAncestors().Contains(control));
                 for (int i = 0; i < 120 && !Ready(); i++) await Task.Delay(20);
                 if (!Ready()) throw new Exception($"Input target not ready {command} {this.InputHitTest(p)}");
             }
@@ -763,6 +764,54 @@ internal sealed partial class Workspace
             .OfType<Button>().Single(b => b.Content as string == label);
         var id = selected!.Value.Id;
         CaptionTrack Track(int index) => document.ReadCaptions(id).Tracks[index];
+        Window TextWindow(string name)
+        {
+            if (Avalonia.Application.Current?.ApplicationLifetime is not
+                Avalonia.Controls.ApplicationLifetimes.IClassicDesktopStyleApplicationLifetime desktop)
+                throw new Exception("Desktop lifetime missing");
+            var window = desktop.Windows.Single(w => w.Title == name);
+            window.UpdateLayout();
+            return window;
+        }
+        static Button SubmitText(Window dialog, string label) => dialog.GetVisualDescendants().OfType<Button>()
+            .Single(b => Equals(b.Content, label));
+        static TextBox Body(Window dialog) => dialog.GetVisualDescendants().OfType<TextBox>()
+            .Single(b => Equals(b.Tag, "title"));
+        int initial = document.Tracks(id).Count;
+        Click(addTitle);
+        await Task.Delay(40);
+        var createText = TextWindow(Labels.AddTextClip);
+        Click(SubmitText(createText, Labels.Apply));
+        if (!createText.IsVisible) throw new Exception("Blank text accepted");
+        Click(SubmitText(createText, Labels.Discard));
+        if (document.Tracks(id).Count != initial) throw new Exception("Created a track on cancel");
+        Click(addTitle);
+        await Task.Delay(40);
+        createText = TextWindow(Labels.AddTextClip);
+        Body(createText).Text = "标题 Title";
+        Click(SubmitText(createText, Labels.Apply));
+        UpdateLayout();
+        var block = document.Tracks(id).SelectMany(t => t.Blocks).Single(b => b.IsClip);
+        Inspect(block.Id);
+        UpdateLayout();
+        if (!effectStack.GetVisualDescendants().OfType<TextBox>().Any(b => Equals(b.Tag, "font_size_in")))
+            throw new Exception("No text style controls");
+        var clipButton = timeline.GetVisualDescendants().OfType<Button>().Single(b =>
+            b.Parent is Canvas && b.Content is TextBlock && b.Width > 100);
+        using var pointer = new Pointer(4, PointerType.Mouse, true);
+        var point = clipButton.TranslatePoint(new Point(20, 20), this)!.Value;
+        clipButton.RaiseEvent(new PointerPressedEventArgs(clipButton, pointer, this, point, 0,
+            new(RawInputModifiers.LeftMouseButton, PointerUpdateKind.LeftButtonPressed), KeyModifiers.None, 2));
+        await Task.Delay(40);
+        var editText = TextWindow(Labels.EditTextClip);
+        if (Body(editText).Text != "标题 Title") throw new Exception("Original text");
+        Body(editText).Text = "修改";
+        Click(SubmitText(editText, Labels.Apply));
+        if (document.Title(document.Graph(id, block.Id))?.Text != "修改") throw new Exception("Revise title");
+        Click(undo);
+        if (document.Title(document.Graph(id, block.Id))?.Text != "标题 Title") throw new Exception("Undo title edit");
+        Click(undo);
+        if (document.Tracks(id).Count != initial) throw new Exception("Undo title creation");
         Click(addCaptionTrack);
         Click(addCaptionTrack);
         UpdateLayout();

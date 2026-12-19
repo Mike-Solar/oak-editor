@@ -327,7 +327,7 @@ internal sealed partial class Workspace : Window
         apply.IsEnabled = value.HasValue;
         var length = value.HasValue ? document.Length(seq.Id) : default;
         var captions = value.HasValue ? document.ReadCaptions(seq.Id) : null;
-        addVideo.IsEnabled = addAudio.IsEnabled = split.IsEnabled = value.HasValue;
+        addTitle.IsEnabled = addVideo.IsEnabled = addAudio.IsEnabled = split.IsEnabled = value.HasValue;
         RefreshGraph();
         FillCaptions(value, captions);
         timeline.Load(value, value.HasValue ? document.Tracks(seq.Id) : [], length, captions);

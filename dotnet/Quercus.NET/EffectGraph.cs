@@ -31,6 +31,7 @@ public sealed class EffectGraph
     public IReadOnlyList<ulong> Chain { get; }
     public bool Locked { get; }
     public IReadOnlyList<ulong> Effects { get; }
+    internal int SourceOffset { get; }
 
     internal EffectGraph(EditorSession owner, ulong sequence, ulong clip, long revision, bool locked,
         GraphNode[] nodes, GraphEdge[] edges, ulong[] chain)
@@ -44,7 +45,13 @@ public sealed class EffectGraph
         Edges = Array.AsReadOnly(edges);
         Chain = Array.AsReadOnly(chain);
         var editable = nodes.Where(n => n.Role == GraphRole.Effect && n.CanStack && !n.Protected).Select(n => n.Id).ToHashSet();
-        Effects = Array.AsReadOnly(chain.Where(editable.Contains).ToArray());
+        var generators = nodes.Where(n => n.Type == EditorSession.TextType).Select(n => n.Id).ToHashSet();
+        // Quercus counts text3 in stack positions because it has a primary input.
+        // Keep it in the graph but never expose it for deletion or bypass.
+        var stack = chain.Where(editable.Contains).ToArray();
+        int source = Array.FindLastIndex(stack, generators.Contains);
+        SourceOffset = source + 1;
+        Effects = Array.AsReadOnly(stack[SourceOffset..]);
     }
 
     internal void Validate(EditorSession editor)
@@ -193,7 +200,7 @@ public sealed unsafe partial class EditorSession
         graph.Validate(this);
         if (!VideoEffects().Any(t => t.Id == type))
             throw new ArgumentException("Expected a stackable video effect", nameof(type));
-        return RunEdit(EditOperation.EffectInsert, new() { a = graph.Clip, track_index = (nuint)graph.Effects.Count }, type).primary;
+        return RunEdit(EditOperation.EffectInsert, new() { a = graph.Clip, track_index = (nuint)(graph.SourceOffset + graph.Effects.Count) }, type).primary;
     }
 
     public void ChangeEffect(EffectGraph graph, ulong id, EditOperation op, int index = 0, bool enabled = true)
@@ -206,7 +213,7 @@ public sealed unsafe partial class EditorSession
             RunEdit(op, new() { a = graph.Clip, b = id }, "");
         else if (op == EditOperation.EffectMove && index >= 0 && index < graph.Effects.Count)
         {
-            RunEdit(op, new() { a = graph.Clip, b = id, track_index = (nuint)index }, "");
+            RunEdit(op, new() { a = graph.Clip, b = id, track_index = (nuint)(graph.SourceOffset + index) }, "");
         }
         else throw new ArgumentException("Invalid effect operation");
     }

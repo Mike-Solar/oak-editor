@@ -24,6 +24,7 @@ internal sealed partial class Workspace
     {
         foreach (var field in document.Parameters(view, node.Id))
         {
+            if (field.Id == "plain_text_in" && node.Type == "org.olivevideoeditor.Olive.text3") continue;
             string label = field.Element < 0 ? field.Label : $"{field.Label} [{field.Element}]";
             var box = new TextBox { Text = field.Value, Width = 172, Tag = field.Id };
             var check = new CheckBox { IsChecked = field.Value == "1" };

@@ -57,6 +57,13 @@ public sealed class ProjectDocument : IDisposable
     public Task<float[]> MixAsync(ulong id, long start, int frames, CancellationToken cancel) =>
         Track(session.MixAsync(id, start, frames, cancel));
 
+    public void PlaceTitle(ulong sequence, ulong? track, long start, long end, string value) =>
+        Change(() => session.PlaceTitle(sequence, track, start, end, value));
+
+    public (ulong Node, string Text)? Title(EffectGraph graph) => session.Title(graph);
+    public void ReviseTitle(EffectGraph graph, string original, string value) =>
+        Change(() => session.ReviseTitle(graph, original, value));
+
     public Captions ReadCaptions(ulong sequence) => session.ReadCaptions(sequence);
     public void ReplaceCaptions(ulong sequence, Captions before, Captions after) =>
         Change(() => session.ReplaceCaptions(sequence, before, after));

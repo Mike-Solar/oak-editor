@@ -31,7 +31,7 @@ internal sealed partial class TimelineView : DockPanel
     private Captions? captions;
     internal event Action<Guid>? OpenCue;
 
-    public TimelineView(ProjectDocument document, Action<long> seek, Button addVideo, Button addAudio, Button addCaptionTrack, Button split)
+    public TimelineView(ProjectDocument document, Action<long> seek, Button addVideo, Button addAudio, Button addCaptionTrack, Button split, Button addTitle)
     {
         this.project = document;
         this.seek = seek;
@@ -39,7 +39,7 @@ internal sealed partial class TimelineView : DockPanel
         var tools = new StackPanel
         {
             Orientation = Orientation.Horizontal, Spacing = 6,
-            Children = { addVideo, addAudio, addCaptionTrack, split, magnet, ZoomButton("−", Labels.ZoomOut, .5), ZoomButton("+", Labels.ZoomIn, 2), scale }
+            Children = { addVideo, addAudio, addCaptionTrack, split, addTitle, magnet, ZoomButton("−", Labels.ZoomOut, .5), ZoomButton("+", Labels.ZoomIn, 2), scale }
         };
         SetDock(tools, Dock.Top);
         Children.Add(tools);

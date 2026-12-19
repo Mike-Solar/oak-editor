@@ -34,7 +34,7 @@ internal sealed partial class Workspace
             }, x, top);
             var name = new TextBlock { Text = node.Label, Width = width - 28, TextTrimming = TextTrimming.CharacterEllipsis };
             ToolTip.SetTip(name, node.Type);
-            if (view.Effects.Contains(node.Id))
+            if (view.Effects.Contains(node.Id) || parameterTargets.ContainsKey(node.Id))
             {
                 var jump = ActionButton(node.Label + "  ↗", () => JumpToParameters(node.Id), Labels.EditParameters);
                 jump.MaxWidth = width - 16;

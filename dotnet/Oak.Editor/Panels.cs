@@ -136,10 +136,12 @@ internal sealed partial class Workspace
         top.Children.Add(left);
         top.Children.Add(monitors);
         top.Children.Add(right);
+        addTitle = ActionButton(Labels.AddTextClip, () => TextDialog(null, ""));
         addVideo = ActionButton(Labels.NewVideo, () => AddTrack(TrackMedia.Video));
         addAudio = ActionButton(Labels.NewAudio, () => AddTrack(TrackMedia.Audio));
         split = ActionButton(Labels.Split, SplitTargets, "Ctrl+K");
-        timeline = new(document, frame => sequenceViewer.Seek(frame), addVideo, addAudio, addCaptionTrack, split);
+        timeline = new(document, frame => sequenceViewer.Seek(frame), addVideo, addAudio, addCaptionTrack, split, addTitle);
+        timeline.EditTitle += OpenTitle;
         timeline.OpenCue += id => Try(() => OpenCaption(id));
         timeline.Inspect += id => Try(() => Inspect(id));
         timeline.CommitTrim += (plan, frame) => Try(() => Change(() => document.Trim(plan, frame)));

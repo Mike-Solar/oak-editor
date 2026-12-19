@@ -21,6 +21,8 @@ public enum EditOperation : uint
     CreateSequence = 5,
     SetSequenceParameters = 6,
     CreateFolder = 8,
+    CreateTextFootage = 9,
+    PlaceTextClip = 16,
     ImportFootage = 10,
     MarkerAdd = 38,
     PlaceFootageClip = 14,
@@ -363,6 +365,8 @@ internal static unsafe partial class Native
     internal static partial byte render_gpu_shutdown();
     [LibraryImport("quercus_engine", EntryPoint = "quercus_render_manager_shutdown")]
     internal static partial void render_manager_shutdown();
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_render_textengine_install")]
+    internal static partial void render_textengine_install();
     [LibraryImport("quercus_engine", EntryPoint = "quercus_editor_add_ref")]
     internal static partial void editor_add_ref(SessionHandle session);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_editor_proxy_status")]
@@ -481,6 +485,8 @@ internal static unsafe partial class Native
     internal static partial int editor_preview_subtitles_v1(byte* doc, nuint doc_len, byte* data, nuint data_len, byte* ext, nuint ext_len, int tb_num, int tb_den, byte* buf, nuint buf_len);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_editor_serialize_subtitles_v1")]
     internal static partial int editor_serialize_subtitles_v1(byte* doc, nuint doc_len, nuint track_index, byte* ext, nuint ext_len, int tb_num, int tb_den, uint width, uint height, byte* buf, nuint buf_len);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_editor_text_has_caption_design")]
+    internal static partial int editor_text_has_caption_design(SessionHandle session, ulong node);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_editor_multicam_clip_at")]
     internal static partial ulong editor_multicam_clip_at(SessionHandle session, ulong sequence, Rational time);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_editor_multicam_state")]

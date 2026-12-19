@@ -20,6 +20,7 @@ internal sealed partial class TimelineView
     private bool moved;
     private long? previewDelta;
     internal event Action<ulong?>? Inspect;
+    internal event Func<ulong, bool>? EditTitle;
     internal event Action<ClipMove, long>? CommitMove;
     internal event Action<ClipTrim, long>? CommitTrim;
     internal event Action<string>? MoveError;
@@ -88,6 +89,11 @@ internal sealed partial class TimelineView
             if (current is not ulong seq || drag != null || !e.GetCurrentPoint(lanes).Properties.IsLeftButtonPressed)
                 return;
             bool additive = (e.KeyModifiers & (KeyModifiers.Control | KeyModifiers.Shift)) != 0;
+            if (!additive && e.ClickCount == 2 && EditTitle?.Invoke(id) == true)
+            {
+                e.Handled = true;
+                return;
+            }
             var edge = additive ? null : Edge(e.GetPosition(button).X);
             try
             {

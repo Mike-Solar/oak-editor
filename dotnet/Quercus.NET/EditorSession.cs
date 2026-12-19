@@ -39,6 +39,7 @@ public sealed unsafe partial class EditorSession : IDisposable
         if (address == 0) throw new InvalidDataException($"Cannot open project ({versionInfo})");
         VersionInfo = versionInfo;
         session = new(address);
+        Native.render_textengine_install();
         project = new(Native.editor_project(session));
         if (project.IsInvalid)
         {

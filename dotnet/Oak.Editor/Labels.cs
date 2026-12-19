@@ -92,6 +92,9 @@ internal static class Labels
         "Enter text, a nonnegative start frame and a positive duration";
     public static string[] Anchors => Chinese ? ["左上", "上中", "右上", "左中", "中心", "右中", "左下", "下中", "右下"] :
         ["Top left", "Top center", "Top right", "Middle left", "Center", "Middle right", "Bottom left", "Bottom center", "Bottom right"];
+    public static string AddTextClip => Chinese ? "添加文字片段" : "Add text clip";
+    public static string EditTextClip => Chinese ? "编辑文字片段" : "Edit text clip";
+    public static string InvalidTitle => Chinese ? "请填写文字和有效的帧范围" : "Enter text and a valid frame range";
     public static string NewVideo => Chinese ? "新建视频轨" : "Add video track";
     public static string NewAudio => Chinese ? "新建音频轨" : "Add audio track";
     public static string Target => Chinese ? "选择切割目标轨 (Ctrl+K)" : "Target track for split (Ctrl+K)";

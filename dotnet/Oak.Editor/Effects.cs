@@ -67,6 +67,14 @@ internal sealed partial class Workspace
         }
         var nodes = view.Nodes.ToDictionary(n => n.Id);
         effectStack.Children.Add(new TextBlock { Text = nodes[view.Clip].Label, FontWeight = FontWeight.Bold });
+        if (document.Title(view) is { } text)
+        {
+            var edit = ActionButton(Labels.EditTextClip, () => TextDialog(view, text.Text));
+            edit.IsEnabled = !view.Locked;
+            effectStack.Children.Add(edit);
+            parameterTargets[text.Node] = edit;
+            AddParameters(view, nodes[text.Node]);
+        }
         foreach (var id in view.Effects)
         {
             var node = nodes[id];
