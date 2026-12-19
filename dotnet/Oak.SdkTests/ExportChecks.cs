@@ -11,7 +11,7 @@ internal static class ExportChecks
         }
     }
 
-    internal static void Run(string source, string destination)
+    internal static void Run(string source, string destination, string? proxyFixture)
     {
         try
         {
@@ -51,6 +51,32 @@ internal static class ExportChecks
             work.GetAwaiter().GetResult();
             Expect<IOException>(() => session.ExportAsync(sequence, video, ExportPreset.H264, true));
             session.ExportAsync(sequence, destination + ".wav", ExportPreset.Wave, false).GetAwaiter().GetResult();
+            if (proxyFixture != null)
+            {
+                var cache = Directory.CreateTempSubdirectory("oak-export-proxy-");
+                try
+                {
+                    session.GenerateProxyAsync(footage.Id, cache.FullName).GetAwaiter().GetResult();
+                    var proxy = session.Proxy(footage.Id);
+                    if (!proxy.Enabled || proxy.State != ProxyState.Ready ||
+                        !Path.GetFullPath(proxy.Path).StartsWith(cache.FullName + Path.DirectorySeparatorChar, StringComparison.Ordinal))
+                        throw new Exception("Missing private proxy");
+                    File.Copy(proxyFixture, proxy.Path, true);
+                    void CheckBluePreview()
+                    {
+                        var frame = session.RenderAsync(sequence, new(1, 30), 640, 360).GetAwaiter().GetResult();
+                        var rgb = frame.Pixels.Span;
+                        if (!session.Proxy(footage.Id).Enabled || !float.IsFinite(rgb[0]) ||
+                            !float.IsFinite(rgb[2]) || rgb[2] <= rgb[0] + .06)
+                            throw new Exception("Expected the blue proxy in preview");
+                    }
+                    CheckBluePreview();
+                    session.ExportAsync(sequence, destination + "-proxy.mp4", ExportPreset.H264, false).GetAwaiter().GetResult();
+                    session.ExportAsync(sequence, destination + "-proxy.wav", ExportPreset.Wave, false).GetAwaiter().GetResult();
+                    CheckBluePreview();
+                }
+                finally { cache.Delete(true); }
+            }
             Console.WriteLine("EXPORT_OK");
         }
         finally { if (!EngineLifetime.Shutdown()) throw new Exception("Shutdown after export"); }

@@ -3,7 +3,7 @@ using Quercus;
 using System.Runtime.InteropServices;
 
 if (args is ["--exchange", var sourceFile, var exchangeFile]) { ExchangeChecks.Run(sourceFile, exchangeFile); return; }
-if (args is ["--export", var exportSource, var destination]) { ExportChecks.Run(exportSource, destination); return; }
+if (args is ["--export", var exportSource, var destination, .. var remaining] && remaining.Length <= 1) { ExportChecks.Run(exportSource, destination, remaining.SingleOrDefault()); return; }
 if (args is ["--shadertoy", var shaderWorker]) { OpenFxChecks.Shadertoy(shaderWorker); return; }
 if (args is ["--ofx", var worker]) { OpenFxChecks.Run(worker); return; }
 if (args is ["--layout"]) { Layout.Print(); return; }

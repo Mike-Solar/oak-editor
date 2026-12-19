@@ -61,12 +61,23 @@ for i in range(30):
     else:
         assert max(green) < 60, ("unexpected caption", i)
 
-for file in (video, audio):
+proxy_video = str(base) + "-proxy.mp4"
+original = decode(proxy_video, "-pix_fmt", "rgb24", "-f", "rawvideo")
+assert len(original) == 30 * frame
+for i in range(30):
+    r, g, b = original[i * frame:i * frame + 3]
+    assert r > 190 and max(g, b) < 40, ("proxy leaked into export", i, r, g, b)
+
+for file in (video, audio, proxy_video, str(base) + "-proxy.wav"):
     samples = array.array("f", decode(file, "-vn", "-ac", "1", "-ar", "48000", "-f", "f32le"))
     if sys.byteorder == "big":
         samples.byteswap()
     assert 48000 <= len(samples) < 49024 and max(samples) > .04
     crossings = sum(a <= 0 < b for a, b in zip(samples[4800:43200], samples[4801:43201]))
     assert abs(crossings - 352) < 3, crossings
+    for start in range(0, 48000, 4800):
+        window = samples[start:start + 4800]
+        cycles = sum(a <= 0 < b for a, b in zip(window, window[1:]))
+        assert abs(cycles - 44) < 3, (file, start, cycles)
 assert not list(base.parent.glob(".oak-export-*"))
 print("EXPORT_CONTENT_OK")
