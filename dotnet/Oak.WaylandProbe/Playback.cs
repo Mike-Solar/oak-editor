@@ -1,0 +1,178 @@
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using Quercus;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Controls.ApplicationLifetimes;
+using Avalonia.Threading;
+using Avalonia.Wayland;
+
+internal sealed class Loop : IDisposable
+{
+    private readonly VideoFrame[] frames = new VideoFrame[12];
+    private readonly FrameStream? stream;
+    public bool Prepare(int tick) => stream?.Prepare(tick) ?? true;
+    public (VideoFrame Frame, int Slot) Next(int tick) => stream is null
+        ? (frames[tick % frames.Length], tick % frames.Length)
+        : (stream.Next(tick), -1 - tick % 3);
+    public readonly int Width, Height;
+
+    public Loop(int fps, bool streaming)
+    {
+        Width = fps == 30 ? 1920 : 3840;
+        Height = fps == 30 ? 1080 : 2160;
+        if (streaming)
+        {
+            stream = new FrameStream(fps);
+            return;
+        }
+        using var decoder = new VideoDecoder($"artifacts/play-{fps}.mkv");
+        try
+        {
+            for (int i = 0; i < frames.Length; i++)
+            {
+                var frame = frames[i] = decoder.DecodeRgbaFloat(new Rational(i, fps));
+                frame.ReadPixels((data, _) =>
+                {
+                    if (frame.Width != Width || frame.Height != Height ||
+                        Math.Round(data[0] * 1023) != 80 + i * 24)
+                        throw new InvalidDataException($"Invalid frame {i}");
+                });
+            }
+        }
+        catch { Dispose(); throw; }
+    }
+
+    public void Dispose()
+    {
+        stream?.Dispose();
+        foreach (var frame in frames) frame?.Dispose();
+    }
+}
+
+internal sealed partial class Playback : Application
+{
+    private sealed partial class Gpu : IWaylandSubsurfaceRenderer
+    {
+        [LibraryImport("oakgpu")] private static partial nint gpu_open(nint display, nint surface);
+        [LibraryImport("oakgpu")] private static partial int gpu_close(nint handle);
+        [LibraryImport("oakgpu")] private static partial int gpu_draw(nint handle, int index, nint data, int stride, int w, int h);
+        private readonly nint handle;
+        private readonly Playback owner;
+        public Gpu(Playback owner, nint display, nint surface)
+        {
+            this.owner = owner;
+            handle = gpu_open(display, surface);
+            if (handle == 0) throw new InvalidOperationException("Vulkan setup failed");
+            Console.WriteLine($"attach {Interlocked.Increment(ref owner.opens)}");
+        }
+        public PixelSize GetBufferSize(PixelSize suggestedSize) => new(clip.Width, clip.Height);
+        public bool CommitsSurface => true;
+        public unsafe void Draw(PixelSize size)
+        {
+            int tick = Volatile.Read(ref owner.tick);
+            var (f, index) = clip.Next(tick);
+            long start = Stopwatch.GetTimestamp();
+            int result = -1;
+            f.ReadPixels((data, stride) =>
+            {
+                fixed (float* p = data)
+                    result = gpu_draw(handle, index, (nint)p, stride * sizeof(float), clip.Width, clip.Height);
+            });
+            if (result == 1) return; // Replayed on the next connection.
+            if (result != 0) throw new InvalidOperationException($"Vulkan frame error {result}");
+            double ms = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+            if (ms > 100) Console.Error.WriteLine($"{DateTime.UtcNow:O} slow GPU submission tick={tick} ms={ms:F1}");
+            if (tick > fps * 2) owner.timings.Add(ms);
+            Interlocked.Increment(ref owner.drawn);
+            Volatile.Write(ref owner.completed, tick);
+        }
+        public void Dispose()
+        {
+            Interlocked.Add(ref owner.presented, gpu_close(handle));
+            Console.WriteLine($"detach {Interlocked.Increment(ref owner.closes)}");
+        }
+    }
+
+    private static Loop clip = null!;
+    private static int fps, seconds;
+    private static bool finished;
+    private readonly List<double> timings = new();
+    private int opens, closes, presented, drawn, tick, completed = -1;
+
+    internal static int Run(int rate, int duration, bool streaming)
+    {
+        if (rate is not (30 or 60) || duration is < 3 or > 7200) return 2;
+        fps = rate;
+        seconds = duration;
+        clip = new Loop(fps, streaming);
+        int status = AppBuilder.Configure<Playback>().UseWayland().UseSkia().UseHarfBuzz()
+            .StartWithClassicDesktopLifetime([]);
+        return finished ? status : 1;
+    }
+
+    public override void OnFrameworkInitializationCompleted()
+    {
+        if (ApplicationLifetime is not IClassicDesktopStyleApplicationLifetime desktop)
+            throw new InvalidOperationException();
+        var surface = new WaylandSubsurfaceControl((d, s) => new Gpu(this, d, s));
+        var window = new Window { Title = "Oak GPU playback", Width = 720, Height = 405, Content = surface };
+        desktop.MainWindow = window;
+        bool failed = false;
+        surface.Failed += e => { failed = true; Console.Error.WriteLine(e); };
+        window.ScalingChanged += (_, _) => Console.WriteLine($"scale={window.RenderScaling} frames={drawn}");
+        window.Opened += (_, _) =>
+        {
+            var clock = Stopwatch.StartNew();
+            int lastReport = 0;
+            bool draining = false, started = false;
+            long previous = Stopwatch.GetTimestamp();
+            DispatcherTimer.Run(() =>
+            {
+                double gap = Stopwatch.GetElapsedTime(previous).TotalMilliseconds;
+                previous = Stopwatch.GetTimestamp();
+                if (!started && !failed)
+                {
+                    if (Volatile.Read(ref completed) < 0 && clock.Elapsed.TotalSeconds < 8) return true;
+                    failed = Volatile.Read(ref completed) < 0;
+                    Console.WriteLine($"startup_ms={clock.Elapsed.TotalMilliseconds:F1}");
+                    clock.Restart();
+                    started = true;
+                }
+                if (gap > 100) Console.Error.WriteLine($"{DateTime.UtcNow:O} UI timer gap_ms={gap:F1}");
+                int next = (int)(clock.Elapsed.TotalSeconds * fps);
+                if (next >= (lastReport + 1) * fps)
+                {
+                    lastReport = next / fps;
+                    if (lastReport <= 10 || lastReport % 15 == 0)
+                        Console.WriteLine($"t={lastReport} draws={drawn} tick={completed} scale={window.RenderScaling}");
+                }
+                if (!draining && (failed || next >= seconds * fps))
+                {
+                    draining = true;
+                    window.Content = null;
+                    return true;
+                }
+                if (draining)
+                {
+                    if (Volatile.Read(ref closes) != Volatile.Read(ref opens)) return true;
+                    timings.Sort();
+                    double p95 = timings.Count > 0 ? timings[timings.Count * 95 / 100] : -1;
+                    Console.WriteLine($"end frames={drawn} presented={presented} elapsed={clock.Elapsed.TotalSeconds:F3} p95={p95:F3}ms opens={opens} closes={closes}");
+                    bool ok = !failed && opens > 0 && presented > seconds * fps * .8;
+                    clip.Dispose();
+                    finished = true;
+                    desktop.Shutdown(ok ? 0 : 1);
+                    return false;
+                }
+                if (next > tick && Volatile.Read(ref completed) >= tick && clip.Prepare(next))
+                {
+                    Volatile.Write(ref tick, next);
+                    surface.RequestFrame();
+                }
+                return true;
+            }, TimeSpan.FromMilliseconds(2));
+        };
+        base.OnFrameworkInitializationCompleted();
+    }
+}

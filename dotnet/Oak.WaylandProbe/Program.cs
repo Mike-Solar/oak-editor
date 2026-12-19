@@ -33,14 +33,15 @@ internal sealed partial class Plane : IWaylandSubsurfaceRenderer
         Interlocked.Increment(ref stats.Opened);
     }
 
-    public unsafe PixelSize Draw(PixelSize size)
+    public PixelSize GetBufferSize(PixelSize suggestedSize) => new(1024, 32);
+    public bool CommitsSurface => false;
+    public unsafe void Draw(PixelSize size)
     {
         fixed (byte* ptr = pixels)
             if (plane_draw(handle, ptr) < 0) throw new InvalidOperationException("Frame submission failed");
         Volatile.Write(ref stats.Width, size.Width);
         Console.WriteLine($"draw {size.Width}x{size.Height}");
         Interlocked.Increment(ref stats.Frames);
-        return new PixelSize(1024, 32);
     }
 
     public void Dispose()
@@ -129,5 +130,6 @@ internal sealed class Probe : Application
     }
 
     public static int Main(string[] args) =>
+        args is ["play" or "stream", var fps, var seconds] ? Playback.Run(int.Parse(fps), int.Parse(seconds), args[0] == "stream") :
         AppBuilder.Configure<Probe>().UseWayland().UseSkia().UseHarfBuzz().StartWithClassicDesktopLifetime(args);
 }

@@ -12,10 +12,10 @@ index 8783db8..d3dc32a 100644
      /// Sets the cursor and refreshes the pointer cursor if this surface is focused.
 diff --git a/src/Avalonia.Wayland/Server/Persistent/WSurface.Subsurfaces.cs b/src/Avalonia.Wayland/Server/Persistent/WSurface.Subsurfaces.cs
 new file mode 100644
-index 0000000..ec24777
+index 0000000..7f77ab6
 --- /dev/null
 +++ b/src/Avalonia.Wayland/Server/Persistent/WSurface.Subsurfaces.cs
-@@ -0,0 +1,119 @@
+@@ -0,0 +1,122 @@
 +using System;
 +using System.Collections.Generic;
 +using NWayland.Protocols.Viewporter;
@@ -93,7 +93,8 @@ index 0000000..ec24777
 +            var r = state.Bounds;
 +            child.Role!.SetPosition(r.X, r.Y);
 +            child.Viewport!.SetDestination(r.Width, r.Height);
-+            var size = child.Renderer!.Draw(PixelSize.FromSize(state.FullSize, state.Scale));
++            var suggested = PixelSize.FromSize(state.FullSize, state.Scale);
++            var size = child.Renderer!.GetBufferSize(suggested);
 +            if (size.Width <= 0 || size.Height <= 0)
 +                throw new InvalidOperationException("Renderer returned an empty buffer");
 +            var crop = state.Crop;
@@ -105,7 +106,9 @@ index 0000000..ec24777
 +            if (w <= 0 || h <= 0)
 +                throw new InvalidOperationException("Empty viewport source");
 +            child.Viewport.SetSource(new(x), new(y), new(w), new(h));
-+            child.Surface.Commit();
++            child.Renderer.Draw(suggested);
++            if (!child.Renderer.CommitsSurface)
++                child.Surface.Commit();
 +        }
 +        catch (Exception e)
 +        {
@@ -173,8 +176,22 @@ index 8378b82..d4fc69c 100644
          Outputs.Clear();
          LastPreferredBufferScale = null;
          PreferredFractionalScale = null;
+diff --git a/src/Avalonia.Wayland/Server/Transient/WaylandCursorManager.cs b/src/Avalonia.Wayland/Server/Transient/WaylandCursorManager.cs
+index 5e1c9a5..651c7d0 100644
+--- a/src/Avalonia.Wayland/Server/Transient/WaylandCursorManager.cs
++++ b/src/Avalonia.Wayland/Server/Transient/WaylandCursorManager.cs
+@@ -85,7 +85,8 @@ partial class WaylandCursorManager : IDisposable
+         }
+
+         var surface = _compositor.CreateSurface(null);
+-        var wlBuffer =  WlBuffer.Import(this._display, null, buffer, true, null);
++        // libwayland-cursor owns these proxies until wl_cursor_theme_destroy.
++        var wlBuffer = WlBuffer.Import(_display, null, buffer, false, null);
+         surface.Attach(wlBuffer, 0, 0);
+         surface.Commit();
+
 diff --git a/src/Avalonia.Wayland/Server/Transient/WaylandGlobals.cs b/src/Avalonia.Wayland/Server/Transient/WaylandGlobals.cs
-index 994ff92..c3098cb 100644
+index 994ff92..acc6cb6 100644
 --- a/src/Avalonia.Wayland/Server/Transient/WaylandGlobals.cs
 +++ b/src/Avalonia.Wayland/Server/Transient/WaylandGlobals.cs
 @@ -26,6 +26,7 @@ class WaylandGlobals
@@ -193,12 +210,20 @@ index 994ff92..c3098cb 100644
          Viewporter = Bind<WpViewporter>(1, 1, null);
          TextInputManagerV3 = Bind<ZwpTextInputManagerV3>(1, 1, null);
          XdgExporter = Bind<ZxdgExporterV2>(1, 1, null);
+@@ -196,6 +198,7 @@ class WaylandGlobals
+     public void Dispose()
+     {
+         InputDispatcher.Dispose();
++        CursorManager.Dispose();
+         Worker.PlatformGraphics.Reset();
+     }
+ }
 diff --git a/src/Avalonia.Wayland/WaylandSubsurfaceControl.cs b/src/Avalonia.Wayland/WaylandSubsurfaceControl.cs
 new file mode 100644
-index 0000000..8f9369d
+index 0000000..35fcd17
 --- /dev/null
 +++ b/src/Avalonia.Wayland/WaylandSubsurfaceControl.cs
-@@ -0,0 +1,133 @@
+@@ -0,0 +1,136 @@
 +using System;
 +using System.Collections.Generic;
 +using Avalonia.Controls;
@@ -210,7 +235,7 @@ index 0000000..8f9369d
 +
 +/// <summary>
 +/// Renderer owned by one child surface on the Wayland worker. Attach a buffer
-+/// and damage it in Draw. The backend commits it. Do not dispatch the parent's
++/// and damage it in Draw. Do not dispatch the parent's
 +/// queue, dispose borrowed pointers, or access UI objects from these callbacks.
 +/// The factory, Draw and Dispose must never synchronously wait for the UI
 +/// thread or change GL state or the current context, even temporarily.
@@ -218,7 +243,10 @@ index 0000000..8f9369d
 +public interface IWaylandSubsurfaceRenderer : IDisposable
 +{
 +    /// <summary>Return the actual attached buffer size at buffer scale one.</summary>
-+    PixelSize Draw(PixelSize suggestedSize);
++    PixelSize GetBufferSize(PixelSize suggestedSize);
++    /// <summary>True when Draw commits the surface, as Vulkan WSI does.</summary>
++    bool CommitsSurface { get; }
++    void Draw(PixelSize suggestedSize);
 +}
 +
 +internal sealed record SubsurfaceState(PixelRect Bounds, Rect Crop, Size FullSize, double Scale,

@@ -1,0 +1,167 @@
+// Standalone Vulkan presentation probe, invoked only on Avalonia's Wayland worker.
+#define _POSIX_C_SOURCE 200809L
+#define VK_USE_PLATFORM_WAYLAND_KHR
+#include <libplacebo/vulkan.h>
+#include <libplacebo/renderer.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include "feedback.h"
+#include "timings.h"
+#include "half.h"
+
+enum { capacity = 12 };
+struct gpu_plane {
+    struct feedback feedback;
+    pl_log log;
+    pl_vk_inst instance;
+    VkSurfaceKHR surface;
+    pl_vulkan vk;
+    pl_swapchain swap;
+    pl_renderer renderer;
+    pl_tex frames[capacity];
+    pl_buf staging[3];
+    struct histogram transfer, acquire, render, submit, shader;
+    unsigned next_slot;
+    bool half;
+    int logged;
+};
+
+unsigned gpu_close(struct gpu_plane *p) {
+    if (!p) return 0;
+    unsigned count = feedback_close(&p->feedback);
+    if (p->vk) {
+        for (int i = 0; i < 3; i++) pl_buf_destroy(p->vk->gpu, &p->staging[i]);
+        pl_renderer_destroy(&p->renderer);
+        for (int i = 0; i < capacity; i++) pl_tex_destroy(p->vk->gpu, &p->frames[i]);
+        pl_swapchain_destroy(&p->swap);
+        pl_vulkan_destroy(&p->vk);
+    }
+    if (p->surface) vkDestroySurfaceKHR(p->instance->instance, p->surface, NULL);
+    pl_vk_inst_destroy(&p->instance);
+    pl_log_destroy(&p->log);
+    report("upload_cpu", &p->transfer);
+    report("acquire_cpu", &p->acquire);
+    report("render_cpu", &p->render);
+    report("submit_cpu", &p->submit);
+    report("last_shader_gpu", &p->shader);
+    free(p);
+    return count;
+}
+
+struct gpu_plane *gpu_open(struct wl_display *display, struct wl_surface *surface) {
+    struct gpu_plane *p = calloc(1, sizeof *p);
+    if (!p) return NULL;
+    if (!feedback_init(&p->feedback, display, surface)) goto fail;
+    p->log = pl_log_create(PL_API_VER, pl_log_params(.log_cb = pl_log_simple, .log_level = PL_LOG_WARN));
+    const char *ext[] = {VK_KHR_SURFACE_EXTENSION_NAME, VK_KHR_WAYLAND_SURFACE_EXTENSION_NAME,
+                         VK_EXT_SWAPCHAIN_COLOR_SPACE_EXTENSION_NAME};
+    p->instance = pl_vk_inst_create(p->log, pl_vk_inst_params(.extensions = ext, .num_extensions = 3));
+    if (!p->instance) goto fail;
+    VkWaylandSurfaceCreateInfoKHR info = {.sType = VK_STRUCTURE_TYPE_WAYLAND_SURFACE_CREATE_INFO_KHR,
+                                         .display = display, .surface = surface};
+    if (vkCreateWaylandSurfaceKHR(p->instance->instance, &info, NULL, &p->surface) != VK_SUCCESS) goto fail;
+    p->vk = pl_vulkan_create(p->log, pl_vulkan_params(.instance = p->instance->instance, .surface = p->surface));
+    if (!p->vk) goto fail;
+    VkPhysicalDeviceProperties props;
+    vkGetPhysicalDeviceProperties(p->vk->phys_device, &props);
+    fprintf(stderr, "GPU %s\n", props.deviceName);
+    if (props.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU) goto fail;
+    p->half = __builtin_cpu_supports("f16c") && __builtin_cpu_supports("avx");
+    if (p->half && !verify_half()) goto fail;
+    fprintf(stderr, "transfer_bits=%d\n", p->half ? 16 : 32);
+    p->renderer = pl_renderer_create(p->log, p->vk->gpu);
+    p->swap = pl_vulkan_create_swapchain(p->vk, pl_vulkan_swapchain_params(
+        .surface = p->surface, .present_mode = VK_PRESENT_MODE_FIFO_KHR, .color_bits = 10));
+    if (!p->renderer || !p->swap) goto fail;
+    pl_swapchain_colorspace_hint(p->swap, &pl_color_space_hdr10);
+    return p;
+fail:
+    gpu_close(p);
+    return NULL;
+}
+
+static int draw(struct gpu_plane *p, int index, const float *data, int stride, int width, int height) {
+    bool stream = index < 0;
+    if (index < -3 || index >= capacity || width <= 0 || height <= 0 || stride < width * 16) return -1;
+    if (stream) index = -1 - index;
+    pl_gpu gpu = p->vk->gpu;
+    uint64_t start = timestamp();
+    bool upload = stream || !p->frames[index];
+    if (!p->frames[index]) {
+        int bits = p->half ? 16 : 32;
+        pl_fmt format = pl_find_fmt(gpu, PL_FMT_FLOAT, 4, bits, bits, PL_FMT_CAP_SAMPLEABLE);
+        if (!format) return -2;
+        p->frames[index] = pl_tex_create(gpu, pl_tex_params(.w = width, .h = height, .format = format,
+                                                            .sampleable = true, .host_writable = true));
+        if (!p->frames[index]) return -3;
+    }
+    if (upload) {
+        if (p->half && width % 2) return -3;
+        size_t pitch = p->half ? (size_t)width * 8 : (size_t)stride;
+        size_t bytes = pitch * height;
+        // Tick jumps and repeated layout draws must not reuse an in-flight DMA buffer.
+        unsigned slot = p->next_slot;
+        uint64_t deadline = timestamp() + 100000000;
+        while (p->staging[slot] && pl_buf_poll(gpu, p->staging[slot], 0)) {
+            slot = (slot + 1) % 3;
+            if (slot == p->next_slot) {
+                if (timestamp() >= deadline) return -8;
+                if (!pl_buf_poll(gpu, p->staging[slot], 1000000)) break;
+            }
+        }
+        p->next_slot = (slot + 1) % 3;
+        if (!p->staging[slot])
+            p->staging[slot] = pl_buf_create(gpu, pl_buf_params(.size = bytes,
+                .host_writable = true, .host_mapped = true, .memory_type = PL_BUF_MEM_HOST));
+        pl_buf buf = p->staging[slot];
+        if (!buf || buf->params.size != bytes) return -3;
+        if (p->half) {
+            for (int y = 0; y < height; ++y)
+                pack_half(data + y * (stride / 4), (uint8_t *)buf->data + y * pitch, width * 4);
+        } else {
+            pl_buf_write(gpu, buf, 0, data, bytes);
+        }
+        if (!pl_tex_upload(gpu, pl_tex_transfer_params(
+                .tex = p->frames[index], .row_pitch = pitch, .buf = buf))) return -3;
+    }
+    uint64_t uploaded = timestamp();
+    int w = width, h = height;
+    if (!pl_swapchain_resize(p->swap, &w, &h) || w != width || h != height) return -4;
+    struct pl_swapchain_frame target;
+    if (!pl_swapchain_start_frame(p->swap, &target)) return -5;
+    uint64_t acquired = timestamp();
+    int depth = target.fbo->params.format->component_depth[0];
+    if (!p->logged++) fprintf(stderr, "Vulkan %dx%d %s depth=%d pq=%d\n", w, h,
+        target.fbo->params.format->name, depth, target.color_space.transfer == PL_COLOR_TRC_PQ);
+    struct pl_frame src = {
+        .num_planes = 1,
+        .planes = {{.texture = p->frames[index], .components = 4, .component_mapping = {0, 1, 2, 3}}},
+        .repr = pl_color_repr_rgb, .color = pl_color_space_hdr10
+    };
+    struct pl_frame dst;
+    pl_frame_from_swapchain(&dst, &target);
+    struct pl_render_params params = pl_render_fast_params;
+    params.info_callback = shader_time;
+    params.info_priv = &p->shader;
+    bool ok = depth >= 10 && target.color_space.transfer == PL_COLOR_TRC_PQ &&
+              pl_render_image(p->renderer, &src, &dst, &params);
+    uint64_t rendered = timestamp();
+    ok = ok && feedback_request(&p->feedback);
+    if (!pl_swapchain_submit_frame(p->swap)) return -6;
+    pl_swapchain_swap_buffers(p->swap);
+    if (p->logged > 60) {
+        if (upload) record(&p->transfer, uploaded - start);
+        record(&p->acquire, acquired - uploaded);
+        record(&p->render, rendered - acquired);
+        record(&p->submit, timestamp() - rendered);
+    }
+    return ok ? 0 : -7;
+}
+
+// A broken display is recovered by the backend's disconnect/replay cycle.
+// Do not turn a WSI error on the old connection into a permanent UI failure.
+int gpu_draw(struct gpu_plane *p, int index, const float *data, int stride, int width, int height) {
+    int result = draw(p, index, data, stride, width, height);
+    if (result && wl_display_get_error(p->feedback.display)) return 1;
+    return result;
+}

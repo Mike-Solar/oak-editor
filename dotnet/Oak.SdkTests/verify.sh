@@ -5,10 +5,20 @@ cd "$(dirname "$0")"
 : "${QUERCUS_LIB:?Set QUERCUS_LIB to the SDK library directory}"
 export LD_LIBRARY_PATH="$QUERCUS_LIB${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 mkdir -p artifacts
-python3 ../Quercus.NET/generate.py "$QUERCUS_INCLUDE/quercus_engine.h" > artifacts/Native.txt
+python3 -B ../Quercus.NET/generate.py "$QUERCUS_INCLUDE/quercus_engine.h" > artifacts/Native.txt
 cmp ../Quercus.NET/Native.g.cs artifacts/Native.txt
+python3 -B ../Quercus.NET/generate.py "$QUERCUS_INCLUDE/quercus_engine.h" c > artifacts/offsets.c
+python3 -B ../Quercus.NET/generate.py "$QUERCUS_INCLUDE/quercus_engine.h" cs > artifacts/Layout.txt
+cmp Layout.g.cs artifacts/Layout.txt
+cc -std=c11 -Wall -Werror -I"$QUERCUS_INCLUDE" artifacts/offsets.c -o artifacts/offsets
+artifacts/offsets > artifacts/offsets.txt
 cc -std=c11 -Wall -Werror -I"$QUERCUS_INCLUDE" layout.c -L"$QUERCUS_LIB" -lquercus_engine -o artifacts/layout
 artifacts/layout
 dotnet publish -c Release -r linux-x64 -p:PublishAotUsingRuntimePack=true \
     -p:NETCoreSdkRuntimeIdentifier=linux-x64 -o artifacts/aot
-timeout 20 artifacts/aot/Oak.SdkTests
+artifacts/aot/Oak.SdkTests --layout > artifacts/managed.txt
+cmp artifacts/offsets.txt artifacts/managed.txt
+fixture="artifacts/解码 🎬.mkv"
+ffmpeg -nostdin -v error -f lavfi -i "nullsrc=s=64x32:r=30,format=gbrp10le,geq=r='X+N*24+80':g='Y':b='X'" \
+    -frames:v 3 -c:v ffv1 -color_range pc -colorspace rgb -y "$fixture"
+timeout 20 artifacts/aot/Oak.SdkTests "$fixture"

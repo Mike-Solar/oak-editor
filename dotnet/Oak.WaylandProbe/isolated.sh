@@ -1,0 +1,100 @@
+#!/usr/bin/env bash
+# Start a dedicated D-Bus and virtual KWin, never touch the user's session.
+set -euo pipefail
+cd "$(dirname "$0")"
+exec dbus-run-session -- bash -euo pipefail -s -- "$@" <<'SESSION'
+test -n "$DBUS_SESSION_BUS_ADDRESS"
+case ${1:-} in planes|steady|stream|cross|reconnect) ;; *) exit 2 ;; esac
+if [[ $1 == planes ]]; then set -- planes xr30; else
+[[ ${2:-} =~ ^(30|60)$ && ${3:-60} =~ ^[1-9][0-9]{0,3}$ ]]
+fi
+export LC_ALL=C
+unset DISPLAY WAYLAND_SOCKET SESSION_MANAGER
+runtime=$(mktemp -d)
+export XDG_RUNTIME_DIR="$runtime" XDG_CONFIG_HOME="$runtime/config" XDG_DATA_HOME="$runtime/data"
+export XDG_CACHE_HOME="$runtime/cache" XDG_STATE_HOME="$runtime/state" WAYLAND_DISPLAY=oak-isolated
+mkdir -p artifacts
+log=$(mktemp -d "$PWD/artifacts/$1-$2.XXXXXXXX")
+echo "Evidence $log"
+{
+    echo "$@"
+    uname -srmo
+    QT_QPA_PLATFORM=offscreen kwin_wayland --version
+    pkg-config --modversion libplacebo wayland-client
+    if command -v nvidia-smi >/dev/null; then
+        nvidia-smi --query-gpu=name,driver_version --format=csv || true
+    fi
+} > "$log/environment.txt"
+cleanup() {
+    if [[ -n ${client:-} ]]; then kill "$client" 2>/dev/null || true; fi
+    if [[ -n ${kwin:-} ]]; then kill "$kwin" 2>/dev/null || true; wait "$kwin" || true; fi
+    rm -rf -- "$runtime"
+}
+trap cleanup EXIT
+start() {
+    QT_FORCE_STDERR_LOGGING=1 QT_LOGGING_RULES="kwin_scripting.debug=true;js.debug=true" kwin_wayland --virtual --width 1600 --height 1000 --output-count 2 --socket oak-isolated \
+        --no-lockscreen --no-global-shortcuts --no-kactivities >>"$log/kwin.log" 2>&1 &
+    kwin=$!
+    for n in {1..80}; do
+        kill -0 "$kwin"
+        if [[ -S "$runtime/$WAYLAND_DISPLAY" ]] && qdbus6 org.kde.KWin /KWin org.kde.KWin.activeOutputName >/dev/null 2>&1; then
+            kscreen-doctor output.Virtual-1.scale.1.5
+            return
+        fi
+        sleep .1
+    done
+    exit 1
+}
+move() {
+    js="$runtime/move-$1.js"
+    cat > "$js" <<JS
+for (const w of workspace.windowList()) {
+    if (!w.normalWindow) continue;
+    w.frameGeometry = {x:$1,y:80,width:720,height:405};
+}
+JS
+    id=$(qdbus6 org.kde.KWin /Scripting org.kde.kwin.Scripting.loadScript "$js")
+    echo "script id=$id"
+    qdbus6 org.kde.KWin "/Scripting/Script$id" org.kde.kwin.Script.run
+    sleep .5
+}
+start
+kscreen-doctor -j > "$log/outputs.json"
+if [[ $1 == planes ]]; then
+    probe=$PWD
+    cd ../Oak.DisplayProbe/artifacts
+    WAYLAND_DEBUG=client timeout 12 "$probe/artifacts/aot/Oak.WaylandProbe" >"$log/client.log" 2>"$log/protocol.log"
+    "$probe/check-planes.sh" "$log"
+    exit 0
+fi
+duration=16
+if [[ $1 == steady || $1 == stream ]]; then duration=${3:-60}; fi
+command=play
+if [[ $1 == stream ]]; then command=stream; fi
+debug=()
+if [[ $1 == cross ]]; then debug=(WAYLAND_DEBUG=client); fi
+env "${debug[@]}" timeout -k 5 "$((duration+15))" artifacts/aot/Oak.WaylandProbe "$command" "$2" "$duration" >"$log/client.log" 2>&1 &
+client=$!
+case $1 in
+    cross)
+        sleep 4
+        move 1700
+        sleep 4
+        move 80
+        ;;
+    reconnect)
+        sleep 5
+        kill -KILL "$kwin"
+        wait "$kwin" || true
+        kwin=
+        sleep .5
+        start
+        ;;
+    steady|stream) ;;
+    *) exit 2 ;;
+esac
+wait "$client"
+client=
+tail -4 "$log/client.log"
+python3 check-playback.py "$1" "$log/client.log" "$2" "$duration"
+SESSION

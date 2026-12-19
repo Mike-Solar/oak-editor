@@ -6,12 +6,119 @@ namespace Quercus;
 [StructLayout(LayoutKind.Sequential)]
 public readonly struct Rational
 {
+    public Rational(long numerator, long denominator)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(denominator);
+        Numerator = numerator;
+        Denominator = denominator;
+    }
     public readonly long Numerator;
     public readonly long Denominator;
 }
 
+public enum EditOperation : uint
+{
+    CreateSequence = 5,
+    SetSequenceParameters = 6,
+    CreateFolder = 8,
+    ImportFootage = 10,
+}
+
+[StructLayout(LayoutKind.Sequential)]
+internal unsafe struct TimeRange
+{
+    internal Rational @in_;
+    internal Rational @out;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+internal unsafe struct NodeValue
+{
+    internal int @kind;
+    internal long @num;
+    internal long @den;
+    internal fixed double @f[4];
+}
+
+[StructLayout(LayoutKind.Sequential)]
+internal unsafe struct ProxyParams
+{
+    internal int @width;
+    internal int @height;
+    internal int @divider;
+    internal int @version;
+    internal int @crf;
+    internal int @include_audio;
+    internal fixed byte @extension[32];
+    internal fixed byte @preset[32];
+}
+
+[StructLayout(LayoutKind.Sequential)]
+internal unsafe struct QuercusEditParams
+{
+    internal ulong @a;
+    internal ulong @b;
+    internal ulong @c;
+    internal ulong @d;
+    internal long @in_ts;
+    internal long @out_ts;
+    internal long @media_in_ts;
+    internal long @new_frame;
+    internal int @kind;
+    internal nuint @track_index;
+    internal byte @enabled;
+    internal byte @start_edge;
+    internal byte @linked;
+    internal byte @ripple;
+    internal double @height;
+    internal double @speed;
+    internal double @x;
+    internal double @y;
+    internal Rational @rate;
+    internal TimeRange @range;
+    internal TimeRange @old_range;
+    internal int @element;
+    internal NodeValue @node_value;
+    internal double @bezier_in_x;
+    internal double @bezier_in_y;
+    internal double @bezier_out_x;
+    internal double @bezier_out_y;
+    internal ProxyParams @proxy_params;
+    internal nint @name;
+    internal nuint @name_len;
+    internal nint @path;
+    internal nuint @path_len;
+    internal nint @input_id;
+    internal nuint @input_id_len;
+    internal nint @ids;
+    internal nuint @ids_len;
+    internal nint @placements;
+    internal nuint @placements_len;
+    internal nint @values;
+    internal nuint @values_len;
+    internal nint @result_ids;
+    internal nuint @result_ids_capacity;
+    internal nint @result_clipboard;
+    internal nuint @result_clipboard_capacity;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+internal unsafe struct QuercusEditResult
+{
+    internal ulong @primary;
+    internal long @value;
+    internal Rational @rational;
+    internal long @revision;
+    internal nuint @ids_len;
+    internal nuint @clipboard_len;
+}
+
 internal static unsafe partial class Native
 {
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_editor_edit_subscribe")]
+    internal static partial ulong editor_edit_subscribe(SessionHandle session,
+        delegate* unmanaged<nint, uint, long, void> callback, nint userData,
+        delegate* unmanaged<nint, void> drop);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_editor_new")]
     internal static partial nint editor_new();
     [LibraryImport("quercus_engine", EntryPoint = "quercus_editor_open")]
@@ -22,12 +129,18 @@ internal static unsafe partial class Native
     internal static partial void editor_release(nint session);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_editor_project")]
     internal static partial nint editor_project(SessionHandle session);
-    [LibraryImport("quercus_engine", EntryPoint = "quercus_editor_create_sequence")]
-    internal static partial ulong editor_create_sequence(SessionHandle session, byte* name, nuint name_len);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_editor_current_sequence")]
     internal static partial ulong editor_current_sequence(SessionHandle session);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_editor_set_current_sequence")]
     internal static partial byte editor_set_current_sequence(SessionHandle session, ulong id);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_storage_is_sqlite_library")]
+    internal static partial byte storage_is_sqlite_library(byte* path, nuint path_len);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_editor_open_project_from_library_uri")]
+    internal static partial nint editor_open_project_from_library_uri(byte* library_uri, nuint library_uri_len, byte* uuid, nuint uuid_len, int* @error);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_storage_library_create")]
+    internal static partial int storage_library_create(byte* uri, nuint uri_len, byte* name, nuint name_len, byte* uuid_buf, nuint uuid_buf_len);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_storage_library_count")]
+    internal static partial int storage_library_count(byte* uri, nuint uri_len);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_project_release")]
     internal static partial void project_release(nint project);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_project_node_count")]
@@ -42,6 +155,58 @@ internal static unsafe partial class Native
     internal static partial Rational sequence_frame_rate(ProjectHandle project, ulong id);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_sequence_geometry")]
     internal static partial byte sequence_geometry(ProjectHandle project, ulong id, int* width, int* height);
-    [LibraryImport("quercus_engine", EntryPoint = "quercus_sequence_set_video_params")]
-    internal static partial byte sequence_set_video_params(ProjectHandle project, ulong id, int width, int height, int frame_rate_num, int frame_rate_den);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_sequence_interlaced")]
+    internal static partial int sequence_interlaced(ProjectHandle project, ulong id);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_footage_filename")]
+    internal static partial int footage_filename(ProjectHandle project, ulong id, byte* buf, nuint buf_len);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_editor_edit")]
+    internal static partial int editor_edit(SessionHandle session, uint op, QuercusEditParams* @params, QuercusEditResult* result, byte* @error, nuint error_len);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_editor_edit_unsubscribe")]
+    internal static partial byte editor_edit_unsubscribe(SessionHandle session, ulong id);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_undo_can_undo")]
+    internal static partial byte undo_can_undo();
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_undo_can_redo")]
+    internal static partial byte undo_can_redo();
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_undo_undo")]
+    internal static partial byte undo_undo();
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_undo_redo")]
+    internal static partial byte undo_redo();
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_undo_clear")]
+    internal static partial byte undo_clear();
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_undo_index")]
+    internal static partial long undo_index();
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_undo_count")]
+    internal static partial long undo_count();
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_undo_command_name")]
+    internal static partial int undo_command_name(long row, byte* buf, nuint buf_len);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_codec_decoder_open")]
+    internal static partial nint codec_decoder_open(byte* decoder_id, nuint decoder_id_len, byte* filename, nuint filename_len, int stream_index);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_codec_decoder_release")]
+    internal static partial void codec_decoder_release(nint session);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_codec_decoder_retrieve_video_frame")]
+    internal static partial nint codec_decoder_retrieve_video_frame(DecoderHandle session, OptionsHandle @params);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_codec_retrieve_params_new")]
+    internal static partial nint codec_retrieve_params_new();
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_codec_retrieve_params_release")]
+    internal static partial void codec_retrieve_params_release(nint p);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_codec_retrieve_params_set_stream")]
+    internal static partial byte codec_retrieve_params_set_stream(OptionsHandle p, byte* filename, nuint filename_len, int stream_index);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_codec_retrieve_params_set_time")]
+    internal static partial void codec_retrieve_params_set_time(OptionsHandle p, Rational time);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_codec_frame_format")]
+    internal static partial int codec_frame_format(FrameHandle this_);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_codec_frame_width")]
+    internal static partial int codec_frame_width(FrameHandle this_);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_codec_frame_height")]
+    internal static partial int codec_frame_height(FrameHandle this_);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_codec_frame_channel_count")]
+    internal static partial int codec_frame_channel_count(FrameHandle this_);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_codec_frame_linesize_bytes")]
+    internal static partial int codec_frame_linesize_bytes(FrameHandle this_);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_codec_frame_allocated_size")]
+    internal static partial nuint codec_frame_allocated_size(FrameHandle this_);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_codec_frame_data")]
+    internal static partial byte* codec_frame_data(FrameHandle this_);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_codec_frame_release")]
+    internal static partial void codec_frame_release(nint this_);
 }

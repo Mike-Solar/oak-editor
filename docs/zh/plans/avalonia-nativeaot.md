@@ -84,3 +84,32 @@ export QUERCUS_LIB=/path/to/sdk/lib/quercus
 测试先比较重新生成的声明，编译独立 C 消费者核对 Rational 的字段布局和返回值，再执行 NativeAOT 程序。使用临时项目验证 Unicode 序列名、4K 分数帧率、保存重开、无效参数、线程和释放后访问。实际用户数据库没有参与。剩余工作包括非视频序列、编辑撤销、存储错误、版本兼容、回调和并发测试。
 
 子表面探针使用独立队列，初始化等待颜色描述的次数有限。若合成器回复过慢会报告失败，需要结合协议日志区分超时和功能不支持。验证构建未修改 Avalonia 官方包。准备发布前仍需上游评审或确定补丁维护策略并核对第三方许可证。
+
+### M0 Vulkan 持续呈现与故障恢复
+
+在 Linux x64 需要 Vulkan 驱动和开发文件、libplacebo、Wayland 开发包、KWin、qdbus6、kscreen-doctor、dbus-run-session、Python 3 和 FFmpeg。先按上文配置 Quercus 动态库路径。运行下列测试不需要重启当前桌面。测试使用独立 D-Bus 会话、临时配置和两个虚拟输出。重连测试只会终止脚本创建的 KWin。
+
+```sh
+cd dotnet/Oak.WaylandProbe
+OAK_ISOLATED=1 ./verify.sh
+./build-gpu.sh
+./fixtures.sh
+python3 test-playback.py
+./isolated.sh cross 30
+./isolated.sh reconnect 30
+./isolated.sh steady 60 90
+./isolated.sh stream 30 1800
+```
+
+* 每次运行都打印独立证据目录。environment.txt 记录系统、驱动和库版本，outputs.json 记录输出设置，client.log 包含生命周期和呈现回执。流畅度测试应单独运行，大型编译、换页和驱动负载会影响结果。跨屏测试开启 Wayland 协议跟踪。
+* 每段素材为 12 帧循环的 10 位 RGB FFV1 测试图。steady 首次使用时上传并复用 GPU 纹理，stream 在后台通过 Quercus C ABI 逐帧解码，用有界队列预取，逐帧校验红通道后上传。两种模式都用 libplacebo 和 Vulkan WSI 呈现，目标为 HDR10 PQ 的 rgb10a2。CPU 支持 F16C 时检查全部 1024 个输入码值通过半精度中转可恢复，否则使用 F32。此路径仍需 CPU 缓冲区，不代表引擎 GPU 资源零拷贝。
+* 首帧提交后开始计时。呈现数来自子表面上的 wp_presentation，区分计划帧数、提交帧数和呈现帧数。回执统计从第二次呈现起测间隔。持续测试要求至少呈现 94% 的计划帧和 97% 的提交帧，最长间隔不超过 100 ms，结束时最后一次呈现不早于 250 ms 前。流式测试还要求内容滞后不超过一帧。重连单独检查新旧连接都实际呈现且配对释放。
+* upload_cpu、acquire_cpu、render_cpu、submit_cpu 是工作线程的分段耗时，包含调用中发生的等待。last_shader_gpu 来自最近一次可用的异步着色器采样。end 行的 P95 是预热两秒后的工作线程提交时长。以上均不能代替端到端延迟或物理屏幕测量。
+* 实测环境为 RTX 5070 Ti、620.85.02 驱动、KWin 6.8.4、libplacebo 7.387.0。跨屏时父子表面都从 Virtual-0 进入 Virtual-1 并返回，窗口缩放为 100% → 150% → 100%，三个时段均有回执。一次测试呈现 481/484 帧。强制终止隔离 KWin 后同一进程重建交换链，两个连接各创建和释放一次，呈现 415/419 帧。4K60 缓存播放 90 秒呈现 5388/5396 帧，最长间隔 83.33 ms。机器只接了一台实体显示器。
+* 修复了 Vulkan 已提交后宿主重复提交导致全部回执被丢弃、重连时光标主题与托管代理重复释放、复用仍在传输的缓冲区三个问题。并发压力测试曾出现 183 ms 到 2167 ms 的停顿，须保留失败记录。实体桌面锁屏时未获得绘制回调，不计入通过。隔离回归验证了双子表面裁剪、缩放、隐藏恢复和销毁。
+
+### M1 解码、项目库与语义编辑
+
+使用 Quercus 迁移分支的 d5c7627 或兼容构建。项目库测试只创建临时数据库。已有数据库的 IsLibrary 检查只读，OpenLibraryProject 通过指定路径和项目 UUID 打开工作副本，底层存储可能升级数据库。保留原始文件与 WAL 的一致备份。尚未将现有用户库切换到新程序。
+
+SDK 的 verify.sh 生成 C 和 NativeAOT 两边的布局输出并逐行比较，覆盖 72 项尺寸和偏移。测试验证解码器关闭后帧仍可读、读取期间并发释放、非顺序定位、中文路径、导入、订阅取消、失败不重试和序列属性的单步撤销与重做。属性编辑走 editor_edit，Quercus 在历史锁内记录此次修改的字段。历史栈属于进程，切换项目时必须划清边界。仍需覆盖后台任务取消、不同版本库和多工程并存。保留现有 Rust 入口。

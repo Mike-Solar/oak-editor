@@ -1,6 +1,8 @@
 using Quercus;
 using System.Runtime.InteropServices;
 
+if (args is ["--layout"]) { Layout.Print(); return; }
+
 static void Expect<T>(Action action) where T : Exception
 {
     try { action(); }
@@ -19,7 +21,10 @@ try
     using var session = EditorSession.Create();
     Expect<ArgumentException>(() => session.CreateSequence(" "));
     Task.Run(() => Expect<InvalidOperationException>(() => session.VideoSequences())).GetAwaiter().GetResult();
+    using var initialEvents = session.Subscribe();
     ulong id = session.CreateSequence(name);
+    if (!initialEvents.TryRead(out var notice) || notice.Operation != (uint)EditOperation.CreateSequence)
+        throw new Exception("Default format creation was not reported");
     session.SelectSequence(id);
     if (session.CurrentSequence != id) throw new Exception("Selection");
     Expect<ArgumentOutOfRangeException>(() => session.SetVideoFormat(id, 1920, 1080, 30, 0));
@@ -40,3 +45,127 @@ try
     Console.WriteLine("PASS: Unicode project and sequence, 4K 30000/1001, save/reopen and ownership checks");
 }
 finally { dir.Delete(true); }
+
+if (args is not [var fixture]) throw new ArgumentException("Expected a three-frame test clip");
+Expect<ArgumentOutOfRangeException>(() => new VideoDecoder(fixture, -1).Dispose());
+Expect<InvalidDataException>(() => new VideoDecoder(fixture + ".missing").Dispose());
+using var decoder = new VideoDecoder(fixture);
+Expect<ArgumentOutOfRangeException>(() => decoder.DecodeRgbaFloat(default).Dispose());
+using var first = decoder.DecodeRgbaFloat(new Rational(0, 30));
+using var last = decoder.DecodeRgbaFloat(new Rational(2, 30));
+using var middle = decoder.DecodeRgbaFloat(new Rational(1, 30));
+decoder.Dispose();
+Expect<ObjectDisposedException>(() => decoder.DecodeRgbaFloat(new Rational(1, 30)).Dispose());
+void Check(VideoFrame frame, int red)
+{
+    frame.ReadPixels((pixels, stride) =>
+    {
+        if (frame.Width != 64 || frame.Height != 32 || stride < frame.Width * 4 ||
+            pixels.Length != stride * frame.Height || Math.Round(pixels[0] * 1023) != red ||
+            Math.Round(pixels[31 * stride + 4 * 63] * 1023) != red + 63)
+            throw new Exception("Frame content or stride");
+    });
+}
+Check(first, 80);
+Check(middle, 104);
+Check(last, 128);
+Expect<IOException>(() => last.ReadPixels((pixels, stride) => throw new IOException()));
+last.ReadPixels((pixels, stride) =>
+{
+    Task.Run(last.Dispose).GetAwaiter().GetResult();
+    if (Math.Round(pixels[0] * 1023) != 128) throw new Exception("Expired frame");
+});
+Expect<ObjectDisposedException>(() => Check(last, 128));
+Console.WriteLine("PASS: seek, high depth, row stride, frame lifetime, concurrent disposal");
+
+EditHistory.Clear();
+var work = Directory.CreateTempSubdirectory("oak-edits-");
+try
+{
+    using var session = EditorSession.Create();
+    using var events = session.Subscribe();
+    using var cancelled = session.Subscribe();
+    cancelled.Dispose();
+    ulong seq = session.CreateSequence("草稿", 1920, 1080, new Rational(25, 1));
+    var original = session.VideoSequences().Single(item => item.Id == seq);
+    if (original.Width != 1920 || original.FrameRate.Numerator != 25 || original.Interlaced)
+        throw new Exception("Initial sequence");
+    var changed = original with { Name = "成片", Width = 3840, Height = 2160,
+        FrameRate = new Rational(30000, 1001), Interlaced = true };
+    session.SetSequenceProperties(changed);
+    if (session.VideoSequences().Single(item => item.Id == seq) != changed ||
+        !EditHistory.CanUndo || EditHistory.CanRedo || EditHistory.Name(EditHistory.Position - 1) != "Sequence Properties")
+        throw new Exception("Single sequence properties command");
+    if (!events.TryRead(out var created) || created.Operation != (uint)EditOperation.CreateSequence ||
+        !events.TryRead(out var edited) || edited.Operation != (uint)EditOperation.SetSequenceParameters ||
+        edited.Revision != EditHistory.Position || events.TryRead(out _) || cancelled.TryRead(out _))
+        throw new Exception("Edit callbacks");
+    long count = EditHistory.Count;
+    session.SetSequenceProperties(changed);
+    if (EditHistory.Count != count) throw new Exception("No-op created history");
+    EditHistory.Undo();
+    if (session.VideoSequences().Single(item => item.Id == seq) != original || !EditHistory.CanRedo)
+        throw new Exception("Undo did not restore format");
+    EditHistory.Redo();
+    if (session.VideoSequences().Single(item => item.Id == seq) != changed)
+        throw new Exception("Redo did not restore format");
+    ulong folder = session.CreateFolder("素材");
+    long position = EditHistory.Position;
+    Expect<EditException>(() => session.SetSequenceProperties(changed with { Id = folder }));
+    if (position != EditHistory.Position) throw new Exception("Error committed history");
+    Expect<ArgumentOutOfRangeException>(() => session.SetSequenceProperties(changed with { FrameRate = default }));
+    while (events.TryRead(out _)) { }
+    events.Dispose();
+    var path = Path.GetFullPath(fixture);
+    ulong media = session.Import(path);
+    if (events.TryRead(out _) || session.FootagePath(media) != path) throw new Exception("Footage or unsubscribe");
+    var project = Path.Combine(work.FullName, "测试.ove");
+    session.Save(project);
+    var shutdown = session.Subscribe();
+    session.Dispose();
+    shutdown.Dispose();
+    EditHistory.Clear();
+    using var opened = EditorSession.Open(project);
+    var saved = opened.VideoSequences().Single(item => item.Name == "成片");
+    if (saved != (changed with { Id = saved.Id })) throw new Exception("Saved sequence");
+    Console.WriteLine("PASS: import, edit callback, cancellation, single-step undo/redo, persistence");
+}
+finally
+{
+    EditHistory.Clear();
+    work.Delete(true);
+}
+
+unsafe
+{
+    var dirCopy = Directory.CreateTempSubdirectory("oak-library-");
+    try
+    {
+        var path = Path.Combine(dirCopy.FullName, "剪辑 库.db");
+        if (EditorSession.IsLibrary(path) || File.Exists(path)) throw new Exception("Probe created a database");
+        Expect<InvalidDataException>(() => EditorSession.OpenLibraryProject(path, "missing").Dispose());
+        if (File.Exists(path)) throw new Exception("Open created a database");
+        File.WriteAllText(path, "invalid");
+        if (EditorSession.IsLibrary(path) || File.ReadAllText(path) != "invalid")
+            throw new Exception("Wrong schema accepted or modified");
+        File.Delete(path);
+        var uri = EditorSession.LibraryUri(path);
+        byte[] uuid = new byte[128];
+        var name = "测试 🎬"u8;
+        int length;
+        fixed (byte* root = uri, title = name, id = uuid)
+        {
+            length = Native.storage_library_create(root, (nuint)uri.Length, title, (nuint)name.Length, id, (nuint)uuid.Length);
+            if (length <= 0 || length >= uuid.Length || Native.storage_library_count(root, (nuint)uri.Length) != 1)
+                throw new Exception($"Library creation failed ({length})");
+        }
+        var key = System.Text.Encoding.UTF8.GetString(uuid, 0, length);
+        if (!EditorSession.IsLibrary(path)) throw new Exception("Valid library rejected");
+        Expect<ArgumentException>(() => EditorSession.OpenLibraryProject(path, key + "&project=other").Dispose());
+        Expect<InvalidDataException>(() => EditorSession.OpenLibraryProject(path, "missing").Dispose());
+        using var loaded = EditorSession.OpenLibraryProject(path, key);
+        if (loaded.VersionInfo != 0) throw new Exception("Library project version");
+        Console.WriteLine("PASS: explicit SQLite library, Unicode path, invalid schema and missing row");
+    }
+    finally { dirCopy.Delete(true); }
+}

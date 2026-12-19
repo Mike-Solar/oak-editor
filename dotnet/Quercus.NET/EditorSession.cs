@@ -23,10 +23,10 @@ internal sealed class ProjectHandle : SafeHandleZeroOrMinusOneIsInvalid
     }
 }
 
-public readonly record struct Sequence(ulong Id, string Name, int Width, int Height, Rational FrameRate);
+public readonly record struct Sequence(ulong Id, string Name, int Width, int Height, Rational FrameRate, bool Interlaced = false);
 
 /// <summary>Single-threaded editing session. Dispose on the creating thread.</summary>
-public sealed unsafe class EditorSession : IDisposable
+public sealed unsafe partial class EditorSession : IDisposable
 {
     private readonly int owner = Environment.CurrentManagedThreadId;
     private readonly SessionHandle session;
@@ -90,18 +90,8 @@ public sealed unsafe class EditorSession : IDisposable
         }
     }
 
-    public ulong CreateSequence(string name)
-    {
-        CheckAccess();
-        ArgumentException.ThrowIfNullOrWhiteSpace(name);
-        var bytes = Utf8.GetBytes(name);
-        fixed (byte* p = bytes)
-        {
-            ulong id = Native.editor_create_sequence(session, p, (nuint)bytes.Length);
-            if (Native.node_id_is_valid(id) == 0) throw new InvalidOperationException("Cannot create sequence");
-            return id;
-        }
-    }
+    public ulong CreateSequence(string name) =>
+        RunEdit(EditOperation.CreateSequence, default, name).primary;
 
     public void SelectSequence(ulong id)
     {
@@ -123,12 +113,30 @@ public sealed unsafe class EditorSession : IDisposable
     public void SetVideoFormat(ulong id, int width, int height, int numerator, int denominator)
     {
         CheckAccess();
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(width);
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(height);
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(numerator);
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(denominator);
-        if (Native.sequence_set_video_params(project, id, width, height, numerator, denominator) == 0)
-            throw new InvalidOperationException("Cannot set sequence video format");
+        int w, h;
+        bool hasVideo = Native.sequence_geometry(project, id, &w, &h) != 0;
+        // A sequence with no video stream can acquire one through this command.
+        // The engine validates the target type before changing the label.
+        SetSequenceProperties(new(id, NodeLabel(id), width, height,
+            new Rational(numerator, denominator), hasVideo && IsInterlaced(id)));
+    }
+
+    private bool IsInterlaced(ulong id) => Native.sequence_interlaced(project, id) switch
+    {
+        0 => false,
+        1 => true,
+        _ => throw new InvalidDataException("Missing scan mode")
+    };
+
+    private string NodeLabel(ulong id)
+    {
+        int length = Native.node_label(project, id, null, 0);
+        if (length < 0) throw new InvalidDataException("Missing node label");
+        var bytes = new byte[checked(length + 1)];
+        fixed (byte* p = bytes)
+            if (Native.node_label(project, id, p, (nuint)bytes.Length) != length)
+                throw new InvalidDataException("Node label changed");
+        return Utf8.GetString(bytes, 0, length);
     }
 
     public IReadOnlyList<Sequence> VideoSequences()
@@ -142,13 +150,7 @@ public sealed unsafe class EditorSession : IDisposable
             ulong id = Native.project_node_at(project, index);
             int w, h;
             if (Native.sequence_geometry(project, id, &w, &h) == 0) continue;
-            int length = Native.node_label(project, id, null, 0);
-            if (length < 0) throw new InvalidDataException("Missing node label");
-            var bytes = new byte[checked(length + 1)];
-            fixed (byte* p = bytes)
-                if (Native.node_label(project, id, p, (nuint)bytes.Length) != length)
-                    throw new InvalidDataException("Node label changed");
-            result.Add(new(id, Utf8.GetString(bytes, 0, length), w, h, Native.sequence_frame_rate(project, id)));
+            result.Add(new(id, NodeLabel(id), w, h, Native.sequence_frame_rate(project, id), IsInterlaced(id)));
         }
         return result;
     }
