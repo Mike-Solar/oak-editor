@@ -9,9 +9,15 @@ internal sealed partial class Workspace
 
     private async Task<string?> ChooseExport(Operation operation)
     {
-        bool video = operation == Operation.Video;
+        bool video = operation != Operation.Wave;
         string ext = video ? "mp4" : "wav";
-        string title = video ? Labels.VideoExport : Labels.WaveExport;
+        string title = operation switch
+        {
+            Operation.Video => Labels.VideoExport,
+            Operation.CleanVideo => Labels.CleanExport,
+            Operation.Wave => Labels.WaveExport,
+            _ => throw new ArgumentOutOfRangeException(nameof(operation))
+        };
         using var file = await StorageProvider.SaveFilePickerAsync(new()
         {
             Title = title, DefaultExtension = ext,
@@ -21,7 +27,7 @@ internal sealed partial class Workspace
         return file.TryGetLocalPath() ?? throw new IOException(Labels.LocalOnly);
     }
 
-    private async Task Export(ulong sequence, string path, bool video)
+    private async Task Export(ulong sequence, string path, Operation operation)
     {
         using var cancel = new CancellationTokenSource();
         encoding = cancel;
@@ -34,7 +40,8 @@ internal sealed partial class Workspace
                 if (encoding == cancel && !windowClosed)
                     cancelExport.Content = $"{Labels.CancelExport} · {Path.GetFileName(path)} · {value:P0}";
             });
-            await document.ExportAsync(sequence, path, video ? ExportPreset.H264 : ExportPreset.Wave, progress, cancel.Token);
+            var preset = operation == Operation.Wave ? ExportPreset.Wave : ExportPreset.H264;
+            await document.ExportAsync(sequence, path, preset, progress, cancel.Token, burnCaptions: operation == Operation.Video);
             if (!windowClosed) status.Text = $"{Labels.Exported}   {path}";
         }
         catch (OperationCanceledException) { if (!windowClosed) status.Text = Labels.Cancelled; }

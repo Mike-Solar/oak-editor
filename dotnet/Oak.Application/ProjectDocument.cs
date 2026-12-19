@@ -54,11 +54,13 @@ public sealed partial class ProjectDocument : IDisposable
         return export = work;
     }
 
-    public Task ExportAsync(ulong id, string path, ExportPreset preset, IProgress<double> progress, CancellationToken cancel)
+    public Task ExportAsync(ulong id, string path, ExportPreset preset, IProgress<double> progress, CancellationToken cancel,
+        bool burnCaptions = true)
     {
         ObjectDisposedException.ThrowIf(disposed, this);
         if (export is { IsCompleted: false }) throw new InvalidOperationException("Export already running");
-        var work = session.ExportAsync(id, path, preset, true, progress, cancel);
+        var work = session.ExportAsync(id, path, preset, burnCaptions, progress, cancel);
+        workers.RemoveAll(static t => t.IsCompleted);
         workers.Add(work);
         return export = work;
     }

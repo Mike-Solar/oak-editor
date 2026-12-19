@@ -78,6 +78,11 @@ for input in "${cases[@]}"; do
     language=en_US.UTF-8
     if [[ $input == captions-zh ]]; then language=zh_CN.UTF-8; input=captions; fi
     if [[ $input == recover || $input == cameras ]]; then language=zh_CN.UTF-8; fi
+    # Captions already run in both languages.
+    if [[ ${OAK_TEST_ALTERNATE_LOCALE:-} == 1 && ${OAK_CLOSE_STRESS:-} != 1 ]]; then
+        if [[ $input == captions ]]; then continue; fi
+        if [[ $language == en_US.UTF-8 ]]; then language=zh_CN.UTF-8; else language=en_US.UTF-8; fi
+    fi
     toolpath=/nonexistent
     if [[ $input == tracks ]]; then toolpath="$runtime/proxy-tools"; fi
     extra=()

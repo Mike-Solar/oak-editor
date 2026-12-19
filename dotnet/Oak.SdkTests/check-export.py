@@ -50,10 +50,16 @@ for i in range(30):
     rgb = data[i * frame:(i + 1) * frame]
     assert rgb[0] > 190 and rgb[1] < 40 and rgb[2] < 40
     white = sum(g > 180 for g in rgb[1::3])
-    assert (white > 60 if i < 15 else white == 0), (i, white)
+    assert (white > 60 if i < 15 or 20 <= i < 25 else white == 0), (i, white)
 
 clean = decode(str(base) + "-clean.mp4", "-pix_fmt", "rgb24", "-f", "rawvideo")
-assert len(clean) == 30 * frame and max(clean[1::3]) < 60
+assert len(clean) == 30 * frame
+for i in range(30):
+    green = clean[i * frame + 1:(i + 1) * frame:3]
+    if 20 <= i < 25:
+        assert sum(g > 180 for g in green) > 60, ("missing title", i)
+    else:
+        assert max(green) < 60, ("unexpected caption", i)
 
 for file in (video, audio):
     samples = array.array("f", decode(file, "-vn", "-ac", "1", "-ar", "48000", "-f", "f32le"))

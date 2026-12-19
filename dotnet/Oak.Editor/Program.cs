@@ -282,6 +282,7 @@ internal sealed partial class Workspace : Window
         {
             file.Items.Add(Item(Labels.Import, () => Pick(Operation.Import), "Ctrl+I"));
             file.Items.Add(Item(Labels.VideoExport, () => Pick(Operation.Video), "Ctrl+M"));
+            file.Items.Add(Item(Labels.CleanExport, () => Pick(Operation.CleanVideo)));
             file.Items.Add(Item(Labels.WaveExport, () => Pick(Operation.Wave)));
             file.Items.Add(Item(Labels.TimelineExport + " OTIO", () => Pick(Operation.Otio)));
             file.Items.Add(Item(Labels.TimelineExport + " FCPXML", () => Pick(Operation.Fcpxml)));
@@ -495,7 +496,7 @@ internal sealed partial class Workspace : Window
 
     private void Apply() => Change(() => document.Apply(Format()), true);
 
-    private enum Operation { Open, Otio, Fcpxml, Save, Video, Wave, Import, Library, ImportCaptions, ExportCaptions }
+    private enum Operation { Open, Otio, Fcpxml, Save, Video, CleanVideo, Wave, Import, Library, ImportCaptions, ExportCaptions }
 
     private void ReleaseLibrary()
     {
@@ -564,7 +565,7 @@ internal sealed partial class Workspace : Window
 
     private async Task<string?> ChooseFile(Operation op)
     {
-        if (op is Operation.Video or Operation.Wave) return await ChooseExport(op);
+        if (op is Operation.Video or Operation.CleanVideo or Operation.Wave) return await ChooseExport(op);
         if (op is Operation.ImportCaptions or Operation.ExportCaptions)
         {
             var formats = new[] { "srt", "vtt", "ass" }.Select(ext =>
@@ -605,10 +606,10 @@ internal sealed partial class Workspace : Window
         menu.IsEnabled = shellBody.IsEnabled = false;
         try
         {
-            if (op is Operation.Video or Operation.Wave or Operation.Otio or Operation.Fcpxml)
+            if (op is Operation.Video or Operation.CleanVideo or Operation.Wave or Operation.Otio or Operation.Fcpxml)
             {
                 if (encoding != null) { status.Text = Labels.ExportBusy; return; }
-                if (selected == null && op is (Operation.Video or Operation.Wave)) { status.Text = Labels.Select; return; }
+                if (selected == null && op is (Operation.Video or Operation.CleanVideo or Operation.Wave)) { status.Text = Labels.Select; return; }
                 EnsureApplied();
                 sequenceViewer.EndOverlay();
                 transport.Stop();
@@ -617,10 +618,10 @@ internal sealed partial class Workspace : Window
             if (op == Operation.Save) sequenceViewer.EndOverlay();
             string? path = await chooseFile(op);
             if (path == null) return;
-            if (op is Operation.Video or Operation.Wave)
+            if (op is Operation.Video or Operation.CleanVideo or Operation.Wave)
             {
                 while (document.PreviewPending) await Task.Delay(40);
-                _ = Export(selected!.Value.Id, path, op == Operation.Video);
+                _ = Export(selected!.Value.Id, path, op);
             }
             else if (op is Operation.Otio or Operation.Fcpxml ||
                 op == Operation.Open && Path.GetExtension(path).ToLowerInvariant() is ".otio" or ".fcpxml")

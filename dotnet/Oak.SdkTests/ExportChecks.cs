@@ -27,6 +27,7 @@ internal static class ExportChecks
             var footage = session.MediaItems().Single();
             session.SelectSequence(sequence);
             session.PlaceLinked(footage.Id, 0, 30);
+            session.PlaceTitle(sequence, null, 20, 25, "Oak title");
             void Expect<T>(Action test) where T : Exception
             {
                 try { test(); }

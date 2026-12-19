@@ -78,11 +78,20 @@ internal sealed partial class Workspace
         await viewer.Pending;
     }
 
+    private static bool TestChinese => System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "zh";
+
+    private void VerifyMenuLanguage()
+    {
+        string title = TestChinese ? "Oak   /   工程" : "Oak   /   Project";
+        string file = TestChinese ? "文件" : "File";
+        if (Title != title || menu.Items[0] is not MenuItem item || !Equals(item.Header, file))
+            throw new Exception($"Expected {title} and {file}");
+    }
+
     internal async Task Verify(string media)
     {
         Console.WriteLine($"UI_LANG={System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName}");
-        if (Title != "Oak   /   Project" || menu.Items[0] is not MenuItem { Header: "File" })
-            throw new Exception("English menu");
+        VerifyMenuLanguage();
         var requested = new List<Operation>();
         chooseFile = op => { requested.Add(op); return Task.FromResult<string?>(null); };
         SendKey(this, Key.O);
@@ -1164,7 +1173,7 @@ internal sealed partial class Workspace
             Console.WriteLine("CAMERA_PLAYBACK_OK");
             return;
         }
-        if (cutAngle.Content as string != "切换时切割") throw new Exception("Chinese camera controls");
+        if (cutAngle.Content as string != (TestChinese ? "切换时切割" : "Cut on switch")) throw new Exception("Camera language");
         if (!title.Focus()) throw new Exception("Camera test focus");
         SendKey(title, Key.D2, KeyModifiers.None);
         if (displayedCamera.Current != 0) throw new Exception("Numeric input escaped field");
@@ -1238,8 +1247,7 @@ internal sealed partial class Workspace
     internal void VerifyRecovery()
     {
         Console.WriteLine($"UI_LANG={System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName}");
-        if (Title != "Oak   /   工程" || menu.Items[0] is not MenuItem { Header: "文件" })
-            throw new Exception("Chinese menu");
+        VerifyMenuLanguage();
         Begin(RecoveryJournal.Recover(recovery, RecoveryJournal.Find(recovery).Single()));
         if (!document.Sequences.Any(seq => seq.Name == "关窗前") || EditHistory.CanUndo)
             throw new Exception("Last edit not restored or history leaked");
@@ -1465,7 +1473,19 @@ internal sealed partial class Workspace
         {
             string video = Path.Combine(folder.FullName, "测试.mp4");
             string audio = Path.Combine(folder.FullName, "测试.wav");
-            chooseFile = op => Task.FromResult<string?>(op == Operation.Video ? video : audio);
+            string clean = Path.Combine(folder.FullName, "无字幕.mp4");
+            ulong id = selected!.Value.Id;
+            var empty = document.ReadCaptions(id);
+            Change(() => document.ReplaceCaptions(id, empty, empty.AddTrack("Titles", "en").Insert(0, 0, 15, "Oak export")));
+            var original = document.ReadCaptions(id).Tracks.Single();
+            long position = EditHistory.Position;
+            chooseFile = op => Task.FromResult<string?>(op switch
+            {
+                Operation.Video => video,
+                Operation.CleanVideo => clean,
+                Operation.Wave => audio,
+                _ => throw new Exception("Unexpected export")
+            });
             async Task Wait(bool start = false)
             {
                 for (int i = 0; i < 300 && (picking || !start && encoding != null); i++) await Task.Delay(40);
@@ -1483,12 +1503,33 @@ internal sealed partial class Workspace
             SendKey(this, Key.M);
             await Wait();
             if (new FileInfo(video).Length == 0) throw new Exception("Video export");
+            var file = (MenuItem)menu.Items[0]!;
+            file.Items.OfType<MenuItem>().Single(item => Equals(item.Header, Labels.CleanExport))
+                .RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(MenuItem.ClickEvent));
+            await Wait();
+            static int WhitePixels(string path)
+            {
+                using var decoder = new VideoDecoder(path);
+                using var frame = decoder.DecodeRgbaFloat(new(1, 5));
+                int white = 0;
+                frame.ReadPixels((rgba, stride) =>
+                {
+                    for (int y = 0; y < frame.Height; y++)
+                        for (int x = 0; x < frame.Width; x++)
+                            if (rgba[y * stride + x * 4 + 1] > .7f) white++;
+                });
+                return white;
+            }
+            var after = document.ReadCaptions(id).Tracks.Single();
+            if (WhitePixels(video) < 60 || WhitePixels(clean) != 0 || position != EditHistory.Position ||
+                original.Id != after.Id || original.Visible != after.Visible || !original.Cues.SequenceEqual(after.Cues))
+                throw new Exception("Caption preset or timeline was changed");
             Pick(Operation.Wave);
             await Wait();
             if (new FileInfo(audio).Length == 0 || !status.Text!.Contains(audio)) throw new Exception("Audio export");
             Pick(Operation.Wave);
             await Wait();
-            if (status.Text!.Contains(Labels.Exported) || folder.EnumerateFileSystemInfos().Count() != 2)
+            if (status.Text!.Contains(Labels.Exported) || folder.EnumerateFileSystemInfos().Count() != 3)
                 throw new Exception("Overwrote or leaked files");
             Console.WriteLine("EXPORT_UI_OK");
         }

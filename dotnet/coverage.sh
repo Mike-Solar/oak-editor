@@ -9,9 +9,10 @@ export QUERCUS_LIB Src
 cd "$(dirname "$0")"
 export DOTNET_ROLL_FORWARD=Major LD_LIBRARY_PATH="$QUERCUS_LIB${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 ulimit -c 0
+unset OAK_TEST_ALTERNATE_LOCALE OAK_CLOSE_STRESS
 out="$PWD/artifacts/coverage"
 mkdir -p "$out"
-for stage in unit sdk export openfx cameras afv audio windows input playback total; do
+for stage in unit sdk export openfx cameras afv audio windows alternate input playback total; do
     rm -f -- "$out/$stage.json" "$out/$stage.cobertura.xml"
 done
 bin=bin/Release/net10.0/linux-x64
@@ -49,6 +50,7 @@ measure afv "$sdk" "$sdk" "--afv Oak.SdkTests/artifacts/tone.mkv Oak.SdkTests/ar
 measure export "$sdk" bash "Oak.SdkTests/export-test.sh $bin/Oak.SdkTests"
 measure audio "$sdk" bash "Oak.SdkTests/audio-test.sh $bin/Oak.SdkTests"
 measure windows "$editor" bash "Oak.Editor/smoke.sh \"../$fixture\" $bin/Oak.Editor"
+OAK_TEST_ALTERNATE_LOCALE=1 measure alternate "$editor" bash "Oak.Editor/smoke.sh \"../$fixture\" $bin/Oak.Editor"
 measure input "$editor" bash "Oak.Editor/input-test.sh $bin/Oak.Editor"
 measure playback "$editor" bash "Oak.SdkTests/audio-test.sh --editor ../$editor"
 measure total "$editor" bash "Oak.SdkTests/audio-test.sh --cameras ../$editor" --threshold 80 --threshold-type branch --threshold-stat Total

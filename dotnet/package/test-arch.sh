@@ -25,7 +25,7 @@ else
 fi
 cp ../test-bus.conf "$work/"
 unset LD_LIBRARY_PATH DOTNET_ROOT DOTNET_CLI_HOME NUGET_PACKAGES
-unset OAK_CLOSE_STRESS OAK_LAYOUT_CAPTURE OAK_TEST_OFX OAK_TEST_OVERLAY OAK_TEST_OUTPUT
+unset OAK_TEST_ALTERNATE_LOCALE OAK_CLOSE_STRESS OAK_LAYOUT_CAPTURE OAK_TEST_OFX OAK_TEST_OVERLAY OAK_TEST_OUTPUT
 export HOME="$work/home" QUERCUS_LIB="$bin" TMPDIR="$work"
 bwrap --die-with-parent --unshare-net --ro-bind / / --dev-bind /dev /dev \
     --proc /proc --bind "$work" "$work" --tmpfs /usr/share/dotnet --tmpfs /home --tmpfs /tmp \
