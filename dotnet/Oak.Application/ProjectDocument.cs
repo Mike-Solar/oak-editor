@@ -54,14 +54,45 @@ public sealed class ProjectDocument : IDisposable
         CameraGrid grid, CancellationToken cancel) =>
         session.RenderAngleAsync(state, angle, time, grid.FrameWidth, grid.FrameHeight, cancel);
 
-    public void CreateMulticam(ulong sequence, ulong[] sources, string name) =>
-        Change(() => session.CreateMulticam(sequence, sources, name));
+    public void AddTrack(ulong sequence, TrackMedia media)
+    {
+        session.SelectSequence(sequence);
+        Change(() => session.AddTrack(media));
+    }
 
-    public void SwitchAngle(ulong sequence, Rational time, int index, bool cut) =>
+    public void SetTrack(ulong track, TrackSwitch control, bool value) =>
+        Change(() => session.SetTrack(track, control, value));
+
+    public void Split(ulong sequence, IReadOnlySet<ulong> targets, long frame) =>
+        Change(() => session.SplitTargets(sequence, targets, frame));
+
+    private void CheckDestinations(ulong sequence, bool video, bool audio)
+    {
+        if (Tracks(sequence).Any(t => t.Locked && t.Index == 0 &&
+            ((video && t.Media == TrackMedia.Video) || (audio && t.Media == TrackMedia.Audio))))
+            throw new InvalidOperationException("Destination track locked");
+    }
+
+    public void CreateMulticam(ulong sequence, ulong[] sources, string name)
+    {
+        CheckDestinations(sequence, true, sources.Length > 0 && Sources.Any(f => f.Id == sources[0] && f.HasAudio));
+        Change(() => session.CreateMulticam(sequence, sources, name));
+    }
+
+    public void SwitchAngle(ulong sequence, Rational time, int index, bool cut)
+    {
+        if (CameraAt(sequence, time) is { } camera)
+        {
+            var linked = session.LinkedBlocks(camera.Clip);
+            if (Tracks(sequence).Any(t => t.Locked && t.Blocks.Any(b => b.Id == camera.Clip || linked.Contains(b.Id))))
+                throw new InvalidOperationException("Camera track locked");
+        }
         Change(() => session.SwitchAngle(sequence, time, index, cut));
+    }
 
     public void Append(ulong sequence, Footage source, long start, long end)
     {
+        CheckDestinations(sequence, source.Width > 0, source.HasAudio);
         session.SelectSequence(sequence);
         if (source.Width > 0 && source.HasAudio)
             Change(() => session.PlaceLinked(source.Id, start, end));

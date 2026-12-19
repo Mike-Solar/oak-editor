@@ -20,6 +20,15 @@ internal static class Labels
         "Enter text, a nonnegative start frame and a positive duration";
     public static string[] Anchors => Chinese ? ["左上", "上中", "右上", "左中", "中心", "右中", "左下", "下中", "右下"] :
         ["Top left", "Top center", "Top right", "Middle left", "Center", "Middle right", "Bottom left", "Bottom center", "Bottom right"];
+    public static string NewVideo => Chinese ? "新建视频轨" : "Add video track";
+    public static string NewAudio => Chinese ? "新建音频轨" : "Add audio track";
+    public static string Target => Chinese ? "选择切割目标轨 (Ctrl+K)" : "Target track for split (Ctrl+K)";
+    public static string VideoOutput => Chinese ? "显示视频轨" : "Video output";
+    public static string Mute => Chinese ? "静音" : "Mute";
+    public static string Solo => Chinese ? "独听" : "Solo";
+    public static string Split => Chinese ? "切割目标轨" : "Split targeted tracks";
+    public static string NothingToSplit => Chinese ? "请选择播放头下有片段的未锁定音视频轨" :
+        "Target an unlocked video or audio clip spanning the playhead";
     public static string ZoomOut => Chinese ? "缩小时间线" : "Zoom out timeline";
     public static string ZoomIn => Chinese ? "放大时间线" : "Zoom in timeline";
     public static string Cameras => Chinese ? "多机位" : "Multicam";

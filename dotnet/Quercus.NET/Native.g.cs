@@ -27,6 +27,11 @@ public enum EditOperation : uint
     PlaceFootageClipsLinked = 18,
     CreateMulticamSequence = 73,
     SwitchMulticam = 72,
+    AddTrack = 0,
+    SetTrackLocked = 4,
+    SetTrackMuted = 3,
+    SetTrackSolo = 75,
+    SplitClipsPreservingLinks = 24,
 }
 
 [StructLayout(LayoutKind.Sequential)]
@@ -301,6 +306,16 @@ internal static unsafe partial class Native
     internal static partial ulong block_footage(ProjectHandle project, ulong id);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_node_kind")]
     internal static partial int node_kind(ProjectHandle project, ulong id);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_track_locked")]
+    internal static partial byte track_locked(ProjectHandle project, ulong id);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_track_muted")]
+    internal static partial byte track_muted(ProjectHandle project, ulong id);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_track_solo")]
+    internal static partial byte track_solo(ProjectHandle project, ulong id);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_block_link_count")]
+    internal static partial int block_link_count(ProjectHandle project, ulong id);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_block_link_at")]
+    internal static partial ulong block_link_at(ProjectHandle project, ulong id, int index);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_sequence_frame_rate")]
     internal static partial Rational sequence_frame_rate(ProjectHandle project, ulong id);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_sequence_geometry")]

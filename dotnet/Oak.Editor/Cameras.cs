@@ -57,7 +57,7 @@ internal sealed partial class Workspace
         left.Select(2);
     }
 
-    private static Rational CameraTime(Sequence sequence, long frame) =>
+    private static Rational SequenceTime(Sequence sequence, long frame) =>
         new(checked(frame * sequence.FrameRate.Denominator), sequence.FrameRate.Numerator);
 
     private void SelectAngle(int index, bool shortcut = false)
@@ -67,7 +67,7 @@ internal sealed partial class Workspace
         bool resume = transport.Active == sequenceViewer;
         long frame = resume ? transport.ClockFrame : sequenceViewer.Position;
         long sample = transport.ClockSample;
-        var time = CameraTime(seq, frame);
+        var time = SequenceTime(seq, frame);
         var state = document.CameraAt(seq.Id, time);
         if (state == null || (uint)index >= state.Angles.Count || state.Current == index) return;
         if (!shortcut && state.Node != displayedCamera?.Node) return;
@@ -108,7 +108,7 @@ internal sealed partial class Workspace
             {
                 refreshCameras = false;
                 if (selected is not { } seq) return;
-                var time = CameraTime(seq, sequenceViewer.Position);
+                var time = SequenceTime(seq, sequenceViewer.Position);
                 var state = document.CameraAt(seq.Id, time);
                 if (state == null) { ResetCameras(); return; }
                 var grid = new CameraGrid(state.Rows, state.Columns, state.Angles.Count, seq.Width, seq.Height);

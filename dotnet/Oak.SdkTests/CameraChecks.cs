@@ -36,6 +36,15 @@ internal static class CameraChecks
             Code(session.RenderAngleAsync(state, state.Angles[0], time, 64, 32)) != left ||
             Code(session.RenderAngleAsync(state, state.Angles[1], time, 64, 32)) != right)
             throw new Exception("Wrong angle frames");
+        var sourceSeq = session.VideoSequences().Single(s => s.Id == state.SourceSequence);
+        var sourceTrack = state.Angles[0].Track;
+        if (session.SplitTargets(sourceSeq.Id, new HashSet<ulong> { sourceTrack }, 1) != 1 ||
+            session.Tracks(sourceSeq.Id).Single(t => t.Id == sourceTrack).Blocks.Count != 2 ||
+            Code(session.RenderAngleAsync(state, state.Angles[0], time, 64, 32)) != left || Red(host) != left)
+            throw new Exception("Cannot edit a camera source");
+        if (sourceSeq.Width != 64 || sourceSeq.Height != 32 || !sourceSeq.FrameRate.Equals(new Rational(30, 1)))
+            throw new Exception("Camera source format");
+        EditHistory.Undo();
         session.SwitchAngle(host, time, 0, false);
         if (EditHistory.Position != before + 1) throw new Exception("Same-angle edit added history");
         foreach (int index in new[] { -1, 2 })
@@ -72,6 +81,14 @@ internal static class CameraChecks
         if (restored.CameraAt(program.Id, time)?.Angles.Count != 2 ||
             Code(restored.RenderAsync(program.Id, time, 64, 32)) != left)
             throw new Exception("Restored multicam");
+        var restoredCamera = restored.CameraAt(program.Id, time)!;
+        if (restored.SplitTargets(restoredCamera.SourceSequence, new HashSet<ulong> { restoredCamera.Angles[1].Track }, 1) != 1 ||
+            Code(restored.RenderAngleAsync(restoredCamera, restoredCamera.Angles[1], time, 64, 32)) != right)
+            throw new Exception("Reopened angle split");
+        var blocks = restored.Tracks(restoredCamera.SourceSequence)
+            .Single(t => t.Id == restoredCamera.Angles[1].Track).Blocks;
+        if (blocks.Count != 2 || !blocks[1].Start.Equals(time))
+            throw new Exception("Reopened source did not split at frame one");
         EditHistory.Clear();
         Console.WriteLine($"PASS: multicam creation, cut, switch, undo/redo, restore and track codes {left}/{right}");
     }

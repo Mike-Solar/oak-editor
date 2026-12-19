@@ -45,7 +45,8 @@ for n in {1..100}; do
 done
 test -S "$runtime/$WAYLAND_DISPLAY"
 export OAK_CAMERA_LEFT="$1" OAK_CAMERA_RIGHT="$(dirname "$1")/other.mkv"
-for input in "$1" recover library cameras captions captions-zh; do
+export OAK_LINKED_MEDIA="$(dirname "$1")/tone.mkv"
+for input in "$1" recover library cameras captions captions-zh tracks; do
     language=en_US.UTF-8
     if [[ $input == captions-zh ]]; then language=zh_CN.UTF-8; input=captions; fi
     if [[ $input == recover || $input == cameras ]]; then language=zh_CN.UTF-8; fi
@@ -59,6 +60,7 @@ for input in "$1" recover library cameras captions captions-zh; do
     fi
     if [[ $input == cameras ]]; then grep -x CAMERAS_OK artifacts/editor.log; fi
     if [[ $input == captions ]]; then grep -x CAPTIONS_OK artifacts/editor.log; fi
+    if [[ $input == tracks ]]; then grep -x TRACKS_OK artifacts/editor.log; fi
     grep -x OAK_EDITOR_OK artifacts/editor.log
     test -z "$(find "$runtime" -maxdepth 1 -name 'oak-library-copy-*' -print -quit)"
 done

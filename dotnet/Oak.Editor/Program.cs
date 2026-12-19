@@ -38,6 +38,7 @@ internal sealed class App : Avalonia.Application
                 {
                     if (media == "cameras") await window.VerifyCameras();
                     else if (media == "captions") await window.VerifyCaptions();
+                    else if (media == "tracks") await window.VerifyTracks();
                     else if (media == "recover") window.VerifyRecovery();
                     else if (media == "library") await window.VerifyLibrary();
                     else await window.Verify(media);
@@ -296,6 +297,7 @@ internal sealed partial class Workspace : Window
         apply.IsEnabled = value.HasValue;
         var length = value.HasValue ? document.Length(seq.Id) : default;
         var captions = value.HasValue ? document.ReadCaptions(seq.Id) : null;
+        addVideo.IsEnabled = addAudio.IsEnabled = split.IsEnabled = value.HasValue;
         FillCaptions(value, captions);
         timeline.Load(value, value.HasValue ? document.Tracks(seq.Id) : [], length, captions);
         if (value.HasValue)
@@ -474,7 +476,7 @@ internal sealed partial class Workspace : Window
             return;
         }
         // An empty text undo stack must never fall through to project history.
-        if (e.Key is Key.Z or Key.Y && (e.Source is TextBox || FocusManager?.GetFocusedElement() is TextBox))
+        if (e.Key is Key.Z or Key.Y or Key.K && (e.Source is TextBox || FocusManager?.GetFocusedElement() is TextBox))
             return;
         if (camerasVisible && e.Key is >= Key.D1 and <= Key.D9 && e.KeyModifiers is KeyModifiers.None or ctrl &&
             e.Source is not TextBox && FocusManager?.GetFocusedElement() is not TextBox)
@@ -485,6 +487,7 @@ internal sealed partial class Workspace : Window
         }
         switch (e.KeyModifiers, e.Key)
         {
+            case (ctrl, Key.K) when split.IsEnabled: Try(SplitTargets); break;
             case (ctrl, Key.I): Pick(Operation.Import); break;
             case (ctrl | KeyModifiers.Shift, Key.S): Pick(Operation.Save); break;
             case (ctrl, Key.Z) when undo.IsEnabled: Try(() => Change(() => document.Undo())); break;

@@ -2,7 +2,7 @@
 import re
 
 structs = ("VideoFrameInfo", "RawMulticamState", "StreamVideoParams", "TimeRange", "AudioBlockInfo", "AudioParams", "ChannelStats", "QuercusLevelStats", "QuercusTrackPlacement", "NodeValue", "ProxyParams", "QuercusEditParams", "QuercusEditResult")
-operations = ("CreateSequence", "SetSequenceParameters", "CreateFolder", "ImportFootage", "MarkerAdd", "PlaceFootageClip", "PlaceFootageClipsLinked", "CreateMulticamSequence", "SwitchMulticam")
+operations = ("CreateSequence", "SetSequenceParameters", "CreateFolder", "ImportFootage", "MarkerAdd", "PlaceFootageClip", "PlaceFootageClipsLinked", "CreateMulticamSequence", "SwitchMulticam", "AddTrack", "SetTrackLocked", "SetTrackMuted", "SetTrackSolo", "SplitClipsPreservingLinks")
 
 
 def fields(header, name):

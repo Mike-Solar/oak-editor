@@ -1,8 +1,15 @@
 namespace Quercus;
 
 public enum TrackMedia { Video, Audio, Subtitle }
-public sealed record TimelineBlock(ulong Id, string Name, Rational Start, Rational End);
-public sealed record TimelineTrack(ulong Id, TrackMedia Media, int Index, IReadOnlyList<TimelineBlock> Blocks);
+public enum TrackSwitch { Locked, Muted, Solo }
+public sealed record TimelineBlock(ulong Id, string Name, Rational Start, Rational End, bool IsClip)
+{
+    internal bool Spans(Rational point) => IsClip &&
+        (Int128)Start.Numerator * point.Denominator < (Int128)point.Numerator * Start.Denominator &&
+        (Int128)End.Numerator * point.Denominator > (Int128)point.Numerator * End.Denominator;
+}
+public sealed record TimelineTrack(ulong Id, TrackMedia Media, int Index, IReadOnlyList<TimelineBlock> Blocks,
+    bool Locked, bool Muted, bool Solo);
 
 public sealed unsafe partial class EditorSession
 {
@@ -26,16 +33,68 @@ public sealed unsafe partial class EditorSession
                 for (int k = 0; k < size; k++)
                 {
                     ulong block = Native.track_block_at(project, track, k);
-                    if (Native.node_kind(project, block) == 6) continue; // Gap
+                    int type = Native.node_kind(project, block);
+                    if (type == 6) continue; // Gap
                     string name = NodeLabel(block);
                     ulong footage = Native.block_footage(project, block);
                     if (name.Length == 0 && Native.footage_filename(project, footage, null, 0) > 0)
                         name = Path.GetFileName(FootagePath(footage));
-                    blocks.Add(new(block, name, Native.block_in(project, block), Native.block_out(project, block)));
+                    blocks.Add(new(block, name, Native.block_in(project, block), Native.block_out(project, block), type == 5));
                 }
-                tracks.Add(new(track, (TrackMedia)kind, j, blocks));
+                tracks.Add(new(track, (TrackMedia)kind, j, blocks, Native.track_locked(project, track) != 0,
+                    Native.track_muted(project, track) != 0, Native.track_solo(project, track) != 0));
             }
         }
         return tracks;
     }
+
+    public ulong AddTrack(TrackMedia media)
+    {
+        if (media is not (TrackMedia.Video or TrackMedia.Audio))
+            throw new ArgumentException("Use caption transactions for subtitle tracks");
+        return RunEdit(EditOperation.AddTrack, new() { kind = (int)media }, "").primary;
+    }
+
+    public void SetTrack(ulong track, TrackSwitch control, bool value)
+    {
+        var op = control switch
+        {
+            TrackSwitch.Locked => EditOperation.SetTrackLocked,
+            TrackSwitch.Muted => EditOperation.SetTrackMuted,
+            TrackSwitch.Solo => EditOperation.SetTrackSolo,
+            _ => throw new ArgumentOutOfRangeException(nameof(control))
+        };
+        RunEdit(op, new() { a = track, enabled = value ? (byte)1 : (byte)0 }, "");
+    }
+
+    public IReadOnlyList<ulong> LinkedBlocks(ulong block)
+    {
+        CheckAccess();
+        int count = Native.block_link_count(project, block);
+        var links = new List<ulong>();
+        for (int i = 0; i < count; i++) links.Add(Native.block_link_at(project, block, i));
+        return links;
+    }
+
+    /// <summary>Cut only targeted, unlocked A/V tracks in one history entry.
+    /// Re-read live tracks to reject stale identities or intervening locks.</summary>
+    public int SplitTargets(ulong sequence, IReadOnlySet<ulong> targets, long frame)
+    {
+        CheckAccess();
+        ArgumentOutOfRangeException.ThrowIfNegative(frame);
+        var rate = VideoSequences().Single(s => s.Id == sequence).FrameRate;
+        var point = new Rational(checked(frame * rate.Denominator), rate.Numerator);
+        var clips = TargetClips(Tracks(sequence), targets, point);
+        if (clips.Length == 0) return 0;
+        fixed (ulong* ids = clips)
+            RunEdit(EditOperation.SplitClipsPreservingLinks, new()
+            {
+                ids = (nint)ids, ids_len = (nuint)clips.Length, in_ts = frame
+            }, "");
+        return clips.Length;
+    }
+
+    public static ulong[] TargetClips(IEnumerable<TimelineTrack> tracks, IReadOnlySet<ulong> targets, Rational point) =>
+        tracks.Where(t => t.Media != TrackMedia.Subtitle && !t.Locked && targets.Contains(t.Id))
+            .SelectMany(t => t.Blocks).Where(b => b.Spans(point)).Select(b => b.Id).ToArray();
 }

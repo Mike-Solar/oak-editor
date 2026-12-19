@@ -294,6 +294,24 @@ internal sealed partial class Workspace
         if (transport.Queued != 0 || transport.Active != null || sequenceViewer.Position != 29)
             throw new Exception($"Program playback failed {status.Text}, frame {sequenceViewer.Position}");
         long lastFrame = sequenceViewer.Position;
+        var target = timeline.GetVisualDescendants().OfType<Avalonia.Controls.Primitives.ToggleButton>()
+            .Single(b => b.Content as string == "V1");
+        if (!target.Focus()) throw new Exception("No target focus");
+        SendKey(target, Key.Space, KeyModifiers.None);
+        target.RaiseEvent(new KeyEventArgs { RoutedEvent = KeyUpEvent, Key = Key.Space });
+        sequenceViewer.Seek(12);
+        await sequenceViewer.Pending;
+        sequenceViewer.ResumeAt(12, 19200);
+        // Simulate the last visual tick lagging the output clock by one frame.
+        sequenceViewer.Tick(11);
+        if (sequenceViewer.Position != 11 || transport.ClockFrame != 12)
+            throw new Exception("Playback split fixture failed to create frame lag");
+        SendKey(target, Key.K);
+        var cuts = document.Tracks(selected!.Value.Id).Single(t => t.Media == TrackMedia.Video && t.Index == 0);
+        if (transport.Active != null || timeline.BlockCount != 3 || sequenceViewer.Position != 12 ||
+            cuts.Blocks.Count != 2 || FrameTime.Count(cuts.Blocks[1].Start, selected.Value.FrameRate) != 12)
+            throw new Exception($"Playback cut {status.Text}");
+        undo.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
         // Resume with just 10 ms of tone left. No full meter window can complete.
         var held = new System.Diagnostics.Stopwatch();
         void OnTail(StereoPeaks peaks)
@@ -329,6 +347,107 @@ internal sealed partial class Workspace
             throw new Exception("Audio-only append failed");
         await sequenceViewer.Pending;
         Console.WriteLine($"PLAYBACK_OK paused={paused} last={lastFrame}");
+    }
+
+    internal async Task VerifyTracks()
+    {
+        Console.WriteLine($"UI_LANG={System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName}");
+        SendKey(this, Key.N);
+        width.Text = "64";
+        height.Text = "32";
+        Create();
+        var seq = selected!.Value;
+        void Click(Button button) => button.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        TimelineTrack First(TrackMedia kind) => document.Tracks(seq.Id).Single(t => t.Media == kind && t.Index == 0);
+        var video = TrackMedia.Video;
+        var audio = TrackMedia.Audio;
+        void Toggle(string name, string hint, bool expected)
+        {
+            UpdateLayout();
+            var button = timeline.GetVisualDescendants().OfType<Avalonia.Controls.Primitives.ToggleButton>()
+                .Single(b => AutomationProperties.GetName(b) == $"{name} · {hint}");
+            if (ToolTip.GetTip(button) as string != hint || button.IsChecked != expected || !button.Focus())
+                throw new Exception($"Track state {name} {hint} {button.IsChecked}");
+            SendKey(button, Key.Space, KeyModifiers.None);
+            button.RaiseEvent(new KeyEventArgs { RoutedEvent = KeyUpEvent, Key = Key.Space });
+        }
+        Click(addVideo);
+        Click(addAudio);
+        if (document.Tracks(seq.Id).Count != 6) throw new Exception("Failed to create tracks");
+        Click(undo);
+        Click(undo);
+        if (document.Tracks(seq.Id).Count != 4) throw new Exception("Track undo");
+        FileAction(Operation.Import, Environment.GetEnvironmentVariable("OAK_LINKED_MEDIA")!);
+        var item = document.Sources.Single();
+        Toggle("V1", Labels.Lock, false);
+        if (!First(video).Locked) throw new Exception("Cannot lock video");
+        try { AppendMedia(item); throw new Exception("Append on locked video"); }
+        catch (InvalidOperationException) { }
+        Toggle("V1", Labels.Lock, true);
+        Toggle("A1", Labels.Lock, false);
+        try { AppendMedia(item); throw new Exception("Append on locked audio"); }
+        catch (InvalidOperationException) { }
+        Click(undo);
+        AppendMedia(item);
+        Toggle("A1", Labels.Mute, false);
+        Toggle("A1", Labels.Solo, false);
+        Toggle("V1", Labels.VideoOutput, true);
+        if (!First(audio).Muted || !First(audio).Solo || !First(video).Muted)
+            throw new Exception("Track switches");
+        Click(undo);
+        Click(undo);
+        Click(undo);
+        sequenceViewer.Seek(10);
+        long before = EditHistory.Position;
+        SendKey(this, Key.K);
+        if (status.Text != Labels.NothingToSplit || EditHistory.Position != before)
+            throw new Exception("No target should be a no-op");
+        Toggle("V1", Labels.Target, false);
+        if (!title.Focus()) throw new Exception("Missing text focus");
+        SendKey(title, Key.K);
+        if (EditHistory.Position != before) throw new Exception("Split escaped text input");
+        if (!split.Focus()) throw new Exception("No split button");
+        SendKey(split, Key.K);
+        if (First(video).Blocks.Count != 2 || First(audio).Blocks.Count != 1)
+            throw new Exception($"Video-only cut {status.Text}");
+        Click(undo);
+        Toggle("A1", Labels.Target, false);
+        Toggle("V1", Labels.Lock, false);
+        Click(split);
+        if (First(video).Blocks.Count != 1 || First(audio).Blocks.Count != 2)
+            throw new Exception($"Locked video cut {status.Text}");
+        Click(undo);
+        Click(undo);
+        Click(split);
+        Click(split);
+        if (timeline.BlockCount != 4 || EditHistory.Position != before + 1 || status.Text != Labels.NothingToSplit)
+            throw new Exception("Linked split or duplicate cut");
+        Click(undo);
+        if (timeline.BlockCount != 2) throw new Exception("Incomplete split undo");
+        Click(redo);
+        if (timeline.BlockCount != 4) throw new Exception("Incomplete split redo");
+        title.Text = "Other";
+        Create();
+        if (timeline.Targets.Count != 0) throw new Exception("Split targets crossed sequences");
+        Fill(seq);
+        if (!timeline.Targets.SetEquals([First(video).Id, First(audio).Id])) throw new Exception("Lost sequence targets");
+        Toggle("V1", Labels.Target, true);
+        Toggle("A1", Labels.Target, true);
+        if (timeline.Targets.Count != 0) throw new Exception("Could not clear targets");
+        await sequenceViewer.Pending;
+        Fill(document.Sequences.Single(s => s.Name == "Other"));
+        Toggle("A1", Labels.Lock, false);
+        FileAction(Operation.Import, Environment.GetEnvironmentVariable("OAK_CAMERA_LEFT")!);
+        var silent = document.Sources.Single(f => !f.HasAudio);
+        var host = selected!.Value.Id;
+        try { document.CreateMulticam(host, [item.Id, silent.Id], "Locked"); throw new Exception("Locked A1"); }
+        catch (InvalidOperationException) { }
+        Change(() => document.CreateMulticam(host, [silent.Id, item.Id], "Silent first"));
+        if (timeline.BlockCount != 1) throw new Exception("A1 lock blocked silent angle");
+        Toggle("V1", Labels.Lock, false);
+        try { document.SwitchAngle(host, new(0, 1), 1, false); throw new Exception("Locked V1"); }
+        catch (InvalidOperationException) { }
+        Console.WriteLine("TRACKS_OK");
     }
 
     internal async Task VerifyCaptions()
@@ -458,15 +577,15 @@ internal sealed partial class Workspace
                 throw new Exception($"Camera switch playback {sequenceViewer.Position} {status.Text}");
             var seq = selected!.Value;
             if (cut < 1 || timeline.BlockCount != 4 ||
-                document.CameraAt(seq.Id, CameraTime(seq, cut - 1))?.Current != 0 ||
-                document.CameraAt(seq.Id, CameraTime(seq, cut))?.Current != 1)
+                document.CameraAt(seq.Id, SequenceTime(seq, cut - 1))?.Current != 0 ||
+                document.CameraAt(seq.Id, SequenceTime(seq, cut))?.Current != 1)
                 throw new Exception($"Camera cut missed playback clock {cut}");
             // Switch again before the final partial frame drains. Do not replay from frame zero.
             cutAngle.IsChecked = false;
             sequenceViewer.ResumeAt(29, 47900);
             SelectAngle(0, shortcut: true);
             if (sequenceViewer.Position != 29 || transport.ClockSample != 47900 ||
-                transport.Active != sequenceViewer || document.CameraAt(seq.Id, CameraTime(seq, 29))?.Current != 0)
+                transport.Active != sequenceViewer || document.CameraAt(seq.Id, SequenceTime(seq, 29))?.Current != 0)
                 throw new Exception("Final frame switch restarted playback");
             sequenceViewer.Pause();
             await transport.Completion;

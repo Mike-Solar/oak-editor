@@ -65,7 +65,9 @@ public sealed unsafe partial class EditorSession
     private QuercusEditResult RunEdit(EditOperation op, QuercusEditParams parameters, string text)
     {
         CheckAccess();
-        if (op is not (EditOperation.SetSequenceParameters or EditOperation.PlaceFootageClip or EditOperation.PlaceFootageClipsLinked or EditOperation.SwitchMulticam)) ArgumentException.ThrowIfNullOrWhiteSpace(text);
+        if (op is EditOperation.CreateSequence or EditOperation.CreateFolder or EditOperation.ImportFootage
+            or EditOperation.MarkerAdd or EditOperation.CreateMulticamSequence)
+            ArgumentException.ThrowIfNullOrWhiteSpace(text);
         var bytes = Utf8.GetBytes(text);
         Span<byte> error = stackalloc byte[1024];
         error.Clear();
@@ -89,7 +91,7 @@ public sealed unsafe partial class EditorSession
                 var reason = Encoding.UTF8.GetString(length < 0 ? error : error[..length]);
                 throw new EditException(code, $"{op} failed ({code}) {reason}");
             }
-            if ((op is EditOperation.CreateSequence or EditOperation.CreateFolder or EditOperation.ImportFootage or EditOperation.PlaceFootageClip) && Native.node_id_is_valid(result.primary) == 0)
+            if ((op is EditOperation.AddTrack or EditOperation.CreateSequence or EditOperation.CreateFolder or EditOperation.ImportFootage or EditOperation.PlaceFootageClip) && Native.node_id_is_valid(result.primary) == 0)
                 throw new InvalidDataException("Command returned an invalid node");
             return result;
         }

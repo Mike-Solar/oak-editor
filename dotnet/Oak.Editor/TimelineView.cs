@@ -8,7 +8,7 @@ using Avalonia.Media;
 using Oak.Application;
 using Quercus;
 
-internal sealed class TimelineView : DockPanel
+internal sealed partial class TimelineView : DockPanel
 {
     private double pixelsPerSecond = 96;
     private long frame;
@@ -27,13 +27,13 @@ internal sealed class TimelineView : DockPanel
     private ulong? current;
     private Captions? captions;
 
-    public TimelineView(Action<long> seek, Button addCaptionTrack)
+    public TimelineView(Action<long> seek, Button addVideo, Button addAudio, Button addCaptionTrack, Button split)
     {
         this.seek = seek;
         var tools = new StackPanel
         {
             Orientation = Orientation.Horizontal, Spacing = 6,
-            Children = { addCaptionTrack, ZoomButton("−", Labels.ZoomOut, .5), ZoomButton("+", Labels.ZoomIn, 2), scale }
+            Children = { addVideo, addAudio, addCaptionTrack, split, ZoomButton("−", Labels.ZoomOut, .5), ZoomButton("+", Labels.ZoomIn, 2), scale }
         };
         SetDock(tools, Dock.Top);
         Children.Add(tools);
@@ -108,6 +108,8 @@ internal sealed class TimelineView : DockPanel
         duration = length;
         loaded = sequence;
         snapshot = tracks;
+        targets = sequence is { } seq ? TargetsFor(seq.Id) : [];
+        targets.IntersectWith(tracks.Select(t => t.Id));
         scale.Text = $"{pixelsPerSecond:0} px/s";
         current = sequence?.Id;
         rate = sequence?.FrameRate ?? new Rational(30, 1);
@@ -145,7 +147,7 @@ internal sealed class TimelineView : DockPanel
                 _ => ("S", "#81569D")
             };
             string name = prefix + (track.Index + 1);
-            names.Children.Add(new TextBlock { Text = name, Height = RowHeight, Padding = new Thickness(10, 16) });
+            names.Children.Add(Header(track, name));
             foreach (var block in track.Blocks)
             {
                 double x = X(block.Start), width = X(block.End) - x;
