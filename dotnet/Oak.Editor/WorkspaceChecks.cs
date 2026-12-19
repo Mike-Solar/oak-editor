@@ -598,6 +598,64 @@ internal sealed partial class Workspace
         for (int i = 0; i < 120 && (timeline.Waves.Columns < 80 || timeline.Thumbnails.Drawn != 1); i++) await Task.Delay(25);
         if (timeline.Waves.Columns < 80) throw new Exception($"Missing waveform {timeline.Waves.Columns}");
         if (timeline.Thumbnails.Drawn != 1) throw new Exception("Missing clip thumbnail");
+        Inspect(First(audio).Blocks.Single().Id);
+        left.Select(3);
+        lower.Select(1);
+        UpdateLayout();
+        var volume = effectLibrary.Children.OfType<Button>().Single(b => Equals(b.Tag, "org.olivevideoeditor.Olive.volume"));
+        if (!volume.IsEffectivelyVisible || !volume.IsEnabled || videoTitle.IsVisible)
+            throw new Exception("Audio library unavailable");
+        Click(volume);
+        Button Find(Control parent, string hint) => parent.GetVisualDescendants().OfType<Button>()
+            .Single(b => ToolTip.GetTip(b) as string == hint);
+        UpdateLayout();
+        Click(Find(nodeCanvas, Labels.EditParameters));
+        await Dispatcher.UIThread.InvokeAsync(() => {}, DispatcherPriority.Background);
+        var gain = (TextBox)parameterTargets[0];
+        if (!gain.IsFocused) throw new Exception("No audio focus");
+        gain.Text = "NaN";
+        Click(Find(effectStack, Labels.Apply));
+        if (audioChain!.Effects.Single().Values["volume_in"] != 1) throw new Exception("Invalid gain");
+        gain.Text = "0.25";
+        Click(Find(effectStack, Labels.Apply));
+        if (audioChain!.Effects.Single().Values["volume_in"] != .25) throw new Exception("Audio gain");
+        UpdateLayout();
+        ((TextBox)parameterTargets[0]).Text = "0.5";
+        Click(Find(effectStack, Labels.SetKey));
+        UpdateLayout();
+        if (audioChain!.Effects.Single().Keys.Single().Value != "0.5" || Find(effectStack, Labels.Apply).IsEnabled)
+            throw new Exception("Audio automation unavailable");
+        Click(effectStack.GetVisualDescendants().OfType<Button>().Single(b => b.Content as string == "0/1   0.5"));
+        if (((TextBox)parameterTargets[0]).Text != "0.5") throw new Exception("Audio key selection");
+        Click(effectLibrary.Children.OfType<Button>().Single(b => Equals(b.Tag, "org.olivevideoeditor.Olive.pan")));
+        UpdateLayout();
+        Click(nodeCanvas.GetVisualDescendants().OfType<Button>().Single(b =>
+            ToolTip.GetTip(b) as string == Labels.Later && b.IsEffectivelyEnabled));
+        if (audioChain!.Effects[1].Keys.Count != 1) throw new Exception("Audio reorder");
+        Click(undo);
+        Click(undo);
+        UpdateLayout();
+        Click(Find(effectStack, Labels.DeleteKey));
+        UpdateLayout();
+        if (!Find(effectStack, Labels.Apply).IsEnabled) throw new Exception("Static audio unavailable");
+        Click(Find(nodeCanvas, Labels.Bypass));
+        if (audioChain!.Effects.Single().Enabled) throw new Exception("Audio bypass");
+        UpdateLayout();
+        Click(Find(effectStack, Labels.Activate));
+        UpdateLayout();
+        Click(Find(nodeCanvas, Labels.DeleteEffect));
+        if (audioChain!.Effects.Count != 0) throw new Exception("Remove audio effect");
+        foreach (var button in effectLibrary.Children.OfType<Button>().Where(b => b.IsVisible).ToArray())
+        {
+            Click(button);
+            if (audioChain!.Effects.Single().Type != (string)button.Tag!) throw new Exception("Audio type");
+            Click(undo);
+        }
+        Inspect(null);
+        lower.Select(0);
+        left.Select(0);
+        UpdateLayout();
+        Console.WriteLine("AUDIO_PANEL_OK");
         Toggle("A1", Labels.Mute, false);
         Toggle("A1", Labels.Solo, false);
         Toggle("V1", Labels.VideoOutput, true);

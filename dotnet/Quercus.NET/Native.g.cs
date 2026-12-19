@@ -45,6 +45,27 @@ public enum EditOperation : uint
     SetNodeTextValue = 63,
     UpsertNodeKeyframe = 59,
     RemoveNodeKeyframe = 60,
+    UpsertClipAudioKeyframe = 76,
+    RemoveClipAudioKeyframe = 77,
+}
+
+[StructLayout(LayoutKind.Sequential)]
+internal unsafe struct QuercusClipAudioEffectInfo
+{
+    internal fixed byte @type_id[128];
+    internal byte @enabled;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+internal unsafe struct QuercusClipAudioState
+{
+    internal double @gain;
+    internal double @pan;
+    internal long @fade_in_num;
+    internal long @fade_in_den;
+    internal long @fade_out_num;
+    internal long @fade_out_den;
+    internal int @effect_count;
 }
 
 [StructLayout(LayoutKind.Sequential)]
@@ -320,6 +341,24 @@ internal static unsafe partial class Native
     internal static partial ulong editor_edit_subscribe(SessionHandle session,
         delegate* unmanaged<nint, uint, long, void> callback, nint userData,
         delegate* unmanaged<nint, void> drop);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_editor_clip_audio_effect_keys")]
+    internal static partial int editor_clip_audio_effect_keys(SessionHandle session, ulong clip, int index, byte* input, nuint input_len, KeyframeRaw* @out, nuint capacity);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_editor_move_clip_audio_effect")]
+    internal static partial byte editor_move_clip_audio_effect(SessionHandle session, ulong clip, int from, int to);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_editor_clip_audio_state")]
+    internal static partial byte editor_clip_audio_state(SessionHandle session, ulong clip, QuercusClipAudioState* @out);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_editor_clip_audio_effect_info")]
+    internal static partial byte editor_clip_audio_effect_info(SessionHandle session, ulong clip, int index, QuercusClipAudioEffectInfo* @out);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_editor_clip_audio_effect_param")]
+    internal static partial byte editor_clip_audio_effect_param(SessionHandle session, ulong clip, int index, byte* input, nuint input_len, double* @out);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_editor_add_clip_audio_effect")]
+    internal static partial byte editor_add_clip_audio_effect(SessionHandle session, ulong clip, byte* type_id, nuint type_id_len, int index);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_editor_remove_clip_audio_effect")]
+    internal static partial byte editor_remove_clip_audio_effect(SessionHandle session, ulong clip, int index);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_editor_set_clip_audio_effect_enabled")]
+    internal static partial byte editor_set_clip_audio_effect_enabled(SessionHandle session, ulong clip, int index, byte enabled);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_editor_set_clip_audio_effect_param")]
+    internal static partial byte editor_set_clip_audio_effect_param(SessionHandle session, ulong clip, int index, byte* input_id, nuint input_id_len, double value);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_editor_add_ref")]
     internal static partial void editor_add_ref(SessionHandle session);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_editor_proxy_status")]

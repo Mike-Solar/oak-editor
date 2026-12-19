@@ -1,8 +1,8 @@
 """Emit blittable command layouts and verify every offset against the C compiler."""
 import re
 
-structs = ("ValueRaw", "KeyframeRaw", "PropertyRaw", "ParamRaw", "GraphEdgeRaw", "GraphNodeRaw", "GraphPortRaw", "RawProxyStatus", "ThumbnailInfo", "MinMax", "WaveformInfo", "VideoFrameInfo", "RawMulticamState", "StreamVideoParams", "TimeRange", "AudioBlockInfo", "AudioParams", "ChannelStats", "QuercusLevelStats", "QuercusTrackPlacement", "NodeValue", "ProxyParams", "QuercusEditParams", "QuercusEditResult")
-operations = ("CreateSequence", "SetSequenceParameters", "CreateFolder", "ImportFootage", "MarkerAdd", "PlaceFootageClip", "PlaceFootageClipsLinked", "CreateMulticamSequence", "SwitchMulticam", "AddTrack", "SetTrackLocked", "SetTrackMuted", "SetTrackSolo", "SplitClipsPreservingLinks", "MoveClipWithLinks", "TrimClip", "SetProxyEnabled", "EffectInsert", "EffectMove", "EffectRemove", "EffectSetEnabled", "Connect", "Disconnect", "SetNodeStandardValue", "SetNodeTextValue", "UpsertNodeKeyframe", "RemoveNodeKeyframe")
+structs = ("QuercusClipAudioEffectInfo", "QuercusClipAudioState", "ValueRaw", "KeyframeRaw", "PropertyRaw", "ParamRaw", "GraphEdgeRaw", "GraphNodeRaw", "GraphPortRaw", "RawProxyStatus", "ThumbnailInfo", "MinMax", "WaveformInfo", "VideoFrameInfo", "RawMulticamState", "StreamVideoParams", "TimeRange", "AudioBlockInfo", "AudioParams", "ChannelStats", "QuercusLevelStats", "QuercusTrackPlacement", "NodeValue", "ProxyParams", "QuercusEditParams", "QuercusEditResult")
+operations = ("CreateSequence", "SetSequenceParameters", "CreateFolder", "ImportFootage", "MarkerAdd", "PlaceFootageClip", "PlaceFootageClipsLinked", "CreateMulticamSequence", "SwitchMulticam", "AddTrack", "SetTrackLocked", "SetTrackMuted", "SetTrackSolo", "SplitClipsPreservingLinks", "MoveClipWithLinks", "TrimClip", "SetProxyEnabled", "EffectInsert", "EffectMove", "EffectRemove", "EffectSetEnabled", "Connect", "Disconnect", "SetNodeStandardValue", "SetNodeTextValue", "UpsertNodeKeyframe", "RemoveNodeKeyframe", "UpsertClipAudioKeyframe", "RemoveClipAudioKeyframe")
 
 
 def fields(header, name):

@@ -9,6 +9,7 @@ internal static class GraphChecks
         ulong seq = editor.CreateSequence("Effects", 64, 32, new(30, 1));
         editor.SelectSequence(seq);
         editor.PlaceLinked(source, 0, 29);
+        AudioEffectChecks.Run(editor, seq);
         var track = editor.Tracks(seq).Single(t => t.Media == TrackMedia.Video && t.Blocks.Count > 0);
         var clip = track.Blocks[0].Id;
         EffectGraph Read() => editor.Graph(seq,clip);

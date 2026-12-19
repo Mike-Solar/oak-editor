@@ -5,6 +5,17 @@ internal static class Layout { internal static void Print() {
 Console.WriteLine($"Rational {Unsafe.SizeOf<Rational>()}");
 Console.WriteLine("num " + Marshal.OffsetOf<Rational>("Numerator"));
 Console.WriteLine("den " + Marshal.OffsetOf<Rational>("Denominator"));
+Console.WriteLine($"QuercusClipAudioEffectInfo {Unsafe.SizeOf<QuercusClipAudioEffectInfo>()}");
+Console.WriteLine("type_id " + Marshal.OffsetOf<QuercusClipAudioEffectInfo>("type_id"));
+Console.WriteLine("enabled " + Marshal.OffsetOf<QuercusClipAudioEffectInfo>("enabled"));
+Console.WriteLine($"QuercusClipAudioState {Unsafe.SizeOf<QuercusClipAudioState>()}");
+Console.WriteLine("gain " + Marshal.OffsetOf<QuercusClipAudioState>("gain"));
+Console.WriteLine("pan " + Marshal.OffsetOf<QuercusClipAudioState>("pan"));
+Console.WriteLine("fade_in_num " + Marshal.OffsetOf<QuercusClipAudioState>("fade_in_num"));
+Console.WriteLine("fade_in_den " + Marshal.OffsetOf<QuercusClipAudioState>("fade_in_den"));
+Console.WriteLine("fade_out_num " + Marshal.OffsetOf<QuercusClipAudioState>("fade_out_num"));
+Console.WriteLine("fade_out_den " + Marshal.OffsetOf<QuercusClipAudioState>("fade_out_den"));
+Console.WriteLine("effect_count " + Marshal.OffsetOf<QuercusClipAudioState>("effect_count"));
 Console.WriteLine($"ValueRaw {Unsafe.SizeOf<ValueRaw>()}");
 Console.WriteLine("has_pod " + Marshal.OffsetOf<ValueRaw>("has_pod"));
 Console.WriteLine("pod " + Marshal.OffsetOf<ValueRaw>("pod"));

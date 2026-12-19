@@ -8,6 +8,10 @@ public readonly record struct ProxyStatus(ProxyState State, bool Enabled, bool C
 
 public sealed unsafe partial class EditorSession
 {
+    // Proxy completion is the only worker that re-enters the session. Serialize it
+    // with exclusive audio edits, but never hold the gate while waiting on a task.
+    private readonly object sessionGate = new();
+
     public ProxyStatus Proxy(ulong footage)
     {
         CheckAccess();
@@ -58,13 +62,13 @@ public sealed unsafe partial class EditorSession
         var reference = new SessionHandle(session.DangerousGetHandle());
         return Task.Run(() =>
         {
-            using (reference)
             try
             {
                 using var registration = cancel.Register(() => Native.task_cancel(task));
                 bool success = Native.task_wait(task) != 0;
-                if (Native.editor_proxy_complete(reference, footage, task, success ? (byte)1 : (byte)0) == 0)
-                    throw new InvalidOperationException("Stale proxy task");
+                lock (sessionGate)
+                    if (Native.editor_proxy_complete(reference, footage, task, success ? (byte)1 : (byte)0) == 0)
+                        throw new InvalidOperationException("Stale proxy task");
                 if (!success)
                 {
                     cancel.ThrowIfCancellationRequested();
@@ -78,7 +82,11 @@ public sealed unsafe partial class EditorSession
                 }
                 return true;
             }
-            finally { Native.task_release(task); }
+            finally
+            {
+                Native.task_release(task);
+                lock (sessionGate) reference.Dispose();
+            }
         });
     }
 }

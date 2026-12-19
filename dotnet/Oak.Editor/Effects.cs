@@ -14,6 +14,9 @@ internal sealed partial class Workspace
     private Panels lower = null!;
     private ulong? inspectedClip;
     private EffectGraph? graph;
+    private AudioChain? audioChain;
+    private readonly TextBlock audioTitle = new() { Text = Labels.AudioEffects };
+    private readonly TextBlock videoTitle = new() { Text = Labels.VideoEffects };
     private Button? outputButton;
     private ulong? outputNode;
 
@@ -21,12 +24,13 @@ internal sealed partial class Workspace
     {
         inspectedClip = id;
         RefreshGraph();
-        if (graph != null) right.Select(0);
+        if (graph != null || audioChain != null) right.Select(0);
     }
 
     private void RefreshGraph()
     {
         graph = null;
+        audioChain = null;
         outputNode = null;
         outputButton = null;
         effectStack.Children.Clear();
@@ -34,12 +38,28 @@ internal sealed partial class Workspace
         nodeCanvas.Children.Clear();
         nodeCanvas.Width = 800;
         nodeCanvas.Height = 240;
-        if (selected is { } seq && inspectedClip is ulong clip &&
-            document.Tracks(seq.Id).Any(t => t.Media == TrackMedia.Video && t.Blocks.Any(b => b.IsClip && b.Id == clip)))
-            graph = document.Graph(seq.Id, clip);
+        if (selected is { } seq && inspectedClip is ulong clip)
+        {
+            var track = document.Tracks(seq.Id).SingleOrDefault(t => t.Blocks.Any(b => b.IsClip && b.Id == clip));
+            if (track?.Media == TrackMedia.Video) graph = document.Graph(seq.Id, clip);
+            else if (track?.Media == TrackMedia.Audio) audioChain = document.AudioEffects(seq.Id, clip);
+            else inspectedClip = null;
+        }
         else inspectedClip = null;
 
-        foreach (var b in effectLibrary.Children.OfType<Button>()) b.IsEnabled = graph is { Locked: false };
+        audioTitle.IsVisible = graph == null;
+        videoTitle.IsVisible = audioChain == null;
+        foreach (var b in effectLibrary.Children.OfType<Button>())
+        {
+            bool audio = AudioChain.Types.Contains((string)b.Tag!);
+            b.IsVisible = audio ? audioTitle.IsVisible : videoTitle.IsVisible;
+            b.IsEnabled = audio ? audioChain is { Locked: false } : graph is { Locked: false };
+        }
+        if (audioChain is { } chain)
+        {
+            DrawAudio(chain);
+            return;
+        }
         if (graph is not { } view)
         {
             nodeCanvas.Children.Add(new TextBlock { Text = Labels.ChooseClip, Margin = new Thickness(20) });
@@ -80,10 +100,22 @@ internal sealed partial class Workspace
 
     private StackPanel EffectLibrary()
     {
-        foreach (var type in EditorSession.VideoEffects().OrderBy(e => e.Name))
+        effectLibrary.Children.Add(audioTitle);
+        foreach (var id in AudioChain.Types) Add(new(id, Labels.AudioName(id)), true);
+        effectLibrary.Children.Add(videoTitle);
+        foreach (var type in EditorSession.VideoEffects().OrderBy(e => e.Name)) Add(type, false);
+        return effectLibrary;
+
+        void Add(EffectType type, bool audio)
         {
             void Insert()
             {
+                if (audio)
+                {
+                    if (audioChain is not { Locked: false } chain) throw new InvalidOperationException(Labels.ChooseClip);
+                    Change(() => document.AppendAudio(chain, type.Id));
+                    return;
+                }
                 if (graph is not { Locked: false } view) throw new InvalidOperationException(Labels.ChooseClip);
                 Change(() => document.InsertEffect(view, type.Id));
             }
@@ -107,7 +139,6 @@ internal sealed partial class Workspace
             }, RoutingStrategies.Tunnel);
             effectLibrary.Children.Add(button);
         }
-        return effectLibrary;
     }
 
     private ScrollViewer inspectorScroll = null!, graphScroll = null!;

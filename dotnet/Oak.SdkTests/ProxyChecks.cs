@@ -19,7 +19,13 @@ internal static class ProxyChecks
             catch (OperationCanceledException) {}
             using var stop = new CancellationTokenSource();
             var pending = session.GenerateProxyAsync(source, dir.FullName, stop.Token);
+            var audioClip = session.Tracks(seq).Single(t => t.Media == TrackMedia.Audio && t.Blocks.Count > 0).Blocks[0].Id;
+            AudioChain Read() => session.AudioEffects(seq, audioClip);
+            session.AppendAudio(Read(), "org.olivevideoeditor.Olive.volume");
             stop.Cancel();
+            for (int i = 1; i <= 10; i++) session.SetAudioValue(Read(), 0, "volume_in", i / 10.0);
+            if (Read().Effects.Single().Values["volume_in"] != 1) throw new Exception("Proxy and audio edit");
+            session.RemoveAudio(Read(), 0);
             try { pending.GetAwaiter().GetResult(); }
             catch (OperationCanceledException) {}
             if (session.Proxy(source).State == ProxyState.Generating) throw new Exception("Cancellation leaked job");

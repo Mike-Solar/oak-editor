@@ -47,37 +47,45 @@ internal sealed partial class Workspace
             applyValue.IsEnabled = !view.Locked && field.Keys.Count == 0;
             effectStack.Children.Add(Field(label, Row(input, applyValue)));
             if (!field.Animatable) continue;
-            var time = new TextBox { Text = "0/1", Width = 90 };
-            ToolTip.SetTip(time, Labels.MediaTime);
-            AutomationProperties.SetName(time, Labels.MediaTime);
-            var curve = new ComboBox { ItemsSource = Labels.Curves, SelectedIndex = 1, Width = 105 };
-            var write = ActionButton("◆", () =>
+            AddKeys(field.Keys, view.Locked, Labels.MediaTime, key =>
             {
-                string[] parts = (time.Text ?? "").Split('/');
-                if (parts.Length != 2 || !long.TryParse(parts[0], out long n) || n < 0 ||
-                    !long.TryParse(parts[1], out long d) || d <= 0) throw new FormatException(Labels.MediaTime);
-                Change(() => document.SetParameter(view, node.Id, field, Value(), new Rational(n, d),
-                    (CurveMode)curve.SelectedIndex));
-            }, Labels.SetKey);
-            write.IsEnabled = !view.Locked;
-            effectStack.Children.Add(Row(time, curve, write));
-            foreach (var key in field.Keys)
+                box.Text = key.Value;
+                check.IsChecked = key.Value == "1";
+                if (int.TryParse(key.Value, out int k) && k >= 0 && k < field.Options.Count)
+                    choice.SelectedIndex = k;
+            }, (time, mode) => Change(() => document.SetParameter(view, node.Id, field, Value(), time, mode)),
+                time => Change(() => document.RemoveKey(view, node.Id, field, time)));
+        }
+    }
+
+    private void AddKeys(IReadOnlyList<EffectKey> keys, bool locked, string hint, Action<EffectKey> select,
+        Action<Rational, CurveMode> set, Action<Rational> remove)
+    {
+        var time = new TextBox { Text = "0/1", Width = 90 };
+        ToolTip.SetTip(time, hint);
+        AutomationProperties.SetName(time, hint);
+        var curve = new ComboBox { ItemsSource = Labels.Curves, SelectedIndex = 1, Width = 105 };
+        var write = ActionButton("◆", () =>
+        {
+            string[] parts = (time.Text ?? "").Split('/');
+            if (parts.Length != 2 || !long.TryParse(parts[0], out long n) || n < 0 ||
+                !long.TryParse(parts[1], out long d) || d <= 0) throw new FormatException(hint);
+            set(new Rational(n, d), (CurveMode)curve.SelectedIndex);
+        }, Labels.SetKey);
+        write.IsEnabled = !locked;
+        effectStack.Children.Add(Row(time, curve, write));
+        foreach (var key in keys)
+        {
+            string at = $"{key.Time.Numerator}/{key.Time.Denominator}";
+            var read = ActionButton($"{at}   {key.Value}", () =>
             {
-                string at = $"{key.Time.Numerator}/{key.Time.Denominator}";
-                var read = ActionButton($"{at}   {key.Value}", () =>
-                {
-                    time.Text = at;
-                    box.Text = key.Value;
-                    check.IsChecked = key.Value == "1";
-                    if (int.TryParse(key.Value, out int k) && k >= 0 && k < field.Options.Count)
-                        choice.SelectedIndex = k;
-                    curve.SelectedIndex = (int)key.Mode;
-                });
-                var delete = ActionButton("×", () => Change(() => document.RemoveKey(view, node.Id, field, key.Time)),
-                    Labels.DeleteKey);
-                delete.IsEnabled = !view.Locked;
-                effectStack.Children.Add(Row(read, delete));
-            }
+                time.Text = at;
+                select(key);
+                curve.SelectedIndex = (int)key.Mode;
+            });
+            var delete = ActionButton("×", () => remove(key.Time), Labels.DeleteKey);
+            delete.IsEnabled = !locked;
+            effectStack.Children.Add(Row(read, delete));
         }
     }
 }

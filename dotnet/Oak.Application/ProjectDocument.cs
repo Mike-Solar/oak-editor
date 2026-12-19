@@ -160,6 +160,17 @@ public sealed class ProjectDocument : IDisposable
         journal.Invalidate();
     }
 
+    public AudioChain AudioEffects(ulong sequence, ulong clip) => session.AudioEffects(sequence, clip);
+    public void AppendAudio(AudioChain chain, string type) => Change(() => session.AppendAudio(chain, type));
+    public void MoveAudio(AudioChain chain, int index, int destination) =>
+        Change(() => session.MoveAudio(chain, index, destination));
+    public void AudioKey(AudioChain chain, int index, Rational time, double? value, CurveMode mode = CurveMode.Linear) =>
+        Change(() => session.AudioKey(chain, index, time, value, mode));
+    public void RemoveAudio(AudioChain chain, int index) => Change(() => session.RemoveAudio(chain, index));
+    public void EnableAudio(AudioChain chain, int index, bool enabled) => Change(() => session.EnableAudio(chain, index, enabled));
+    public void SetAudioValue(AudioChain chain, int index, string id, double value) =>
+        Change(() => session.SetAudioValue(chain, index, id, value));
+
     public EffectGraph Graph(ulong sequence, ulong clip) => session.Graph(sequence, clip);
     public IReadOnlyList<EffectParameter> Parameters(EffectGraph graph, ulong node) => session.Parameters(graph, node);
     public void SetParameter(EffectGraph graph, ulong node, EffectParameter field, string text,

@@ -11,13 +11,42 @@ internal static class Labels
     public static string ProxyReady => Chinese ? "代理已就绪" : "Proxy ready";
     public static string ProxyCancelled => Chinese ? "已取消代理转码" : "Proxy encoding cancelled";
     public static string EditParameters => Chinese ? "在检查器中编辑参数" : "Edit parameters in inspector";
+    public static string SequenceTime => Chinese ? "序列时间（秒，分数）" : "Sequence time (fractional seconds)";
     public static string MediaTime => Chinese ? "素材时间（秒，分数）" : "Media time (fractional seconds)";
     public static string SetKey => Chinese ? "写入关键帧" : "Set keyframe";
     public static string DeleteKey => Chinese ? "删除关键帧" : "Remove keyframe";
     public static string[] Curves => Chinese ? ["保持", "线性", "贝塞尔"] : ["Hold", "Linear", "Bezier"];
-    public static string Effects => Chinese ? "视频效果" : "Effects";
+    public static string VideoEffects => Chinese ? "视频效果" : "Video effects";
+    public static string AudioEffects => Chinese ? "音频效果" : "Audio effects";
+    public static string AudioName(string id)
+    {
+        string name = id.Split('.').Last();
+        return name switch
+        {
+            "volume" or "volume_in" => Chinese ? "音量" : "Volume",
+            "pan" or "panning_in" => Chinese ? "声像" : "Pan",
+            "eq" => Chinese ? "均衡器" : "EQ",
+            "compressor" => Chinese ? "压缩器" : "Compressor",
+            "limiter" => Chinese ? "限幅器" : "Limiter",
+            "gate" => Chinese ? "噪声门" : "Gate",
+            "ducking" => Chinese ? "自动闪避" : "Ducking",
+            "low_gain_db" => Chinese ? "低频增益 (dB)" : "Low (dB)",
+            "mid_gain_db" => Chinese ? "中频增益 (dB)" : "Mid (dB)",
+            "high_gain_db" => Chinese ? "高频增益 (dB)" : "High (dB)",
+            "attack_ms" => Chinese ? "启动 (ms)" : "Attack (ms)",
+            "release_ms" => Chinese ? "释放 (ms)" : "Release (ms)",
+            "hold_ms" => Chinese ? "保持 (ms)" : "Hold (ms)",
+            "threshold_db" => Chinese ? "阈值 (dB)" : "Threshold (dB)",
+            "ratio" => Chinese ? "压缩比" : "Ratio",
+            "amount_db" => Chinese ? "衰减 (dB)" : "Amount (dB)",
+            "makeup_db" => Chinese ? "补偿增益 (dB)" : "Makeup (dB)",
+            "ceiling_db" => Chinese ? "上限 (dB)" : "Ceiling (dB)",
+            _ => id
+        };
+    }
+    public static string Effects => Chinese ? "效果库" : "Effects";
     public static string Nodes => Chinese ? "节点编辑器" : "Node editor";
-    public static string ChooseClip => Chinese ? "请在时间轴选择一个视频片段" : "Select a video clip in the timeline";
+    public static string ChooseClip => Chinese ? "请在时间轴选择视频或音频片段" : "Select a video or audio clip in the timeline";
     public static string AddEffect => Chinese ? "添加效果" : "Add effect";
     public static string Earlier => Chinese ? "上移效果" : "Move effect up";
     public static string Later => Chinese ? "下移效果" : "Move effect down";
