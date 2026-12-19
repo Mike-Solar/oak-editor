@@ -1265,3 +1265,39 @@
 "captions.collision": "Overlap %"
 
 "captions.richLoss": "VTT keeps text and position. ASS adds basic font and fill. Wrapping, fonts and alignment can differ. Effects, spans and animation are omitted."
+
+"captions.model": "Model file"
+
+"captions.lang": "Language code"
+
+"captions.laneName": "New track"
+
+"captions.endpoint": "LibreTranslate URL"
+
+"captions.pause": "Pause (frames)"
+
+"captions.speech": "Speech"
+
+"captions.translate": "Translate"
+
+"captions.recognize": "Transcribe mix"
+
+"captions.generate": "Create track"
+
+"captions.translateBatch": "Translate / retry missing"
+
+"captions.sendText": "Send text now"
+
+"captions.applyBatch": "Create track (source for missing rows)"
+
+"captions.stopJob": "Cancel"
+
+"captions.local": "Local whisper-cli · marked range only · no upload"
+
+"captions.transcript": "Start end (frames) │ speaker │ text. Use ASCII vertical bars."
+
+"captions.external": "Send source subtitles to this server only after confirmation. Cancel cannot recall sent text."
+
+"captions.stale": "Source changed or removed"
+
+"captions.manualSpans": "Translate emphasized rows manually. Their original text and spans will be copied."

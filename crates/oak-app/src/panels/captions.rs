@@ -75,6 +75,8 @@ impl Index {
 
 mod audit;
 mod design;
+mod provider;
+mod studio;
 pub struct CaptionsPanel<E: AppEngine> {
 	engine: Entity<E>,
 	focus_handle: FocusHandle,
@@ -89,6 +91,7 @@ pub struct CaptionsPanel<E: AppEngine> {
 	all: bool,
 	newline: bool,
 	fields: Vec<Entity<InputState>>,
+	studio: studio::Studio,
 	tools: design::Tools,
 	text: Entity<TextareaState>,
 	pending: Option<Captions>,
@@ -138,6 +141,7 @@ impl<E: AppEngine> CaptionsPanel<E> {
 		Self {
 			engine,
 			focus_handle: cx.focus_handle(),
+			studio: studio::Studio::new(w, cx),
 			tools: design::Tools::new(w, cx),
 			doc: Captions::default(),
 			key: None,
@@ -292,6 +296,9 @@ impl<E: AppEngine> CaptionsPanel<E> {
 		Ok(())
 	}
 	fn action(&mut self, k: &str, w: &mut Window, cx: &mut Context<Self>) -> Result<(), String> {
+		if k == "stopJob" {
+			return self.studio_action(k, cx);
+		}
 		if k != "apply" {
 			self.pending = None;
 			self.message.clear();
@@ -451,6 +458,7 @@ impl<E: AppEngine> Render for CaptionsPanel<E> {
 	fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
 		self.refresh(w, cx);
 		self.refresh_report(cx);
+		self.poll_review(w, cx);
 		let now = self.engine.read(cx).clock_frame(Monitor::Program, cx).0;
 		if self.follow {
 			let p = self.index.follow(now);

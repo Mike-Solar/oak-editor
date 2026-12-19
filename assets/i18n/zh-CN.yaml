@@ -1265,3 +1265,39 @@
 "captions.collision": "重叠 %"
 
 "captions.richLoss": "VTT 保留文字和位置，ASS 另保留基本字体和填充。换行、字体、对齐可能不同。效果、局部样式和动画不导出。"
+
+"captions.model": "模型文件"
+
+"captions.lang": "语言代码"
+
+"captions.laneName": "新轨名称"
+
+"captions.endpoint": "LibreTranslate 地址"
+
+"captions.pause": "停顿帧数"
+
+"captions.speech": "转录"
+
+"captions.translate": "翻译"
+
+"captions.recognize": "转录混音"
+
+"captions.generate": "生成新轨"
+
+"captions.translateBatch": "翻译或重试缺失行"
+
+"captions.sendText": "确认发送文字"
+
+"captions.applyBatch": "生成新轨（缺失行用原文）"
+
+"captions.stopJob": "取消"
+
+"captions.local": "本地 whisper-cli · 仅处理入出点范围 · 不上传"
+
+"captions.transcript": "起止帧 │ 说话人 │ 文字。用半角竖线分隔。"
+
+"captions.external": "确认后将源轨字幕发送到此服务器。取消无法撤回已发送的文字。"
+
+"captions.stale": "原字幕已修改或删除"
+
+"captions.manualSpans": "局部样式行需手动翻译，将保留原文和样式。"

@@ -70,6 +70,7 @@ keyring = "4"
 # blocking, bounded HTTPS GET (rustls) plus JSON response parsing. The
 # fetch runs on the gpui background executor, never on the UI thread.
 ureq = "3"
+tempfile = "3"
 # T8.1: the frozen 22-tool face (schemas, dispatch, hooks gate, mock).
 #
 # NOTE (P7 merge): this is the one path dependency outside the workspace.

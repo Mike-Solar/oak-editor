@@ -1234,6 +1234,9 @@ pub trait AppEngine:
 	fn caption_revision(&self) -> u64 {
 		self.history_index() as u64
 	}
+	fn speech_mix(&self, (a, b): (i64, i64)) -> Result<quercus_engine_rs::task::Task, String> {
+		Err("Unavailable".into())
+	}
 	fn caption_metrics(&self, _i: usize, _tick: i64) -> Option<[f64; 5]> {
 		None
 	}

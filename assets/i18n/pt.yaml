@@ -1267,3 +1267,39 @@
 "captions.collision": "Sobreposição %"
 
 "captions.richLoss": "VTT mantém texto e posição, ASS também fonte e cor. Quebras podem mudar. Sem efeitos nem animação."
+
+"captions.model": "Modelo"
+
+"captions.lang": "Idioma"
+
+"captions.laneName": "Nova faixa"
+
+"captions.endpoint": "URL LibreTranslate"
+
+"captions.pause": "Pausa"
+
+"captions.speech": "Voz"
+
+"captions.translate": "Traduzir"
+
+"captions.recognize": "Transcrever mix"
+
+"captions.generate": "Criar faixa"
+
+"captions.translateBatch": "Traduzir / repetir"
+
+"captions.sendText": "Enviar texto"
+
+"captions.applyBatch": "Criar com originais nas lacunas"
+
+"captions.stopJob": "Cancelar"
+
+"captions.local": "Local · intervalo · sem envio"
+
+"captions.transcript": "Início fim │ falante │ texto (ASCII)"
+
+"captions.external": "Confirme o envio ao servidor. Irreversível."
+
+"captions.stale": "Origem alterada"
+
+"captions.manualSpans": "Traduza as linhas com ênfase manualmente."

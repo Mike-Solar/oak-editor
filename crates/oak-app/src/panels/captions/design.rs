@@ -45,6 +45,11 @@ impl Tools {
 		};
 		out.populate("", w, cx);
 		for (k, v) in [
+			("model", ""),
+			("lang", "en"),
+			("laneName", "Dialogue"),
+			("endpoint", "http://127.0.0.1:5000/translate"),
+			("pause", "12"),
 			("wordTimes", ""),
 			("columns", "42"),
 			("lines", "2"),
@@ -200,7 +205,15 @@ impl<E: AppEngine> CaptionsPanel<E> {
 		let b = |k, on| self.button(k, on, cx);
 		let mut d = div().flex().flex_col().gap_1();
 		let mut tabs = div().flex().flex_wrap().gap_1();
-		for k in ["style", "effects", "motion", "graphic", "audit"] {
+		for k in [
+			"style",
+			"effects",
+			"motion",
+			"graphic",
+			"audit",
+			"speech",
+			"translate",
+		] {
 			tabs = tabs.child(b(k, self.tools.tab == k))
 		}
 		d = d.child(tabs);
@@ -208,6 +221,7 @@ impl<E: AppEngine> CaptionsPanel<E> {
 		let a = &s.animation;
 		let row = || div().flex().flex_wrap().gap_1();
 		let fields: &[&'static str] = match self.tools.tab {
+			"speech" | "translate" => return self.studio_view(d, cx),
 			"audit" => return self.report_view(d, cx),
 			"style" => {
 				d = d.child(
@@ -312,7 +326,7 @@ impl<E: AppEngine> CaptionsPanel<E> {
 		let t = &mut self.tools;
 		let a = &mut t.style.animation;
 		match k {
-			"style" | "motion" | "effects" | "graphic" | "audit" => {
+			"style" | "motion" | "effects" | "graphic" | "audit" | "speech" | "translate" => {
 				t.tab = if t.tab == k {
 					""
 				} else {
@@ -321,10 +335,14 @@ impl<E: AppEngine> CaptionsPanel<E> {
 						"effects" => "effects",
 						"motion" => "motion",
 						"audit" => "audit",
+						"speech" => "speech",
+						"translate" => "translate",
 						_ => "graphic",
 					}
 				};
 			}
+			"recognize" | "generate" | "duplicate" | "translateBatch" | "sendText"
+			| "applyBatch" | "stopJob" => return self.studio_action(k, cx),
 			"I" => t.style.italic ^= true,
 			"U" => t.style.underline ^= true,
 			"↩" => t.style.wrap ^= true,

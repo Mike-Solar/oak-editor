@@ -1267,3 +1267,39 @@
 "captions.collision": "Chevauchement %"
 
 "captions.richLoss": "VTT garde texte et position, ASS aussi police et couleur. Retours variables. Sans effets ni animation."
+
+"captions.model": "Modèle"
+
+"captions.lang": "Langue"
+
+"captions.laneName": "Nouvelle piste"
+
+"captions.endpoint": "URL LibreTranslate"
+
+"captions.pause": "Pause"
+
+"captions.speech": "Voix"
+
+"captions.translate": "Traduire"
+
+"captions.recognize": "Transcrire le mix"
+
+"captions.generate": "Créer une piste"
+
+"captions.translateBatch": "Traduire / réessayer"
+
+"captions.sendText": "Envoyer le texte"
+
+"captions.applyBatch": "Créer avec originaux si absents"
+
+"captions.stopJob": "Annuler"
+
+"captions.local": "Local · sélection · sans envoi"
+
+"captions.transcript": "Début fin │ voix │ texte (ASCII)"
+
+"captions.external": "Confirmer l’envoi au serveur. Irréversible."
+
+"captions.stale": "Source modifiée"
+
+"captions.manualSpans": "Traduire les lignes accentuées manuellement."

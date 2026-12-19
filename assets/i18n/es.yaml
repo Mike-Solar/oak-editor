@@ -1267,3 +1267,39 @@
 "captions.collision": "Solapamiento %"
 
 "captions.richLoss": "VTT conserva texto y posición, ASS también fuente y color. El ajuste puede variar. Sin efectos ni animación."
+
+"captions.model": "Modelo"
+
+"captions.lang": "Idioma"
+
+"captions.laneName": "Nueva pista"
+
+"captions.endpoint": "URL de LibreTranslate"
+
+"captions.pause": "Pausa"
+
+"captions.speech": "Voz"
+
+"captions.translate": "Traducir"
+
+"captions.recognize": "Transcribir mezcla"
+
+"captions.generate": "Crear pista"
+
+"captions.translateBatch": "Traducir / reintentar"
+
+"captions.sendText": "Enviar texto"
+
+"captions.applyBatch": "Crear con originales faltantes"
+
+"captions.stopJob": "Cancelar"
+
+"captions.local": "Local · solo rango · sin subir"
+
+"captions.transcript": "Inicio fin │ hablante │ texto (ASCII)"
+
+"captions.external": "Confirmar envío al servidor. No se puede retirar."
+
+"captions.stale": "Origen modificado"
+
+"captions.manualSpans": "Traduzca manualmente las filas con énfasis."

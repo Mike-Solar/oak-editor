@@ -1267,3 +1267,39 @@
 "captions.collision": "重なり %"
 
 "captions.richLoss": "VTT は文字と位置、ASS は基本フォントと色も保持。改行は変わる場合があります。効果・部分装飾・動画は除外。"
+
+"captions.model": "モデル"
+
+"captions.lang": "言語"
+
+"captions.laneName": "新規トラック"
+
+"captions.endpoint": "LibreTranslate URL"
+
+"captions.pause": "間隔"
+
+"captions.speech": "文字起こし"
+
+"captions.translate": "翻訳"
+
+"captions.recognize": "ミックスを認識"
+
+"captions.generate": "トラックを作成"
+
+"captions.translateBatch": "翻訳・再試行"
+
+"captions.sendText": "テキストを送信"
+
+"captions.applyBatch": "未訳は原文で作成"
+
+"captions.stopJob": "キャンセル"
+
+"captions.local": "ローカル処理・選択範囲のみ・送信なし"
+
+"captions.transcript": "開始 終了 │ 話者 │ テキスト (ASCII)"
+
+"captions.external": "確認後に字幕を送信します。送信済みの文は取り消せません。"
+
+"captions.stale": "原文が変更または削除されました"
+
+"captions.manualSpans": "強調行は手動翻訳してください。"

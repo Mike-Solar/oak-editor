@@ -112,6 +112,30 @@ async fn native_captions_panel_workflow(cx: &mut gpui_kit::TestAppContext) {
 			p.refresh(w, cx);
 			assert!(p.tools.report.is_none());
 			p.action("audit", w, cx).unwrap();
+			p.choose(0, false, w, cx);
+			p.action("translate", w, cx).unwrap();
+			assert_eq!(p.tools.tab, "translate");
+			p.tools.put("lang", "fr", w, cx);
+			p.action("duplicate", w, cx).unwrap();
+			p.refresh(w, cx);
+			assert!(p.doc.tracks.last().unwrap().cues[0].source.is_some());
+			p.engine.update(cx, |e, cx| e.undo(cx));
+			p.refresh(w, cx);
+			p.engine
+				.update(cx, |e, cx| e.set_workarea_preview(Frame(4), Frame(48), cx));
+			p.action("speech", w, cx).unwrap();
+			assert_eq!(p.tools.tab, "speech");
+			p.studio.speech.update(cx, |s, cx| {
+				s.set_value("5 12 | | one\n14 20 | | two", w, cx)
+			});
+			p.tools.put("columns", "32", w, cx);
+			p.action("generate", w, cx).unwrap();
+			p.refresh(w, cx);
+			assert_eq!(p.doc.tracks.last().unwrap().cues[0].words.len(), 2);
+			p.engine.update(cx, |e, cx| e.undo(cx));
+			p.refresh(w, cx);
+			assert!(p.action("generate", w, cx).is_err());
+			p.action("speech", w, cx).unwrap();
 			let mut large = p.doc.clone();
 			for t in &mut large.tracks {
 				t.cues = (0..5000)

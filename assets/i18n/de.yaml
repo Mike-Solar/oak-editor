@@ -1267,3 +1267,39 @@
 "captions.collision": "Überlappung %"
 
 "captions.richLoss": "VTT behält Text und Position, ASS auch Schrift und Farbe. Umbruch kann abweichen. Ohne Effekte und Animation."
+
+"captions.model": "Modell"
+
+"captions.lang": "Sprachcode"
+
+"captions.laneName": "Neue Spur"
+
+"captions.endpoint": "LibreTranslate URL"
+
+"captions.pause": "Pause"
+
+"captions.speech": "Sprache"
+
+"captions.translate": "Übersetzen"
+
+"captions.recognize": "Mix transkribieren"
+
+"captions.generate": "Spur erstellen"
+
+"captions.translateBatch": "Übersetzen / erneut"
+
+"captions.sendText": "Text senden"
+
+"captions.applyBatch": "Spur mit Original für Lücken"
+
+"captions.stopJob": "Abbrechen"
+
+"captions.local": "Lokal · nur Auswahl · kein Upload"
+
+"captions.transcript": "Start Ende │ Sprecher │ Text (ASCII)"
+
+"captions.external": "Nach Bestätigung an Server senden. Nicht widerrufbar."
+
+"captions.stale": "Quelle geändert"
+
+"captions.manualSpans": "Betonte Zeilen manuell übersetzen."

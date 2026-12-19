@@ -110,3 +110,28 @@ Script attachments are never loaded. ASS export refuses override syntax
 in text. Neither format carries motion, precise spans or effect stacks.
 Limits are 16 MiB input, 50,000 rich cues and 256 import lanes. WebVTT
 rounds to milliseconds and ASS to centiseconds.
+
+## Speech and translation
+
+Mark In and Out (up to one hour), then select Speech. Enter a local
+whisper.cpp model path and language. Install whisper-cli on PATH.
+Oak uses the rendered mono 16 kHz mix, never uploads audio, and discards
+temporary PCM and JSON after recognition. Edit the result as one phrase
+per line, such as `25 40 | Ada | Hello!`. Frames are absolute. Adjacent
+words with zero duration share a phrase. Multi-word phrases divide that
+interval evenly. Set the minimum gap to zero for continuous speech.
+Generate always creates a new track. For a local smoke test set
+OAK_TEST_WAV to a 4-second recording saying “This is a test of the video
+editor. Welcome to the show.” and OAK_TEST_MODEL to the English model,
+then run the native_captions_provider test.
+
+Choose a cue, Translate, and a new name and language. Duplicate makes
+an offline copy. Selecting the resulting row shows the source beside it.
+A warning flags a changed or removed source. For machine translation,
+enter a LibreTranslate /translate endpoint (HTTPS or local loopback).
+Confirm before sending. Retry sends only unresolved rows for that server
+and language. No API key is stored. A request already sent may run to its
+timeout. Check the count and select rows to review results before creating
+the new track. Rows with missing results or span emphasis keep original
+text for manual translation. Word timings cannot be inferred for changed
+translations. The source and prior translations are never overwritten.

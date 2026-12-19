@@ -1267,3 +1267,39 @@
 "captions.collision": "Перекрытие %"
 
 "captions.richLoss": "VTT сохраняет текст и позицию, ASS также шрифт и цвет. Переносы могут отличаться. Без эффектов и анимации."
+
+"captions.model": "Модель"
+
+"captions.lang": "Код языка"
+
+"captions.laneName": "Новая дорожка"
+
+"captions.endpoint": "URL LibreTranslate"
+
+"captions.pause": "Пауза"
+
+"captions.speech": "Речь"
+
+"captions.translate": "Перевести"
+
+"captions.recognize": "Распознать микс"
+
+"captions.generate": "Создать дорожку"
+
+"captions.translateBatch": "Перевести / повторить"
+
+"captions.sendText": "Отправить текст"
+
+"captions.applyBatch": "Пропуски заполнить исходным"
+
+"captions.stopJob": "Отмена"
+
+"captions.local": "Локально · выделение · без отправки"
+
+"captions.transcript": "Начало конец │ голос │ текст (ASCII)"
+
+"captions.external": "После подтверждения текст уйдёт на сервер. Отозвать нельзя."
+
+"captions.stale": "Источник изменён"
+
+"captions.manualSpans": "Строки с выделением переведите вручную."

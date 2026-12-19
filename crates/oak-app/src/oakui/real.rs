@@ -5967,6 +5967,31 @@ impl AppEngine for RealEngine {
 	fn caption_revision(&self) -> u64 {
 		self.caption_revision
 	}
+	fn speech_mix(&self, (a, b): (i64, i64)) -> Result<quercus_engine_rs::task::Task, String> {
+		use quercus_engine_rs::types::{Rational, TimeRange};
+		let (n, d) = self.sequence_time_base();
+		if n <= 0
+			|| d <= 0
+			|| a < 0
+			|| a >= b
+			|| b > i32::MAX as i64
+			|| (b - a) as f64 * n as f64 / d as f64 > 3600.
+		{
+			return Err("Select a range of up to one hour".into());
+		}
+		let range = TimeRange::new(
+			Rational::new(a.checked_mul(n).ok_or("Invalid In")?, d),
+			Rational::new(b.checked_mul(n).ok_or("Invalid Out")?, d),
+		);
+		quercus_engine_rs::task::render_audio(
+			&self.editor_session().ok_or("No project")?.project(),
+			self.sequence.ok_or("No sequence")?,
+			range,
+			16000,
+			4,
+		)
+		.ok_or("Could not render mix".into())
+	}
 	fn caption_metrics(&self, _i: usize, _tick: i64) -> Option<[f64; 5]> {
 		self.editor_session()?
 			.caption_metrics(self.sequence?, _i, _tick)
