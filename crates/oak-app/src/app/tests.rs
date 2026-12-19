@@ -1566,6 +1566,11 @@ async fn edit_shortcuts_dispatch_to_the_engine(cx: &mut TestAppContext) {
 			.map(|t| t.clips().len())
 			.sum()
 	});
+	{
+		let mut v = VisualTestContext::from_window(window.into(), cx);
+		let target = v.debug_bounds("track-target-1").unwrap().center();
+		v.simulate_click(target, Default::default());
+	}
 	settle_key(cx, window.into(), "secondary-k");
 	let clips_after: usize = cx.read(|app| {
 		let engine = root.read(app).engine.read(app);
@@ -2161,6 +2166,7 @@ async fn clicking_add_text_footage_creates_a_text_entry(cx: &mut TestAppContext)
 	let (window, root) = mock_shell(cx);
 	let mut vcx = VisualTestContext::from_window(window.into(), cx);
 
+	let before = vcx.read(|app| app.windows().len());
 	let button = vcx
 		.debug_bounds("project-add-text-footage")
 		.expect("the explorer's 添加文本素材 button is rendered");
@@ -2168,6 +2174,7 @@ async fn clicking_add_text_footage_creates_a_text_entry(cx: &mut TestAppContext)
 	drop(vcx);
 	cx.run_until_parked();
 
+	assert_eq!(cx.read(|app| app.windows().len()), before + 1);
 	let created = cx.read(|app| root.read(app).engine.read(app).text_footages().to_vec());
 	assert_eq!(
 		created,
@@ -5015,7 +5022,7 @@ async fn removing_a_selected_track_deletes_it(cx: &mut TestAppContext) {
 			.read(app)
 			.timeline
 			.read(app)
-			.selected_tracks()
+			.selected_tracks(app)
 			.is_empty()),
 		"the click selected the track"
 	);
@@ -5979,4 +5986,296 @@ async fn native_captions_sidecar_confirm(cx: &mut TestAppContext) {
 		})
 	});
 	std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[gpui_kit::test]
+async fn wheel_and_trackpad_reveal_overflowing_dock_tabs(cx: &mut TestAppContext) {
+	use gpui_kit::base::InteractiveElementExt;
+	use gpui_kit::{Modifiers, ScrollDelta, ScrollHandle, ScrollWheelEvent, TouchPhase, point};
+	struct Tabs(ScrollHandle);
+	impl Render for Tabs {
+		fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+			div()
+				.id("tabs-inner")
+				.flex()
+				.size_full()
+				.overflow_x_scroll()
+				.lock_scroll_axis()
+				.track_scroll(&self.0)
+				.child(div().flex_shrink_0().w(px(1200.)).h(px(40.)))
+		}
+	}
+	let handle = ScrollHandle::default();
+	let window = cx.open_window(size(px(240.), px(40.)), |_, _| Tabs(handle.clone()));
+	cx.run_until_parked();
+	let visual = VisualTestContext::from_window(window.into(), cx).into_mut();
+	visual.update(|w, c| w.draw(c).clear(c));
+	for delta in [
+		ScrollDelta::Lines(point(0., -1.)),
+		ScrollDelta::Pixels(point(px(-22.), px(0.))),
+	] {
+		let old = handle.offset().x;
+		visual.simulate_event(ScrollWheelEvent {
+			position: point(px(60.), px(18.)),
+			delta,
+			modifiers: Modifiers::none(),
+			touch_phase: TouchPhase::Ended,
+		});
+		assert!(handle.offset().x < old, "{delta:?}: {:?}", handle.offset());
+	}
+}
+
+#[gpui_kit::test]
+async fn deleting_a_wire_keeps_both_nodes(cx: &mut TestAppContext) {
+	use crate::widgets::node_graph::{
+		EdgeData as _, NodeData as _, NodeElement, NodeGraphDataSource as _, NodeVisualState,
+	};
+	let _guard = crate::actions::shortcuts_test_lock()
+		.lock()
+		.unwrap_or_else(|e| e.into_inner());
+	let _guard = crate::i18n::lang_test_lock()
+		.lock()
+		.unwrap_or_else(|e| e.into_inner());
+	let (window, root) = mock_shell(cx);
+	cx.update(|app| root.update(app, |r, cx| r.reveal_panel(NODE_EDITOR, cx)));
+	cx.run_until_parked();
+	let visual = VisualTestContext::from_window(window.into(), cx).into_mut();
+	for _ in 0..4 {
+		visual.update(|w, c| w.draw(c).clear(c));
+	}
+	let canvas = visual.debug_bounds("node-editor-canvas").unwrap();
+	let (engine, press, edge_id, count) = visual.read(|app| {
+		let (graph, engine) = root.read(app).panels.node_editor.read(app).test_handles();
+		let state = graph.read(app).state();
+		let nodes = engine.read(app).nodes();
+		let anchor = |id, port| {
+			let n = nodes.iter().find(|n| n.id() == id).unwrap();
+			let card = NodeElement::from_node(n, NodeVisualState::default());
+			canvas.origin + state.graph_to_screen(n.position() + card.port_anchor(port).unwrap())
+		};
+		let edges = engine.read(app).edges();
+		for edge in &edges {
+			let a = anchor(edge.from_node(), edge.from_port());
+			let b = anchor(edge.to_node(), edge.to_port());
+			let p = gpui_kit::point((a.x + b.x) * 0.5, (a.y + b.y) * 0.5);
+			if canvas.contains(&p)
+				&& nodes.iter().all(|n| {
+					let card = NodeElement::from_node(n, NodeVisualState::default());
+					!Bounds::new(
+						canvas.origin + state.graph_to_screen(n.position()),
+						size(
+							crate::widgets::node_graph::DEFAULT_NODE_WIDTH * state.zoom(),
+							card.height() * state.zoom(),
+						),
+					)
+					.contains(&p)
+				}) {
+				return (engine.clone(), p, edge.id(), nodes.len());
+			}
+		}
+		panic!("expected an exposed wire")
+	});
+	visual.simulate_mouse_down(press, gpui_kit::MouseButton::Left, Default::default());
+	visual.simulate_mouse_up(press, gpui_kit::MouseButton::Left, Default::default());
+	visual.simulate_keystrokes("backspace");
+	visual.read(|app| {
+		assert_eq!(engine.read(app).nodes().len(), count);
+		assert!(!engine.read(app).edges().iter().any(|e| e.id() == edge_id));
+	});
+}
+
+#[gpui_kit::test]
+async fn library_drag_reaches_stack_and_canvas(cx: &mut TestAppContext) {
+	use crate::widgets::{
+		effect_stack::EffectStackDataSource as _, node_graph::NodeGraphDataSource as _,
+	};
+	let _guard = crate::actions::shortcuts_test_lock()
+		.lock()
+		.unwrap_or_else(|e| e.into_inner());
+	let _guard = crate::i18n::lang_test_lock()
+		.lock()
+		.unwrap_or_else(|e| e.into_inner());
+	let (window, root) = mock_shell(cx);
+	cx.update_window(window.into(), |_, window, app| {
+		root.update(app, |root, cx| {
+			let panels = root.panels.clone();
+			root.dock.update(cx, |dock, cx| {
+				for id in [NODE_EDITOR, EFFECT_LIBRARY, INSPECTOR] {
+					dock.select_panel(DockPanelId::from(panels.entity_id(id).unwrap()), window, cx);
+				}
+			});
+		});
+	})
+	.unwrap();
+	cx.run_until_parked();
+	let visual = VisualTestContext::from_window(window.into(), cx).into_mut();
+	let engine = visual.read(|app| root.read(app).panels.node_editor.read(app).test_handles().1);
+	let counts = |app: &App| {
+		(
+			engine.read(app).effects().len(),
+			engine.read(app).nodes().len(),
+		)
+	};
+	for (i, target) in ["effect-stack", "node-editor-canvas"]
+		.into_iter()
+		.enumerate()
+	{
+		for _ in 0..4 {
+			visual.update(|w, c| w.draw(c).clear(c));
+		}
+		let start = visual
+			.debug_bounds("effect-library-row-demo.generator.solid")
+			.unwrap()
+			.center();
+		let end = visual.debug_bounds(target).unwrap().center();
+		let before = visual.read(counts);
+		let left = gpui_kit::MouseButton::Left;
+		visual.simulate_mouse_down(start, left, Default::default());
+		visual.simulate_mouse_move(
+			start + gpui_kit::point(px(12.), px(2.)),
+			left,
+			Default::default(),
+		);
+		visual.simulate_mouse_move(end, left, Default::default());
+		visual.simulate_mouse_up(end, left, Default::default());
+		assert_eq!(
+			visual.read(counts),
+			(
+				before.0 + usize::from(i == 0),
+				before.1 + usize::from(i == 1)
+			),
+			"{target}"
+		);
+	}
+}
+
+#[gpui_kit::test]
+async fn timeline_clip_press_routes_keys_and_keeps_the_drag_group(cx: &mut TestAppContext) {
+	let _guard = crate::actions::shortcuts_test_lock()
+		.lock()
+		.unwrap_or_else(|e| e.into_inner());
+	let _lang = crate::i18n::lang_test_lock()
+		.lock()
+		.unwrap_or_else(|e| e.into_inner());
+	let (window, root) = mock_shell(cx);
+	let mut v = VisualTestContext::from_window(window.into(), cx);
+	let a = v.debug_bounds("timeline-clip-10").unwrap().center();
+	let b = v.debug_bounds("timeline-clip-11").unwrap().center();
+	let left = gpui_kit::MouseButton::Left;
+	v.simulate_click(a, Default::default());
+	v.simulate_click(b, gpui_kit::Modifiers::shift());
+	let timeline = v.read(|app| root.read(app).timeline.clone());
+	assert_eq!(v.read(|app| root.read(app).focused_panel), Some(TIMELINE));
+	assert_eq!(v.read(|app| timeline.read(app).selection().len()), 2);
+	v.simulate_mouse_down(a, left, Default::default());
+	for dx in [6., 50.] {
+		v.simulate_mouse_move(
+			a + gpui_kit::point(px(dx), px(0.)),
+			left,
+			Default::default(),
+		);
+	}
+	v.simulate_mouse_up(
+		a + gpui_kit::point(px(50.), px(0.)),
+		left,
+		Default::default(),
+	);
+	assert_eq!(v.read(|app| timeline.read(app).selection().len()), 2);
+	v.read(|app| {
+		use crate::widgets::timeline::{ClipData as _, TrackData as _};
+		let e = root.read(app).engine.read(app);
+		let start = |i, id| {
+			e.track(i)
+				.unwrap()
+				.clips()
+				.iter()
+				.find(|c| c.id().0 == id)
+				.unwrap()
+				.range()
+				.start
+				.0
+		};
+		assert!(start(1, 11) > 0);
+		assert_eq!(start(0, 10) - start(1, 11), 120);
+	});
+	let b = v.debug_bounds("timeline-clip-11").unwrap().center();
+	v.simulate_click(b, gpui_kit::Modifiers::shift());
+	assert_eq!(v.read(|app| timeline.read(app).selection().len()), 1);
+	let a = v.debug_bounds("timeline-clip-10").unwrap().center();
+	v.simulate_mouse_down(a, left, Default::default());
+	for dx in [6., 50.] {
+		v.simulate_mouse_move(
+			a + gpui_kit::point(px(dx), px(0.)),
+			left,
+			Default::default(),
+		);
+	}
+	v.simulate_mouse_up(
+		a + gpui_kit::point(px(50.), px(0.)),
+		left,
+		Default::default(),
+	);
+	assert_eq!(v.debug_bounds("timeline-clip-11").unwrap().center(), b);
+	assert!(v.debug_bounds("timeline-clip-10").unwrap().center().x > a.x);
+	v.simulate_keystrokes("secondary-a");
+	assert_eq!(v.read(|app| timeline.read(app).selection().len()), 5);
+	let button = v
+		.debug_bounds("toolbar-add-subtitle-track")
+		.unwrap()
+		.center();
+	let count = v.read(|app| root.read(app).engine.read(app).track_count());
+	v.simulate_click(button, Default::default());
+	v.read(|app| {
+		let e = root.read(app).engine.read(app);
+		assert_eq!(e.track_count(), count + 1);
+		assert_eq!(
+			e.track(count).unwrap().kind(),
+			crate::widgets::timeline::TrackKind::Subtitle
+		);
+	});
+}
+#[gpui_kit::test]
+async fn ctrl_k_only_cuts_target_tracks(cx: &mut TestAppContext) {
+	use crate::widgets::timeline::TrackData as _;
+	let _guard = crate::actions::shortcuts_test_lock()
+		.lock()
+		.unwrap_or_else(|e| e.into_inner());
+	let _lang = crate::i18n::lang_test_lock()
+		.lock()
+		.unwrap_or_else(|e| e.into_inner());
+	let (window, root) = mock_shell(cx);
+	let engine = cx.read(|app| root.read(app).engine.clone());
+	cx.update(|app| {
+		engine.update(app, |e, cx| {
+			e.request_frame(Monitor::Program, Frame(150), cx)
+		})
+	});
+	let mut v = VisualTestContext::from_window(window.into(), cx);
+	let counts = |v: &VisualTestContext| {
+		v.read(|app| {
+			(0..4)
+				.map(|i| engine.read(app).track(i).unwrap().clips().len())
+				.collect::<Vec<_>>()
+		})
+	};
+	v.simulate_keystrokes("secondary-k");
+	assert_eq!(counts(&v), vec![1, 2, 1, 1]);
+	for id in ["track-target-0", "track-target-1", "track-target-0"] {
+		let at = v.debug_bounds(id).unwrap().center();
+		v.simulate_click(at, Default::default());
+	}
+	v.simulate_keystrokes("secondary-k");
+	assert_eq!(counts(&v), vec![1, 3, 1, 1]);
+	v.simulate_keystrokes("secondary-k");
+	assert_eq!(counts(&v), vec![1, 3, 1, 1]);
+	for id in ["track-target-0", "track-toggle-0-L", "track-target-2"] {
+		let at = v.debug_bounds(id).unwrap().center();
+		v.simulate_click(at, Default::default());
+	}
+	v.simulate_keystrokes("secondary-k");
+	assert_eq!(counts(&v), vec![1, 3, 2, 1]);
+	let unlock = v.debug_bounds("track-toggle-0-L").unwrap().center();
+	v.simulate_click(unlock, Default::default());
+	v.simulate_keystrokes("secondary-k");
+	assert_eq!(counts(&v), vec![2, 3, 2, 1]);
 }

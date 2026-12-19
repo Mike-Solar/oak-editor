@@ -176,18 +176,25 @@ pub struct DragState {
 pub struct EffectStackView<D: EffectStackDataSource> {
 	data: Entity<D>,
 	params_renderer: Option<ParamsRenderer>,
+	processors: Option<Rc<dyn Fn(&App) -> Option<gpui_kit::AnyElement>>>,
 	/// Per-effect cache of the params view: the renderer creates stateful
 	/// child entities (sliders, checkboxes, text fields), so recreating the
 	/// view on every render would destroy an in-progress drag or click the
 	/// moment any edit notifies. Entries are created on first expansion and
 	/// pruned when their effect leaves the stack; value re-syncs are the
 	/// view's own job (it observes the engine).
+	scroll: gpui_kit::ScrollHandle,
+	last_selected: Option<EffectId>,
 	params_views: collections::HashMap<EffectId, AnyView>,
 	focus_handle: FocusHandle,
 	drag_state: DragState,
 }
 
 impl<D: EffectStackDataSource> EffectStackView<D> {
+	pub(crate) fn reveal_selection(&mut self, cx: &mut Context<Self>) {
+		self.last_selected = None;
+		cx.notify();
+	}
 	/// Creates a new view over the given data-source entity.
 	///
 	/// The view does not subscribe to the entity itself; the app is
@@ -198,12 +205,23 @@ impl<D: EffectStackDataSource> EffectStackView<D> {
 		Self {
 			data,
 			params_renderer: None,
+			processors: None,
+			scroll: Default::default(),
+			last_selected: None,
 			params_views: collections::HashMap::new(),
 			focus_handle: cx.focus_handle(),
 			drag_state: DragState::default(),
 		}
 	}
 
+	/// Append native processors after the clip title and graph cards.
+	pub(crate) fn with_processors(
+		mut self,
+		render: impl Fn(&App) -> Option<gpui_kit::AnyElement> + 'static,
+	) -> Self {
+		self.processors = Some(Rc::new(render));
+		self
+	}
 	/// Registers the app callback that renders an effect's parameter
 	/// controls inside its expanded card. See [`ParamsRenderer`].
 	///
@@ -449,6 +467,12 @@ impl<D: EffectStackDataSource> Render for EffectStackView<D> {
 			let data = self.data.read(cx);
 			(data.target_label(), data.effects(), data.selected_effect())
 		};
+		if self.last_selected != selected_effect {
+			self.last_selected = selected_effect;
+			if let Some(i) = effects.iter().position(|e| Some(e.id()) == selected_effect) {
+				self.scroll.scroll_to_item(i);
+			}
+		}
 		// Prune cached params views whose effect left the stack (remove /
 		// undo); live effects keep their view across re-renders so an
 		// in-progress slider drag or click survives edit notifications.
@@ -477,6 +501,16 @@ impl<D: EffectStackDataSource> Render for EffectStackView<D> {
 
 		let mut root = div()
 			.id("effect-stack")
+			.debug_selector(|| "effect-stack".into())
+			.on_drop::<LibraryEffectDrag>(cx.listener(|this, drag: &LibraryEffectDrag, _, cx| {
+				let index = this.drag_state.insertion_index.unwrap_or(usize::MAX);
+				this.drag_state = DragState::default();
+				cx.emit(EffectStackEvent::AddTypeRequested {
+					index,
+					type_id: drag.type_id.clone(),
+				});
+				cx.notify();
+			}))
 			.flex()
 			.flex_col()
 			.w_full()
@@ -530,6 +564,9 @@ impl<D: EffectStackDataSource> Render for EffectStackView<D> {
 		// as a contiguous list.
 		let mut column = div()
 			.id("effect-stack-cards")
+			.track_scroll(&self.scroll)
+			.overflow_y_scroll()
+			.min_h_0()
 			.flex()
 			.flex_col()
 			.w_full()
@@ -714,22 +751,7 @@ impl<D: EffectStackDataSource> Render for EffectStackView<D> {
 							this.update_library_drag(id, event, cx);
 						},
 					))
-					.on_drop::<LibraryEffectDrag>(cx.listener(
-						move |this, dragged: &LibraryEffectDrag, _window, cx| {
-							let index = this.drag_state.insertion_index;
-							this.drag_state = DragState::default();
-							if let Some(index) = index {
-								cx.emit(EffectStackEvent::AddTypeRequested {
-									index,
-									type_id: dragged.type_id.clone(),
-								});
-							}
-							cx.notify();
-						},
-					))
-					.can_drop(|payload, _window, _cx| {
-						payload.is::<EffectId>() || payload.is::<LibraryEffectDrag>()
-					});
+					.can_drop(|payload, _window, _cx| payload.is::<EffectId>());
 			}
 
 			column = column.child(wrapper);
@@ -755,7 +777,11 @@ impl<D: EffectStackDataSource> Render for EffectStackView<D> {
 			.child(widgets::i18n::tr("effect_stack.add", "+ Add Effect"))
 			.on_click(cx.listener(move |this, _event, _window, cx| this.add(cx)));
 
-		root.child(column).child(add_button)
+		let processors = self.processors.as_ref().and_then(|render| render(cx));
+		if !effects.is_empty() {
+			root = root.child(column);
+		}
+		root.children(processors).child(add_button)
 	}
 }
 

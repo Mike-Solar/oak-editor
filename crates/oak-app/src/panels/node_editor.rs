@@ -108,6 +108,25 @@ impl<E: AppEngine> NodeEditorPanel<E> {
 				.update(cx, |engine, cx| engine.apply_node_graph_event(&event, cx));
 		})
 		.detach();
+		cx.subscribe(
+			&graph,
+			|this, _, _: &crate::widgets::node_graph::InspectNode, cx| {
+				let Some(effect) = this.engine.read(cx).selected_effect() else {
+					return;
+				};
+				this.engine.update(cx, |e, cx| {
+					e.apply_effect_event(
+						&crate::widgets::effect_stack::EffectStackEvent::ExpansionToggled {
+							effect,
+							expanded: true,
+						},
+						cx,
+					)
+				});
+				cx.emit(RevealInspector(None));
+			},
+		)
+		.detach();
 		// The panel-side half of the graph events: the context menus.
 		cx.subscribe(
 			&graph,
@@ -340,7 +359,12 @@ impl<E: AppEngine> NodeEditorPanel<E> {
 
 /// The node editor implements no focused-panel commands: everything falls
 /// through to the shell's global handler.
-impl<E: AppEngine> PanelCommandHandler for NodeEditorPanel<E> {}
+impl<E: AppEngine> PanelCommandHandler for NodeEditorPanel<E> {
+	fn delete_selected(&mut self, cx: &mut Context<Self>) -> bool {
+		self.graph.update(cx, |g, cx| g.delete_selection(cx));
+		true
+	}
+}
 
 impl<E: AppEngine> Render for NodeEditorPanel<E> {
 	fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -355,7 +379,60 @@ impl<E: AppEngine> Render for NodeEditorPanel<E> {
 			}
 		}
 
+		use crate::widgets::effect_stack::EffectStackEvent as Ev;
 		let colors = cx.default_colors().clone();
+		let mut actions = div().flex().gap_1();
+		let e = self.engine.read(cx);
+		let effects = e.effects();
+		if let Some((index, fx)) = effects
+			.iter()
+			.enumerate()
+			.find(|(_, f)| Some(f.id()) == e.selected_effect())
+		{
+			let effect = fx.id();
+			let enabled = fx.is_enabled();
+			let removable = fx.is_removable();
+			let mut buttons = vec![(
+				"fx-toggle",
+				if enabled { "●" } else { "○" },
+				"inspector.context.enable",
+				Ev::EnableToggled {
+					effect,
+					enabled: !enabled,
+				},
+			)];
+			for (id, text, new_index) in [
+				("fx-left", "←", index.wrapping_sub(1)),
+				("fx-right", "→", index + 1),
+			] {
+				if fx.is_reorderable()
+					&& effects.get(new_index).is_some_and(|x| x.is_reorderable())
+					&& e.can_reorder(effect, new_index)
+				{
+					buttons.push((
+						id,
+						text,
+						"panel.node_editor",
+						Ev::ReorderRequested { effect, new_index },
+					));
+				}
+			}
+			if removable {
+				buttons.push((
+					"fx-remove",
+					"×",
+					"inspector.context.remove",
+					Ev::RemoveRequested(effect),
+				));
+			}
+			for (id, text, tip, event) in buttons {
+				actions =
+					actions.child(zoom_button(cx, id, None, text, tip, move |this, _, cx| {
+						this.engine
+							.update(cx, |e, cx| e.apply_effect_event(&event, cx))
+					}));
+			}
+		}
 		div()
 			.size_full()
 			.flex()
@@ -368,6 +445,12 @@ impl<E: AppEngine> Render for NodeEditorPanel<E> {
 					cx.emit(PanelFocused);
 				})
 			})
+			.children(super::clip_effects::controls(
+				&self.engine,
+				Some(cx.entity()),
+				None,
+				cx,
+			))
 			// The graph's `BackgroundClicked` only carries a graph-space
 			// position; record the pointer here (right-clicks bubble up) so
 			// the background menu can open at the window position.
@@ -413,6 +496,7 @@ impl<E: AppEngine> Render for NodeEditorPanel<E> {
 						"node.fit",
 						|this, window, cx| this.fit_graph(window, cx),
 					))
+					.child(actions)
 					.child(div().flex_1())
 					.child(div().text_color(colors.disabled).child(format!(
 						"{}% · {}–{}",
@@ -497,6 +581,8 @@ fn zoom_button<E: AppEngine>(
 	el
 }
 
+pub(crate) struct RevealInspector(pub Option<usize>);
+impl<E: AppEngine> EventEmitter<RevealInspector> for NodeEditorPanel<E> {}
 impl<E: AppEngine> EventEmitter<PanelEvent> for NodeEditorPanel<E> {}
 
 impl<E: AppEngine> NodeEditorPanel<E> {

@@ -372,7 +372,7 @@ async fn mock_split_at_playhead_and_ripple_delete(cx: &mut TestAppContext) {
 		// Park the program playhead inside 开场 (0–240) and split there.
 		engine.update(app, |engine, cx| {
 			engine.request_frame(Monitor::Program, Frame(120), cx);
-			engine.split_at_playhead(cx);
+			engine.split_at_playhead(&[1].into(), cx);
 		});
 		let v1 = engine.read(app).track(1).expect("V1");
 		assert_eq!(v1.clips().len(), 3, "开场 split into two");

@@ -48,6 +48,28 @@ pub struct Wire {
 }
 
 impl Wire {
+	/// Distance to the painted cubic in window coordinates, sampled in segments.
+	pub(super) fn distance(&self, p: Point<Pixels>, zoom: f32) -> f32 {
+		let (x, y) = (self.from.x.as_f32(), self.from.y.as_f32());
+		let (dx, dy) = (self.to.x.as_f32() - x, self.to.y.as_f32() - y);
+		let mut last = (x, y);
+		let mut best = f32::INFINITY;
+		for i in 1..=48 {
+			let t = i as f32 / 48.;
+			let s = t * t * (3. - 2. * t);
+			let next = (
+				x + dx * s + 3. * t * (1. - t) * (1. - 2. * t) * WIRE_CURVATURE.as_f32() * zoom,
+				y + dy * s,
+			);
+			let (a, b) = (next.0 - last.0, next.1 - last.1);
+			let (u, v) = (p.x.as_f32() - last.0, p.y.as_f32() - last.1);
+			let k = ((u * a + v * b) / (a * a + b * b).max(f32::EPSILON)).clamp(0., 1.);
+			best = best.min((u - k * a).hypot(v - k * b));
+			last = next;
+		}
+		best
+	}
+
 	/// Creates a wire between two screen-space anchor points, tinted with the
 	/// connection's data-type color.
 	///
@@ -101,6 +123,9 @@ impl Wire {
 	/// the path cannot be built for this frame.
 	pub fn paint(&self, window: &mut Window, zoom: f32) {
 		let (color, width, dash) = match self.state {
+			WireVisualState::Normal if self.distance(window.mouse_position(), zoom) < 6. => {
+				(self.color, px(2.5), None)
+			}
 			WireVisualState::Normal => (self.color.opacity(0.6), px(2.0), None),
 			WireVisualState::Hovered => (self.color, px(2.5), None),
 			WireVisualState::Selected => (self.color, px(3.0), None),

@@ -328,13 +328,69 @@ fn scrollbars_are_visible_and_wheel_directions_stay_natural() {
 		cx.read(|app| timeline_view.read(app).state.scroll_offset.y),
 		px(76.0)
 	);
+	for (dx, dy, x, y) in [
+		(10., 0., 66., 76.),
+		(0., 12., 66., 64.),
+		(-7., -5., 73., 69.),
+	] {
+		cx.simulate_event(ScrollWheelEvent {
+			position: gpui_kit::point(px(400.), px(60.)),
+			delta: ScrollDelta::Pixels(gpui_kit::point(px(dx), px(dy))),
+			modifiers: Modifiers::none(),
+			touch_phase: gpui_kit::TouchPhase::Ended,
+		});
+		assert_eq!(
+			cx.read(|app| timeline_view.read(app).state.scroll_offset),
+			gpui_kit::point(px(x), px(y))
+		);
+	}
+	for (horizontal, selector) in [
+		(false, "timeline-vertical-scrollbar"),
+		(true, "timeline-horizontal-scrollbar"),
+	] {
+		cx.update(|window, app| {
+			timeline_view.update(app, |v, cx| {
+				v.state.scroll_offset = Default::default();
+				v.state.zoom = 4.;
+				cx.notify();
+			});
+			window.draw(app).clear(app);
+		});
+		let start = cx.debug_bounds(selector).unwrap().origin + gpui_kit::point(px(4.), px(4.));
+		let pos = |d| {
+			start
+				+ if horizontal {
+					gpui_kit::point(px(d), px(0.))
+				} else {
+					gpui_kit::point(px(0.), px(d))
+				}
+		};
+		let left = gpui_kit::MouseButton::Left;
+		cx.simulate_mouse_down(start, left, Modifiers::none());
+		for d in [6., 18.] {
+			cx.simulate_mouse_move(pos(d), left, Modifiers::none());
+		}
+		let first = cx.read(|app| timeline_view.read(app).state.scroll_offset);
+		cx.simulate_mouse_move(pos(10.), left, Modifiers::none());
+		cx.simulate_mouse_up(pos(10.), left, Modifiers::none());
+		let back = cx.read(|app| timeline_view.read(app).state.scroll_offset);
+		let (first, back) = if horizontal {
+			(first, back)
+		} else {
+			(
+				gpui_kit::point(first.y, first.x),
+				gpui_kit::point(back.y, back.x),
+			)
+		};
+		assert!(
+			first.x > back.x && back.x > px(0.) && first.y == px(0.) && back.y == px(0.),
+			"{selector} {first:?} {back:?}"
+		);
+	}
 }
 
-/// Clicking a track header's toggle glyph emits a
-/// `TrackToggleRequested` edit request (and does NOT toggle the header's
-/// track selection).
 #[test]
-fn seek_scrolls_only_when_the_playhead_leaves_the_viewport() {
+fn clock_ticks_leave_manual_scroll_unchanged() {
 	use gpui_kit::{TestAppContext, VisualTestContext, size};
 	use std::ops::Deref;
 
@@ -355,16 +411,11 @@ fn seek_scrolls_only_when_the_playhead_leaves_the_viewport() {
 	cx.update(|_window, cx| {
 		timeline.update(cx, |timeline, cx| {
 			timeline.clip_area_width = 100.0;
-			timeline.seek(Frame(50), cx);
-			assert_eq!(timeline.state.scroll_offset.x, px(0.0));
-			timeline.seek(Frame(95), cx);
-			assert_eq!(timeline.state.scroll_offset.x, px(5.0));
-			timeline.seek(Frame(70), cx);
-			assert_eq!(timeline.state.scroll_offset.x, px(5.0));
-			timeline.seek(Frame(0), cx);
-			assert_eq!(timeline.state.scroll_offset.x, px(0.0));
-			timeline.seek(Frame(500), cx);
-			assert_eq!(timeline.state.scroll_offset.x, px(410.0));
+			timeline.state.scroll_offset.x = px(200.);
+			for frame in [0, 0, 50, 220, 500, 0] {
+				timeline.seek(Frame(frame), cx);
+				assert_eq!(timeline.state.scroll_offset.x, px(200.));
+			}
 		});
 	});
 }

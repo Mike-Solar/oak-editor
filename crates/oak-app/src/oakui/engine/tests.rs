@@ -147,7 +147,12 @@ impl AppEngine for NullEngine {
 	fn apply_node_graph_event(&mut self, _e: &NodeGraphEvent, _cx: &mut Context<Self>) {}
 	fn apply_timeline_event(&mut self, _e: &TimelineEvent, _cx: &mut Context<Self>) {}
 	fn split_clip(&mut self, _clip: ClipId, _time: Frame, _cx: &mut Context<Self>) {}
-	fn split_at_playhead(&mut self, _cx: &mut Context<Self>) {}
+	fn split_at_playhead(
+		&mut self,
+		_targets: &std::collections::BTreeSet<usize>,
+		_cx: &mut Context<Self>,
+	) {
+	}
 	fn delete_clip(&mut self, _clip: ClipId, _ripple: bool, _cx: &mut Context<Self>) {}
 	fn can_undo(&self) -> bool {
 		false

@@ -313,7 +313,13 @@ impl<E: AppEngine> Render for SourceViewerPanel<E> {
 						&colors,
 						format_resolution(format.width, format.height),
 					))
-					.child(chip(&colors, format_fps(format.rate))),
+					.child(chip(&colors, format_fps(format.rate)))
+					.child(
+						chip(&colors, crate::i18n::tr("panel.multicam"))
+							.id("show-multicam")
+							.cursor_pointer()
+							.on_click(cx.listener(|_, _, _, cx| cx.emit(ShowMulticam))),
+					),
 			)
 			.child(
 				div()
@@ -364,6 +370,8 @@ impl<E: AppEngine> PanelCommandHandler for SourceViewerPanel<E> {
 	}
 }
 
+pub(crate) struct ShowMulticam;
+impl<E: AppEngine> EventEmitter<ShowMulticam> for SourceViewerPanel<E> {}
 impl<E: AppEngine> EventEmitter<PanelEvent> for SourceViewerPanel<E> {}
 
 impl<E: AppEngine> EventEmitter<menu::ViewerPanelEvent> for SourceViewerPanel<E> {}

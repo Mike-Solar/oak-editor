@@ -365,7 +365,7 @@ pub fn viewer_transport<E: AppEngine>(
 			true
 		}
 		ActionId::GoToEnd => {
-			let length = engine.read(cx).sequence_length();
+			let length = engine.read(cx).monitor_length(monitor);
 			engine.update(cx, |engine, cx| engine.request_frame(monitor, length, cx));
 			true
 		}

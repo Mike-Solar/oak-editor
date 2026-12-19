@@ -2358,6 +2358,25 @@ impl Interactivity {
                     element_state.map(|element_state| element_state.unwrap_or_default());
                 let style = self.compute_style_internal(None, element_state.as_mut(), window, cx);
 
+                // Give otherwise unstyled buttons a consistent hover state. Preserve
+                // explicit interaction styling, disabled cursors and non-solid fills.
+                if self.hover_style.is_none()
+                    && self.group_hover_style.is_none()
+                    && (style.mouse_cursor == Some(crate::CursorStyle::PointingHand)
+                        || (style.mouse_cursor.is_none() && !self.click_listeners.is_empty()))
+                    && style.opacity.unwrap_or(1.0) >= 1.0
+                {
+                    let base = style.background.as_ref().and_then(|f| f.color()?.as_solid());
+                    if base.is_some() || style.background.is_none() {
+                        let mut tint = crate::hsla(0.58, 0.87, 0.56, 0.19);
+                        if let Some(color) = base.filter(|c| c.a > 0.0) {
+                            let lightness = if color.l > 0.65 { 0.0 } else { 1.0 };
+                            tint = color.blend(crate::hsla(0.0, 0.0, lightness, 0.16));
+                        }
+                        self.hover_style = Some(Box::new(StyleRefinement::default().bg(tint)));
+                    }
+                }
+
                 if let Some(element_state) = element_state.as_mut() {
                     if let Some(clicked_state) = element_state.clicked_state.as_ref() {
                         let clicked_state = clicked_state.borrow();
@@ -3332,7 +3351,11 @@ impl Interactivity {
             let ongoing_scroll = self.ongoing_scroll.clone();
             let overflow = style.overflow;
             let allow_concurrent_scroll = style.allow_concurrent_scroll;
-            let restrict_scroll_to_axis = style.restrict_scroll_to_axis;
+            // gpui-component locks the dock tab strip to the horizontal
+            // axis. Permit the existing single-axis fallback for wheel mice,
+            // while preserving the native X delta on touchpads.
+            let tab_strip = matches!(&self.element_id, Some(ElementId::Name(id)) if id.as_ref() == "tabs-inner");
+            let restrict_scroll_to_axis = style.restrict_scroll_to_axis && !tab_strip;
             let line_height = window.line_height();
             let hitbox = hitbox.clone();
             let current_view = window.current_view();

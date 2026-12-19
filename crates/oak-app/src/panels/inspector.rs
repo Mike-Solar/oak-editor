@@ -42,7 +42,9 @@ pub struct InspectorPanel<E: AppEngine> {
 	/// The panel's focus handle (the dock's zoom/focus and the
 	/// shell's focused-panel routing need it).
 	focus_handle: FocusHandle,
-	stack: Entity<EffectStackView<E>>,
+	pub(crate) processors: gpui_kit::ScrollHandle,
+	pub(crate) caption_scroll: gpui_kit::ScrollHandle,
+	pub(crate) stack: Entity<EffectStackView<E>>,
 	engine: Entity<E>,
 	/// An in-flight "add effect" flow: the stack insertion index carried
 	/// by the last [`EffectStackEvent::AddRequested`]. While set (and the
@@ -71,15 +73,22 @@ impl<E: AppEngine> InspectorPanel<E> {
 	/// observes the engine so the panel repaints on external changes. The panel
 	/// starts with no pending add and no context-menu target.
 	pub fn new(engine: Entity<E>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+		let processors = gpui_kit::ScrollHandle::default();
 		let stack = cx.new(|cx| {
+			let scroll = processors.clone();
+			let source = engine.clone();
 			let engine_for_params = engine.clone();
-			EffectStackView::new(engine.clone(), cx).params_renderer(move |effect, window, cx| {
-				// The OFX parameter view: auto-generated controls for the
-				// effect's inputs (empty state for effects without a
-				// parameter UI).
-				cx.new(|cx| OfxParamsView::new(*effect, engine_for_params.clone(), window, cx))
-					.into()
-			})
+			EffectStackView::new(engine.clone(), cx)
+				.with_processors(move |app| {
+					super::clip_effects::controls(&source, None, Some(&scroll), app)
+				})
+				.params_renderer(move |effect, window, cx| {
+					// The OFX parameter view: auto-generated controls for the
+					// effect's inputs (empty state for effects without a
+					// parameter UI).
+					cx.new(|cx| OfxParamsView::new(*effect, engine_for_params.clone(), window, cx))
+						.into()
+				})
 		});
 		// The "edits are requests" loop: forward each request to the engine,
 		// which applies it to its model and notifies. `AddRequested` carries
@@ -121,6 +130,8 @@ impl<E: AppEngine> InspectorPanel<E> {
 			focus_handle: cx.focus_handle(),
 			stack,
 			engine,
+			processors,
+			caption_scroll: Default::default(),
 			pending_add: None,
 			context_menu,
 			context_effect: None,
@@ -181,7 +192,12 @@ impl<E: AppEngine> InspectorPanel<E> {
 		colors: &gpui_kit::colors::Colors,
 		cx: &mut Context<Self>,
 	) -> impl IntoElement {
-		let effects = self.engine.read(cx).addable_effects();
+		let e = self.engine.read(cx);
+		let effects = if e.audio_stack_only() {
+			super::clip_effects::library(1, Vec::new)
+		} else {
+			e.addable_effects()
+		};
 		let mut list = div()
 			.id("inspector-add-menu-list")
 			.max_h_64()
@@ -389,7 +405,7 @@ impl<E: AppEngine> Render for InspectorPanel<E> {
 				.into_any_element();
 		}
 		self.captions = None;
-		root = root.child(self.stack.clone());
+		root = root.child(div().flex_1().min_h_0().child(self.stack.clone()));
 		// The add-effect menu sits below the stack while an add is
 		// pending. It only makes sense while the engine has a stack
 		// target (a clip that can host effects).

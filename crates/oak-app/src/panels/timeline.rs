@@ -656,13 +656,15 @@ impl<E: AppEngine> TimelinePanel<E> {
 			cx.notify();
 			return;
 		}
-		engine.update(cx, |engine, cx| {
-			if let Err(err) =
-				engine.drop_generator_clip(type_id, target.track_index, target.time, cx)
-			{
-				println!("[timeline] generator clip drop failed: {err}");
+		match engine.update(cx, |engine, cx| {
+			engine.drop_generator_clip(type_id, target.track_index, target.time, cx)
+		}) {
+			Ok(id) if type_id == crate::oakui::graphops::TEXT_FOOTAGE_TYPE_ID => {
+				cx.emit(crate::panels::project_explorer::TextEditRequested(id))
 			}
-		});
+			Ok(_) => {}
+			Err(err) => eprintln!("[timeline] generator clip drop failed: {err}"),
+		}
 		cx.notify();
 	}
 
@@ -1023,8 +1025,9 @@ impl<E: AppEngine> PanelCommandHandler for TimelinePanel<E> {
 		true
 	}
 	fn split_at_playhead(&mut self, cx: &mut Context<Self>) -> bool {
+		let targets = self.timeline.read(cx).selected_tracks(cx);
 		self.engine
-			.update(cx, |engine, cx| engine.split_at_playhead(cx));
+			.update(cx, |engine, cx| engine.split_at_playhead(&targets, cx));
 		true
 	}
 	/// 编辑 → 设为默认转场 / Ctrl+Shift+D: adds a transition of the
@@ -1327,13 +1330,14 @@ impl<E: AppEngine> Render for TimelinePanel<E> {
 		}
 
 		// Add-track buttons (the convenient way to create tracks; the track
-		// header context menu offers the same two entries).
+		// header context menu offers the video and audio entries).
 		let add_track_btn =
 			|id: &'static str, key: &'static str, kind: TrackKind, cx: &mut Context<Self>| {
 				let label = i18n::tr(key);
 				let hover_bg = colors.selected;
 				div()
 					.id(id)
+					.debug_selector(move || id.to_string())
 					.h(px(24.0))
 					.px_2()
 					.flex()
@@ -1361,6 +1365,12 @@ impl<E: AppEngine> Render for TimelinePanel<E> {
 				"toolbar-add-audio-track",
 				"timeline.add_audio_track",
 				TrackKind::Audio,
+				cx,
+			))
+			.child(add_track_btn(
+				"toolbar-add-subtitle-track",
+				"timeline.add_subtitle_track",
+				TrackKind::Subtitle,
 				cx,
 			));
 
@@ -1508,8 +1518,15 @@ impl<E: AppEngine> Render for TimelinePanel<E> {
 			// Any click inside the panel makes it the focused panel (the
 			// dock re-emits this as `DockEvent::PanelFocused`, which the
 			// shell uses to route focused-panel commands).
-			.on_mouse_down(MouseButton::Left, {
-				cx.listener(|_this, _event: &gpui_kit::MouseDownEvent, _window, cx| {
+			.track_focus(&self.focus_handle)
+			// Clip presses consume the bubble event. Claim panel focus before
+			// selection so Delete and Select All leave the previous editor.
+			.capture_any_mouse_down({
+				cx.listener(|this, event: &gpui_kit::MouseDownEvent, window, cx| {
+					if event.button != MouseButton::Left {
+						return;
+					}
+					window.focus(&this.focus_handle, cx);
 					cx.emit(PanelFocused);
 				})
 			})
@@ -1613,6 +1630,10 @@ impl<E: AppEngine> Render for TimelinePanel<E> {
 	}
 }
 
+impl<E: AppEngine> EventEmitter<crate::panels::project_explorer::TextEditRequested>
+	for TimelinePanel<E>
+{
+}
 impl<E: AppEngine> EventEmitter<PanelEvent> for TimelinePanel<E> {}
 
 /// Dialogs the timeline needs the shell to open (the panel owns no modal

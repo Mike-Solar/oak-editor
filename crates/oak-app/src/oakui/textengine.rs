@@ -32,6 +32,13 @@ use quercus_engine_rs::render::{
 /// fonts by itself.
 pub fn install() {
 	sdk_textengine_install();
+	// Warm the shared font database outside the first playback frame.
+	static WARM: std::sync::Once = std::sync::Once::new();
+	WARM.call_once(|| {
+		let _ = std::thread::Builder::new()
+			.name("oak-fonts".into())
+			.spawn(font_families);
+	});
 }
 
 /// The system font families known to the shared text backend, sorted and

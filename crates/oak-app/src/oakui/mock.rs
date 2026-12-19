@@ -495,6 +495,7 @@ pub struct MockEngine {
 	pub program_clock: Entity<MockClock>,
 	/// The timeline tracks.
 	tracks: Vec<MockTrack>,
+	selected_clips: Vec<ClipId>,
 	/// The effect stack cards.
 	effects: Vec<MockEffect>,
 	/// Recorded transition drops (track index, frame) for tests.
@@ -743,7 +744,7 @@ impl MockEngine {
 		let video_type = PortDataType::new("video", hsla(0.55, 0.75, 0.6, 1.0));
 		let audio_type = PortDataType::new("audio", hsla(0.1, 0.7, 0.55, 1.0));
 		let port = |id: u64, kind: PortKind, label: &str, data_type: &PortDataType| MockPort {
-			id: PortId(id),
+			id: PortId((id) as u128),
 			kind,
 			label: label.into(),
 			data_type: data_type.clone(),
@@ -867,9 +868,9 @@ impl MockEngine {
 		let edge = |id: u64, from_node: u64, from_port: u64, to_node: u64, to_port: u64| MockEdge {
 			id: EdgeId(id),
 			from_node: NodeId(from_node),
-			from_port: PortId(from_port),
+			from_port: PortId((from_port) as u128),
 			to_node: NodeId(to_node),
-			to_port: PortId(to_port),
+			to_port: PortId((to_port) as u128),
 		};
 		let edges = vec![
 			edge(1, 0, 1, 2, 20),
@@ -894,6 +895,7 @@ impl MockEngine {
 			},
 			source_clock: cx.new(|_cx| MockClock::new(rate)),
 			program_clock: cx.new(|_cx| MockClock::new(rate)),
+			selected_clips: vec![],
 			tracks: vec![
 				MockTrack {
 					kind: TrackKind::Video,
@@ -1145,6 +1147,19 @@ impl MockEngine {
 					if let Some(node) = self.nodes.iter_mut().find(|n| n.id() == *id) {
 						node.position += *delta;
 					}
+				}
+			}
+			NodeGraphEvent::ReconnectionRequested { edge, from, to } => {
+				if self.can_connect(*from, *to) {
+					self.edges.retain(|e| e.id() != *edge);
+					self.refresh_port_connectivity();
+					self.apply_node_graph_event(
+						&NodeGraphEvent::ConnectionRequested {
+							from: *from,
+							to: *to,
+						},
+						cx,
+					);
 				}
 			}
 			NodeGraphEvent::ConnectionRequested { from, to } => {
@@ -2066,17 +2081,25 @@ impl AppEngine for MockEngine {
 	) -> Result<(), String> {
 		// The demo graph is display-only; a created node gets one video
 		// input and one video output, titled after the factory entry.
-		let library = self.node_library();
-		let Some(entry) = library.iter().find(|entry| entry.type_id == type_id) else {
-			return Err(format!("unknown node type \"{type_id}\""));
-		};
+		let name = self
+			.node_library()
+			.into_iter()
+			.find(|entry| entry.type_id == type_id)
+			.map(|e| e.name)
+			.or_else(|| {
+				Self::demo_effect_library()
+					.into_iter()
+					.find(|e| e.type_id == type_id)
+					.map(|e| e.name)
+			})
+			.ok_or_else(|| format!("unknown node type {type_id}"))?;
 		let video_type = PortDataType::new("video", hsla(0.55, 0.75, 0.6, 1.0));
-		let in_id = PortId(self.next_port_id);
-		let out_id = PortId(self.next_port_id + 1);
+		let in_id = PortId((self.next_port_id) as u128);
+		let out_id = PortId((self.next_port_id + 1) as u128);
 		self.next_port_id += 2;
 		let node = MockNode {
 			id: NodeId(self.next_node_id),
-			title: entry.name.clone().into(),
+			title: name.into(),
 			position,
 			inputs: vec![MockPort {
 				id: in_id,
@@ -2107,6 +2130,9 @@ impl AppEngine for MockEngine {
 		self.apply_node_graph_event(event, cx);
 	}
 
+	fn set_selected_clips(&mut self, clips: Vec<ClipId>, _cx: &mut Context<Self>) {
+		self.selected_clips = clips;
+	}
 	fn apply_timeline_event(&mut self, event: &TimelineEvent, cx: &mut Context<Self>) {
 		match event {
 			TimelineEvent::PlayheadChanged(frame) => {
@@ -2256,9 +2282,30 @@ impl AppEngine for MockEngine {
 				{
 					return;
 				}
+				let start = self.tracks[track].clips[index].range.start.0;
+				let mut delta = new_start.0 - start;
+				if self.selected_clips.contains(clip) {
+					let group: Vec<_> = self
+						.selected_clips
+						.iter()
+						.filter(|id| *id != clip)
+						.filter_map(|id| self.mock_clip_position(*id))
+						.filter(|(t, _)| {
+							!self.tracks[*t].locked && self.tracks[*t].kind != TrackKind::Subtitle
+						})
+						.collect();
+					for &(t, i) in &group {
+						delta = delta.max(-self.tracks[t].clips[i].range.start.0);
+					}
+					for (t, i) in group {
+						let range = &mut self.tracks[t].clips[i].range;
+						range.start.0 += delta;
+						range.end.0 += delta;
+					}
+				}
 				let mut clip = self.tracks[track].clips.remove(index);
 				let length = clip.range.end.0 - clip.range.start.0;
-				clip.range = FrameRange::new(*new_start, Frame(new_start.0 + length));
+				clip.range = FrameRange::new(Frame(start + delta), Frame(start + delta + length));
 				if *new_track < self.tracks.len() {
 					self.tracks[*new_track].clips.push(clip);
 				}
@@ -2324,13 +2371,19 @@ impl AppEngine for MockEngine {
 		cx.notify();
 	}
 
-	fn split_at_playhead(&mut self, cx: &mut Context<Self>) {
+	fn split_at_playhead(
+		&mut self,
+		targets: &std::collections::BTreeSet<usize>,
+		cx: &mut Context<Self>,
+	) {
 		let frame = self.clock_frame(Monitor::Program, cx);
 		let targets: Vec<(usize, usize)> = self
 			.tracks
 			.iter()
 			.enumerate()
-			.filter(|(_, track)| !track.locked)
+			.filter(|(index, track)| {
+				targets.contains(index) && !track.locked && track.kind != TrackKind::Subtitle
+			})
 			.flat_map(|(track_index, track)| {
 				track
 					.clips
@@ -2791,7 +2844,7 @@ impl AppEngine for MockEngine {
 		track_index: usize,
 		time: Frame,
 		cx: &mut Context<Self>,
-	) -> Result<(), String> {
+	) -> Result<u64, String> {
 		// A 5-second canned clip labelled after the generator, on the
 		// pointed (or first) video track — the mock's footage-drop shape.
 		let name = Self::demo_effect_library()
@@ -2836,9 +2889,10 @@ impl AppEngine for MockEngine {
 			.iter()
 			.position(|c| c.range.start.0 > time.0)
 			.unwrap_or(track.clips.len());
+		let id = clip.id.0;
 		track.clips.insert(position, clip);
 		cx.notify();
-		Ok(())
+		Ok(id)
 	}
 
 	fn add_effect_to_clip(
@@ -3422,7 +3476,7 @@ impl AppEngine for MockEngine {
 			return;
 		}
 		if split_clip {
-			self.split_at_playhead(cx);
+			self.split_at_playhead(&(0..self.tracks.len()).collect(), cx);
 		}
 		self.multicam_source = source;
 		self.multicam_frames.lock().unwrap().clear();

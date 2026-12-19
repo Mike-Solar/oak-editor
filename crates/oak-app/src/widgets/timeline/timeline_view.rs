@@ -423,7 +423,7 @@ pub struct TimelineView<D: TimelineDataSource> {
 	/// Set through [`TimelineView::set_tool`].
 	pub tool: TimelineTool,
 	/// The set of tracks selected via their headers.
-	selected_tracks: BTreeSet<usize>,
+	selected_tracks: BTreeSet<(u64, u64)>,
 	/// Rich clip content (thumbnails / waveforms), replaced by the host.
 	decorator: std::sync::Arc<std::sync::RwLock<dyn ClipDecorator>>,
 	focus_handle: FocusHandle,
@@ -524,8 +524,11 @@ impl<D: TimelineDataSource> TimelineView<D> {
 	}
 
 	/// The set of tracks selected via header clicks.
-	pub fn selected_tracks(&self) -> &BTreeSet<usize> {
-		&self.selected_tracks
+	pub fn selected_tracks(&self, cx: &App) -> BTreeSet<usize> {
+		let source = self.source.read(cx);
+		(0..source.track_count())
+			.filter(|&i| self.selected_tracks.contains(&source.track_key(i)))
+			.collect()
 	}
 
 	/// Builder: sets the initial zoom (pixels per frame), clamped to
@@ -587,22 +590,10 @@ impl<D: TimelineDataSource> TimelineView<D> {
 		let seq_len = self.sequence_length(cx);
 		let old = self.state.playhead;
 		self.state.set_playhead(frame, seq_len);
-		let old_scroll = self.state.scroll_offset.x;
-		if self.clip_area_width > 0.0 {
-			let margin = 24.0_f32.min(self.clip_area_width * 0.1);
-			let playhead_x = self.state.point_at_frame(self.state.playhead).as_f32();
-			let content_x = self.state.playhead.0 as f32 * self.state.zoom;
-			if playhead_x < margin {
-				self.state.scroll_offset.x = px((content_x - margin).max(0.0));
-			} else if playhead_x > self.clip_area_width - margin {
-				self.state.scroll_offset.x =
-					px((content_x - (self.clip_area_width - margin)).max(0.0));
-			}
-		}
+		// The program clock calls seek every tick, including when paused.
+		// Only explicit viewport gestures should move the user's view.
 		if self.state.playhead != old {
 			cx.emit(TimelineEvent::PlayheadChanged(self.state.playhead));
-		}
-		if self.state.playhead != old || self.state.scroll_offset.x != old_scroll {
 			cx.notify();
 		}
 	}
@@ -637,7 +628,12 @@ impl<D: TimelineDataSource> TimelineView<D> {
 	/// Snap points gathered fresh from the data source: work-area edges,
 	/// markers, the playhead, and every enabled clip edge. `dragged` (the
 	/// clip being moved) is excluded so a clip never snaps to itself.
-	fn snap_points(&self, dragged: Option<ClipId>, cx: &mut Context<Self>) -> Vec<SnapPoint> {
+	fn snap_points(
+		&self,
+		dragged: Option<ClipId>,
+		partners: Option<&BTreeSet<ClipId>>,
+		cx: &mut Context<Self>,
+	) -> Vec<SnapPoint> {
 		let source = self.source.read(cx);
 		let mut points = Vec::new();
 		if let Some(area) = self.state.work_area {
@@ -663,7 +659,9 @@ impl<D: TimelineDataSource> TimelineView<D> {
 		for index in 0..source.track_count() {
 			if let Some(track) = source.track(index) {
 				for clip in track.clips() {
-					if clip.is_enabled() && Some(clip.id()) != dragged {
+					let in_move_group =
+						partners.is_some_and(|ids| ids.contains(&clip.id())) && !track.is_locked();
+					if clip.is_enabled() && Some(clip.id()) != dragged && !in_move_group {
 						let range = clip.range();
 						points.push(SnapPoint {
 							frame: range.start,
@@ -733,7 +731,8 @@ impl<D: TimelineDataSource> TimelineView<D> {
 		if self.state.snap_enabled {
 			if let Some(result) = snap(
 				new_start,
-				self.snap_points(Some(drag.clip), cx).into_iter(),
+				self.snap_points(Some(drag.clip), Some(&drag.partners), cx)
+					.into_iter(),
 				px(SNAP_THRESHOLD_PX),
 				self.state.zoom,
 			) {
@@ -782,7 +781,7 @@ impl<D: TimelineDataSource> TimelineView<D> {
 		if self.state.snap_enabled {
 			if let Some(result) = snap(
 				new_frame,
-				self.snap_points(Some(drag.clip), cx).into_iter(),
+				self.snap_points(Some(drag.clip), None, cx).into_iter(),
 				px(SNAP_THRESHOLD_PX),
 				self.state.zoom,
 			) {
@@ -955,7 +954,7 @@ impl<D: TimelineDataSource> TimelineView<D> {
 		if self.state.snap_enabled {
 			if let Some(result) = snap(
 				new_start,
-				self.snap_points(Some(drag.clip), cx).into_iter(),
+				self.snap_points(Some(drag.clip), None, cx).into_iter(),
 				px(SNAP_THRESHOLD_PX),
 				self.state.zoom,
 			) {
@@ -1051,7 +1050,7 @@ impl<D: TimelineDataSource> TimelineView<D> {
 		if self.state.snap_enabled {
 			if let Some(result) = snap(
 				new_frame,
-				self.snap_points(Some(drag.clip_a), cx).into_iter(),
+				self.snap_points(Some(drag.clip_a), None, cx).into_iter(),
 				px(SNAP_THRESHOLD_PX),
 				self.state.zoom,
 			) {
@@ -1420,39 +1419,57 @@ impl<D: TimelineDataSource> Render for TimelineView<D> {
 		// overlay shows the resolved target track + frame so the user sees
 		// where the clip will land (including across tracks), matching the
 		// footage-drop ghost in the host panel. `None` outside a clip drag.
-		let clip_ghost = self.active_clip_drag.as_ref().and_then(|drag| {
-			let drag = drag.read().ok()?;
-			let mut rect = clip_ghost_rect(
-				drag.new_start,
-				drag.new_track,
-				drag.original_length,
-				state.zoom,
-				state.scroll_offset.x,
-				&rows,
-			);
-			rect.y -= state.scroll_offset.y;
-			Some(rect)
-		});
-		let clip_ghost_element: AnyElement = match clip_ghost {
-			Some(rect) => {
-				let colors = cx.default_colors().clone();
-				div()
-					.absolute()
-					.left(rect.x)
-					.top(rect.y)
-					.w(rect.width)
-					.h(rect.height)
-					.rounded_sm()
-					.border_1()
-					.border_color(colors.selected)
-					.bg(gpui_kit::Rgba {
-						a: 0.35,
-						..colors.selected
-					})
-					.into_any_element()
+		let mut ghosts = Vec::new();
+		if let Some(drag) = self
+			.active_clip_drag
+			.as_ref()
+			.and_then(|drag| drag.read().ok())
+		{
+			let mut group = Vec::new();
+			if !drag.partners.is_empty() {
+				for row in rows
+					.iter()
+					.filter(|row| !row.locked && row.kind != TrackKind::Subtitle)
+				{
+					for clip in row.clips.iter().filter(|c| drag.partners.contains(&c.id)) {
+						group.push((clip.range.start, row.index, clip.range.len()));
+					}
+				}
 			}
-			None => div().into_any_element(),
-		};
+			let earliest = group
+				.iter()
+				.map(|(start, _, _)| start.0)
+				.fold(drag.original_start.0, i64::min);
+			let delta = (drag.new_start.0 - drag.original_start.0).max(-earliest);
+			group.push((drag.original_start, drag.new_track, drag.original_length));
+			for (start, track, length) in group {
+				let mut rect = clip_ghost_rect(
+					Frame(start.0 + delta),
+					track,
+					length,
+					state.zoom,
+					state.scroll_offset.x,
+					&rows,
+				);
+				rect.y -= state.scroll_offset.y;
+				let colors = cx.default_colors().clone();
+				ghosts.push(
+					div()
+						.absolute()
+						.left(rect.x)
+						.top(rect.y)
+						.w(rect.width)
+						.h(rect.height)
+						.rounded_sm()
+						.border_1()
+						.border_color(colors.selected)
+						.bg(gpui_kit::Rgba {
+							a: 0.35,
+							..colors.selected
+						}),
+				);
+			}
+		}
 
 		let playhead_x = state.point_at_frame(state.playhead).as_f32();
 		let content_height = y;
@@ -1577,6 +1594,8 @@ impl<D: TimelineDataSource> Render for TimelineView<D> {
 			)
 			.children(rows.iter().map(|row| {
 				let height = row.height;
+				let key = source.track_key(row.index);
+				let targeted = self.selected_tracks.contains(&key);
 				let separator_y = row.y + height - TrackHeader::SEPARATOR_HEIGHT;
 				let header_hover = crate::widgets::theme::row_hover(cx.default_colors());
 				// The toggle glyphs report through the view as
@@ -1604,11 +1623,11 @@ impl<D: TimelineDataSource> Render for TimelineView<D> {
 								let track = row.index;
 								cx.listener(
 									move |this, _event: &gpui_kit::ClickEvent, _window, cx| {
-										let selected = if this.selected_tracks.contains(&track) {
-											this.selected_tracks.remove(&track);
+										let selected = if this.selected_tracks.contains(&key) {
+											this.selected_tracks.remove(&key);
 											false
 										} else {
-											this.selected_tracks.insert(track);
+											this.selected_tracks.insert(key);
 											true
 										};
 										cx.emit(TimelineEvent::TrackSelected { track, selected });
@@ -1631,6 +1650,7 @@ impl<D: TimelineDataSource> Render for TimelineView<D> {
 							)
 							.child(
 								TrackHeader::new(row.index, row.name.clone(), row.kind)
+									.targeted(targeted)
 									.locked(row.locked)
 									.muted(row.muted)
 									.solo(row.solo)
@@ -1693,6 +1713,11 @@ impl<D: TimelineDataSource> Render for TimelineView<D> {
 						if (this.state.zoom - old).abs() > f32::EPSILON {
 							cx.emit(TimelineEvent::ZoomChanged(this.state.zoom));
 						}
+					} else if let ScrollDelta::Pixels(delta) = event.delta {
+						// Preserve both axes of precise touchpad gestures.
+						let offset = &mut this.state.scroll_offset;
+						offset.x = (offset.x - delta.x).clamp(px(0.), px(max_scroll_x));
+						offset.y = (offset.y - delta.y).clamp(px(0.), px(max_scroll_y));
 					} else if event.modifiers.shift {
 						let dy = match event.delta {
 							ScrollDelta::Pixels(delta) => delta.y.as_f32(),
@@ -1857,7 +1882,12 @@ impl<D: TimelineDataSource> Render for TimelineView<D> {
 				// positions through it); paints nothing.
 				canvas(
 					move |bounds, _window, cx| {
-						view.update(cx, |this, _cx| {
+						view.update(cx, |this, cx| {
+							if this.clip_area_width != f32::from(bounds.size.width)
+								|| this.clip_area_height != f32::from(bounds.size.height)
+							{
+								cx.notify();
+							}
 							this.clip_area_origin = bounds.origin;
 							this.clip_area_width = f32::from(bounds.size.width);
 							this.clip_area_height = f32::from(bounds.size.height);
@@ -1943,6 +1973,17 @@ impl<D: TimelineDataSource> Render for TimelineView<D> {
 								})
 								.into_any_element(),
 							];
+							if !row_locked && clip.enabled {
+								children.push(
+									div()
+										.id(("clip-hover", clip.id.0 as usize))
+										.absolute()
+										.size_full()
+										.rounded_sm()
+										.hover(|style| style.bg(hsla(0., 0., 1., 0.14)))
+										.into_any_element(),
+								);
+							}
 							if !row_locked
 								&& (tool == TimelineTool::Select || tool == TimelineTool::Ripple)
 							{
@@ -2100,6 +2141,10 @@ impl<D: TimelineDataSource> Render for TimelineView<D> {
 								.h(px((clip_height - 4.0).max(1.0)))
 								.overflow_hidden()
 								.id(ElementId::named_usize("timeline-clip", clip.id.0 as usize))
+								.debug_selector({
+									let id = clip.id.0;
+									move || format!("timeline-clip-{id}")
+								})
 								.on_mouse_down(MouseButton::Left, {
 									let view = weak_view.clone();
 									let id = clip.id;
@@ -2117,11 +2162,12 @@ impl<D: TimelineDataSource> Render for TimelineView<D> {
 														// keeps the multi-selection (group drags work); Ctrl/Cmd
 														// toggles membership.
 														let changed = if event.modifiers.secondary()
+															|| event.modifiers.shift
 														{
-															!this.state.selection.remove(&id) && {
+															if !this.state.selection.remove(&id) {
 																this.state.selection.insert(id);
-																true
 															}
+															true
 														} else if !this
 															.state
 															.selection
@@ -2183,34 +2229,35 @@ impl<D: TimelineDataSource> Render for TimelineView<D> {
 								});
 							match tool {
 								TimelineTool::Select => {
-									wrapper = wrapper.on_drag(
-										Arc::new(RwLock::new(ClipDrag {
-											press: Point::default(),
-											clip: clip.id,
-											original_start: clip.range.start,
-											original_track: row_index,
-											new_start: clip.range.start,
-											new_track: row_index,
-											original_length: clip.range.len(),
-										})),
-										{
-											// The clip-move ghost follows the view's own record of
-											// the drag (gpui-kit keeps `App::active_drag` private).
-											let view = weak_view.clone();
-											move |drag: &Arc<RwLock<ClipDrag>>,
-										      offset: Point<Pixels>,
-										      window: &mut Window,
-										      cx: &mut App| {
-											drag.record_press(offset);
-											if let Some(view) = view.upgrade() {
-												view.update(cx, |this, _cx| {
-													this.active_clip_drag = Some(drag.clone());
-												});
+									wrapper =
+										wrapper.on_drag(
+											Arc::new(RwLock::new(ClipDrag {
+												partners: Default::default(),
+												press: Point::default(),
+												clip: clip.id,
+												original_start: clip.range.start,
+												original_track: row_index,
+												new_start: clip.range.start,
+												new_track: row_index,
+												original_length: clip.range.len(),
+											})),
+											{
+												// The clip-move ghost follows the view's own record of
+												// the drag (gpui-kit keeps `App::active_drag` private).
+												let view = weak_view.clone();
+												move |drag: &Arc<RwLock<ClipDrag>>, offset, window, cx| {
+												if let Some(view) = view.upgrade() {
+													view.update(cx, |this, cx| {
+														let selected = this.state.selection.iter().copied().collect::<Vec<_>>();
+														let mut payload = drag.write().expect("clip drag");
+														payload.partners = this.source.read(cx).move_partners(payload.clip, &selected);
+														this.active_clip_drag = Some(drag.clone());
+													});
+												}
+												drag_ghost(drag, offset, window, cx)
 											}
-											drag_ghost(drag, offset, window, cx)
-										}
-										},
-									);
+											},
+										);
 								}
 								TimelineTool::Slide => {
 									wrapper = wrapper.on_drag(
@@ -2243,7 +2290,7 @@ impl<D: TimelineDataSource> Render for TimelineView<D> {
 			))
 			// The clip-move ghost overlays the rows (an absolute child of the
 			// clip area; an empty div when no clip drag is active).
-			.child(clip_ghost_element)
+			.children(ghosts)
 			// The playhead lives INSIDE the clip area (clip-area-local x): it
 			// is clipped by the area's left edge when scrolled off-screen
 			// instead of painting over the track-headers column, and stays on
@@ -2332,6 +2379,7 @@ struct RulerDrag {
 /// Shared state for a clip-move gesture (the clip wrapper starts it, the
 /// clip area updates and finishes it).
 struct ClipDrag {
+	partners: BTreeSet<ClipId>,
 	/// The grab offset at drag start (recorded by the ghost
 	/// constructor; see [`RecordPress`]).
 	press: Point<Pixels>,
@@ -2630,10 +2678,14 @@ fn timeline_scrollbar<D: TimelineDataSource>(
 		.bg(colors.container)
 		.on_drag(drag, drag_ghost)
 		.on_drag_move(cx.listener(
-			|this, event: &DragMoveEvent<Arc<RwLock<ScrollBarDrag>>>, _window, cx| {
+			move |this, event: &DragMoveEvent<Arc<RwLock<ScrollBarDrag>>>, _window, cx| {
 				let drag = event.drag(cx).read().expect("scrollbar drag lock");
-				let press = drag.press;
-				let delta = event.event.position - press;
+				// Both bars listen for the same payload. Only the originating
+				// axis can convert its local grab offset into window coordinates.
+				if drag.horizontal != horizontal {
+					return;
+				}
+				let delta = event.event.position - event.bounds.origin - drag.press;
 				let amount = if drag.horizontal { delta.x } else { delta.y };
 				let next = if drag.scroll_travel > 0.0 {
 					drag.offset + amount.as_f32() / drag.scroll_travel * drag.max_scroll
@@ -2653,7 +2705,13 @@ fn timeline_scrollbar<D: TimelineDataSource>(
 	root = root.child(
 		div()
 			.absolute()
+			.id(if horizontal { "x-thumb" } else { "y-thumb" })
 			.bg(colors.selected)
+			.when(max_scroll > 0., |thumb| {
+				thumb
+					.cursor_pointer()
+					.hover(|s| s.bg(crate::widgets::theme::accent_hover(&colors)))
+			})
 			.rounded_sm()
 			.when(horizontal, |thumb| {
 				thumb

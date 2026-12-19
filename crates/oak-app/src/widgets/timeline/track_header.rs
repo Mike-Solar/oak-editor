@@ -59,6 +59,7 @@ pub struct TrackHeader {
 	index: usize,
 	name: SharedString,
 	kind: TrackKind,
+	targeted: bool,
 	locked: bool,
 	muted: bool,
 	solo: bool,
@@ -80,6 +81,7 @@ impl TrackHeader {
 			index,
 			name,
 			kind,
+			targeted: false,
 			locked: false,
 			muted: false,
 			solo: false,
@@ -89,6 +91,10 @@ impl TrackHeader {
 		}
 	}
 
+	pub(super) fn targeted(mut self, value: bool) -> Self {
+		self.targeted = value;
+		self
+	}
 	/// Builder: current lock state (drives the lock button's active style).
 	pub fn locked(mut self, locked: bool) -> Self {
 		self.locked = locked;
@@ -167,8 +173,22 @@ impl TrackHeader {
 			})
 			.child(glyph.to_string());
 		if let Some(handler) = on_toggle {
+			let key = match (event, active) {
+				(TrackHeaderEvent::ToggleLock, false) => "track.lock",
+				(TrackHeaderEvent::ToggleLock, true) => "track.unlock",
+				(TrackHeaderEvent::ToggleVisibility, false) => "track.show",
+				(TrackHeaderEvent::ToggleVisibility, true) => "track.hide",
+				(TrackHeaderEvent::ToggleMute, false) => "track.mute",
+				(TrackHeaderEvent::ToggleMute, true) => "track.unmute",
+				(TrackHeaderEvent::ToggleSolo, false) => "track.solo",
+				(TrackHeaderEvent::ToggleSolo, true) => "track.unsolo",
+			};
+			let label: SharedString = format!("{} · {}", self.name, crate::i18n::tr(key)).into();
 			target = target
 				.cursor_pointer()
+				.tooltip(move |window, cx| {
+					crate::widgets::tooltip::tooltip_view(label.clone(), window, cx)
+				})
 				.hover(|style| style.bg(hsla(0.63, 0.6, 0.65, 0.35)))
 				.on_click(move |_click: &ClickEvent, _window, cx: &mut App| {
 					handler(index, event, _window, cx);
@@ -233,6 +253,33 @@ impl RenderOnce for TrackHeader {
 							.child(self.name.clone()),
 					)
 					.child(div().flex_1())
+					.when(self.kind != TrackKind::Subtitle, |row| {
+						let index = self.index;
+						row.child(
+							div()
+								.id(ElementId::named_usize("track-target", index))
+								.debug_selector(move || format!("track-target-{index}"))
+								.cursor_pointer()
+								.rounded_sm()
+								.px_1()
+								.text_xs()
+								.bg(if self.targeted {
+									colors.selected
+								} else {
+									colors.background
+								})
+								.text_color(colors.text)
+								.hover(|s| s.bg(crate::widgets::theme::accent_hover(&colors)))
+								.tooltip(|window, cx| {
+									crate::widgets::tooltip::tooltip_view(
+										crate::i18n::tr("track.target").into(),
+										window,
+										cx,
+									)
+								})
+								.child("K"),
+						)
+					})
 					.child(self.toggle_row()),
 			)
 			.child(

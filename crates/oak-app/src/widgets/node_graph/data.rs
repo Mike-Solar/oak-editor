@@ -25,7 +25,7 @@ pub struct NodeId(pub u64);
 /// to pack a node id and a per-node port index into the `u64` however it
 /// likes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct PortId(pub u64);
+pub struct PortId(pub u128);
 
 /// Unique identifier of an edge (a connection between two ports).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]

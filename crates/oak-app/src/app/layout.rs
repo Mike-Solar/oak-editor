@@ -261,6 +261,32 @@ impl<E: AppEngine> OakApp<E> {
 		}
 	}
 
+	pub(crate) fn reveal_panel(&mut self, id: PanelId, cx: &mut Context<Self>) {
+		if let Some(panel) = self.floating_panels.get(id) {
+			let _ = gpui_kit::WindowHandle::<FloatingPanel>::new(panel.window_id)
+				.update(cx, |_, window, _| window.activate_window());
+			return;
+		}
+		let Some(entity) = self.panels.entity_id(id) else {
+			return;
+		};
+		let panels = self.panels.clone();
+		self.update_dock(cx, move |dock, window, cx| {
+			let key = DockPanelId::from(entity);
+			if dock.panel(key).is_none() {
+				let (placement, size) = default_dock_placement(id);
+				let panel = match id {
+					MULTICAM => panel_handle(panels.multicam),
+					INSPECTOR => panel_handle(panels.inspector),
+					_ => return,
+				};
+				dock.add_panel_view(panel, placement, size, window, cx);
+			}
+			dock.select_panel(key, window, cx);
+		});
+		cx.notify();
+	}
+
 	/// Toggle one panel open/closed (窗口 → Focus X menu entries and the
 	/// viewer's panel switches).
 	///

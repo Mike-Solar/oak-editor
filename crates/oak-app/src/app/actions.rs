@@ -104,9 +104,11 @@ impl<E: AppEngine> OakApp<E> {
 			A::SelectAll => self.select_all_clips(cx),
 			A::DeselectAll => self.deselect_all_clips(cx),
 			A::SelectAfterPlayhead => self.select_after_playhead(cx),
-			A::SplitAtPlayhead => self
-				.engine
-				.update(cx, |engine, cx| engine.split_at_playhead(cx)),
+			A::SplitAtPlayhead => {
+				let targets = self.timeline.read(cx).selected_tracks(cx);
+				self.engine
+					.update(cx, |engine, cx| engine.split_at_playhead(&targets, cx));
+			}
 			A::SetInPoint => self.set_point_at_playhead(true, cx),
 			A::SetOutPoint => self.set_point_at_playhead(false, cx),
 			A::ClearInOut | A::ClearWorkArea => self
@@ -579,7 +581,7 @@ impl<E: AppEngine> OakApp<E> {
 	/// engine decides what happens to the clips on the removed track (and
 	/// whether the removal is undoable); this method ignores its result.
 	pub(crate) fn remove_selected_track(&mut self, cx: &mut Context<Self>) {
-		let Some(&index) = self.timeline.read(cx).selected_tracks().iter().next() else {
+		let Some(&index) = self.timeline.read(cx).selected_tracks(cx).iter().next() else {
 			println!("[timeline] remove track: nothing selected");
 			return;
 		};

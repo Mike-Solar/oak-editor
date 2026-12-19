@@ -21,7 +21,7 @@ impl<E: AppEngine> OakApp<E> {
 		let selected = self
 			.timeline
 			.read(cx)
-			.selected_tracks()
+			.selected_tracks(cx)
 			.iter()
 			.next()
 			.copied();

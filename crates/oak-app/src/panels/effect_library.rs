@@ -58,6 +58,7 @@ pub struct EffectLibraryPanel<E: AppEngine> {
 	search: Entity<InputState>,
 	/// The group keys whose entries are collapsed away. The headers stay
 	/// rendered (and clickable) so a collapsed group can be reopened.
+	tab: usize,
 	collapsed: HashSet<String>,
 }
 
@@ -96,6 +97,7 @@ impl<E: AppEngine> EffectLibraryPanel<E> {
 			focus_handle: cx.focus_handle(),
 			engine,
 			search,
+			tab: 0,
 			collapsed: load_collapsed(),
 		}
 	}
@@ -171,7 +173,32 @@ impl<E: AppEngine> PanelCommandHandler for EffectLibraryPanel<E> {}
 impl<E: AppEngine> Render for EffectLibraryPanel<E> {
 	fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
 		let colors = cx.default_colors().clone();
-		let effects = self.engine.read(cx).addable_effects();
+		let effects =
+			super::clip_effects::library(self.tab, || self.engine.read(cx).addable_effects());
+		let mut tabs = div().flex().text_sm().text_color(colors.text);
+		for (i, key) in [
+			"effect_library.video",
+			"menu.sequence.audio",
+			"captions.panel",
+		]
+		.into_iter()
+		.enumerate()
+		{
+			tabs = tabs.child(
+				div()
+					.id(("fx-category", i))
+					.cursor_pointer()
+					.flex_1()
+					.px_2()
+					.py_1()
+					.when(self.tab == i, |d| d.bg(colors.selected))
+					.child(i18n::tr(key))
+					.on_click(cx.listener(move |this, _, _, cx| {
+						this.tab = i;
+						cx.notify();
+					})),
+			);
+		}
 		let query = self.search.read(cx).value().trim().to_lowercase();
 
 		let mut list = div()
@@ -292,6 +319,7 @@ impl<E: AppEngine> Render for EffectLibraryPanel<E> {
 							.accepts_input(true),
 					),
 			)
+			.child(tabs)
 			.child(list)
 			.child(
 				div()

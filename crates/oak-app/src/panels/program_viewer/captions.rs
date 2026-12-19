@@ -163,6 +163,7 @@ fn native_captions_drag_in_picture_space() {
 		};
 		let down = gpui_kit::point(picture.left + width * 0.3, picture.top + height * 0.4);
 		let target = CaptionTarget {
+			style: Default::default(),
 			sequence: 1,
 			cue: quercus_engine_rs::captions::Cue::new(0, 2, "a").id,
 			start: 0,

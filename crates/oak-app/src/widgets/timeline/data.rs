@@ -252,6 +252,22 @@ pub trait TimelineDataSource: 'static {
 	/// Number of tracks. Indices are stable within a single notification
 	/// cycle.
 	fn track_count(&self) -> usize;
+	/// Other movable clips in the drag group, including linked partners.
+	fn move_partners(
+		&self,
+		dragged: ClipId,
+		selected: &[ClipId],
+	) -> std::collections::BTreeSet<ClipId> {
+		selected
+			.iter()
+			.copied()
+			.filter(|id| *id != dragged && selected.contains(&dragged))
+			.collect()
+	}
+	/// Stable project and track identity for view-local track selection.
+	fn track_key(&self, index: usize) -> (u64, u64) {
+		(0, index as u64)
+	}
 
 	/// The track at `index`, or `None` if out of range.
 	///

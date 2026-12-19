@@ -158,6 +158,7 @@ impl RealEngine {
 		});
 		let info = self.sequence_info.as_ref()?;
 		Some(CaptionTarget {
+			style: cue.resolved(t).0.clone(),
 			sequence: seq.raw(),
 			cue: cue.id,
 			start: cue.start,

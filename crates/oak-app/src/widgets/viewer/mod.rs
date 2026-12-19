@@ -1388,7 +1388,8 @@ fn transport_button(
 	on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
 	let background = colors.selected;
-	let hover = colors.container;
+	let hover = crate::widgets::theme::neutral_hover(colors);
+	let active_hover = crate::widgets::theme::accent_hover(colors);
 	let mut el = div()
 		.id(id)
 		.debug_selector(move || id.into())
@@ -1407,7 +1408,7 @@ fn transport_button(
 		.when(primary, |style| style.bg(background))
 		.hover(move |style| {
 			if primary {
-				style.bg(background)
+				style.bg(active_hover)
 			} else {
 				style.bg(hover)
 			}

@@ -808,6 +808,8 @@ impl<E: AppEngine> Render for ProgramViewerPanel<E> {
 			.unwrap_or_default();
 		let title = viewer_title("panel.program_viewer", &sequence_name);
 
+		let e = self.engine.read(cx);
+		let hidden = e.hidden_video_at(e.clock_frame(Monitor::Program, cx));
 		let body = match self.tab {
 			ProgramViewTab::Picture => div()
 				.flex_1()
@@ -937,6 +939,51 @@ impl<E: AppEngine> Render for ProgramViewerPanel<E> {
 					panel.child(div().px_2().text_xs().text_color(colors.text).child(error))
 				},
 			)
+			.when_some(hidden, |panel, (_, name)| {
+				panel.child(
+					div()
+						.flex()
+						.flex_shrink_0()
+						.items_center()
+						.justify_center()
+						.gap_2()
+						.py_1()
+						.text_sm()
+						.bg(colors.container)
+						.text_color(colors.text)
+						.child(crate::i18n::tr("viewer.hidden_tracks"))
+						.child(
+							div()
+								.id("show-hidden-track")
+								.debug_selector(|| "show-hidden-track".into())
+								.cursor_pointer()
+								.rounded_sm()
+								.px_2()
+								.py_1()
+								.bg(colors.selected)
+								.text_color(colors.selected_text)
+								.child(format!("{} {}", crate::i18n::tr("viewer.show_track"), name))
+								.on_click(cx.listener(|this, _, _, cx| {
+									use crate::widgets::timeline::{
+										TimelineEvent, TrackHeaderEvent,
+									};
+									this.engine.update(cx, |e, cx| {
+										if let Some((track, _)) =
+											e.hidden_video_at(e.clock_frame(Monitor::Program, cx))
+										{
+											e.apply_timeline_event(
+												&TimelineEvent::TrackToggleRequested {
+													track,
+													toggle: TrackHeaderEvent::ToggleVisibility,
+												},
+												cx,
+											);
+										}
+									});
+								})),
+						),
+				)
+			})
 			.child(body)
 			// The right-click popup renders anchored above the panel.
 			.child(self.context_menu.widget())

@@ -449,15 +449,21 @@ impl<E: AppEngine> OakApp<E> {
 			 _panel,
 			 _event: &crate::panels::project_explorer::NewTextFootageRequested,
 			 cx| {
-				this.engine.update(cx, |engine, cx| {
-					if let Err(e) = engine.create_text_footage(cx) {
-						println!("[shell] add text footage: {e}");
-					}
-				});
+				match this.engine.update(cx, |e, cx| e.create_text_footage(cx)) {
+					Ok(id) => this.open_text_node_editor(id, cx),
+					Err(e) => eprintln!("[shell] add text footage: {e}"),
+				}
 			},
 		)
 		.detach();
 
+		cx.subscribe(
+			&panels.timeline,
+			|this, _, event: &crate::panels::project_explorer::TextEditRequested, cx| {
+				this.open_text_node_editor(event.0, cx)
+			},
+		)
+		.detach();
 		// A footage drop onto a timeline with no open sequence goes through
 		// the probe-vs-manual choice before any sequence is created.
 		cx.subscribe(
@@ -546,6 +552,30 @@ impl<E: AppEngine> OakApp<E> {
 		// Track the focused panel: every panel emits `PanelFocused` on a
 		// click inside it; the shell subscribes per panel and routes
 		// focused-panel commands to the last one heard from.
+		cx.subscribe(
+			&panels.source_viewer,
+			|this, _, _: &crate::panels::source_viewer::ShowMulticam, cx| {
+				this.reveal_panel(MULTICAM, cx)
+			},
+		)
+		.detach();
+		cx.subscribe(
+			&panels.node_editor,
+			|this, _, event: &crate::panels::node_editor::RevealInspector, cx| {
+				if let Some(index) = event.0 {
+					this.panels.inspector.update(cx, |panel, cx| {
+						panel.caption_scroll.scroll_to_item(0);
+						panel.processors.scroll_to_item(index);
+						cx.notify();
+					});
+				} else {
+					let stack = this.panels.inspector.read(cx).stack.clone();
+					stack.update(cx, |s, cx| s.reveal_selection(cx));
+				}
+				this.reveal_panel(INSPECTOR, cx)
+			},
+		)
+		.detach();
 		Self::wire_panel_focus(cx, &panels.project, PROJECT);
 		Self::wire_panel_focus(cx, &panels.source_viewer, SOURCE_VIEWER);
 		Self::wire_panel_focus(cx, &panels.program_viewer, PROGRAM_VIEWER);

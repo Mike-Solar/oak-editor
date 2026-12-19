@@ -26,6 +26,7 @@
 
 pub mod ai_assistant;
 pub mod captions;
+pub(crate) mod clip_effects;
 pub mod commands;
 pub mod effect_library;
 pub mod history;

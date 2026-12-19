@@ -266,7 +266,7 @@ impl NodeElement {
 			} else {
 				px(1.0)
 			}),
-			border_color: if self.visual.selected {
+			border_color: if self.visual.selected || bounds.contains(&window.mouse_position()) {
 				Hsla::from(colors.selected)
 			} else {
 				Hsla::from(colors.border)

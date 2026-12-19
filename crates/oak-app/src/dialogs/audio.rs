@@ -290,24 +290,24 @@ impl BusEffectRow {
 	}
 }
 
-struct ClipParamSpec {
+pub(crate) struct ClipParamSpec {
 	control: usize,
-	input: &'static str,
-	label: &'static str,
-	min: f64,
-	max: f64,
-	step: f64,
-	default: f64,
+	pub(crate) input: &'static str,
+	pub(crate) label: &'static str,
+	pub(crate) min: f64,
+	pub(crate) max: f64,
+	pub(crate) step: f64,
+	pub(crate) default: f64,
 }
 
-struct ClipEffectSpec {
-	id: &'static str,
+pub(crate) struct ClipEffectSpec {
+	pub(crate) id: &'static str,
 	control: usize,
-	label: &'static str,
-	params: &'static [ClipParamSpec],
+	pub(crate) label: &'static str,
+	pub(crate) params: &'static [ClipParamSpec],
 }
 
-const CLIP_EFFECTS: &[ClipEffectSpec] = &[
+pub(crate) const CLIP_EFFECTS: &[ClipEffectSpec] = &[
 	ClipEffectSpec {
 		id: "org.olivevideoeditor.Olive.volume",
 		control: 95,

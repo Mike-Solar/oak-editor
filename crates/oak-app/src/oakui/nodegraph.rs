@@ -28,10 +28,7 @@
 //!   node exposes one "out" output port (the module declares no outputs;
 //!   edges are enumerated from `Graph::output_connections`);
 //! - REAL edges connect the source node's main output to the target
-//!   node's input port; a synthesized "clip → output" wire per clip
-//!   connects the clip's main output to the sequence's `tex_in` (the
-//!   module's place-block flow never wires blocks to the sequence node —
-//!   the C++ reaches it through track nodes, which do not exist here);
+//!   node's input port. Structural timeline associations are not wires.
 //! - positions come from the sequence node's context position map, with a
 //!   deterministic role-grid fallback layout (footage | effects | clips |
 //!   output) when a node has no entry yet — the first drag persists
@@ -39,7 +36,7 @@
 //!
 //! Identity mapping: `NodeId` = the module node identity (stable across
 //! frames). `PortId` packs `(node identity, kind, index)` — input port
-//! `(id << 4) | (index << 1)`, output port `(id << 4) | 1`. Identities
+//! `(id << 33) | (index << 1)`, output port `(id << 33) | 1`. Identities
 //! are arena slots (low index bits, zero generation for most nodes), so
 //! the shifts are injective.
 //!
@@ -147,36 +144,35 @@ fn out_type() -> PortDataType {
 ///
 /// `node` is the raw module node identity, `kind` the port direction and
 /// `index` the input position (0..7; only three bits survive
-/// [`unpack_port`]). Encoding is `(node << 4) | (index << 1)` for inputs and
-/// `(node << 4) | 1` for the single implicit output. Identities are arena
+/// [`unpack_port`]). Encoding is `((node as u128) << 33) | (index << 1)` for inputs and
+/// `((node as u128) << 33) | 1` for the single implicit output. Identities are arena
 /// slots, so the shift is injective and the two directions cannot collide.
 fn port_id(node: u64, kind: PortKind, index: u32) -> PortId {
 	match kind {
-		PortKind::Input => PortId((node << 4) | ((index as u64) << 1)),
-		PortKind::Output => PortId((node << 4) | 1),
+		PortKind::Input => PortId(((node as u128) << 33) | ((index as u128) << 1)),
+		PortKind::Output => PortId(((node as u128) << 33) | 1),
 	}
 }
 
 /// Unpack a `PortId` into `(node identity, kind, index)`.
 ///
 /// `id` is a port packed by [`port_id`]; the low bit selects the direction
-/// and the next three bits hold the input index (0..7, any higher bits are
+/// and the next 32 bits hold the input index (any higher bits are
 /// masked off), so an output port always reports index 0. Inverse of
 /// [`port_id`]; used by the connection rules to recover node and port from a
 /// wire endpoint.
 fn unpack_port(id: PortId) -> (u64, PortKind, u32) {
 	let raw = id.0;
-	let node = raw >> 4;
+	let node = (raw >> 33) as u64;
 	if raw & 1 == 1 {
 		(node, PortKind::Output, 0)
 	} else {
-		(node, PortKind::Input, ((raw >> 1) & 0x7) as u32)
+		(node, PortKind::Input, (raw >> 1) as u32)
 	}
 }
 
 /// A stable REAL edge id from `(from node, to node, input id)` (FNV-1a,
-/// high bit masked so it can never collide with the synthesized-wire tag
-/// [`is_output_wire`] reserves).
+/// with the historical high-bit mask).
 fn real_edge_id(from: u64, to: u64, input_id: &str) -> EdgeId {
 	let mut h: u64 = 0xcbf29ce484222325;
 	for &b in [from.to_le_bytes(), to.to_le_bytes()].concat().iter() {
@@ -188,18 +184,6 @@ fn real_edge_id(from: u64, to: u64, input_id: &str) -> EdgeId {
 		h = h.wrapping_mul(0x100000001b3);
 	}
 	EdgeId(h & 0x7fff_ffff_ffff_ffff)
-}
-
-/// The synthesized "clip → output" wire's id: tagged with the high bit so
-/// the app can tell structural wires apart from real edges (whose ids are
-/// masked below the tag — see [`real_edge_id`]).
-fn output_wire_id(clip: u64) -> EdgeId {
-	EdgeId(0x8000_0000_0000_0000 | real_edge_id(clip, clip, "out").0)
-}
-
-/// Whether `id` is a synthesized structural wire (never a real edge).
-pub fn is_output_wire(id: EdgeId) -> bool {
-	id.0 & 0x8000_0000_0000_0000 != 0
 }
 
 /// A node card in the real graph.
@@ -548,7 +532,11 @@ fn present_graph_snapshot(
 			endpoint,
 		});
 	}
-	for edge in &snapshot.edges {
+	for edge in snapshot
+		.edges
+		.iter()
+		.filter(|edge| !edge.synthetic && edge.element == -1)
+	{
 		let to_port = nodes
 			.iter()
 			.find(|node| node.id.0 == edge.to.raw())
@@ -560,11 +548,7 @@ fn present_graph_snapshot(
 			.map(|port| port.id)
 			.unwrap_or_else(|| port_id(edge.to.raw(), PortKind::Input, 0));
 		edges.push(RealEdge {
-			id: if edge.synthetic {
-				output_wire_id(edge.from.raw())
-			} else {
-				real_edge_id(edge.from.raw(), edge.to.raw(), &edge.input_id)
-			},
+			id: real_edge_id(edge.from.raw(), edge.to.raw(), &edge.input_id),
 			from_node: NodeId(edge.from.raw()),
 			from_port: port_id(edge.from.raw(), PortKind::Output, 0),
 			to_node: NodeId(edge.to.raw()),
@@ -751,9 +735,7 @@ fn fallback_base_in(
 
 /// Whether connecting output port `from` to input port `to` is valid in
 /// the graph: output → input, distinct nodes, and the target input must
-/// exist and be free. The sequence node's inputs are connectable like any
-/// other (its `tex_in` starts unconnected; a user wire replaces the
-/// synthesized one once the graph grows real edges).
+/// exist. A different source replaces the old wire unless that creates a cycle.
 pub fn can_connect(project: &ProjectRef, sequence: DomainNodeId, from: PortId, to: PortId) -> bool {
 	let (from_node, from_kind, _) = unpack_port(from);
 	let (to_node, to_kind, to_index) = unpack_port(to);
@@ -803,6 +785,36 @@ pub fn apply_edit(
 	apply_edit_in_view(project, seq, None, edit)
 }
 
+/// Protect downstream clips even for edits made from the full project canvas.
+pub(super) fn require_unlocked(
+	project: &ProjectRef,
+	seq: DomainNodeId,
+	mut pending: Vec<u64>,
+) -> Result<(), String> {
+	let snapshot = session_for_graph(project)?
+		.graph_snapshot(seq, None)
+		.ok_or("No active graph")?;
+	let mut seen = std::collections::HashSet::new();
+	while let Some(id) = pending.pop() {
+		if !seen.insert(id) {
+			continue;
+		}
+		if graphops::id_of(id)
+			.and_then(|node| graphops::clip_track(project, node))
+			.is_some_and(|track| project.track_locked(track))
+		{
+			return Err("Locked clip".into());
+		}
+		pending.extend(
+			snapshot
+				.edges
+				.iter()
+				.filter(|e| !e.synthetic && e.from.raw() == id)
+				.map(|e| e.to.raw()),
+		);
+	}
+	Ok(())
+}
 /// [`apply_edit`] with the node editor's current view: while one clip is
 /// selected the editor shows that clip's context chain (footage → effects
 /// → clip), and the node-move fallback base must come from THAT view's
@@ -816,9 +828,32 @@ pub fn apply_edit_in_view(
 ) -> Result<(), String> {
 	use crate::widgets::node_graph::NodeGraphEvent;
 	match edit {
+		NodeGraphEvent::ReconnectionRequested { edge, from, to } => {
+			use quercus_engine_rs::node::{undo_group_abort, undo_group_begin, undo_group_end};
+			if !undo_group_begin("Move wire") {
+				return Err("Cannot begin wire edit".into());
+			}
+			for change in [
+				NodeGraphEvent::DisconnectionRequested { edge: *edge },
+				NodeGraphEvent::ConnectionRequested {
+					from: *from,
+					to: *to,
+				},
+			] {
+				if let Err(err) = apply_edit_in_view(project, seq, clip, &change) {
+					undo_group_abort();
+					return Err(err);
+				}
+			}
+			undo_group_end()
+				.then_some(())
+				.ok_or_else(|| "Cannot move wire".into())
+		}
+
 		NodeGraphEvent::ConnectionRequested { from, to } => {
 			let (from_node, from_kind, _) = unpack_port(*from);
 			let (to_node, to_kind, to_index) = unpack_port(*to);
+			require_unlocked(project, seq, vec![to_node])?;
 			if from_kind != PortKind::Output || to_kind != PortKind::Input {
 				return Err("connection endpoints must be output → input".into());
 			}
@@ -852,11 +887,6 @@ pub fn apply_edit_in_view(
 				.map(|_| ())
 		}
 		NodeGraphEvent::DisconnectionRequested { edge } => {
-			if is_output_wire(*edge) {
-				// The synthesized clip → output wire is structural; the
-				// graph has no such edge to remove.
-				return Ok(());
-			}
 			let session = session_for_graph(project)?;
 			let snapshot = session
 				.graph_snapshot(
@@ -877,6 +907,7 @@ pub fn apply_edit_in_view(
 				})
 				.map(|connection| (connection.to, connection.input_id.clone()))
 				.ok_or_else(|| format!("edge {} not found", edge.0))?;
+			require_unlocked(project, seq, vec![to.raw()])?;
 			session
 				.execute(quercus_engine_rs::edit::EditCommand::Disconnect {
 					to: quercus_engine_rs::node::NodeId::from_raw(to.raw()),
@@ -914,7 +945,7 @@ pub fn apply_edit_in_view(
 				});
 				session.execute(quercus_engine_rs::edit::EditCommand::SetContextPosition {
 					node: quercus_engine_rs::node::NodeId::from_raw(node.0),
-					context: quercus_engine_rs::node::NodeId::from_raw(seq.raw()),
+					context: quercus_engine_rs::node::NodeId::from_raw(clip.unwrap_or(seq.raw())),
 					x: base.0 + f64::from(delta.x.as_f32()),
 					y: base.1 + f64::from(delta.y.as_f32()),
 				})?;
@@ -922,6 +953,7 @@ pub fn apply_edit_in_view(
 			Ok(())
 		}
 		NodeGraphEvent::DeleteRequested { nodes, .. } => {
+			require_unlocked(project, seq, nodes.iter().map(|n| n.0).collect())?;
 			for node in nodes {
 				// The output node is the graph's context; never deleted.
 				if node.0 == seq.raw() {
@@ -936,5 +968,16 @@ pub fn apply_edit_in_view(
 			Ok(())
 		}
 		_ => Ok(()),
+	}
+}
+
+#[test]
+fn ports_retain_generation_and_high_input_indices() {
+	let node = u64::MAX - 1;
+	for index in [0, 8, 63, u32::MAX] {
+		assert_eq!(
+			unpack_port(port_id(node, PortKind::Input, index)),
+			(node, PortKind::Input, index)
+		);
 	}
 }

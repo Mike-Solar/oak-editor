@@ -89,6 +89,14 @@ impl<E: AppEngine> InspectorPanel<E> {
 		}
 		let mut form = div()
 			.id("caption-layout")
+			.track_scroll(&self.caption_scroll)
+			.on_drop::<crate::widgets::effect_stack::LibraryEffectDrag>(cx.listener(
+				|this, payload: &crate::widgets::effect_stack::LibraryEffectDrag, _, cx| {
+					this.engine.update(cx, |e, cx| {
+						let _ = e.add_effect(usize::MAX, &payload.type_id, cx);
+					});
+				},
+			))
 			.overflow_y_scroll()
 			.size_full()
 			.p_2()
@@ -97,6 +105,12 @@ impl<E: AppEngine> InspectorPanel<E> {
 			.gap_1()
 			.text_sm()
 			.text_color(colors.text);
+		form = form.children(crate::panels::clip_effects::controls(
+			&self.engine,
+			None,
+			Some(&self.processors),
+			cx,
+		));
 		let action = |id: usize, label: String, on: bool| {
 			let target = target.clone();
 			crate::panels::chip(&colors, label)

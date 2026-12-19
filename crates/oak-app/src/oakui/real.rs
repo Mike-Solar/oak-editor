@@ -1198,6 +1198,7 @@ pub use crate::oakui::nodegraph::{RealEdge, RealNode, RealPort};
 pub struct RealEngine {
 	/// The domain project (None before any project is open).
 	project: Option<ProjectRef>,
+	project_generation: u64,
 	/// Save As duplicates a row by UUID, which is only unique within its library.
 	project_library: Option<quercus_engine_rs::storage::ProjectLibrary>,
 	/// The live editor session: the project, current sequence, marker and
@@ -1248,9 +1249,8 @@ pub struct RealEngine {
 	expanded_effects: BTreeSet<u64>,
 	edit_error: Option<String>,
 	param_drag_open: bool,
-	/// Whether the program monitor is playing (mirrors the clock; kept here
-	/// because the audio-meter data source has no `App` to read the clock).
-	program_playing: bool,
+	/// The two transports share one output device and prefetch queue.
+	audio_monitor: Option<Monitor>,
 	/// Phase counter driving the (silent) audio levels.
 	meter_phase: u32,
 	/// Cache of the CPU frames handed to the viewers, keyed by monitor.
@@ -1363,17 +1363,22 @@ impl RealEngine {
 	/// pull never blocks on a render worker or an IPC round trip. Failures
 	/// degrade to silence; when the audio thread is down the channel stays
 	/// empty and playback continues video-only.
-	fn pull_audio_tick(&mut self, cx: &mut Context<Self>) {
-		let (Some(_), Some(seq)) = (self.project.clone(), self.sequence) else {
+	fn audio_viewer(&self, monitor: Monitor) -> Option<NodeId> {
+		match monitor {
+			Monitor::Program => self.sequence,
+			Monitor::Source => self.selected_footage_node(),
+		}
+	}
+
+	fn pull_audio_tick(&mut self, monitor: Monitor, cx: &mut Context<Self>) {
+		let Some(seq) = self.audio_viewer(monitor) else {
 			return;
 		};
-		let Some(tb) = self.time_base() else {
-			return;
-		};
+		let tb = self.effective_time_base();
 		let Some(session) = self.editor_session() else {
 			return;
 		};
-		let frame = self.clock_frame(Monitor::Program, cx).0;
+		let frame = self.clock_frame(monitor, cx).0;
 		if frame < 0 {
 			return;
 		}
@@ -1533,27 +1538,31 @@ impl RealEngine {
 	/// any in-flight chunk from before a seek or mix edit is discarded even
 	/// when its timestamp matches the new window.
 	fn reset_program_audio(&mut self, frame: i64) {
+		if self.audio_monitor != Some(Monitor::Source) {
+			self.reset_output(frame);
+		}
+	}
+
+	fn reset_output(&mut self, frame: i64) {
 		self.audio_playback = None;
 		let _ = quercus_engine_rs::audio::clear_buffered_output();
 		let _ = quercus_engine_rs::audio::reset_output_clock();
 		self.reset_audio_prefetch(frame);
 	}
 
-	/// Stop program playback: clear the play flag and silence the audio
-	/// output (drop the queued samples and re-anchor the output clock so
-	/// a later play() starts clean). Shared by [`AppEngine::pause`] and
-	/// the Stop-on-Last auto-stop — a clock that stopped itself leaves
-	/// `program_playing` set, and without this the last frame's audio
-	/// re-pushes forever.
-	fn stop_program_playback(&mut self, cx: &mut Context<Self>) {
-		self.program_playing = false;
+	/// Stop the device only for the transport that currently owns it.
+	fn stop_monitor_audio(&mut self, monitor: Monitor, cx: &mut Context<Self>) {
+		if self.audio_monitor != Some(monitor) {
+			return;
+		}
+		self.audio_monitor = None;
 		self.audio_playback = None;
 		let _ = quercus_engine_rs::audio::stop_output();
 		let _ = quercus_engine_rs::audio::reset_output_clock();
 		// Reset the prefetch at the resting playhead so a later play()
 		// re-renders it: `last_consumed` would otherwise suppress the
 		// re-push of the very frame still on screen.
-		let frame = self.program_clock.read(cx).transport.frame().0;
+		let frame = self.clock_frame(monitor, cx).0;
 		self.reset_audio_prefetch(frame);
 	}
 
@@ -1579,6 +1588,7 @@ impl RealEngine {
 		Self {
 			project_library: None,
 			project: None,
+			project_generation: 0,
 			session: None,
 			sequence: None,
 			project_info: Project {
@@ -1603,7 +1613,7 @@ impl RealEngine {
 			expanded_effects: BTreeSet::new(),
 			edit_error: None,
 			param_drag_open: false,
-			program_playing: false,
+			audio_monitor: None,
 			meter_phase: 0,
 			cpu_frame_cache: Mutex::new(HashMap::new()),
 			last_display: Mutex::new(HashMap::new()),
@@ -3067,6 +3077,8 @@ impl RealEngine {
 	/// project_new/load) and the project is bound to the write-through
 	/// library. Projects without a sequence get a blank default.
 	fn adopt_project(&mut self, project: ProjectRef, cx: &mut Context<Self>) {
+		self.pause(Monitor::Source, cx);
+		self.pause(Monitor::Program, cx);
 		self.drop_project();
 		quercus_engine_rs::node::undo_clear();
 
@@ -3091,6 +3103,7 @@ impl RealEngine {
 		let _ = live.bind_project_to_library();
 		set_live_session(Some(live.clone()));
 		self.project_library = graphops::library_client();
+		self.project_generation = self.project_generation.wrapping_add(1);
 		self.project = Some(project.clone());
 		self.session = Some(live);
 		// The project's color pipeline properties (working colorspace +
@@ -3174,7 +3187,9 @@ impl RealEngine {
 		self.sequence = None;
 		// The audio prefetch belongs to the dropped project's sequence time:
 		// invalidate it so the next playback restarts the submission cursor.
-		self.reset_program_audio(0);
+		self.audio_monitor = None;
+		self.selected_item = None;
+		self.reset_output(0);
 		// The sequence an in-flight full-res job may still be rendering is
 		// gone (the job holds its own project `Arc`, so it stays valid, but
 		// its frame belongs to the dropped project): mark it stale.
@@ -3726,6 +3741,18 @@ impl RealEngine {
 				}
 			}
 		}
+		// Detached processors still expose editable parameters even when
+		// no timeline host owns their main input.
+		if let Some(session) = self.editor_session()
+			&& let Some(seq) = self.sequence
+			&& session.graph_snapshot(seq, None).is_some_and(|view| {
+				view.nodes.iter().any(|n| {
+					n.id.raw() == ident
+						&& n.role == quercus_engine_rs::editor::GraphNodeRole::Effect
+				})
+			}) {
+			return (None, Some(EffectId(ident)));
+		}
 		(self.selected_clip, None)
 	}
 
@@ -3748,6 +3775,16 @@ impl RealEngine {
 		None
 	}
 
+	fn ensure_effect_editable(&self, effect: EffectId) -> Result<(), String> {
+		if !self.tracks.iter().any(|t| t.locked) {
+			return Ok(());
+		}
+		if let (Some(project), Some(seq)) = (self.project_ref(), self.sequence) {
+			super::nodegraph::require_unlocked(project, seq, vec![effect.0])?;
+		}
+		Ok(())
+	}
+
 	/// The card list of the selected clip's effect chain. Each card wraps
 	/// one chain node (index 0 = closest to the source); a clip that
 	/// cannot host effects yields an empty list (its `target_label` is
@@ -3756,12 +3793,14 @@ impl RealEngine {
 		let Some(session) = self.editor_session() else {
 			return Vec::new();
 		};
-		let Some(host) = self.selected_clip_node() else {
+		let host = self.selected_clip_node();
+		let chain = if let Some(host) = host {
+			session.project().effect_chain(host)
+		} else if let Some(id) = self.selected_effect() {
+			vec![quercus_engine_rs::node::NodeId::from_raw(id.0)]
+		} else {
 			return Vec::new();
 		};
-		let chain = session
-			.project()
-			.effect_chain(quercus_engine_rs::node::NodeId::from_raw(host.raw()));
 		let project = self.project_ref().expect("session requires a project");
 		let mut out: Vec<Arc<dyn EffectData>> = Vec::new();
 		for node in chain {
@@ -3803,8 +3842,8 @@ impl RealEngine {
 				enabled: super::effectchain::is_enabled(project, node),
 				expanded: self.expanded_effects.contains(&identity),
 				badge,
-				removable: !effect_node_is_source(project, node),
-				reorderable: !effect_node_is_source(project, node),
+				removable: host.is_some() && !effect_node_is_source(project, node),
+				reorderable: host.is_some() && !effect_node_is_source(project, node),
 			}) as Arc<dyn EffectData>);
 		}
 		out
@@ -3860,7 +3899,10 @@ impl EngineGateway for RealEngine {
 
 		self.retire_full_res(monitor);
 		self.preview_seek_generation = self.preview_seek_generation.wrapping_add(1);
-		let length = self.sequence_length();
+		let length = match monitor {
+			Monitor::Source => self.source_length(),
+			Monitor::Program => self.sequence_length(),
+		};
 		let clock = self.clock(monitor).clone();
 		clock.update(cx, |clock, cx| {
 			clock.transport.seek(frame, length);
@@ -3869,14 +3911,14 @@ impl EngineGateway for RealEngine {
 			}
 			cx.notify();
 		});
-		if monitor == Monitor::Program {
+		if self.audio_monitor.unwrap_or(Monitor::Program) == monitor {
 			// A seek must not keep playing audio queued for the old
 			// playhead: clear the output buffer and reset the prefetch so
 			// the new position renders from scratch (without the reset the
 			// dedup guard could suppress the re-push of the seek target).
 			// The audio master anchor is dropped too — the next play run
 			// re-anchors at its own first push.
-			self.reset_program_audio(frame.0);
+			self.reset_output(self.clock_frame(monitor, cx).0);
 		}
 		self.mirror_program_playhead(cx);
 		self.update_ofx_viewer_time(cx);
@@ -3884,13 +3926,13 @@ impl EngineGateway for RealEngine {
 	}
 
 	fn play(&mut self, monitor: Monitor, cx: &mut Context<Self>) {
-		if monitor == Monitor::Program {
-			self.program_playing = true;
-			// A new play run re-anchors the audio master clock at its first
-			// chunk push; a stale anchor (previous run, since cleared by
-			// pause/stop/seek) must not leak into the new one.
-			self.audio_playback = None;
+		if let Some(previous) = self.audio_monitor
+			&& previous != monitor
+		{
+			self.pause(previous, cx);
 		}
+		self.audio_monitor = Some(monitor);
+		self.reset_output(self.clock_frame(monitor, cx).0);
 		let clock = self.clock(monitor).clone();
 		clock.update(cx, |clock, cx| {
 			clock.play();
@@ -3909,9 +3951,7 @@ impl EngineGateway for RealEngine {
 			clock.pause();
 			cx.notify();
 		});
-		if monitor == Monitor::Program {
-			self.stop_program_playback(cx);
-		}
+		self.stop_monitor_audio(monitor, cx);
 		cx.notify();
 	}
 
@@ -3922,7 +3962,10 @@ impl EngineGateway for RealEngine {
 
 		self.retire_full_res(monitor);
 		self.preview_seek_generation = self.preview_seek_generation.wrapping_add(1);
-		let length = self.sequence_length();
+		let length = match monitor {
+			Monitor::Source => self.source_length(),
+			Monitor::Program => self.sequence_length(),
+		};
 		let clock = self.clock(monitor).clone();
 		clock.update(cx, |clock, cx| {
 			clock.transport.step(delta, length);
@@ -3931,6 +3974,9 @@ impl EngineGateway for RealEngine {
 			}
 			cx.notify();
 		});
+		if self.audio_monitor == Some(monitor) {
+			self.reset_output(self.clock_frame(monitor, cx).0);
+		}
 		self.mirror_program_playhead(cx);
 		cx.notify();
 	}
@@ -3983,22 +4029,29 @@ impl EngineGateway for RealEngine {
 		// `secs > start_secs` guard is the fail-safe: if the device never
 		// opens, seconds() stays 0/-1 and playback falls back to the wall
 		// clock untouched.
-		if self.program_playing && self.program_clock.read(cx).is_playing() {
+		if let Some(monitor) = self.audio_monitor
+			&& self.clock(monitor).read(cx).is_playing()
+		{
+			let length = if monitor == Monitor::Source {
+				source_length
+			} else {
+				length
+			};
 			if let Some((start_frame, start_secs)) = self.audio_playback {
 				if let Some(secs) = quercus_engine_rs::audio::seconds() {
 					if secs > start_secs {
-						let rate = self.program_clock.read(cx).frame_rate();
+						let rate = self.clock(monitor).read(cx).frame_rate();
 						let mut target = audio_target_frame(start_frame, start_secs, secs, rate);
 						if length.0 > 0 && target >= length.0 {
 							target %= length.0;
 						}
-						let cur = self.clock_frame(Monitor::Program, cx).0;
+						let cur = self.clock_frame(monitor, cx).0;
 						if (target - cur).abs() > 2 {
 							audio_dbg(&format!(
 								"playhead reanchor jump {cur} -> {target} (secs {secs:.3}, anchor f{start_frame}@{start_secs:.3})"
 							));
 						}
-						let clock = self.program_clock.clone();
+						let clock = self.clock(monitor).clone();
 						clock.update(cx, |clock, cx| {
 							// Re-anchor (not transport.seek): the next
 							// wall-clock tick recomputes from this anchor,
@@ -4022,8 +4075,10 @@ impl EngineGateway for RealEngine {
 		// that into the engine's play state like pause() (the transport is
 		// already stopped, so the output must go silent too — otherwise
 		// the last frame's audio re-pushes and the UI re-renders forever).
-		if self.program_playing && !self.program_clock.read(cx).is_playing() {
-			self.stop_program_playback(cx);
+		if let Some(monitor) = self.audio_monitor
+			&& !self.clock(monitor).read(cx).is_playing()
+		{
+			self.stop_monitor_audio(monitor, cx);
 		}
 		self.mirror_program_playhead(cx);
 		self.poll_ofx_viewer(cx);
@@ -4038,8 +4093,8 @@ impl EngineGateway for RealEngine {
 		self.update_preview_window(Monitor::Program, cx);
 		// M12 P1: while the program plays, pull the audio for the
 		// current playhead window and queue it for the output device.
-		if self.program_playing {
-			self.pull_audio_tick(cx);
+		if let Some(monitor) = self.audio_monitor {
+			self.pull_audio_tick(monitor, cx);
 		}
 		// M12 P5a: install finished full-resolution frames and schedule
 		// the next fills for the resting playheads (the schedule skips
@@ -4083,6 +4138,54 @@ impl TimelineDataSource for RealEngine {
 		self.sequence_length()
 	}
 
+	fn move_partners(&self, dragged: ClipId, selected: &[ClipId]) -> BTreeSet<ClipId> {
+		let (Some(block), Some(project)) = (self.clip_block(dragged), self.project_ref()) else {
+			return BTreeSet::new();
+		};
+		// Seed the group: the dragged clip, plus every selected clip
+		// when the drag started inside the multi-selection (a plain
+		// drag of an unselected clip moves just its link group).
+		let mut seen = BTreeSet::from([block]);
+		if selected.contains(&dragged) {
+			let ids: BTreeSet<_> = selected.iter().copied().collect();
+			for track in self.tracks.iter().filter(|t| t.kind != TrackKind::Subtitle) {
+				for c in &track.clips {
+					if ids.contains(&c.id)
+						&& matches!(
+							project.node_kind(c.block),
+							Some(
+								NodeKind::Clip
+									| NodeKind::Gap
+									| NodeKind::Transition
+									| NodeKind::Adjustment
+							)
+						) {
+						seen.insert(c.block);
+					}
+				}
+			}
+		}
+		// Traverse links even through locked tracks, but only move unlocked
+		// members that still belong to this sequence.
+		let mut pending: Vec<_> = seen.iter().copied().collect();
+		while let Some(node) = pending.pop() {
+			for other in project.block_links(node) {
+				if project.node_kind(other) == Some(NodeKind::Clip) && seen.insert(other) {
+					pending.push(other);
+				}
+			}
+		}
+		self.tracks
+			.iter()
+			.filter(|t| !t.locked && t.kind != TrackKind::Subtitle)
+			.flat_map(|t| &t.clips)
+			.filter(|c| c.block != block && seen.contains(&c.block))
+			.map(|c| c.id)
+			.collect()
+	}
+	fn track_key(&self, index: usize) -> (u64, u64) {
+		(self.project_generation, self.tracks[index].track.raw())
+	}
 	fn track_count(&self) -> usize {
 		self.tracks.len()
 	}
@@ -4111,10 +4214,32 @@ impl TimelineDataSource for RealEngine {
 
 impl EffectStackDataSource for RealEngine {
 	fn effects(&self) -> Vec<Arc<dyn EffectData>> {
+		// A source remains inspectable through its graph node. On an audio
+		// clip the default stack shows only its dedicated audio processors.
+		if self.audio_stack_only() {
+			return Vec::new();
+		}
 		self.selected_effect_cards()
 	}
 
 	fn target_label(&self) -> Option<SharedString> {
+		if self.audio_stack_only() {
+			return self.selected_clip_label();
+		}
+		if self.selected_clip.is_none()
+			&& self.selected_graph_node.is_none()
+			&& let Some(audio) = self.selected_audio_clip()
+		{
+			return self
+				.tracks
+				.iter()
+				.flat_map(|t| t.clips.iter())
+				.find(|c| c.id.0 == audio)
+				.map(|c| c.label.clone());
+		}
+		if self.selected_clip_node().is_none() && self.selected_effect().is_some() {
+			return Some(crate::i18n::tr("panel.node_editor").into());
+		}
 		let label = self.selected_clip_label()?;
 		let project = self.project_ref()?;
 		let host = self.selected_clip_node()?;
@@ -4218,6 +4343,12 @@ impl Drop for RealEngine {
 
 impl AppEngine for RealEngine {
 	type Clock = RealClock;
+	fn monitor_length(&self, monitor: Monitor) -> Frame {
+		match monitor {
+			Monitor::Source => self.source_length(),
+			Monitor::Program => self.sequence_length(),
+		}
+	}
 
 	fn create(cx: &mut Context<Self>) -> Self {
 		Self::new(cx)
@@ -4459,6 +4590,8 @@ impl AppEngine for RealEngine {
 		let changed = self.selected_item != Some(id);
 		self.selected_item = Some(id);
 		if changed {
+			self.pause(Monitor::Source, cx);
+			self.request_frame(Monitor::Source, Frame(0), cx);
 			// The source monitor renders the selected footage node: a new
 			// selection must drop the stale cached frame (the cache key only
 			// tracks the playhead frame), and any in-flight full-res job for
@@ -4535,12 +4668,27 @@ impl AppEngine for RealEngine {
 		type_id: &str,
 		cx: &mut Context<Self>,
 	) -> Result<(), String> {
+		use crate::panels::clip_effects;
+		if self.audio_stack_only() && !clip_effects::is_native(type_id) {
+			self.edit_error = Some("Select a video clip for video effects".into());
+			cx.notify();
+			return Err("Select a video clip for video effects".into());
+		}
+		if clip_effects::is_native(type_id) {
+			let result = clip_effects::insert(self, type_id, cx);
+			self.edit_error = result.as_ref().err().cloned();
+			cx.notify();
+			return result;
+		}
 		let Some(session) = self.editor_session() else {
 			return Err("no project open".into());
 		};
 		let Some(host) = self.selected_clip_node() else {
 			return Err("no selected clip".into());
 		};
+		if self.clip_track_locked(host) {
+			return Err("Locked clip".into());
+		}
 		let result = session
 			.execute(EditCommand::EffectInsert {
 				host: quercus_engine_rs::node::NodeId::from_raw(host.raw()),
@@ -4560,6 +4708,12 @@ impl AppEngine for RealEngine {
 		type_id: &str,
 		cx: &mut Context<Self>,
 	) -> Result<(), String> {
+		if type_id.starts_with("captions.") {
+			let result = crate::panels::clip_effects::drop_caption(self, clip.0, type_id, cx);
+			self.edit_error = result.as_ref().err().cloned();
+			cx.notify();
+			return result;
+		}
 		let Some(session) = self.editor_session() else {
 			return Err("no project open".into());
 		};
@@ -4568,6 +4722,16 @@ impl AppEngine for RealEngine {
 		};
 		if self.clip_track_locked(host) {
 			return Err("the clip's track is locked".into());
+		}
+		if crate::panels::clip_effects::is_native(type_id) {
+			if !self
+				.tracks
+				.iter()
+				.any(|t| t.kind == TrackKind::Audio && t.clips.iter().any(|c| c.id == clip))
+			{
+				return Err("Select an audio clip".into());
+			}
+			return self.add_clip_audio_effect(&[clip.0], type_id, cx);
 		}
 		let result = session
 			.execute(EditCommand::EffectInsert {
@@ -4658,6 +4822,7 @@ impl AppEngine for RealEngine {
 		value: super::engine::EffectValue,
 		cx: &mut Context<Self>,
 	) -> Result<(), String> {
+		self.ensure_effect_editable(effect)?;
 		let Some(session) = self.editor_session() else {
 			return Err("no project open".into());
 		};
@@ -4738,6 +4903,7 @@ impl AppEngine for RealEngine {
 		bezier_out: (f64, f64),
 		cx: &mut Context<Self>,
 	) -> Result<(), String> {
+		self.ensure_effect_editable(effect)?;
 		let Some(session) = self.editor_session() else {
 			return Err("no project open".into());
 		};
@@ -4783,6 +4949,7 @@ impl AppEngine for RealEngine {
 		frame: Frame,
 		cx: &mut Context<Self>,
 	) -> Result<(), String> {
+		self.ensure_effect_editable(effect)?;
 		let Some(session) = self.editor_session() else {
 			return Err("no project open".into());
 		};
@@ -4816,6 +4983,7 @@ impl AppEngine for RealEngine {
 		keyframes: Vec<super::engine::EffectKeyframe>,
 		cx: &mut Context<Self>,
 	) -> Result<(), String> {
+		self.ensure_effect_editable(effect)?;
 		let Some(session) = self.editor_session() else {
 			return Err("no project open".into());
 		};
@@ -4843,6 +5011,7 @@ impl AppEngine for RealEngine {
 		input_id: &str,
 		cx: &mut Context<Self>,
 	) -> Result<(), String> {
+		self.ensure_effect_editable(effect)?;
 		let Some(session) = self.editor_session() else {
 			return Err("no project open".into());
 		};
@@ -4968,6 +5137,16 @@ impl AppEngine for RealEngine {
 	}
 
 	fn apply_effect_event(&mut self, event: &EffectStackEvent, cx: &mut Context<Self>) {
+		if let EffectStackEvent::EnableToggled { effect, .. }
+		| EffectStackEvent::RemoveRequested(effect)
+		| EffectStackEvent::ReorderRequested { effect, .. } = event
+			&& let Err(err) = self.ensure_effect_editable(*effect)
+		{
+			self.edit_error = Some(err);
+			cx.notify();
+			return;
+		}
+
 		if matches!(
 			event,
 			EffectStackEvent::EnableToggled { enabled: false, .. }
@@ -4981,9 +5160,7 @@ impl AppEngine for RealEngine {
 		}
 		match event {
 			EffectStackEvent::EnableToggled { effect, enabled } => {
-				let (Some(session), Some(_host)) =
-					(self.editor_session(), self.selected_clip_node())
-				else {
+				let Some(session) = self.editor_session() else {
 					cx.notify();
 					return;
 				};
@@ -5106,6 +5283,9 @@ impl AppEngine for RealEngine {
 		position: Point<Pixels>,
 		cx: &mut Context<Self>,
 	) -> Result<(), String> {
+		if crate::panels::clip_effects::is_native(type_id) {
+			return self.add_effect(usize::MAX, type_id, cx);
+		}
 		let Some(session) = self.editor_session() else {
 			return Err("no project open".into());
 		};
@@ -5114,7 +5294,9 @@ impl AppEngine for RealEngine {
 		};
 		let result = session
 			.execute(EditCommand::CreateNode {
-				context: quercus_engine_rs::node::NodeId::from_raw(sequence.raw()),
+				context: quercus_engine_rs::node::NodeId::from_raw(
+					self.selected_clip.map_or(sequence.raw(), |id| id.0),
+				),
 				type_id: type_id.to_string(),
 				x: position.x.as_f32() as f64,
 				y: position.y.as_f32() as f64,
@@ -5322,40 +5504,10 @@ impl AppEngine for RealEngine {
 				let Some(project) = self.project.clone() else {
 					return;
 				};
-				// Seed the group: the dragged clip, plus every selected clip
-				// when the drag started inside the multi-selection (a plain
-				// drag of an unselected clip moves just its link group).
-				let mut seeds: Vec<NodeId> = vec![block];
-				if self.selected_clips.contains(clip) {
-					for id in self.selected_clips.clone() {
-						if let Some(selected) = self.clip_block(id) {
-							seeds.push(selected);
-						}
-					}
-				}
-				// Transitive closure over the graph links (A-B-C chains move
-				// as one), restricted to clips; clips on locked tracks are
-				// left in place.
-				let mut seen: BTreeSet<NodeId> = seeds.iter().copied().collect();
-				let mut stack = seeds;
-				let mut linked: Vec<NodeId> = Vec::new();
-				{
-					while let Some(node) = stack.pop() {
-						if node != block {
-							linked.push(node);
-						}
-						for other in project.block_links(node) {
-							if project.node_kind(other) == Some(NodeKind::Clip)
-								&& seen.insert(other)
-							{
-								stack.push(other);
-							}
-						}
-					}
-				}
-				let linked: Vec<NodeId> = linked
+				let linked: Vec<NodeId> = self
+					.move_partners(*clip, &self.selected_clips)
 					.into_iter()
-					.filter(|&other| !self.clip_track_locked(other))
+					.filter_map(|id| graphops::id_of(id.0))
 					.collect();
 				let current_track = self
 					.tracks
@@ -5488,7 +5640,11 @@ impl AppEngine for RealEngine {
 		self.apply_edit(result, "split clip", cx);
 	}
 
-	fn split_at_playhead(&mut self, cx: &mut Context<Self>) {
+	fn split_at_playhead(
+		&mut self,
+		targets: &std::collections::BTreeSet<usize>,
+		cx: &mut Context<Self>,
+	) {
 		let frame = self.clock_frame(Monitor::Program, cx);
 		let Some(project) = self.project.clone() else {
 			return;
@@ -5496,7 +5652,11 @@ impl AppEngine for RealEngine {
 		let targets: Vec<NodeId> = self
 			.tracks
 			.iter()
-			.filter(|track| !track.locked && track.kind != TrackKind::Subtitle)
+			.enumerate()
+			.filter(|(index, track)| {
+				targets.contains(index) && !track.locked && track.kind != TrackKind::Subtitle
+			})
+			.map(|(_, track)| track)
 			.flat_map(|track| {
 				track.clips.iter().filter_map(|clip| {
 					if clip.range.start.0 < frame.0 && frame.0 < clip.range.end.0 {
@@ -5510,6 +5670,9 @@ impl AppEngine for RealEngine {
 		// ONE preserving-links split for the whole set: linked pairs (the
 		// A/V drop) get their rear halves linked too — the per-block plain
 		// split left the rear halves unlinked.
+		if targets.is_empty() {
+			return;
+		}
 		let result = graphops::split_clips_preserving_links(&project, &targets, frame.0);
 		self.apply_edit(result, "split at playhead", cx);
 	}
@@ -6064,6 +6227,8 @@ impl AppEngine for RealEngine {
 	}
 
 	fn close_project(&mut self, cx: &mut Context<Self>) {
+		self.pause(Monitor::Source, cx);
+		self.pause(Monitor::Program, cx);
 		self.drop_project();
 		cx.notify();
 	}
@@ -6324,6 +6489,12 @@ impl AppEngine for RealEngine {
 		type_id: &str,
 		cx: &mut Context<Self>,
 	) -> Result<(), String> {
+		if clips.iter().any(|&id| {
+			self.clip_block(ClipId(id))
+				.is_none_or(|node| self.clip_track_locked(node))
+		}) {
+			return Err("Missing or locked audio clip".into());
+		}
 		let Some(session) = self.editor_session() else {
 			return Err("no project open".into());
 		};
@@ -6336,8 +6507,7 @@ impl AppEngine for RealEngine {
 				return Err("failed to add clip audio effect".into());
 			}
 		}
-		self.rebuild_timeline();
-		cx.notify();
+		self.apply_edit(Ok(()), "clip audio effect", cx);
 		Ok(())
 	}
 
@@ -6346,6 +6516,43 @@ impl AppEngine for RealEngine {
 		session.subtitle_style(quercus_engine_rs::node::NodeId::from_raw(clip))
 	}
 
+	fn audio_stack_only(&self) -> bool {
+		self.selected_clip.is_some_and(|id| {
+			self.selected_graph_node.is_none_or(|node| node == id.0)
+				&& Some(id.0) == self.selected_audio_clip()
+		})
+	}
+	fn hidden_video_at(&self, frame: Frame) -> Option<(usize, SharedString)> {
+		let mut hidden = None;
+		for (i, t) in self.tracks.iter().enumerate() {
+			if t.kind != TrackKind::Video
+				|| !t.clips.iter().any(|c| {
+					c.range.start <= frame
+						&& frame < c.range.end
+						&& self
+							.project_ref()
+							.is_some_and(|p| p.node_kind(c.block) == Some(NodeKind::Clip))
+				}) {
+				continue;
+			}
+			if t.visible {
+				return None;
+			}
+			hidden.get_or_insert((i, t.name.clone()));
+		}
+		hidden
+	}
+	fn selected_audio_clip(&self) -> Option<u64> {
+		let mut clips = self
+			.tracks
+			.iter()
+			.filter(|t| t.kind == TrackKind::Audio)
+			.flat_map(|t| t.clips.iter())
+			.filter(|c| self.selected_clips.contains(&c.id) || self.selected_clip == Some(c.id))
+			.filter(|c| self.clip_block(c.id).is_some());
+		let first = clips.next()?.id.0;
+		clips.next().is_none().then_some(first)
+	}
 	fn clip_audio(&self, clip: u64) -> Option<quercus_engine_rs::editor::ClipAudioState> {
 		let session = self.editor_session()?;
 		session.clip_audio(quercus_engine_rs::node::NodeId::from_raw(clip))
@@ -6428,6 +6635,13 @@ impl AppEngine for RealEngine {
 		enabled: bool,
 		cx: &mut Context<Self>,
 	) -> Result<(), String> {
+		let clips = &[clip];
+		if clips.iter().any(|&id| {
+			self.clip_block(ClipId(id))
+				.is_none_or(|node| self.clip_track_locked(node))
+		}) {
+			return Err("Missing or locked audio clip".into());
+		}
 		let Some(session) = self.editor_session() else {
 			return Err("no project open".into());
 		};
@@ -6438,8 +6652,7 @@ impl AppEngine for RealEngine {
 		) {
 			return Err("failed to set audio effect enabled".into());
 		}
-		self.rebuild_timeline();
-		cx.notify();
+		self.apply_edit(Ok(()), "clip audio effect", cx);
 		Ok(())
 	}
 
@@ -6449,6 +6662,13 @@ impl AppEngine for RealEngine {
 		index: usize,
 		cx: &mut Context<Self>,
 	) -> Result<(), String> {
+		let clips = &[clip];
+		if clips.iter().any(|&id| {
+			self.clip_block(ClipId(id))
+				.is_none_or(|node| self.clip_track_locked(node))
+		}) {
+			return Err("Missing or locked audio clip".into());
+		}
 		let Some(session) = self.editor_session() else {
 			return Err("no project open".into());
 		};
@@ -6456,8 +6676,7 @@ impl AppEngine for RealEngine {
 		{
 			return Err("failed to remove audio effect".into());
 		}
-		self.rebuild_timeline();
-		cx.notify();
+		self.apply_edit(Ok(()), "clip audio effect", cx);
 		Ok(())
 	}
 
@@ -6469,6 +6688,13 @@ impl AppEngine for RealEngine {
 		value: f64,
 		cx: &mut Context<Self>,
 	) -> Result<(), String> {
+		let clips = &[clip];
+		if clips.iter().any(|&id| {
+			self.clip_block(ClipId(id))
+				.is_none_or(|node| self.clip_track_locked(node))
+		}) {
+			return Err("Missing or locked audio clip".into());
+		}
 		let Some(session) = self.editor_session() else {
 			return Err("no project open".into());
 		};
@@ -6480,8 +6706,7 @@ impl AppEngine for RealEngine {
 		) {
 			return Err("failed to set audio effect parameter".into());
 		}
-		self.rebuild_timeline();
-		cx.notify();
+		self.apply_edit(Ok(()), "clip audio effect", cx);
 		Ok(())
 	}
 
@@ -7155,7 +7380,7 @@ impl AppEngine for RealEngine {
 		track_index: usize,
 		time: Frame,
 		cx: &mut Context<Self>,
-	) -> Result<(), String> {
+	) -> Result<u64, String> {
 		let Some(project) = self.project.clone() else {
 			return Err("no project open".to_string());
 		};
@@ -7196,7 +7421,7 @@ impl AppEngine for RealEngine {
 		);
 		let result = placed.map(|_| ());
 		self.apply_edit(result.clone(), "drop generator clip", cx);
-		result
+		result.map(|_| generator.raw())
 	}
 
 	fn drop_transition_at(
@@ -8800,6 +9025,87 @@ mod session_smoke_tests {
 		LOCK.lock().unwrap_or_else(|e| e.into_inner())
 	}
 
+	fn write_tone_wav(path: &std::path::Path) {
+		const RATE: u32 = 48_000;
+		const FRAMES: u32 = 4_800;
+		let mut pcm = Vec::with_capacity(FRAMES as usize * 4);
+		for i in 0..FRAMES {
+			let sample = ((i as f32 * 440.0 * std::f32::consts::TAU / RATE as f32).sin()
+				* 0.5
+				* i16::MAX as f32) as i16;
+			pcm.extend_from_slice(&sample.to_le_bytes());
+			pcm.extend_from_slice(&sample.to_le_bytes());
+		}
+		let mut wav = Vec::new();
+		wav.extend_from_slice(b"RIFF");
+		wav.extend_from_slice(&(36 + pcm.len() as u32).to_le_bytes());
+		wav.extend_from_slice(b"WAVEfmt ");
+		wav.extend_from_slice(&16u32.to_le_bytes());
+		wav.extend_from_slice(&1u16.to_le_bytes());
+		wav.extend_from_slice(&2u16.to_le_bytes());
+		wav.extend_from_slice(&RATE.to_le_bytes());
+		wav.extend_from_slice(&(RATE * 4).to_le_bytes());
+		wav.extend_from_slice(&4u16.to_le_bytes());
+		wav.extend_from_slice(&16u16.to_le_bytes());
+		wav.extend_from_slice(b"data");
+		wav.extend_from_slice(&(pcm.len() as u32).to_le_bytes());
+		wav.extend_from_slice(&pcm);
+		std::fs::write(path, wav).expect("write stereo WAV");
+	}
+
+	#[gpui_kit::test]
+	async fn source_audio_routes_real_pcm_and_switches_output(cx: &mut TestAppContext) {
+		let _lock = crate::oakui::graphops::test_lock();
+		let dir = tempfile::tempdir().unwrap();
+		let tone = dir.path().join("tone.wav");
+		write_tone_wav(&tone);
+		let engine = cx.update(|cx| cx.new(RealEngine::create));
+		cx.update(|app| {
+			engine.update(app, |e, cx| {
+				e.new_project(cx);
+				e.import_footage(tone, cx).unwrap();
+				let id = e
+					.roots()
+					.into_iter()
+					.find(|x| x.name.as_ref() == "tone.wav")
+					.unwrap()
+					.id;
+				e.select_item(id, cx);
+				e.play(Monitor::Source, cx);
+				assert_eq!(e.audio_monitor, Some(Monitor::Source));
+				let viewer = e.audio_viewer(e.audio_monitor.unwrap()).unwrap();
+				let (tx, rx) = std::sync::mpsc::channel();
+				super::super::renderops::submit_audio_chunk_to_worker(
+					&e.editor_session().unwrap(),
+					viewer,
+					0,
+					1,
+					e.effective_time_base(),
+					tx,
+					&e.audio_worker,
+				)
+				.unwrap();
+				let (at, pcm) = rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+				assert_eq!(at, 0);
+				assert_eq!(pcm.sample_rate, 48000);
+				assert!(pcm.data.iter().any(|v| v.abs() > 0.1));
+				let old = e.audio_tx.lock().unwrap().clone();
+				e.request_frame(Monitor::Source, Frame(1), cx);
+				assert_eq!(e.clock_frame(Monitor::Source, cx), Frame(1));
+				assert!(old.send((0, pcm)).is_err());
+				e.play(Monitor::Program, cx);
+				assert!(!e.source_clock.read(cx).is_playing());
+				assert_eq!(e.audio_monitor, Some(Monitor::Program));
+				e.pause(Monitor::Program, cx);
+				assert_eq!(e.audio_monitor, None);
+				e.play(Monitor::Source, cx);
+				e.close_project(cx);
+				assert!(!e.source_clock.read(cx).is_playing());
+				assert_eq!(e.audio_monitor, None);
+			})
+		});
+	}
+
 	fn test_media() -> std::path::PathBuf {
 		std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/demo.mp4")
 	}
@@ -9240,7 +9546,7 @@ mod session_smoke_tests {
 		cx.update(|cx| {
 			engine.update(cx, |engine, cx| {
 				engine.new_project(cx);
-				engine.program_playing = true;
+				engine.audio_monitor = Some(Monitor::Program);
 
 				let sample = |value: f32| super::super::renderops::RenderedAudio {
 					data: vec![value; 16],
@@ -9827,6 +10133,32 @@ mod session_smoke_tests {
 				e.caption_scope(true, cx);
 				let target = e.caption_target().unwrap().clone();
 				assert_eq!(target.cue, id);
+				e.add_effect_to_clip(
+					ClipId(crate::oakui::engine::caption_key(next.tracks[2].cues[0].id)),
+					"captions.slide",
+					cx,
+				)
+				.unwrap();
+				let doc = e.captions().unwrap();
+				assert!(doc.tracks[2].cues[0].style.is_some());
+				assert_eq!(doc.tracks[1], next.tracks[1]);
+				e.undo(cx);
+				e.set_selected_clips(vec![ClipId(crate::oakui::engine::caption_key(id))], cx);
+				e.add_effect(usize::MAX, "captions.stroke", cx).unwrap();
+				let styled = e.captions().unwrap();
+				assert!(
+					styled.tracks[1].cues[0]
+						.style
+						.as_ref()
+						.unwrap()
+						.effects
+						.stroke
+						> 0.
+				);
+				assert_eq!(styled.tracks[0], next.tracks[0]);
+				e.undo(cx);
+				assert_eq!(e.captions().unwrap(), next);
+				e.set_selected_clips(vec![ClipId(crate::oakui::engine::caption_key(id))], cx);
 				let mut l = target.layout.clone();
 				l.anchor = 1;
 				e.position_caption(&target, Some(l.clone()), cx);
@@ -9918,7 +10250,9 @@ mod session_smoke_tests {
 					.unwrap();
 				e.add_adjustment_layer(video, Frame(0), cx).unwrap();
 				e.request_frame(Monitor::Program, Frame(15), cx);
-				e.split_at_playhead(cx);
+				e.split_at_playhead(&Default::default(), cx);
+				assert_eq!(e.tracks[video].clips.len(), 1);
+				e.split_at_playhead(&[video].into(), cx);
 				assert_eq!(e.tracks[video].clips.len(), 2);
 				assert_eq!(e.captions().unwrap(), next);
 				let audio = |e: &RealEngine| {
@@ -10229,6 +10563,8 @@ mod session_smoke_tests {
 		});
 		cx.update(|app| {
 			engine.update(app, |engine, cx| {
+				assert_eq!(engine.move_partners(v1, &[v1]), [a1].into());
+				assert_eq!(engine.move_partners(v1, &[v1, v2]), [v2, a1, a2].into());
 				engine.set_selected_clips(vec![v1, v2], cx);
 				engine.apply_timeline_event(
 					&TimelineEvent::ClipMoveRequested {
@@ -10512,33 +10848,6 @@ mod session_smoke_tests {
 				.status()
 				.expect("run ffmpeg");
 			assert!(status.success(), "solid clip generation failed");
-		}
-		fn write_tone_wav(path: &std::path::Path) {
-			const RATE: u32 = 48_000;
-			const FRAMES: u32 = 4_800;
-			let mut pcm = Vec::with_capacity(FRAMES as usize * 4);
-			for i in 0..FRAMES {
-				let sample = ((i as f32 * 440.0 * std::f32::consts::TAU / RATE as f32).sin()
-					* 0.5
-					* i16::MAX as f32) as i16;
-				pcm.extend_from_slice(&sample.to_le_bytes());
-				pcm.extend_from_slice(&sample.to_le_bytes());
-			}
-			let mut wav = Vec::new();
-			wav.extend_from_slice(b"RIFF");
-			wav.extend_from_slice(&(36 + pcm.len() as u32).to_le_bytes());
-			wav.extend_from_slice(b"WAVEfmt ");
-			wav.extend_from_slice(&16u32.to_le_bytes());
-			wav.extend_from_slice(&1u16.to_le_bytes());
-			wav.extend_from_slice(&2u16.to_le_bytes());
-			wav.extend_from_slice(&RATE.to_le_bytes());
-			wav.extend_from_slice(&(RATE * 4).to_le_bytes());
-			wav.extend_from_slice(&4u16.to_le_bytes());
-			wav.extend_from_slice(&16u16.to_le_bytes());
-			wav.extend_from_slice(b"data");
-			wav.extend_from_slice(&(pcm.len() as u32).to_le_bytes());
-			wav.extend_from_slice(&pcm);
-			std::fs::write(path, wav).expect("write stereo WAV");
 		}
 
 		let _engine_lock = crate::oakui::graphops::test_lock();
@@ -11159,6 +11468,128 @@ mod session_smoke_tests {
 				.expect("placed clip");
 			engine.update(app, |engine, cx| engine.set_selected_clips(vec![clip], cx));
 			assert!(!engine.read(app).nodes().is_empty());
+			engine.update(app, |e, cx| {
+				let tmp = tempfile::tempdir().unwrap();
+				let wav = tmp.path().join("extra.wav");
+				write_tone_wav(&wav);
+				e.import_footage(wav, cx).unwrap();
+				let sound = e
+					.roots()
+					.into_iter()
+					.find(|item| item.name.as_ref() == "extra.wav")
+					.unwrap()
+					.id;
+				e.drop_footage(sound, TrackKind::Audio, 0, Frame::ZERO, cx);
+				let audio = e
+					.tracks
+					.iter()
+					.filter(|t| t.kind == TrackKind::Audio)
+					.flat_map(|t| t.clips.iter())
+					.next()
+					.unwrap()
+					.id;
+				e.set_selected_clips(vec![audio], cx);
+				assert!(e.audio_stack_only());
+				assert!(e.effects().is_empty());
+				assert!(e.target_label().is_some());
+				let track = e
+					.tracks
+					.iter()
+					.position(|t| t.clips.iter().any(|c| c.id == clip))
+					.unwrap();
+				assert!(e.hidden_video_at(Frame::ZERO).is_none());
+				e.apply_timeline_event(
+					&TimelineEvent::TrackToggleRequested {
+						track,
+						toggle: TrackHeaderEvent::ToggleVisibility,
+					},
+					cx,
+				);
+				assert_eq!(e.hidden_video_at(Frame::ZERO).unwrap().0, track);
+				e.undo(cx);
+				assert!(e.hidden_video_at(Frame::ZERO).is_none());
+				e.set_selected_clips(vec![clip, audio], cx);
+				assert_eq!(e.selected_audio_clip(), Some(audio.0));
+				e.add_effect(usize::MAX, "org.olivevideoeditor.Olive.eq", cx)
+					.unwrap();
+				assert!(
+					e.clip_audio(audio.0)
+						.unwrap()
+						.effects
+						.iter()
+						.any(|f| f.type_id.ends_with(".eq"))
+				);
+				e.undo(cx);
+				e.set_selected_clips(vec![clip], cx);
+				let old = e.nodes().len();
+				e.add_node_at(
+					"org.olivevideoeditor.Olive.merge",
+					gpui_kit::point(gpui_kit::px(11.), gpui_kit::px(12.)),
+					cx,
+				)
+				.unwrap();
+				assert_eq!(e.nodes().len(), old + 1);
+				let node = e.nodes().into_iter().find(|n| n.title == "Merge").unwrap();
+				e.apply_node_graph_event(
+					&NodeGraphEvent::SelectionChanged {
+						nodes: [node.id].into_iter().collect(),
+					},
+					cx,
+				);
+				assert_eq!(e.selected_effect(), Some(EffectId(node.id.0)));
+				assert!(
+					e.effects()
+						.iter()
+						.any(|fx| fx.id().0 == node.id.0 && fx.is_expanded())
+				);
+				e.apply_node_graph_event(
+					&NodeGraphEvent::SelectionChanged {
+						nodes: Default::default(),
+					},
+					cx,
+				);
+				let delta = gpui_kit::point(gpui_kit::px(21.), gpui_kit::px(22.));
+				e.apply_node_graph_event(
+					&NodeGraphEvent::NodeMoveRequested {
+						nodes: vec![node.id],
+						delta,
+					},
+					cx,
+				);
+				assert_eq!(
+					e.nodes()
+						.into_iter()
+						.find(|n| n.id == node.id)
+						.unwrap()
+						.position,
+					node.position + delta
+				);
+				e.undo(cx);
+				e.undo(cx);
+				let edge = e
+					.edges()
+					.into_iter()
+					.find(|x| x.to_node.0 == clip.0)
+					.unwrap();
+				let p = e.project_ref().unwrap().clone();
+				let track = graphops::clip_track(&p, graphops::id_of(clip.0).unwrap()).unwrap();
+				graphops::set_track_locked(&p, track, true).unwrap();
+				e.apply_node_graph_event(
+					&NodeGraphEvent::DisconnectionRequested { edge: edge.id },
+					cx,
+				);
+				assert!(e.edges().iter().any(|x| x.id == edge.id));
+				graphops::set_track_locked(&p, track, false).unwrap();
+				e.apply_node_graph_event(
+					&NodeGraphEvent::DisconnectionRequested { edge: edge.id },
+					cx,
+				);
+				assert!(e.nodes().iter().any(|n| n.id == edge.from_node));
+				assert!(e.nodes().iter().any(|n| n.id == edge.to_node));
+				assert!(!e.edges().iter().any(|x| x.id == edge.id));
+				e.undo(cx);
+				assert!(e.edges().iter().any(|x| x.id == edge.id));
+			});
 
 			engine.update(app, |engine, cx| engine.set_selected_clips(Vec::new(), cx));
 			engine

@@ -927,7 +927,7 @@ impl<E: crate::oakui::engine::AppEngine> Render for ProjectPropertiesContent<E> 
 // Preferences: the tabbed host (General + Keyboard)
 // ---------------------------------------------------------------------------
 mod about;
-mod audio;
+pub(crate) mod audio;
 pub(crate) mod captions;
 pub(crate) mod delivery;
 mod export;

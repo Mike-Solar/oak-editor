@@ -558,6 +558,10 @@ pub trait AppEngine:
 {
 	/// The concrete transport-clock type (see [`EngineClock`]).
 	type Clock: EngineClock;
+	/// Duration in frames of the media loaded into this monitor.
+	fn monitor_length(&self, _monitor: Monitor) -> Frame {
+		self.sequence_length()
+	}
 
 	/// Builds a fresh engine instance (no project open, or demo data for
 	/// the mock).
@@ -864,9 +868,13 @@ pub trait AppEngine:
 	/// Splits the clip with `clip` id at `time` (the razor action).
 	fn split_clip(&mut self, clip: ClipId, time: Frame, cx: &mut Context<Self>);
 
-	/// Splits every clip whose range spans the program playhead (the razor
-	/// tool's menu action).
-	fn split_at_playhead(&mut self, cx: &mut Context<Self>);
+	/// Split unlocked A/V clips spanning the playhead on the targeted tracks.
+	/// Empty targets never imply all tracks.
+	fn split_at_playhead(
+		&mut self,
+		targets: &std::collections::BTreeSet<usize>,
+		cx: &mut Context<Self>,
+	);
 
 	// -------------------------------------------------------------------
 	// Right-click menu support: the node editor's Add menu, the track-head
@@ -1472,6 +1480,18 @@ pub trait AppEngine:
 	/// no clip-audio support (the default), no project is open, or the
 	/// id is not a clip. It is the read side of the `set_clip_audio_*`
 	/// family.
+	/// Single selected audio clip, including the audio half of a linked pair.
+	fn audio_stack_only(&self) -> bool {
+		false
+	}
+	/// A hidden track under the playhead, if no displayed video covers it.
+	fn hidden_video_at(&self, _frame: Frame) -> Option<(usize, SharedString)> {
+		None
+	}
+	/// Audio processor target for the current selection.
+	fn selected_audio_clip(&self) -> Option<u64> {
+		None
+	}
 	fn clip_audio(&self, _clip: u64) -> Option<quercus_engine_rs::editor::ClipAudioState> {
 		None
 	}
@@ -1986,7 +2006,7 @@ pub trait AppEngine:
 		track_index: usize,
 		time: Frame,
 		cx: &mut Context<Self>,
-	) -> Result<(), String> {
+	) -> Result<u64, String> {
 		let _ = (type_id, track_index, time, cx);
 		Err("no project open".to_string())
 	}
@@ -2550,6 +2570,7 @@ pub(crate) fn caption_key(id: quercus_engine_rs::captions::Id) -> u64 {
 /// Inspector and viewer state for the selected native subtitle.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CaptionTarget {
+	pub style: quercus_engine_rs::captions::Style,
 	pub sequence: u64,
 	pub cue: quercus_engine_rs::captions::Id,
 	pub start: i64,

@@ -141,6 +141,16 @@ fn rects_intersect(
 /// ignore.
 #[derive(Clone, Debug)]
 pub enum NodeGraphEvent {
+	/// Move an existing wire to a different input as one undo step.
+	ReconnectionRequested {
+		/// Original connection.
+		edge: EdgeId,
+		/// Source output.
+		from: PortId,
+		/// Replacement input.
+		to: PortId,
+	},
+
 	/// Continuous preview emitted while the user drags one or more nodes:
 	/// reports the *accumulated* graph-space delta since the drag started.
 	///
@@ -286,6 +296,7 @@ pub struct NodeGraphView<D: NodeGraphDataSource> {
 	node_drag: Option<NodeDragState>,
 	/// In-progress wire drag, if any.
 	wire_drag: Option<WireDragState>,
+	selected_edge: Option<EdgeId>,
 	/// In-progress pan drag, if any.
 	pan_drag: Option<PanDragState>,
 	/// Whether the space key is currently held down (space-drag pans).
@@ -307,6 +318,7 @@ impl<D: NodeGraphDataSource + 'static> NodeGraphView<D> {
 			viewport: Bounds::new(point(px(0.0), px(0.0)), size(px(0.0), px(0.0))),
 			node_drag: None,
 			wire_drag: None,
+			selected_edge: None,
 			pan_drag: None,
 			space_down: false,
 		}
@@ -459,6 +471,8 @@ impl<D: NodeGraphDataSource + 'static> NodeGraphView<D> {
 					nodes: drag.nodes,
 					delta: drag.delta,
 				});
+			} else if drag.nodes.len() == 1 {
+				cx.emit(InspectNode);
 			}
 			cx.notify();
 		}
@@ -663,10 +677,16 @@ impl<D: NodeGraphDataSource + 'static> NodeGraphView<D> {
 		}
 		match hit {
 			Some((target, true)) if target != source_port => {
-				cx.emit(ConnectionRequested {
-					from: output_id,
-					to: target,
-				});
+				let (from, to) = if from_output {
+					(output_id, target)
+				} else {
+					(target, source_port)
+				};
+				if let Some(edge) = picked_edge {
+					cx.emit(ReconnectionRequested { edge, from, to });
+				} else {
+					cx.emit(ConnectionRequested { from, to });
+				}
 			}
 			// An incompatible port or the port the drag started from: cancel.
 			Some(_) => {}
@@ -770,7 +790,15 @@ impl<D: NodeGraphDataSource + 'static> NodeGraphView<D> {
 	///
 	/// * `cx` - data source read for the edge list, plus emit/notify target; the
 	///   window is unused.
-	fn on_delete_key(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+	pub(crate) fn delete_selection(&mut self, cx: &mut Context<Self>) {
+		if let Some(edge) = self.selected_edge.take() {
+			if self.data.read(cx).edges().iter().any(|e| e.id() == edge) {
+				cx.emit(DisconnectionRequested { edge });
+			}
+			cx.notify();
+			return;
+		}
+
 		let nodes = self.state.selection().iter().copied().collect::<Vec<_>>();
 		if nodes.is_empty() {
 			return;
@@ -793,6 +821,9 @@ impl<D: NodeGraphDataSource + 'static> NodeGraphView<D> {
 	/// Emits [`NodeGraphEvent::SelectionChanged`] if `new` differs from the
 	/// current selection, and stores `new`.
 	fn set_selection_and_emit(&mut self, new: BTreeSet<NodeId>, cx: &mut Context<Self>) {
+		if !new.is_empty() {
+			self.selected_edge = None;
+		}
 		if self.state.selection() == &new {
 			return;
 		}
@@ -926,8 +957,9 @@ impl<D: NodeGraphDataSource + 'static> NodeGraphView<D> {
 				.get(&edge.from_port())
 				.or_else(|| port_types.get(&edge.to_port()))
 				.unwrap_or(&fallback);
-			let selected =
-				selection.contains(&edge.from_node()) || selection.contains(&edge.to_node());
+			let selected = self.selected_edge == Some(edge.id())
+				|| selection.contains(&edge.from_node())
+				|| selection.contains(&edge.to_node());
 			let wire_state = if selected {
 				WireVisualState::Selected
 			} else {
@@ -1050,6 +1082,9 @@ impl<D: NodeGraphDataSource + 'static> NodeGraphView<D> {
 	}
 }
 
+/// A click on one card, including repeat clicks, excluding moves.
+pub(crate) struct InspectNode;
+impl<D: NodeGraphDataSource + 'static> EventEmitter<InspectNode> for NodeGraphView<D> {}
 impl<D: NodeGraphDataSource + 'static> EventEmitter<NodeGraphEvent> for NodeGraphView<D> {}
 
 impl<D: NodeGraphDataSource + 'static> Focusable for NodeGraphView<D> {
@@ -1076,11 +1111,12 @@ impl<D: NodeGraphDataSource + 'static> Render for NodeGraphView<D> {
 			.relative()
 			.size_full()
 			.track_focus(&focus_handle)
-			.on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+			.on_key_down(cx.listener(|this, event: &KeyDownEvent, _window, cx| {
 				if event.keystroke.key == "space" {
 					this.space_down = true;
 				} else if event.keystroke.key == "delete" || event.keystroke.key == "backspace" {
-					this.on_delete_key(window, cx);
+					this.delete_selection(cx);
+					cx.stop_propagation();
 				}
 			}))
 			.on_key_up(cx.listener(|this, event: &KeyUpEvent, _window, _cx| {
@@ -1092,6 +1128,7 @@ impl<D: NodeGraphDataSource + 'static> Render for NodeGraphView<D> {
 				MouseButton::Left,
 				cx.listener(|this, event: &MouseDownEvent, window, cx| {
 					window.focus(&this.focus_handle, cx);
+					this.selected_edge = None;
 					match this.hit_test(event.position, cx) {
 						HitTarget::Port(port) => this.begin_wire_drag(port, window, cx),
 						HitTarget::Toggle(node) => {
@@ -1108,6 +1145,27 @@ impl<D: NodeGraphDataSource + 'static> Render for NodeGraphView<D> {
 							);
 						}
 						HitTarget::Background => {
+							if !this.space_down {
+								let nearest = this
+									.build_draw(cx)
+									.wires
+									.iter()
+									.map(|wire| {
+										(
+											wire.distance(event.position, this.state.zoom()),
+											wire.edge(),
+										)
+									})
+									.filter(|(d, _)| *d <= 6.)
+									.min_by(|a, b| a.0.total_cmp(&b.0));
+								if let Some((_, edge)) = nearest {
+									this.set_selection_and_emit(BTreeSet::new(), cx);
+									this.selected_edge = Some(edge);
+									cx.notify();
+									return;
+								}
+							}
+
 							this.on_background_mouse_down(
 								event.position,
 								MouseButton::Left,
@@ -1165,6 +1223,8 @@ impl<D: NodeGraphDataSource + 'static> Render for NodeGraphView<D> {
 				} else if this.state.marquee().is_some() {
 					this.state
 						.update_marquee(event.position - this.viewport.origin);
+					cx.notify();
+				} else {
 					cx.notify();
 				}
 			}))
