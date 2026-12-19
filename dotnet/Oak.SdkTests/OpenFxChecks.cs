@@ -62,4 +62,41 @@ internal static class OpenFxChecks
             if (!EngineLifetime.Shutdown()) throw new Exception("OFX shutdown failed");
         }
     }
+
+    public static void Shadertoy(string worker)
+    {
+        try
+        {
+            EditorSession.EnableOpenFx(worker);
+            using var session = EditorSession.Create();
+            ulong sequence = session.CreateSequence("GL", 128, 72, new(30, 1));
+            var clip = session.PlaceTitle(sequence, null, 0, 60, "Test");
+            EditorSession.PublishOpenFxTime(.5, session.PublishOpenFxProject(sequence));
+            EffectGraph Read() => session.Graph(sequence, clip);
+            var node = session.InsertEffect(Read(), "net.sf.openfx.Shadertoy");
+
+            void Check(string color, int channel)
+            {
+                string shader = "void mainImage(out vec4 pixel, in vec2 uv) { pixel=vec4(" + color + ",1.0); }";
+                session.SetParameter(Read(), node, "imageShaderSource", -1, shader);
+                var frame = session.RenderAsync(sequence, new(1, 2), 128, 72).GetAwaiter().GetResult();
+                var pixels = frame.Pixels.Span;
+                if (pixels.Length != 128 * 72 * 4) throw new Exception("Unexpected GL frame size");
+                for (int i = 0; i < pixels.Length; i++)
+                {
+                    float expected = i % 4 == channel || i % 4 == 3 ? 1 : 0;
+                    if (!(Math.Abs(pixels[i] - expected) < .0001f))
+                        throw new Exception($"Shadertoy {color} component {i} was {pixels[i]}");
+                }
+            }
+
+            Check("0.0,1.0,0.0", 1);
+            Check("0.0,0.0,1.0", 2);
+            Console.WriteLine("SHADERTOY_PIXELS_OK");
+        }
+        finally
+        {
+            if (!EngineLifetime.Shutdown()) throw new Exception("Shadertoy shutdown failed");
+        }
+    }
 }

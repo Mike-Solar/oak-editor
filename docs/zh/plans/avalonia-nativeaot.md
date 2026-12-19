@@ -292,8 +292,10 @@ SDK 回归检查 30000/1001 帧率下三种格式的往返、警告和非法输�
 
 ### M5 OpenFX 渲染与参数
 
-使用 Quercus dd25a24 或兼容版本，同时编译动态库与同版本的 `quercus-worker`，放入 `QUERCUS_LIB`。在 Linux 上以 `Oak.Editor --ofx` 启用标准目录扫描。只在信任本机插件目录时启用，实例创建、扫描和 UI 动作仍在主进程中执行。渲染使用独立子进程，共享内存传帧，崩溃后由 Quercus 重试。握手写入成功不保证每种插件可用。
+使用 Quercus e8f2245 或兼容版本，同时编译动态库与同版本的 `quercus-worker`，放入 `QUERCUS_LIB`。在 Linux 上以 `Oak.Editor --ofx` 启用标准目录扫描。只在信任本机插件目录时启用，实例创建、扫描和 UI 动作仍在主进程中执行。渲染使用独立子进程，共享内存传帧，崩溃后由 Quercus 重试。握手写入成功不保证每种插件可用。
 
 效果库列出已注册的动态效果，生成器和转场需专用入口。序列元数据包含像素宽高比、偏移、帧率和时长。检查器和节点沿用视频效果编辑、参数、撤销和关键帧。自定义交互覆盖与进度取消仍需验证。
 
 测试时将 `OFX_PLUGIN_PATH` 设为包含 Quercus 测试 bundle 的绝对目录，导出 `OAK_TEST_OFX=1` 后执行 SDK 验证、发布、窗口与覆盖率脚本。验证参数读写、关键帧和像素变化、撤销、重开和窗口点击。
+
+Linux 上用 `QUERCUS_OFX_GL=1 Oak.Editor --ofx` 启用 OpenGL 插件。EGL 优先请求兼容模式以支持 Shadertoy 的固定管线，失败时尝试核心模式。安装可信的 openfx-misc Shadertoy 后，可用 `OAK_TEST_SHADERTOY=1 ./verify.sh` 验证两次改写着色器后的逐像素 RGBA、兼容上下文和两次实际 GL 回读。该项需要支持兼容模式的驱动。

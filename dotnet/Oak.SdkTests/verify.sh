@@ -41,3 +41,11 @@ if [[ -n ${OAK_TEST_OFX:-} ]]; then
     : "${OFX_PLUGIN_PATH:?Missing test plugin directory}"
     timeout 45 artifacts/aot/Oak.SdkTests --ofx "$QUERCUS_LIB/quercus-worker"
 fi
+if [[ ${OAK_TEST_SHADERTOY:-} == 1 ]]; then
+    log=artifacts/shadertoy.log
+    QUERCUS_OFX_GL=1 QUERCUS_OFX_GL_TRACE=1 timeout 60 artifacts/aot/Oak.SdkTests \
+        --shadertoy "$QUERCUS_LIB/quercus-worker" 2>&1 | tee "$log"
+    grep -Fxq '[ofx-gl] EGL compatibility=true' "$log"
+    [[ $(grep -Fxc '[ofx-gl] readback complete: net.sf.openfx.Shadertoy' "$log") -ge 2 ]]
+    echo SHADERTOY_GL_OK
+fi
