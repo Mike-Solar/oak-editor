@@ -1,0 +1,40 @@
+using System.Globalization;
+
+internal static class Labels
+{
+    private static bool Chinese => CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "zh";
+
+    public static string FileMenu => Chinese ? "文件" : "File";
+    public static string EditMenu => Chinese ? "编辑" : "Edit";
+    public static string Close => Chinese ? "关闭窗口" : "Close window";
+    public static string NoData => Chinese ? "无法确定应用数据目录" : "Application data folder unavailable";
+    public static string SequenceName => Chinese ? "序列 1" : "Sequence 1";
+    public static string Interlaced => Chinese ? "隔行扫描" : "Interlaced";
+    public static string WindowTitle => Chinese ? "Oak   /   工程" : "Oak   /   Project";
+    public static string Undo => Chinese ? "撤销" : "Undo";
+    public static string Redo => Chinese ? "重做" : "Redo";
+    public static string Apply => Chinese ? "应用属性" : "Apply properties";
+    public static string NewProject => Chinese ? "新建工程" : "New project";
+    public static string Open => Chinese ? "打开 .ove 副本" : "Open .ove copy";
+    public static string Recover => Chinese ? "恢复工程" : "Recover project";
+    public static string AutoSave => Chinese ? "已自动备份" : "Backed up";
+    public static string Import => Chinese ? "导入素材" : "Import media";
+    public static string SaveCopy => Chinese ? "另存副本" : "Save a copy";
+    public static string Properties => Chinese ? "序列属性" : "Sequence properties";
+    public static string Name => Chinese ? "名称" : "Name";
+    public static string Width => Chinese ? "宽度" : "Width";
+    public static string Height => Chinese ? "高度" : "Height";
+    public static string Numerator => Chinese ? "帧率分子" : "FPS numerator";
+    public static string Denominator => Chinese ? "帧率分母" : "FPS denominator";
+    public static string Create => Chinese ? "新建序列" : "New sequence";
+    public static string Discard => Chinese ? "放弃输入" : "Discard input";
+    public static string WorkingCopy => Chinese ? "工作副本   ·   原工程保持不变" : "Working copy   ·   Original unchanged";
+    public static string Editing => Chinese ? "编辑序列" : "Editing";
+    public static string History => Chinese ? "历史" : "History";
+    public static string Pending => Chinese ? "请先应用属性、新建序列或放弃输入" : "Apply the properties, create a sequence or discard your input first";
+    public static string Changed => Chinese ? "更改已应用" : "Changes applied";
+    public static string ChooseNew => Chinese ? "另存副本（请选择新文件）" : "Save a copy to a new file";
+    public static string LocalOnly => Chinese ? "需要本地路径" : "Choose a local path";
+    public static string Imported => Chinese ? "已导入" : "Imported";
+    public static string Saved => Chinese ? "已另存" : "Saved copy";
+}

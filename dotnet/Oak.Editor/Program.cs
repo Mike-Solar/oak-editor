@@ -49,7 +49,7 @@ internal sealed class Workspace : Window
     {
         var path = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData,
             Environment.SpecialFolderOption.DoNotVerify);
-        return Path.IsPathFullyQualified(path) ? path : throw new IOException("无法确定应用数据目录");
+        return Path.IsPathFullyQualified(path) ? path : throw new IOException(Labels.NoData);
     }
 
     private readonly string recovery = Path.Combine(
@@ -57,14 +57,16 @@ internal sealed class Workspace : Window
     private readonly TextBlock status = new() { TextWrapping = Avalonia.Media.TextWrapping.Wrap };
     private readonly StackPanel body = new() { Spacing = 14 };
     private readonly StackPanel rows = new() { Spacing = 6 };
-    private readonly TextBox title = new() { Text = "序列 1", MinWidth = 180 };
+    private readonly TextBox title = new() { Text = Labels.SequenceName, MinWidth = 180 };
     private readonly TextBox width = new() { Text = "1920", Width = 86 };
     private readonly TextBox height = new() { Text = "1080", Width = 86 };
     private readonly TextBox numerator = new() { Text = "30", Width = 90 };
     private readonly TextBox denominator = new() { Text = "1", Width = 80 };
-    private readonly CheckBox interlaced = new() { Content = "隔行扫描" };
+    private readonly CheckBox interlaced = new() { Content = Labels.Interlaced };
     private readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromSeconds(2) };
     private readonly Button undo, redo, apply;
+    private readonly Menu menu = new();
+    private readonly MenuItem undoItem, redoItem;
     private ProjectDocument document = null!;
     private ulong? selection;
     private Sequence? selected;
@@ -72,30 +74,35 @@ internal sealed class Workspace : Window
 
     public Workspace()
     {
-        Title = "Oak   /   工程";
+        Title = Labels.WindowTitle;
         Width = 1040;
         Height = 680;
         MinWidth = 880;
         MinHeight = 480;
-        undo = ActionButton("撤销", () => Change(() => document.Undo()), "Ctrl+Z");
-        redo = ActionButton("重做", () => Change(() => document.Redo()), "Ctrl+Shift+Z");
-        apply = ActionButton("应用属性", Apply);
+        undo = ActionButton(Labels.Undo, () => Change(() => document.Undo()), "Ctrl+Z");
+        redo = ActionButton(Labels.Redo, () => Change(() => document.Redo()), "Ctrl+Shift+Z");
+        apply = ActionButton(Labels.Apply, Apply);
+        undoItem = Item(Labels.Undo, () => Change(() => document.Undo()), "Ctrl+Z");
+        redoItem = Item(Labels.Redo, () => Change(() => document.Redo()), "Ctrl+Shift+Z");
         var shell = new DockPanel { Margin = new Thickness(28) };
+        DockPanel.SetDock(menu, Dock.Top);
+        shell.Children.Add(menu);
+        UpdateMenu();
         DockPanel.SetDock(status, Dock.Bottom);
         shell.Children.Add(status);
         shell.Children.Add(new ScrollViewer { Content = body });
         Content = shell;
         body.Children.Add(new TextBlock { Text = "Oak", FontSize = 32 });
-        body.Children.Add(Row(ActionButton("新建工程", () => Begin(EditorSession.Create())),
-            ActionButton("打开 .ove 副本", () => Pick(Operation.Open))));
+        body.Children.Add(Row(ActionButton(Labels.NewProject, () => Begin(EditorSession.Create()), "Ctrl+N"),
+            ActionButton(Labels.Open, () => Pick(Operation.Open), "Ctrl+O")));
         Try(() =>
         {
             foreach (var id in RecoveryJournal.Find(recovery))
-                body.Children.Add(ActionButton($"恢复工程   {id:N}", () => Begin(RecoveryJournal.Recover(recovery, id))));
+                body.Children.Add(ActionButton($"{Labels.Recover}   {id:N}", () => Begin(RecoveryJournal.Recover(recovery, id))));
         });
         timer.Tick += (_, _) => Try(() =>
         {
-            if (document?.Tick() == true) status.Text = $"已自动备份   {DateTime.Now:HH:mm:ss}";
+            if (document?.Tick() == true) status.Text = $"{Labels.AutoSave}   {DateTime.Now:HH:mm:ss}";
         });
         Closing += (_, e) =>
         {
@@ -130,6 +137,40 @@ internal sealed class Workspace : Window
         return button;
     }
 
+    private MenuItem Item(string caption, Action action, string? shortcut = null)
+    {
+        var item = new MenuItem { Header = caption };
+        if (shortcut != null) item.InputGesture = KeyGesture.Parse(shortcut);
+        item.Click += (_, _) => Try(action);
+        return item;
+    }
+
+    private void UpdateMenu()
+    {
+        menu.Items.Clear();
+        var file = new MenuItem { Header = Labels.FileMenu };
+        if (document == null)
+        {
+            file.Items.Add(Item(Labels.NewProject, () => Begin(EditorSession.Create()), "Ctrl+N"));
+            file.Items.Add(Item(Labels.Open, () => Pick(Operation.Open), "Ctrl+O"));
+        }
+        else
+        {
+            file.Items.Add(Item(Labels.Import, () => Pick(Operation.Import), "Ctrl+I"));
+            file.Items.Add(Item(Labels.SaveCopy, () => Pick(Operation.Save), "Ctrl+Shift+S"));
+        }
+        file.Items.Add(new Separator());
+        file.Items.Add(Item(Labels.Close, Close));
+        menu.Items.Add(file);
+        if (document != null)
+        {
+            var edit = new MenuItem { Header = Labels.EditMenu };
+            edit.Items.Add(undoItem);
+            edit.Items.Add(redoItem);
+            menu.Items.Add(edit);
+        }
+    }
+
     private static StackPanel Row(params Control[] controls)
     {
         var panel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
@@ -143,24 +184,25 @@ internal sealed class Workspace : Window
     private void Begin(EditorSession session)
     {
         document = new(session, recovery);
+        UpdateMenu();
         body.Children.Clear();
-        body.Children.Add(Row(ActionButton("导入素材", () => Pick(Operation.Import), "Ctrl+I"),
-            ActionButton("另存副本", () => Pick(Operation.Save), "Ctrl+Shift+S"), undo, redo));
-        body.Children.Add(new TextBlock { Text = "序列属性", FontSize = 22 });
-        body.Children.Add(Row(Field("名称", title), Field("宽度", width), Field("高度", height),
-            Field("帧率分子", numerator), Field("帧率分母", denominator), interlaced));
-        body.Children.Add(Row(ActionButton("新建序列", Create), apply, ActionButton("放弃输入", () => Fill(selected))));
+        body.Children.Add(Row(ActionButton(Labels.Import, () => Pick(Operation.Import), "Ctrl+I"),
+            ActionButton(Labels.SaveCopy, () => Pick(Operation.Save), "Ctrl+Shift+S"), undo, redo));
+        body.Children.Add(new TextBlock { Text = Labels.Properties, FontSize = 22 });
+        body.Children.Add(Row(Field(Labels.Name, title), Field(Labels.Width, width), Field(Labels.Height, height),
+            Field(Labels.Numerator, numerator), Field(Labels.Denominator, denominator), interlaced));
+        body.Children.Add(Row(ActionButton(Labels.Create, Create), apply, ActionButton(Labels.Discard, () => Fill(selected))));
         body.Children.Add(new Separator());
         body.Children.Add(rows);
-        status.Text = "工作副本   ·   原工程保持不变";
+        status.Text = Labels.WorkingCopy;
         Refresh();
         timer.Start();
     }
 
     private void Refresh()
     {
-        undo.IsEnabled = EditHistory.CanUndo;
-        redo.IsEnabled = EditHistory.CanRedo;
+        undoItem.IsEnabled = undo.IsEnabled = EditHistory.CanUndo;
+        redoItem.IsEnabled = redo.IsEnabled = EditHistory.CanRedo;
         rows.Children.Clear();
         var sequences = document.Sequences;
         Fill(sequences.FirstOrDefault(seq => seq.Id == selection) is { Name: not null } found ? found : null);
@@ -170,7 +212,7 @@ internal sealed class Workspace : Window
             {
                 EnsureApplied();
                 Fill(seq);
-                status.Text = $"编辑序列   {seq.Name}";
+                status.Text = $"{Labels.Editing}   {seq.Name}";
             });
             rows.Children.Add(button);
         }
@@ -181,21 +223,25 @@ internal sealed class Workspace : Window
             rows.Children.Add(label);
         }
         if (EditHistory.Position > 0)
-            rows.Children.Add(new TextBlock { Text = $"历史   {EditHistory.Position} / {EditHistory.Count}    {EditHistory.Name(EditHistory.Position - 1)}" });
+            rows.Children.Add(new TextBlock { Text = $"{Labels.History}   {EditHistory.Position} / {EditHistory.Count}    {EditHistory.Name(EditHistory.Position - 1)}" });
     }
 
-    private static readonly Sequence DefaultFormat = new(0, "序列 1", 1920, 1080, new Rational(30, 1));
+    private static readonly Sequence DefaultFormat = new(0, Labels.SequenceName, 1920, 1080, new Rational(30, 1));
 
     private void Fill(Sequence? value)
     {
         selected = value;
         selection = value?.Id;
         var seq = value ?? DefaultFormat;
+        // A field's local undo history must not reach into a different sequence.
+        TextBox[] fields = [title, width, height, numerator, denominator];
+        foreach (var field in fields) field.IsUndoEnabled = false;
         title.Text = seq.Name;
         width.Text = seq.Width.ToString();
         height.Text = seq.Height.ToString();
         numerator.Text = seq.FrameRate.Numerator.ToString();
         denominator.Text = seq.FrameRate.Denominator.ToString();
+        foreach (var field in fields) field.IsUndoEnabled = true;
         interlaced.IsChecked = seq.Interlaced;
         apply.IsEnabled = value.HasValue;
     }
@@ -206,7 +252,7 @@ internal sealed class Workspace : Window
         if (title.Text != seq.Name || width.Text != seq.Width.ToString() || height.Text != seq.Height.ToString() ||
             numerator.Text != seq.FrameRate.Numerator.ToString() || denominator.Text != seq.FrameRate.Denominator.ToString() ||
             interlaced.IsChecked != seq.Interlaced)
-            throw new InvalidOperationException("请先应用属性、新建序列或放弃输入");
+            throw new InvalidOperationException(Labels.Pending);
     }
 
     private void Change(Action command, bool fromForm = false)
@@ -218,7 +264,7 @@ internal sealed class Workspace : Window
             Refresh();
             throw;
         }
-        status.Text = "更改已应用";
+        status.Text = Labels.Changed;
         Refresh();
     }
 
@@ -240,19 +286,19 @@ internal sealed class Workspace : Window
     {
         if (picking) return;
         picking = true;
-        body.IsEnabled = false;
+        menu.IsEnabled = body.IsEnabled = false;
         try
         {
             if (op != Operation.Open) EnsureApplied();
             var ove = new FilePickerFileType("Oak") { Patterns = ["*.ove"] };
             using var item = op == Operation.Save
-                ? await StorageProvider.SaveFilePickerAsync(new() { Title = "另存副本（请选择新文件）", DefaultExtension = "ove", FileTypeChoices = [ove] })
+                ? await StorageProvider.SaveFilePickerAsync(new() { Title = Labels.ChooseNew, DefaultExtension = "ove", FileTypeChoices = [ove] })
                 : (await StorageProvider.OpenFilePickerAsync(new() { AllowMultiple = false,
                     FileTypeFilter = op == Operation.Open ? [ove] : null })).FirstOrDefault();
-            if (item != null) FileAction(op, item.TryGetLocalPath() ?? throw new IOException("需要本地路径"));
+            if (item != null) FileAction(op, item.TryGetLocalPath() ?? throw new IOException(Labels.LocalOnly));
         }
         catch (Exception error) { status.Text = error.Message; }
-        finally { picking = false; body.IsEnabled = true; }
+        finally { picking = false; menu.IsEnabled = body.IsEnabled = true; }
     }
 
     private void FileAction(Operation op, string path)
@@ -262,12 +308,12 @@ internal sealed class Workspace : Window
             case Operation.Open: Begin(EditorSession.RestoreOve(File.ReadAllBytes(path))); break;
             case Operation.Import:
                 Change(() => document.Import(path));
-                status.Text = $"已导入   {Path.GetFileName(path)}";
+                status.Text = $"{Labels.Imported}   {Path.GetFileName(path)}";
                 break;
             case Operation.Save:
                 EnsureApplied();
                 document.SaveCopy(path);
-                status.Text = $"已另存   {path}";
+                status.Text = $"{Labels.Saved}   {path}";
                 break;
         }
     }
@@ -275,33 +321,67 @@ internal sealed class Workspace : Window
     protected override void OnKeyDown(KeyEventArgs e)
     {
         base.OnKeyDown(e);
-        if (e.Handled || picking || document == null) return;
+        if (e.Handled || picking) return;
         const KeyModifiers ctrl = KeyModifiers.Control;
+        if (document == null)
+        {
+            if (e.KeyModifiers != ctrl) return;
+            if (e.Key == Key.N) Try(() => Begin(EditorSession.Create()));
+            else if (e.Key == Key.O) Pick(Operation.Open);
+            else return;
+            e.Handled = true;
+            return;
+        }
+        // An empty text undo stack must never fall through to project history.
+        if (e.Key is Key.Z or Key.Y && (e.Source is TextBox || FocusManager?.GetFocusedElement() is TextBox))
+            return;
         switch (e.KeyModifiers, e.Key)
         {
             case (ctrl, Key.I): Pick(Operation.Import); break;
             case (ctrl | KeyModifiers.Shift, Key.S): Pick(Operation.Save); break;
             case (ctrl, Key.Z) when undo.IsEnabled: Try(() => Change(() => document.Undo())); break;
+            case (ctrl, Key.Y) when redo.IsEnabled:
             case (ctrl | KeyModifiers.Shift, Key.Z) when redo.IsEnabled: Try(() => Change(() => document.Redo())); break;
             default: return;
         }
         e.Handled = true;
     }
 
+    private static void SendKey(Control target, Key key, KeyModifiers modifiers = KeyModifiers.Control)
+    {
+        target.RaiseEvent(new KeyEventArgs { RoutedEvent = KeyDownEvent, Key = key, KeyModifiers = modifiers });
+    }
+
     internal void Verify(string media)
     {
-        Begin(EditorSession.Create());
+        Console.WriteLine($"UI_LANG={System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName}");
+        if (Title != "Oak   /   Project" || menu.Items[0] is not MenuItem { Header: "File" })
+            throw new Exception("English menu");
+        SendKey(this, Key.N);
         Create();
-        if (rows.Children.Count < 1) throw new Exception("Missing controls");
+        if (menu.Items.Count != 2 || undoItem.IsEnabled || rows.Children.Count < 1) throw new Exception("Missing controls");
         if (!apply.IsEnabled) throw new Exception("Selection");
         width.Text = "1280";
         try { EnsureApplied(); throw new Exception("Uncommitted draft"); }
         catch (InvalidOperationException) { }
         Apply();
-        if (!undo.IsEnabled || document.Sequences.Single().Width != 1280) throw new Exception("Apply");
-        Change(() => document.Undo());
+        if (!undoItem.IsEnabled || !undo.IsEnabled || document.Sequences.Single().Width != 1280) throw new Exception("Apply");
+        if (!title.Focus()) throw new Exception("Text focus");
+        SendKey(title, Key.Z);
+        if (document.Sequences.Single().Width != 1280 || title.Text != Labels.SequenceName)
+            throw new Exception("Field undo escaped");
+        if (!apply.Focus()) throw new Exception("Command focus");
+        SendKey(apply, Key.Z);
         if (document.Sequences.Single().Width != 1920 || width.Text != "1920" || !redo.IsEnabled) throw new Exception("Undo");
-        Change(() => document.Redo());
+        SendKey(apply, Key.Z, KeyModifiers.Control | KeyModifiers.Shift);
+        if (width.Text != "1280") throw new Exception("Redo shortcut");
+        SendKey(apply, Key.Z);
+        SendKey(apply, Key.Y);
+        if (width.Text != "1280") throw new Exception("Redo alternate");
+        undoItem.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(MenuItem.ClickEvent));
+        if (width.Text != "1920" || !redoItem.IsEnabled) throw new Exception("Menu undo");
+        redoItem.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(MenuItem.ClickEvent));
+        if (width.Text != "1280") throw new Exception("Menu redo");
         FileAction(Operation.Import, media);
         if (!document.Flush()) throw new Exception("Flush");
         string path = Path.Combine(recovery, $"测试-{Guid.NewGuid():N}.ove");
@@ -314,12 +394,24 @@ internal sealed class Workspace : Window
                 throw new Exception("Restore");
         }
         finally { File.Delete(path); }
+        title.SelectAll();
+        title.SelectedText = "序列 A";
+        Apply();
         title.Text = "关窗前";
         Create();
+        long position = EditHistory.Position;
+        if (!title.Focus()) throw new Exception("Second sequence focus");
+        SendKey(title, Key.Z);
+        if (title.Text != "关窗前" || EditHistory.Position != position ||
+            !document.Sequences.Any(seq => seq.Name == "序列 A"))
+            throw new Exception("Text history crossed sequences");
     }
 
     internal void VerifyRecovery()
     {
+        Console.WriteLine($"UI_LANG={System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName}");
+        if (Title != "Oak   /   工程" || menu.Items[0] is not MenuItem { Header: "文件" })
+            throw new Exception("Chinese menu");
         Begin(RecoveryJournal.Recover(recovery, RecoveryJournal.Find(recovery).Single()));
         if (!document.Sequences.Any(seq => seq.Name == "关窗前") || EditHistory.CanUndo)
             throw new Exception("Last edit not restored or history leaked");

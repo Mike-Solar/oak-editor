@@ -24,7 +24,10 @@ for n in {1..100}; do
 done
 test -S "$runtime/$WAYLAND_DISPLAY"
 for input in "$1" recover; do
-timeout 25 env PATH=/nonexistent DOTNET_ROOT=/nonexistent artifacts/aot/Oak.Editor --smoke "$input" >artifacts/editor.log 2>&1 || { tail -30 artifacts/editor.log; exit 1; }
-grep -x OAK_EDITOR_OK artifacts/editor.log
+    language=en_US.UTF-8
+    if [[ $input == recover ]]; then language=zh_CN.UTF-8; fi
+    timeout 25 env LC_ALL="$language" PATH=/nonexistent DOTNET_ROOT=/nonexistent artifacts/aot/Oak.Editor --smoke "$input" >artifacts/editor.log 2>&1 || { tail -30 artifacts/editor.log; exit 1; }
+    grep -x "UI_LANG=${language:0:2}" artifacts/editor.log
+    grep -x OAK_EDITOR_OK artifacts/editor.log
 done
 SESSION
