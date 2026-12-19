@@ -169,10 +169,7 @@ impl<E: AppEngine> OakApp<E> {
 				let receiver = cx.prompt_for_paths(PathPromptOptions {
 					files: true,
 					directories: false,
-					multiple: matches!(
-						action,
-						FileAction::ImportFootage | FileAction::ImportSubtitles
-					),
+					multiple: matches!(action, FileAction::ImportFootage),
 					prompt: Some(prompt.into()),
 				});
 				cx.spawn(async move |this, cx| {
@@ -246,6 +243,12 @@ impl<E: AppEngine> OakApp<E> {
 		paths: Vec<PathBuf>,
 		cx: &mut Context<Self>,
 	) {
+		if matches!(action, FileAction::ImportSubtitles) {
+			if let Some(path) = paths.first() {
+				self.open_transfer(Some(path.clone()), cx)
+			}
+			return;
+		}
 		// The manager's library import/export refresh the open manager and
 		// report failures in its status line.
 		match action {
@@ -289,10 +292,7 @@ impl<E: AppEngine> OakApp<E> {
 				Some(path) => engine.export_project_path(path.clone(), cx),
 				None => Ok(()),
 			},
-			FileAction::ImportSubtitles => match paths.first() {
-				Some(path) => engine.import_subtitles(path.clone(), cx).map(|_| ()),
-				None => Ok(()),
-			},
+			FileAction::ImportSubtitles => Ok(()),
 			FileAction::ExportSubtitles => match paths.first() {
 				Some(path) => engine.export_subtitles(path.clone(), cx).map(|_| ()),
 				None => Ok(()),
@@ -462,6 +462,33 @@ impl<E: AppEngine> OakApp<E> {
 							}
 						} else {
 							self.close_modal(cx);
+						}
+					}
+				}
+				modal_ids::TRANSFER => {
+					if let ModalState::Transfer { content, .. } = &self.modal {
+						let content = content.clone();
+						if *button != 0 {
+							self.close_modal(cx);
+							return;
+						}
+						let d = content.read(cx);
+						let (seq, before, items) = (d.seq, d.doc.clone(), d.items.clone());
+						let result = d.plan(cx).and_then(|after| {
+							self.engine.update(cx, |e, cx| {
+								if items.is_empty() {
+									e.replace_captions(seq, &before, &after, cx)
+								} else {
+									e.convert_text(seq, &before, &after, &items, cx)
+								}
+							})
+						});
+						match result {
+							Ok(()) => self.close_modal(cx),
+							Err(e) => content.update(cx, |d, cx| {
+								d.error = e;
+								cx.notify()
+							}),
 						}
 					}
 				}

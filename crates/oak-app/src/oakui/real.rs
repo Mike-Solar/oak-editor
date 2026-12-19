@@ -5983,23 +5983,52 @@ impl AppEngine for RealEngine {
 		self.apply_edit(Ok(()), "captions", cx);
 		Ok(())
 	}
+	fn legacy_text(&self, clip: u64) -> Option<quercus_engine_rs::captions::LegacyText> {
+		self.editor_session()?.legacy_text(self.sequence?, clip)
+	}
+	fn convert_text(
+		&mut self,
+		seq: u64,
+		before: &quercus_engine_rs::captions::Captions,
+		after: &quercus_engine_rs::captions::Captions,
+		items: &[quercus_engine_rs::captions::LegacyText],
+		cx: &mut Context<Self>,
+	) -> Result<(), String> {
+		let seq = self
+			.sequence
+			.filter(|s| s.raw() == seq)
+			.ok_or("Sequence changed")?;
+		self.editor_session()
+			.ok_or("No project")?
+			.convert_text(seq, before, after, items)?;
+		self.apply_edit(Ok(()), "captions", cx);
+		Ok(())
+	}
 	fn import_subtitles(&mut self, path: PathBuf, cx: &mut Context<Self>) -> Result<usize, String> {
-		let Some(session) = self.editor_session() else {
-			return Err("no project open".into());
-		};
-		let count = session
-			.import_subtitles(&path, 0)
-			.map_err(|code| format!("subtitle import failed ({code})"))?;
-		self.rebuild_timeline();
-		cx.notify();
+		let cues = quercus_engine_rs::captions::parse_srt(
+			&std::fs::read(path).map_err(|e| e.to_string())?,
+			self.sequence_time_base(),
+			0,
+		)?;
+		let count = cues.len();
+		let old = self.captions()?;
+		let new = old.imported(cues, None, "und")?;
+		self.replace_captions(
+			self.current_sequence_id().ok_or("Missing sequence")?,
+			&old,
+			&new,
+			cx,
+		)?;
 		Ok(count)
 	}
-
 	fn export_subtitles(
 		&mut self,
 		path: PathBuf,
 		_cx: &mut Context<Self>,
 	) -> Result<usize, String> {
+		if !self.captions()?.tracks.is_empty() {
+			return Err("Use native caption sidecars to export subtitle tracks".into());
+		}
 		let Some(session) = self.editor_session() else {
 			return Err("no project open".into());
 		};

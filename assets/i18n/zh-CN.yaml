@@ -1111,3 +1111,13 @@
 "captions.top": "顶部"
 
 "captions.bottom": "底部"
+
+"captions.convert": "转换选中的文本片段"
+
+"captions.new": "新建字幕轨"
+
+"captions.playhead": "从播放头偏移（未选则从序列开头）"
+
+"captions.spill": "重叠需额外增加的轨道"
+
+"captions.loss": "仅复制纯文本，HTML 保留为字面文本。效果、动画和样式不会转换，原片段将停用。"

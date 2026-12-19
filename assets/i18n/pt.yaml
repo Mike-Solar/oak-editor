@@ -1113,3 +1113,13 @@
 "captions.top": "Topo"
 
 "captions.bottom": "Base"
+
+"captions.convert": "Converter textos selecionados"
+
+"captions.new": "Nova faixa"
+
+"captions.playhead": "A partir do cursor (senão início)"
+
+"captions.spill": "Faixas extras para sobreposições"
+
+"captions.loss": "Texto simples, HTML literal. Perde efeitos, animação e estilo. Originais desativados."

@@ -1245,11 +1245,20 @@ pub trait AppEngine:
 		Err("No active caption sequence".into())
 	}
 
-	/// Imports an SRT file as Text clips on the current sequence's top
-	/// video track and returns the imported cue count.
-	///
-	/// `path` is the `.srt` source. `Err` when the file cannot be parsed
-	/// or the engine has no subtitle support (the default).
+	fn legacy_text(&self, _clip: u64) -> Option<quercus_engine_rs::captions::LegacyText> {
+		None
+	}
+	fn convert_text(
+		&mut self,
+		_seq: u64,
+		_before: &quercus_engine_rs::captions::Captions,
+		_after: &quercus_engine_rs::captions::Captions,
+		_items: &[quercus_engine_rs::captions::LegacyText],
+		_cx: &mut Context<Self>,
+	) -> Result<(), String> {
+		Err("Unsupported conversion".into())
+	}
+	/// Import SRT into fresh native lanes at sequence origin.
 	fn import_subtitles(
 		&mut self,
 		_path: std::path::PathBuf,

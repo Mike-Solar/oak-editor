@@ -1113,3 +1113,13 @@
 "captions.top": "Oben"
 
 "captions.bottom": "Unten"
+
+"captions.convert": "Ausgewählte Texte umwandeln"
+
+"captions.new": "Neue Spur"
+
+"captions.playhead": "Ab Abspielkopf (sonst Sequenzstart)"
+
+"captions.spill": "Zusatzspuren für Überlappungen"
+
+"captions.loss": "Nur Klartext. HTML bleibt sichtbar. Effekte, Animation und Stil entfallen. Originale werden deaktiviert."

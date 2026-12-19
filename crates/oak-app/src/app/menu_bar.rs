@@ -222,6 +222,7 @@ pub(crate) fn make_menus(state: MenuState) -> Vec<MenuBarEntry> {
 				menu_item(A::RemoveMarker),
 				menu_item(A::MulticamWizard),
 				menu_item(A::CaptionTracks).separated(),
+				menu_item(A::ConvertText),
 				menu_item(A::SubtitleProperties),
 				MenuItem::new(A::AudioGain50.menu_id(), tr("menu.sequence.audio")).with_submenu(
 					Menu::new(vec![

@@ -938,6 +938,7 @@ mod project;
 mod search;
 mod sequence;
 mod subtitles;
+pub(crate) mod transfer;
 
 pub(crate) use about::SEQUENCE_RATES;
 pub use about::{AboutContent, UpdateDialogContent};

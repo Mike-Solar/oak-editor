@@ -25,3 +25,13 @@ the whole selected interval for overlapping boxes and picture clipping.
 Park on a selected cue in Program. Drag its box to snap to the safe edges
 or center. Escape cancels, release commits once, and arrow keys nudge by
 a sequence pixel. For a cue with its own layout, switch to Cue to drag it.
+
+Import one UTF-8 SRT at a time. Sequence origin is the default. Playhead
+adds the current frame after rounding absolute times to the nearest frame
+(half up, minimum one frame). Existing destinations keep their language.
+Overlaps spill onto new lanes in the preview. Cancel to discard everything.
+
+For old projects select only the desired video Text clips, then use
+Sequence → Convert selected Text clips. Review the text, ranges and
+discarded inputs. Conversion disables the originals in the same undo
+step. Blank, animated or indirectly connected sources are rejected.

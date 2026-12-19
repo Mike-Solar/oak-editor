@@ -1113,3 +1113,13 @@
 "captions.top": "Haut"
 
 "captions.bottom": "Bas"
+
+"captions.convert": "Convertir les textes sélectionnés"
+
+"captions.new": "Nouvelle piste"
+
+"captions.playhead": "Depuis la tête de lecture (sinon début)"
+
+"captions.spill": "Pistes supplémentaires pour chevauchements"
+
+"captions.loss": "Texte brut, HTML littéral. Effets, animation et styles perdus. Originaux désactivés."

@@ -281,6 +281,7 @@ impl<E: AppEngine> OakApp<E> {
 			A::ProjectProperties => self.open_project_properties(cx),
 			A::MulticamWizard => self.open_multicam_wizard(cx),
 			A::CaptionTracks => self.open_captions(cx),
+			A::ConvertText => self.open_transfer(None, cx),
 			A::SubtitleProperties => self.open_subtitle_properties(cx),
 			A::AudioProperties => self.open_audio_properties(cx),
 			A::NewSequence => self.open_new_sequence(cx),

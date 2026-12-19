@@ -5433,3 +5433,61 @@ async fn native_captions_menu_commits_to_real_timeline(cx: &mut TestAppContext) 
 		})
 	});
 }
+
+#[gpui_kit::test]
+async fn native_captions_import_cancel_undo(cx: &mut TestAppContext) {
+	let _guard = crate::oakui::graphops::test_lock();
+	cx.update(|cx| {
+		gpui_kit::init(cx);
+		cx.init_colors()
+	});
+	let w = cx.open_window(size(px(1600.), px(900.)), |w, cx| {
+		OakApp::<crate::oakui::RealEngine>::new(w, None, cx)
+	});
+	cx.run_until_parked();
+	let root = w.root(cx).unwrap();
+	let file = std::env::temp_dir().join(format!("import-{}.srt", std::process::id()));
+	std::fs::write(
+		&file,
+		"1\n00:00:00,000 --> 00:00:01,000\n你好\nworld\n\n2\n00:00:00,000 --> 00:00:00,500\nhello\n",
+	)
+	.unwrap();
+	for cancel in [true, false] {
+		cx.update(|app| {
+			root.update(app, |s, cx| {
+				if cancel {
+					s.close_modal(cx);
+					s.engine.update(cx, |e, cx| e.new_project(cx));
+				}
+				s.on_file_paths(FileAction::ImportSubtitles, vec![file.clone()], cx);
+			})
+		});
+		cx.run_until_parked();
+		cx.update(|app| {
+			root.update(app, |s, cx| {
+				assert!(matches!(s.modal, ModalState::Transfer { .. }));
+				s.on_modal(
+					&ModalEvent::ButtonClicked {
+						control: modal_ids::TRANSFER,
+						button: usize::from(cancel),
+					},
+					cx,
+				);
+				s.engine.update(cx, |e, cx| {
+					let d = e.captions().unwrap();
+					if cancel {
+						assert!(d.tracks.is_empty());
+						return;
+					}
+					assert_eq!(d.tracks.len(), 2);
+					assert_eq!(d.tracks[0].cues[0].text, "你好\nworld");
+					e.undo(cx);
+					assert!(e.captions().unwrap().tracks.is_empty());
+					e.redo(cx);
+					assert_eq!(e.captions().unwrap(), d);
+				});
+			})
+		});
+	}
+	std::fs::remove_file(file).unwrap();
+}

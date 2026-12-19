@@ -1111,3 +1111,13 @@
 "captions.top": "Top"
 
 "captions.bottom": "Bottom"
+
+"captions.convert": "Convert selected Text clips"
+
+"captions.new": "New track"
+
+"captions.playhead": "Offset from playhead (off = sequence start)"
+
+"captions.spill": "Additional tracks for overlaps"
+
+"captions.loss": "Plain text only. HTML stays literal. Effects, animation and styling are lost. Original clips will be disabled."

@@ -43,6 +43,7 @@ pub(crate) mod modal_ids {
 	pub const CLIP_SPEED: usize = 24;
 	/// Subtitle font/size/outline editor.
 	pub const CAPTIONS: usize = 27;
+	pub const TRANSFER: usize = 28;
 	pub const SUBTITLE_PROPERTIES: usize = 25;
 	/// Per-clip audio gain/pan/fade + effect parameter editor.
 	pub const AUDIO_PROPERTIES: usize = 26;
@@ -177,6 +178,10 @@ pub(crate) enum ModalState<E: AppEngine> {
 		content: Entity<crate::dialogs::MulticamWizardContent<E>>,
 	},
 	/// Subtitle font/size/outline editor.
+	Transfer {
+		modal: Entity<Modal>,
+		content: Entity<crate::dialogs::transfer::Transfer>,
+	},
 	Captions {
 		modal: Entity<Modal>,
 		content: Entity<crate::dialogs::captions::Editor>,
@@ -238,6 +243,7 @@ impl<E: AppEngine> ModalState<E> {
 			| ModalState::SequenceProperties { modal, .. }
 			| ModalState::DropSequenceChoice { modal, .. }
 			| ModalState::MulticamWizard { modal, .. }
+			| ModalState::Transfer { modal, .. }
 			| ModalState::Captions { modal, .. }
 			| ModalState::SubtitleProperties { modal, .. }
 			| ModalState::AudioProperties { modal, .. }

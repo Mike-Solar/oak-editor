@@ -943,3 +943,54 @@ impl<E: AppEngine> OakApp<E> {
 		}
 	}
 }
+
+impl<E: AppEngine> OakApp<E> {
+	pub(crate) fn open_transfer(&mut self, path: Option<PathBuf>, cx: &mut Context<Self>) {
+		if !matches!(self.modal, ModalState::None) {
+			return;
+		}
+		let e = self.engine.read(cx);
+		let seq = e.current_sequence_id().unwrap_or_default();
+		let doc = e.captions();
+		let mut items = vec![];
+		let frame = path.as_ref().map(|_| e.clock_frame(Monitor::Program, cx).0);
+		let cues=doc.as_ref().map_err(Clone::clone).and_then(|_|{
+if let Some(path)=path{return quercus_engine_rs::captions::parse_srt(&std::fs::read(path).map_err(|e|e.to_string())?,e.sequence_time_base(),0)}
+for id in self.timeline.read(cx).selection().iter(){items.push(e.legacy_text(id.0).ok_or_else(||format!("#{}: select enabled plain Text on unlocked visible video tracks. Blank text, animation and connected effects unsupported.",id.0))?);}
+items.sort_by_key(|i|(i.start,i.clip));
+Ok(items.iter().map(|i|i.cue()).collect())
+});
+		self.spawn_modal(cx, move |window, app| {
+			let content = app.new(|cx| {
+				crate::dialogs::transfer::Transfer::new(
+					seq,
+					doc.unwrap_or_default(),
+					items,
+					cues,
+					frame,
+					window,
+					cx,
+				)
+			});
+			let modal = app.new(|cx| {
+				Modal::new(
+					modal_ids::TRANSFER,
+					ModalOptions::new(
+						crate::i18n::tr(if frame.is_some() {
+							"file.import_subtitles.title"
+						} else {
+							"captions.convert"
+						}),
+						px(560.),
+					)
+					.with_button(DialogButton::primary(crate::i18n::tr("dialog.ok")))
+					.with_button(DialogButton::cancel(crate::i18n::tr("dialog.cancel"))),
+					window,
+					cx,
+				)
+				.with_content(content.clone())
+			});
+			ModalState::Transfer { modal, content }
+		})
+	}
+}

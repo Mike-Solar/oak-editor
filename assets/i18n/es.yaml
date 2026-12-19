@@ -1113,3 +1113,13 @@
 "captions.top": "Arriba"
 
 "captions.bottom": "Abajo"
+
+"captions.convert": "Convertir textos seleccionados"
+
+"captions.new": "Nueva pista"
+
+"captions.playhead": "Desde el cabezal (si no, desde inicio)"
+
+"captions.spill": "Pistas extra por solapamiento"
+
+"captions.loss": "Solo texto plano. HTML literal. Sin efectos, animación ni estilo. Se desactivan los originales."
