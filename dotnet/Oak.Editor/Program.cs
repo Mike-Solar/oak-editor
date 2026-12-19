@@ -13,8 +13,16 @@ using Quercus;
 
 internal sealed class App : Avalonia.Application
 {
-    public static int Main(string[] args) =>
-        AppBuilder.Configure<App>().UseWayland().UseSkia().UseHarfBuzz().StartWithClassicDesktopLifetime(args);
+    public static int Main(string[] args)
+    {
+        var wayland = new WaylandPlatformOptions();
+        try
+        {
+            return AppBuilder.Configure<App>().With(wayland).UseWayland().UseSkia().UseHarfBuzz()
+                .StartWithClassicDesktopLifetime(args);
+        }
+        finally { wayland.ShutdownWorker(); }
+    }
 
     public override void Initialize()
     {
@@ -144,6 +152,7 @@ internal sealed partial class Workspace : Window
         Closed += (_, _) =>
         {
             timer.Stop();
+            timeline?.Thumbnails.Stop();
             timeline?.Waves.Stop();
             camerasVisible = false;
             ResetCameras();

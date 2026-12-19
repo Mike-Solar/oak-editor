@@ -49,7 +49,7 @@ public sealed unsafe partial class EditorSession
         RenderAsync(camera.SourceSequence, angle.Track, time, width, height, cancel);
 
     private Task<DisplayFrame> RenderAsync(ulong viewer, ulong? track, Rational time, int width, int height,
-        CancellationToken cancel)
+        CancellationToken cancel, bool thumbnail = false)
     {
         CheckAccess();
         if (Native.node_id_is_valid(viewer) == 0 || time.Denominator <= 0 || time.Numerator < 0)
@@ -83,18 +83,20 @@ public sealed unsafe partial class EditorSession
                     var pixels = new float[checked(width * height * 4)];
                     fixed (float* data = pixels)
                     {
-                        if (track is ulong source)
+                        if (thumbnail)
+                            RenderThumbnail(reference, viewer, time, width, height, data, (nuint)pixels.Length, cancel);
+                        else if (track is ulong source)
                             RenderTrack(reference, viewer, source, time, width, height, data, cancel);
                         else if (Native.render_frame_f32(reference, viewer, time, width, height, data,
                             (nuint)pixels.Length) != pixels.Length) throw new InvalidDataException("Render failed");
                         cancel.ThrowIfCancellationRequested();
-                        fixed (byte* output = "bt2020"u8, curve = "pq"u8)
+                        fixed (byte* output = thumbnail ? "srgb"u8 : "bt2020"u8, curve = thumbnail ? "srgb"u8 : "pq"u8)
                             if (pq && Native.core_colormath_working_to_display_target(data, (nuint)pixels.Length,
-                                a, (nuint)length, output, 6, curve, 2) == 0)
+                                a, (nuint)length, output, thumbnail ? 4u : 6u, curve, thumbnail ? 4u : 2u) == 0)
                                 throw new InvalidDataException("Display transform failed");
                     }
                     cancel.ThrowIfCancellationRequested();
-                    return new DisplayFrame(width, height, pq, pixels);
+                    return new DisplayFrame(width, height, pq && !thumbnail, pixels);
                 }
             }
         });

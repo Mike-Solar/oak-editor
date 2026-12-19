@@ -129,7 +129,27 @@ internal sealed class Probe : Application
         base.OnFrameworkInitializationCompleted();
     }
 
-    public static int Main(string[] args) =>
-        args is ["play" or "stream", var fps, var seconds] ? Playback.Run(int.Parse(fps), int.Parse(seconds), args[0] == "stream") :
-        AppBuilder.Configure<Probe>().UseWayland().UseSkia().UseHarfBuzz().StartWithClassicDesktopLifetime(args);
+    public static int Main(string[] args)
+    {
+        var wayland = new WaylandPlatformOptions();
+        try
+        {
+            if (args is ["shutdown"])
+            {
+                AppBuilder.Configure<Application>().With(wayland).UseWayland().UseSkia().UseHarfBuzz()
+                    .SetupWithoutStarting();
+                Console.WriteLine("READY");
+                if (Console.ReadLine() != "stop") return 2;
+                Console.WriteLine("STOPPING");
+                if (!wayland.ShutdownWorker()) return 3;
+                Console.WriteLine("JOINED");
+                return 0;
+            }
+            if (args is ["play" or "stream", var fps, var seconds])
+                return Playback.Run(int.Parse(fps), int.Parse(seconds), args[0] == "stream", wayland);
+            return AppBuilder.Configure<Probe>().With(wayland).UseWayland().UseSkia().UseHarfBuzz()
+                .StartWithClassicDesktopLifetime(args);
+        }
+        finally { wayland.ShutdownWorker(); }
+    }
 }

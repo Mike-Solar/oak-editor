@@ -16,4 +16,5 @@ else
             "$pinroot/src/Shared" "$pinroot/src/Avalonia.X11"
 fi
 (cd "$work" && patch -s -p1 --fuzz=0 < ../../subsurface.patch)
+(cd "$work" && patch -s -p1 --fuzz=0 < ../../shutdown.patch)
 printf '%s\n' "$work/src"

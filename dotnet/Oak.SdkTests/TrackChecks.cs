@@ -16,6 +16,13 @@ internal static class TrackChecks
         using var session = EditorSession.Create();
         Peaks(path);
         var source = session.Import(path);
+        var image = session.ThumbnailAsync(source, new(0, 1), 96, 48).GetAwaiter().GetResult();
+        var rgba = image.Pixels.Span;
+        int center = (24 * 96 + 48) * 4;
+        if (image.IsPq || rgba.Length != 96 * 48 * 4 || !(rgba[center] > .5 && rgba[center + 2] < .3))
+            throw new Exception($"Thumbnail color {rgba[center]} {rgba[center + 1]} {rgba[center + 2]}");
+        try { session.ThumbnailAsync(source, new(0, 1), 513, 1); throw new Exception("Oversized thumbnail"); }
+        catch (ArgumentOutOfRangeException) { }
         var seq = session.CreateSequence("Linked", 64, 32, new(30000, 1001));
         TimelineTrack Track(TrackMedia kind) => session.Tracks(seq).Single(t => t.Media == kind && t.Index == 0);
         foreach (var media in new[] { TrackMedia.Audio, TrackMedia.Video })
@@ -75,6 +82,9 @@ internal static class TrackChecks
             if (a.Count != count || v.Count != count) throw new Exception("Pair count");
             for (int i = 0; i < count; i++)
             {
+                if (v[i].Video is not { } picture || picture.Footage != source || picture.Width != 64 ||
+                    picture.Height != 32 || !picture.MediaIn.Equals(v[i].Start) || a[i].Video != null)
+                    throw new Exception($"Thumbnail mapping {i} {v[i].Video}");
                 if (a[i].Audio is not { } sound || sound.Path != Path.GetFullPath(path) || sound.Speed != 1 || sound.Reversed ||
                     Math.Abs(sound.MediaIn - i * 14014.0 / 30000) > 1e-8 || v[i].Audio != null)
                     throw new Exception($"Source mapping {i} {a[i].Audio} vs {path}");

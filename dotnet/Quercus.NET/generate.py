@@ -11,6 +11,7 @@ editor_marker_count editor_marker_name_at project_filename project_modified
 editor_current_sequence editor_set_current_sequence
 editor_captions_v1 editor_replace_captions_v1
 editor_multicam_clip_at editor_multicam_state editor_multicam_grid editor_multicam_source_track editor_multicam_source_name
+task_thumbnail_render task_take_thumbnail thumbnail_info thumbnail_copy_pixels thumbnail_release
 task_video_render_track task_take_video video_buffer_info video_buffer_copy_bytes video_buffer_release
 storage_is_sqlite_library editor_open_project_from_library_uri storage_library_create storage_library_count
 storage_library_list_json storage_close_sqlite_copy
@@ -36,6 +37,7 @@ codec_frame_channel_count codec_frame_linesize_bytes codec_frame_allocated_size
 codec_frame_data codec_frame_release
 """.split()
 types = {
+    "ThumbnailInfo*": "ThumbnailInfo*",
     "float": "float", "MinMax*": "MinMax*", "WaveformInfo*": "WaveformInfo*",
     "VideoFrameInfo*": "VideoFrameInfo*", "FrameOrigin": "int", "VideoPixelFormat": "int",
     "RawMulticamState*": "RawMulticamState*",
@@ -93,7 +95,7 @@ for name in functions:
         kind, arg = param.removeprefix("const ").rsplit(" ", 1)
         cs = types[kind]
         # editor_from_project_handle consumes its argument, not a borrowed SafeHandle.
-        if cs == "nint" and not name.endswith("_release") and name not in ("waveform_info", "waveform_point_at", "editor_from_project_handle", "audio_buffer_info", "audio_buffer_copy_samples", "video_buffer_info", "video_buffer_copy_bytes"):
+        if cs == "nint" and not name.endswith("_release") and name not in ("thumbnail_info", "thumbnail_copy_pixels", "waveform_info", "waveform_point_at", "editor_from_project_handle", "audio_buffer_info", "audio_buffer_copy_samples", "video_buffer_info", "video_buffer_copy_bytes"):
             cs = {"session": "DecoderHandle" if name.startswith("codec_") else "SessionHandle",
                   "project": "ProjectHandle", "this_": "FrameHandle",
                   "p": "OptionsHandle", "params": "OptionsHandle"}[arg]

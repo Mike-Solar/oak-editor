@@ -433,7 +433,20 @@ internal sealed partial class Workspace
 
     internal async Task VerifyTracks()
     {
-        await Task.Run(() => VerifyPeakCache(Environment.GetEnvironmentVariable("OAK_LINKED_MEDIA")!));
+        string original = Environment.GetEnvironmentVariable("OAK_LINKED_MEDIA")!;
+        await Task.Run(() => VerifyPeakCache(original));
+        var folder = Directory.CreateTempSubdirectory();
+        try
+        {
+            string copy = Path.Combine(folder.FullName, "替换.mkv");
+            File.Copy(original, copy);
+            await VerifyTracks(copy, original);
+        }
+        finally { folder.Delete(true); }
+    }
+
+    private async Task VerifyTracks(string copy, string original)
+    {
         Console.WriteLine($"UI_LANG={System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName}");
         SendKey(this, Key.N);
         width.Text = "64";
@@ -460,7 +473,7 @@ internal sealed partial class Workspace
         Click(undo);
         Click(undo);
         if (document.Tracks(seq.Id).Count != 4) throw new Exception("Track undo");
-        FileAction(Operation.Import, Environment.GetEnvironmentVariable("OAK_LINKED_MEDIA")!);
+        FileAction(Operation.Import, copy);
         var item = document.Sources.Single();
         Toggle("V1", Labels.Lock, false);
         if (!First(video).Locked) throw new Exception("Cannot lock video");
@@ -472,8 +485,9 @@ internal sealed partial class Workspace
         catch (InvalidOperationException) { }
         Click(undo);
         AppendMedia(item);
-        for (int i = 0; i < 120 && timeline.Waves.Columns < 80; i++) await Task.Delay(25);
+        for (int i = 0; i < 120 && (timeline.Waves.Columns < 80 || timeline.Thumbnails.Drawn != 1); i++) await Task.Delay(25);
         if (timeline.Waves.Columns < 80) throw new Exception($"Missing waveform {timeline.Waves.Columns}");
+        if (timeline.Thumbnails.Drawn != 1) throw new Exception("Missing clip thumbnail");
         Toggle("A1", Labels.Mute, false);
         Toggle("A1", Labels.Solo, false);
         Toggle("V1", Labels.VideoOutput, true);
@@ -513,9 +527,19 @@ internal sealed partial class Workspace
         if (timeline.BlockCount != 4) throw new Exception("Incomplete split redo");
         timeline.Zoom(2);
         timeline.GetVisualDescendants().OfType<ScrollViewer>().Single().Offset = default;
-        for (int i = 0; i < 120 && timeline.Waves.Columns < 165; i++) await Task.Delay(25);
+        for (int i = 0; i < 120 && (timeline.Waves.Columns < 165 || timeline.Thumbnails.Drawn != 2); i++) await Task.Delay(25);
         if (timeline.Waves.Columns < 165 || timeline.Waves.Extractions != 1)
             throw new Exception($"Split waveform {timeline.Waves.Columns}, reads {timeline.Waves.Extractions}");
+        if (timeline.Thumbnails.Drawn != 2) throw new Exception("Missing split thumbnail");
+        await sequenceViewer.Pending;
+        File.Delete(copy);
+        timeline.Thumbnails.Refresh();
+        for (int i = 0; i < 120 && timeline.Thumbnails.Drawn != 0; i++) await Task.Delay(25);
+        if (timeline.Thumbnails.Drawn != 0) throw new Exception("Stale offline thumbnail");
+        File.Copy(original, copy);
+        timeline.Thumbnails.Refresh();
+        for (int i = 0; i < 120 && timeline.Thumbnails.Drawn != 2; i++) await Task.Delay(25);
+        if (timeline.Thumbnails.Drawn != 2) throw new Exception("Missing restored thumbnail");
         title.Text = "Other";
         Create();
         if (timeline.Targets.Count != 0) throw new Exception("Split targets crossed sequences");

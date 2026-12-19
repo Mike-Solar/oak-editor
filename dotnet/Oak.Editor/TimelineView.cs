@@ -24,11 +24,12 @@ internal sealed partial class TimelineView : DockPanel
     private readonly ScrollViewer scroll;
     private readonly Canvas ruler = new() { Height = RulerHeight, Background = Panels.Surface };
     internal readonly WaveLayer Waves;
+    internal readonly ThumbnailLayer Thumbnails;
     private Rational rate;
     private ulong? current;
     private Captions? captions;
 
-    public TimelineView(Action<long> seek, Button addVideo, Button addAudio, Button addCaptionTrack, Button split)
+    public TimelineView(ProjectDocument document, Action<long> seek, Button addVideo, Button addAudio, Button addCaptionTrack, Button split)
     {
         this.seek = seek;
         var tools = new StackPanel
@@ -51,10 +52,12 @@ internal sealed partial class TimelineView : DockPanel
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = lanes
         };
         Waves = new(scroll) { IsHitTestVisible = false };
+        Thumbnails = new(document, scroll) { IsHitTestVisible = false };
         scroll.ScrollChanged += (_, _) =>
         {
             Canvas.SetTop(names, -scroll.Offset.Y);
             Waves.Refresh();
+            Thumbnails.Refresh();
         };
         scroll.AddHandler(PointerWheelChangedEvent, Scroll, Avalonia.Interactivity.RoutingStrategies.Tunnel);
         lanes.PointerPressed += (_, e) =>
@@ -105,7 +108,7 @@ internal sealed partial class TimelineView : DockPanel
     }
     internal double CanvasWidth => lanes.Width;
     internal double Head => Canvas.GetLeft(playhead);
-    internal int BlockCount => lanes.Children.Count - 3;
+    internal int BlockCount => lanes.Children.Count - 4;
 
     public void Load(Sequence? sequence, IReadOnlyList<TimelineTrack> tracks, Rational length, Captions? captions = null)
     {
@@ -120,6 +123,7 @@ internal sealed partial class TimelineView : DockPanel
         current = sequence?.Id;
         rate = sequence?.FrameRate ?? new Rational(30, 1);
         Waves.Reset(pixelsPerSecond);
+        Thumbnails.Reset();
         lanes.Children.Clear();
         names.Children.Clear();
         ruler.Children.Clear();
@@ -161,6 +165,7 @@ internal sealed partial class TimelineView : DockPanel
                 if (width <= 0) continue;
                 string label = string.IsNullOrEmpty(block.Name) ? $"{name} · {block.Id}" : block.Name;
                 if (block.Audio is { } audio) Waves.Add(new(x, width, y, audio));
+                if (block.Video is { } video) Thumbnails.Add(x, y, width, video);
                 AddClip(x, width, label, color, FrameTime.Count(block.Start, rate));
             }
             if (track.Media == TrackMedia.Subtitle && captions != null)
@@ -187,6 +192,10 @@ internal sealed partial class TimelineView : DockPanel
         Waves.Width = lanes.Width;
         Waves.Height = lanes.Height;
         lanes.Children.Add(Waves);
+        Thumbnails.Width = lanes.Width;
+        Thumbnails.Height = lanes.Height;
+        lanes.Children.Add(Thumbnails);
+        Thumbnails.Refresh();
         Waves.Refresh();
         lanes.Children.Add(playhead);
         MoveTo(frame);

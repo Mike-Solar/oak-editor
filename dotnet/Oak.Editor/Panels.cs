@@ -138,7 +138,7 @@ internal sealed partial class Workspace
         addVideo = ActionButton(Labels.NewVideo, () => AddTrack(TrackMedia.Video));
         addAudio = ActionButton(Labels.NewAudio, () => AddTrack(TrackMedia.Audio));
         split = ActionButton(Labels.Split, SplitTargets, "Ctrl+K");
-        timeline = new(frame => sequenceViewer.Seek(frame), addVideo, addAudio, addCaptionTrack, split);
+        timeline = new(document, frame => sequenceViewer.Seek(frame), addVideo, addAudio, addCaptionTrack, split);
         timeline.SwitchTrack += (track, control, value) =>
             Try(() => Change(() => document.SetTrack(track, control, value)));
         sequenceViewer.PositionChanged += timeline.MoveTo;

@@ -121,13 +121,13 @@ internal sealed partial class Playback : Application
     private int active;
     private int opens, closes, presented, drawn, tick, completed = -1;
 
-    internal static int Run(int rate, int duration, bool streaming)
+    internal static int Run(int rate, int duration, bool streaming, WaylandPlatformOptions wayland)
     {
         if (rate is not (30 or 60) || duration is < 3 or > 7200) return 2;
         fps = rate;
         seconds = duration;
         clip = new Loop(fps, streaming);
-        int status = AppBuilder.Configure<Playback>().UseWayland().UseSkia().UseHarfBuzz()
+        int status = AppBuilder.Configure<Playback>().With(wayland).UseWayland().UseSkia().UseHarfBuzz()
             .StartWithClassicDesktopLifetime([]);
         return finished ? status : 1;
     }

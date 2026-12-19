@@ -2,10 +2,10 @@
 # Start a dedicated D-Bus and virtual KWin, never touch the user's session.
 set -euo pipefail
 cd "$(dirname "$0")"
-exec dbus-run-session -- bash -euo pipefail -s -- "$@" <<'SESSION'
+exec dbus-run-session --config-file="$PWD/../test-bus.conf" -- bash -euo pipefail -s -- "$@" <<'SESSION'
 test -n "$DBUS_SESSION_BUS_ADDRESS"
-case ${1:-} in planes|steady|stream|busy|cross|reconnect|close) ;; *) exit 2 ;; esac
-if [[ $1 == planes ]]; then set -- planes xr30; else
+case ${1:-} in planes|steady|stream|busy|cross|reconnect|close|shutdown) ;; *) exit 2 ;; esac
+if [[ $1 == planes || $1 == shutdown ]]; then set -- "$1" xr30; else
 [[ ${2:-} =~ ^(30|60)$ && ${3:-60} =~ ^[1-9][0-9]{0,3}$ ]]
 fi
 export LC_ALL=C
@@ -59,6 +59,48 @@ JS
     sleep .5
 }
 start
+if [[ $1 == shutdown ]]; then
+    mkfifo "$runtime/control"
+    exec 3<>"$runtime/control"
+    timeout -k 1 15 artifacts/aot/Oak.WaylandProbe shutdown <&3 >"$log/client.log" 2>&1 &
+    client=$!
+    for i in {1..100}; do
+        if grep -qx READY "$log/client.log"; then break; fi
+        sleep .05
+    done
+    grep -qx READY "$log/client.log"
+    kill -KILL "$kwin"
+    wait "$kwin" || true
+    kwin=
+    # Accept the new connection, consume the registry request, but never reply.
+    # Keep the socket open until the client actually leaves its handshake.
+    timeout 8 python3 - "$runtime/$WAYLAND_DISPLAY" 4>&3 <<'PYTHON'
+import os, socket, sys
+path = sys.argv[1]
+if os.path.exists(path):
+    os.unlink(path)
+with socket.socket(socket.AF_UNIX) as server:
+    server.bind(path)
+    server.listen()
+    # First replacement goes away during setup. The second stalls.
+    conn, _ = server.accept()
+    with conn:
+        if not conn.recv(4096):
+            raise SystemExit(1)
+    conn, _ = server.accept()
+    with conn:
+        if not conn.recv(4096):
+            raise SystemExit(1)
+        os.write(4, b"stop\n")
+        while conn.recv(4096):
+            pass
+PYTHON
+    wait "$client"
+    client=
+    grep -qx JOINED "$log/client.log"
+    echo "PASS shutdown interrupted a stalled Wayland handshake"
+    exit 0
+fi
 kscreen-doctor -j > "$log/outputs.json"
 if [[ $1 == planes ]]; then
     probe=$PWD

@@ -5,6 +5,10 @@ internal static class Layout { internal static void Print() {
 Console.WriteLine($"Rational {Unsafe.SizeOf<Rational>()}");
 Console.WriteLine("num " + Marshal.OffsetOf<Rational>("Numerator"));
 Console.WriteLine("den " + Marshal.OffsetOf<Rational>("Denominator"));
+Console.WriteLine($"ThumbnailInfo {Unsafe.SizeOf<ThumbnailInfo>()}");
+Console.WriteLine("width " + Marshal.OffsetOf<ThumbnailInfo>("width"));
+Console.WriteLine("height " + Marshal.OffsetOf<ThumbnailInfo>("height"));
+Console.WriteLine("pixel_count " + Marshal.OffsetOf<ThumbnailInfo>("pixel_count"));
 Console.WriteLine($"MinMax {Unsafe.SizeOf<MinMax>()}");
 Console.WriteLine("min " + Marshal.OffsetOf<MinMax>("min"));
 Console.WriteLine("max " + Marshal.OffsetOf<MinMax>("max"));

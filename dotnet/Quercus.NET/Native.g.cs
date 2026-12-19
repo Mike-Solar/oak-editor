@@ -35,6 +35,14 @@ public enum EditOperation : uint
 }
 
 [StructLayout(LayoutKind.Sequential)]
+internal unsafe struct ThumbnailInfo
+{
+    internal int @width;
+    internal int @height;
+    internal nuint @pixel_count;
+}
+
+[StructLayout(LayoutKind.Sequential)]
 internal unsafe struct MinMax
 {
     internal float @min;
@@ -262,6 +270,16 @@ internal static unsafe partial class Native
     internal static partial ulong editor_multicam_source_track(SessionHandle session, ulong multicam, int source);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_editor_multicam_source_name")]
     internal static partial int editor_multicam_source_name(SessionHandle session, ulong multicam, int source, byte* buf, nuint buf_len);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_task_thumbnail_render")]
+    internal static partial ulong task_thumbnail_render(ProjectHandle project, ulong viewer, Rational time, int width, int height);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_task_take_thumbnail")]
+    internal static partial nint task_take_thumbnail(ulong id);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_thumbnail_info")]
+    internal static partial byte thumbnail_info(nint thumbnail, ThumbnailInfo* @out);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_thumbnail_copy_pixels")]
+    internal static partial nuint thumbnail_copy_pixels(nint thumbnail, float* dst, nuint capacity);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_thumbnail_release")]
+    internal static partial void thumbnail_release(nint thumbnail);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_task_video_render_track")]
     internal static partial ulong task_video_render_track(ProjectHandle project, ulong viewer, ulong track, Rational time, int width, int height, int pixel_format);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_task_take_video")]

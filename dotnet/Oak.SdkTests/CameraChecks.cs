@@ -8,6 +8,12 @@ internal static class CameraChecks
         ulong a = session.Import(first), b = session.Import(second);
         ulong host = session.CreateSequence("Program", 64, 32, new(30, 1));
         var time = new Rational(1, 30);
+        session.PlaceVideo(a, 0, 0, 2, sourceStart: 1);
+        var trimmed = session.Tracks(host).SelectMany(t => t.Blocks).Single();
+        if (trimmed.Start.Numerator != 0 || trimmed.Video is not { } cutSource ||
+            !cutSource.MediaIn.Equals(time) || cutSource.Path != Path.GetFullPath(first))
+            throw new Exception($"Trimmed source offset {trimmed.Video}");
+        EditHistory.Undo();
         if (session.CameraAt(host, time) != null) throw new Exception("Phantom camera");
         long before = EditHistory.Position;
         foreach (var invalid in new Rational[] { new(-1, 1), default })
@@ -32,6 +38,15 @@ internal static class CameraChecks
             (int)Math.Round(render.GetAwaiter().GetResult().Pixels.Span[0] * 1023);
         int Red(ulong id) => Code(session.RenderAsync(id, time, 64, 32));
         int left = Red(a), right = Red(b);
+        var thumb = session.ThumbnailAsync(cutSource.Footage, cutSource.MediaIn, 64, 32).GetAwaiter().GetResult();
+        int atStart = Code(session.ThumbnailAsync(a, new(0, 1), 64, 32));
+        int atCut = (int)Math.Round(thumb.Pixels.Span[0] * 1023);
+        if (thumb.IsPq || atStart >= atCut || Red(a) != left)
+            throw new Exception($"SDR thumbnail or viewer changed {atStart} {atCut} {left}");
+        try { session.ThumbnailAsync(a, time, 1, 513); throw new Exception("Tall thumbnail"); }
+        catch (ArgumentOutOfRangeException) { }
+        try { session.ThumbnailAsync(a, time, 64, 32, new(true)); throw new Exception("Ignored cancellation"); }
+        catch (OperationCanceledException) { }
         if (left <= 0 || right <= 0 || left == right || Red(host) != left ||
             Code(session.RenderAngleAsync(state, state.Angles[0], time, 64, 32)) != left ||
             Code(session.RenderAngleAsync(state, state.Angles[1], time, 64, 32)) != right)

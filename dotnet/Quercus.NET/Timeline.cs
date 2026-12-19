@@ -4,6 +4,7 @@ public enum TrackMedia { Video, Audio, Subtitle }
 public enum TrackSwitch { Locked, Muted, Solo }
 public sealed record TimelineBlock(ulong Id, string Name, Rational Start, Rational End, bool IsClip)
 {
+    public VideoSource? Video { get; init; }
     public AudioSource? Audio { get; init; }
     internal bool Spans(Rational point) => IsClip &&
         (Int128)Start.Numerator * point.Denominator < (Int128)point.Numerator * Start.Denominator &&
@@ -40,13 +41,20 @@ public sealed unsafe partial class EditorSession
                     ulong footage = Native.block_footage(project, block);
                     var start = Native.block_in(project, block);
                     var end = Native.block_out(project, block);
+                    VideoSource? video = null;
+                    StreamVideoParams shape = default;
+                    bool picture = kind == (int)TrackMedia.Video && type == 5 &&
+                        Native.footage_video_params(project, footage, 0, &shape) != 0 &&
+                        shape.width > 0 && shape.height > 0 && Native.block_reversed(project, block) == 0 &&
+                        Native.block_speed(project, block) > 0;
                     AudioSource? audio = null;
                     bool sound = kind == (int)TrackMedia.Audio && type == 5 &&
                         Native.footage_audio_stream_count(project, footage) > 0;
-                    if ((sound || name.Length == 0) && Native.footage_filename(project, footage, null, 0) > 0)
+                    if ((picture || sound || name.Length == 0) && Native.footage_filename(project, footage, null, 0) > 0)
                     {
                         string path = FootagePath(footage);
                         if (name.Length == 0) name = Path.GetFileName(path);
+                        if (picture) video = new(footage, path, Native.block_media_in(project, block), shape.width, shape.height);
                         if (sound)
                         {
                             static double Seconds(Rational t) => (double)t.Numerator / t.Denominator;
@@ -54,7 +62,7 @@ public sealed unsafe partial class EditorSession
                                 Native.block_speed(project, block), Native.block_reversed(project, block) != 0);
                         }
                     }
-                    blocks.Add(new(block, name, start, end, type == 5) { Audio = audio });
+                    blocks.Add(new(block, name, start, end, type == 5) { Audio = audio, Video = video });
                 }
                 tracks.Add(new(track, (TrackMedia)kind, j, blocks, Native.track_locked(project, track) != 0,
                     Native.track_muted(project, track) != 0, Native.track_solo(project, track) != 0));

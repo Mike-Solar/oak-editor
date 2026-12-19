@@ -48,9 +48,9 @@ export OAK_CAMERA_LEFT="$1" OAK_CAMERA_RIGHT="$(dirname "$1")/other.mkv"
 export OAK_LINKED_MEDIA="$(dirname "$1")/tone.mkv"
 cases=(welcome "$1" recover library cameras captions captions-zh tracks)
 if [[ ${OAK_CLOSE_STRESS:-} == 1 ]]; then
-    # Each caption check closes with a final seek still in flight.
+    # Close with outstanding seeks, camera planes and timeline data.
     cases=()
-    for n in {1..10}; do cases+=(captions captions-zh); done
+    for n in {1..10}; do cases+=(captions captions-zh cameras tracks); done
 fi
 for input in "${cases[@]}"; do
     language=en_US.UTF-8

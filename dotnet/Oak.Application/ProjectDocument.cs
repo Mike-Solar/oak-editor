@@ -51,6 +51,9 @@ public sealed class ProjectDocument : IDisposable
     public Task<DisplayFrame> RenderAsync(ulong id, Rational time, int width, int height, CancellationToken cancel) =>
         Track(session.RenderAsync(id, time, width, height, cancel));
 
+    public Task<DisplayFrame> ThumbnailAsync(VideoSource source, int width, int height, CancellationToken cancel) =>
+        Track(session.ThumbnailAsync(source.Footage, source.MediaIn, width, height, cancel));
+
     public Task<float[]> MixAsync(ulong id, long start, int frames, CancellationToken cancel) =>
         Track(session.MixAsync(id, start, frames, cancel));
 

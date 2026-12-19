@@ -1,7 +1,7 @@
 """Emit blittable command layouts and verify every offset against the C compiler."""
 import re
 
-structs = ("MinMax", "WaveformInfo", "VideoFrameInfo", "RawMulticamState", "StreamVideoParams", "TimeRange", "AudioBlockInfo", "AudioParams", "ChannelStats", "QuercusLevelStats", "QuercusTrackPlacement", "NodeValue", "ProxyParams", "QuercusEditParams", "QuercusEditResult")
+structs = ("ThumbnailInfo", "MinMax", "WaveformInfo", "VideoFrameInfo", "RawMulticamState", "StreamVideoParams", "TimeRange", "AudioBlockInfo", "AudioParams", "ChannelStats", "QuercusLevelStats", "QuercusTrackPlacement", "NodeValue", "ProxyParams", "QuercusEditParams", "QuercusEditResult")
 operations = ("CreateSequence", "SetSequenceParameters", "CreateFolder", "ImportFootage", "MarkerAdd", "PlaceFootageClip", "PlaceFootageClipsLinked", "CreateMulticamSequence", "SwitchMulticam", "AddTrack", "SetTrackLocked", "SetTrackMuted", "SetTrackSolo", "SplitClipsPreservingLinks")
 
 
