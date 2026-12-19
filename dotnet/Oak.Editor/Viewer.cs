@@ -4,6 +4,7 @@ using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Wayland;
+using Avalonia.Threading;
 using Oak.Application;
 using Quercus;
 
@@ -278,9 +279,16 @@ internal sealed partial class Viewer : DockPanel
         [LibraryImport("oakgpu")] private static unsafe partial int gpu_preview(nint handle, float* pixels, int w, int h, int pq, long tag);
         private readonly nint handle;
         private readonly Viewer owner;
+        private readonly PresentationRetry retry;
+
         public Presenter(Viewer owner, nint display, nint surface)
         {
             this.owner = owner;
+            retry = new(callback => Dispatcher.UIThread.Post(() =>
+                DispatcherTimer.RunOnce(callback, TimeSpan.FromMilliseconds(40))), () =>
+            {
+                if (owner.plane.IsEffectivelyVisible) owner.RequestFeedback();
+            });
             handle = gpu_open(display, surface);
             if (handle == 0) throw new InvalidOperationException("Vulkan preview unavailable");
         }
@@ -296,6 +304,7 @@ internal sealed partial class Viewer : DockPanel
             {
                 int result = gpu_preview(handle, p, W, H, frame.IsPq ? 1 : 0, picture.Tag);
                 if (result == 1) return;
+                if (result == 2) { retry.Defer(); return; }
                 if (result != 0) throw new InvalidOperationException($"Vulkan submission failed ({result})");
             }
             Volatile.Write(ref owner.presented, gpu_presented(handle));
@@ -303,6 +312,7 @@ internal sealed partial class Viewer : DockPanel
         }
         public void Dispose()
         {
+            retry.Dispose();
             Volatile.Write(ref owner.shown, null);
             Volatile.Write(ref owner.presented, 0);
             gpu_close(handle);

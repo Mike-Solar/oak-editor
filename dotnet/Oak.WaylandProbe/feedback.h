@@ -75,6 +75,12 @@ static bool feedback_init(struct feedback *f, struct wl_display *d, struct wl_su
         wl_display_roundtrip_queue(d, f->queue) < 0 || !f->presentation) return false;
     return wp_presentation_add_listener(f->presentation, &listener, f) == 0;
 }
+static inline bool feedback_full(const struct feedback *f) {
+    for (size_t i = 0; i < sizeof(f->pending) / sizeof(f->pending[0]); ++i)
+        if (!f->pending[i]) return false;
+    return true;
+}
+
 static bool feedback_request(struct feedback *f) {
     static const struct wp_presentation_feedback_listener listener = {output, presented, discarded};
     if (wl_display_dispatch_queue_pending(f->display, f->queue) < 0) return false;

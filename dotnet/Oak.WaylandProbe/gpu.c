@@ -189,6 +189,13 @@ int gpu_draw(struct gpu_plane *p, int index, const float *data, int stride, int 
 // HDR10 swapchain instead of interpreting the bytes as PQ.
 int gpu_preview(struct gpu_plane *p, const float *data, int width, int height, int pq, uint64_t tag) {
     if (!p || !data || width != 640 || height != 360) return -1;
+    // Never start a frame that cannot be tracked. A slow compositor can
+    // tie up every feedback slot while the parent is still being mapped.
+    struct feedback *f = &p->feedback;
+    if (feedback_full(f)) {
+        if (wl_display_dispatch_queue_pending(f->display, f->queue) < 0) return 1;
+        if (feedback_full(f)) return 2;
+    }
     p->srgb = !pq;
     p->feedback.tag = tag;
     return gpu_draw(p, -1, data, width * 16, width, height);
