@@ -43,7 +43,7 @@ resolver = "2"
 [workspace.package]
 # Single source of truth for the release version: the app package
 # inherits it, and with it cargo-packager and the CD packaging scripts.
-version = "0.5.2"
+version = "0.6.0-beta-rc1"
 license = "GPL-3.0-or-later"
 repository = "https://github.com/OakVideoEditorCommunity/oak"
 authors = ["Oak Team"]

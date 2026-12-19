@@ -22,24 +22,31 @@
 set -euo pipefail
 
 VERSION="${1:?usage: build-pkg.sh <version>}"
+# Arch forbids hyphens in pkgver. Attach the prerelease label to
+# the patch number so vercmp puts beta builds below the stable release.
+[[ $VERSION =~ ^[0-9]+[.][0-9]+[.][0-9]+(-[a-zA-Z][a-zA-Z0-9.-]*)?$ ]] || exit 2
+PKGVER=${VERSION/-/}
+PKGVER=${PKGVER//-/_}
+ROOT=$PWD
+BIN="$ROOT/target/release"
 WORK=target/pkg/arch
 rm -rf "$WORK"
 mkdir -p "$WORK"
-sed "s/@VERSION@/$VERSION/" tooling/package/PKGBUILD > "$WORK/PKGBUILD"
+sed "s/@VERSION@/$PKGVER/" tooling/package/PKGBUILD > "$WORK/PKGBUILD"
 
 # OCIO is linked dynamically whenever the build used the system package
 # (Arch ships no static libOpenColorIO); declare the dependency then.
-if ldd target/release/oak-editor 2>/dev/null | grep -q libOpenColorIO; then
+if ldd "$BIN/oak-editor" 2>/dev/null | grep -q libOpenColorIO; then
 	sed -i "s/'fontconfig' 'freetype2')/'fontconfig' 'freetype2' 'opencolorio')/" "$WORK/PKGBUILD"
 fi
 
 if [ "$(id -u)" = "0" ]; then
 	useradd -m builder 2>/dev/null || true
-	chown -R builder:builder "$WORK" target/release
-	su builder -c "cd '$PWD/$WORK' && OAK_BIN='$PWD/target/release' OAK_ROOT='$PWD' makepkg -f --nodeps"
+	chown -R builder:builder "$WORK" "$BIN"
+	su builder -c "cd '$PWD/$WORK' && OAK_BIN='$BIN' OAK_ROOT='$ROOT' makepkg -f --nodeps"
 else
-	(cd "$WORK" && OAK_BIN="$PWD/target/release" OAK_ROOT="$PWD" makepkg -f --nodeps)
+	(cd "$WORK" && OAK_BIN="$BIN" OAK_ROOT="$ROOT" makepkg -f --nodeps)
 fi
 
-find "$WORK" -name '*.pkg.tar.zst' -exec mv {} target/release/ \;
-ls target/release/*.pkg.tar.zst
+find "$WORK" -name '*.pkg.tar.zst' -exec mv {} "$BIN/" \;
+ls "$BIN"/*.pkg.tar.zst

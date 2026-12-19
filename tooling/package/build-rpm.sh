@@ -22,6 +22,10 @@
 set -euo pipefail
 
 VERSION="${1:?usage: build-rpm.sh <version>}"
+# RPM sorts a tilde prerelease before its final version and reserves
+# hyphens for the release separator (0.6.0-beta-rc1 -> 0.6.0~beta.rc1).
+VERSION=${VERSION/-/\~}
+VERSION=${VERSION//-/.}
 TOP=$(pwd)/target/pkg/rpm
 rm -rf "$TOP"
 mkdir -p "$TOP"/{BUILD,RPMS,SOURCES,SPECS,BUILDROOT}
