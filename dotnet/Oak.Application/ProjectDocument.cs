@@ -139,14 +139,40 @@ public sealed class ProjectDocument : IDisposable
     }
 
     public void Apply(Sequence format) => Change(() => session.SetSequenceProperties(format));
+    private Task<bool>? generating;
+    public ProxyStatus Proxy(ulong id) => session.Proxy(id);
+    public void EnableProxy(ulong id, bool enabled) => Change(() => session.EnableProxy(id, enabled));
+
+    public Task<bool> GenerateProxyAsync(ulong id, string cache, CancellationToken cancel)
+    {
+        if (generating is { IsCompleted: false }) throw new InvalidOperationException("Proxy already running");
+        Change(() => generating = Track(session.GenerateProxyAsync(id, cache, cancel)));
+        return generating!;
+    }
+
+    // Completion mutates proxy metadata without issuing an edit notice.
+    // Invalidate on the document thread even if a save happened during encoding.
+    public void ObserveProxy()
+    {
+        if (disposed || generating is not { IsCompleted: true }) return;
+        generating = null;
+        dirty = true;
+        journal.Invalidate();
+    }
+
     public void Import(string path) => Change(() => session.Import(path));
     public void Undo() => Change(EditHistory.Undo);
     public void Redo() => Change(EditHistory.Redo);
     public bool Tick() => dirty && journal.Tick();
-    public bool Flush() => dirty && journal.Flush();
+    public bool Flush()
+    {
+        ObserveProxy();
+        return dirty && journal.Flush();
+    }
 
     public void SaveCopy(string path)
     {
+        ObserveProxy();
         journal.SaveCopy(path);
         dirty = false;
     }

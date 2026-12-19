@@ -34,6 +34,17 @@ public enum EditOperation : uint
     SplitClipsPreservingLinks = 24,
     MoveClipWithLinks = 32,
     TrimClip = 25,
+    SetProxyEnabled = 70,
+}
+
+[StructLayout(LayoutKind.Sequential)]
+internal unsafe struct RawProxyStatus
+{
+    internal int @state;
+    internal byte @enabled;
+    internal byte @has_custom_params;
+    internal byte @can_generate;
+    internal byte @has_proxy;
 }
 
 [StructLayout(LayoutKind.Sequential)]
@@ -230,6 +241,16 @@ internal static unsafe partial class Native
     internal static partial ulong editor_edit_subscribe(SessionHandle session,
         delegate* unmanaged<nint, uint, long, void> callback, nint userData,
         delegate* unmanaged<nint, void> drop);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_editor_add_ref")]
+    internal static partial void editor_add_ref(SessionHandle session);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_editor_proxy_status")]
+    internal static partial byte editor_proxy_status(SessionHandle session, ulong footage, RawProxyStatus* @out);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_editor_proxy_path")]
+    internal static partial int editor_proxy_path(SessionHandle session, ulong footage, byte* buf, nuint buf_len);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_editor_proxy_generate")]
+    internal static partial ulong editor_proxy_generate(SessionHandle session, ulong footage, byte* cache_path, nuint cache_path_len, byte* @error, nuint error_len);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_editor_proxy_complete")]
+    internal static partial byte editor_proxy_complete(SessionHandle session, ulong footage, ulong task_id, byte succeeded);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_editor_new")]
     internal static partial nint editor_new();
     [LibraryImport("quercus_engine", EntryPoint = "quercus_editor_open")]

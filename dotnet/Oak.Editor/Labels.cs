@@ -4,6 +4,12 @@ internal static class Labels
 {
     private static bool Chinese => CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "zh";
 
+    public static string GenerateProxy => Chinese ? "生成代理" : "Generate proxy";
+    public static string CancelProxy => Chinese ? "取消代理转码" : "Cancel proxy encoding";
+    public static string EnableProxy => Chinese ? "启用代理" : "Enable proxy";
+    public static string DisableProxy => Chinese ? "停用代理" : "Disable proxy";
+    public static string ProxyReady => Chinese ? "代理已就绪" : "Proxy ready";
+    public static string ProxyCancelled => Chinese ? "已取消代理转码" : "Proxy encoding cancelled";
     public static string Captions => Chinese ? "字幕" : "Captions";
     public static string AddCaptionTrack => Chinese ? "新建字幕轨" : "Add caption track";
     public static string StartFrame => Chinese ? "起始帧" : "Start frame";

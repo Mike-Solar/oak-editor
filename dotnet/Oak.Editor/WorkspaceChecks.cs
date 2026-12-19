@@ -608,6 +608,20 @@ internal sealed partial class Workspace
         timeline.Thumbnails.Refresh();
         for (int i = 0; i < 120 && timeline.Thumbnails.Drawn != 2; i++) await Task.Delay(25);
         if (timeline.Thumbnails.Drawn != 2) throw new Exception("Missing restored thumbnail");
+        var proxy = proxyButtons[item.Id];
+        if (!proxy.IsEnabled || !Equals(proxy.Content, Labels.GenerateProxy)) throw new Exception("Missing proxy");
+        Click(proxy);
+        for (int i = 0; i < 400 && proxyCancel != null; i++) await Task.Delay(25);
+        if (!Equals(proxy.Content, Labels.DisableProxy) || !document.Proxy(item.Id).Enabled)
+            throw new Exception($"Proxy generation {status.Text}");
+        long current = sequenceViewer.Position;
+        Click(proxy);
+        if (!Equals(proxy.Content, Labels.EnableProxy) || document.Proxy(item.Id).Enabled)
+            throw new Exception("Proxy disable");
+        Click(proxy);
+        if (!document.Proxy(item.Id).Enabled || sequenceViewer.Position != current) throw new Exception("Proxy enable");
+        await sequenceViewer.Pending;
+        Console.WriteLine("PROXY_CONTROLS_OK");
         title.Text = "Other";
         Create();
         if (timeline.Targets.Count != 0) throw new Exception("Split targets crossed sequences");

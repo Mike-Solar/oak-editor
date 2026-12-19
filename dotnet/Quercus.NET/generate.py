@@ -5,6 +5,7 @@ import re
 import sys
 
 functions = """
+editor_add_ref editor_proxy_status editor_proxy_path editor_proxy_generate editor_proxy_complete
 editor_new editor_open editor_save editor_release editor_project
 editor_save_to_bytes project_load_from_bytes editor_from_project_handle
 editor_marker_count editor_marker_name_at project_filename project_modified
@@ -38,6 +39,7 @@ codec_frame_channel_count codec_frame_linesize_bytes codec_frame_allocated_size
 codec_frame_data codec_frame_release
 """.split()
 types = {
+    "RawProxyStatus*": "RawProxyStatus*",
     "ThumbnailInfo*": "ThumbnailInfo*",
     "float": "float", "MinMax*": "MinMax*", "WaveformInfo*": "WaveformInfo*",
     "VideoFrameInfo*": "VideoFrameInfo*", "FrameOrigin": "int", "VideoPixelFormat": "int",

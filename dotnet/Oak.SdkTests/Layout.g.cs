@@ -5,6 +5,12 @@ internal static class Layout { internal static void Print() {
 Console.WriteLine($"Rational {Unsafe.SizeOf<Rational>()}");
 Console.WriteLine("num " + Marshal.OffsetOf<Rational>("Numerator"));
 Console.WriteLine("den " + Marshal.OffsetOf<Rational>("Denominator"));
+Console.WriteLine($"RawProxyStatus {Unsafe.SizeOf<RawProxyStatus>()}");
+Console.WriteLine("state " + Marshal.OffsetOf<RawProxyStatus>("state"));
+Console.WriteLine("enabled " + Marshal.OffsetOf<RawProxyStatus>("enabled"));
+Console.WriteLine("has_custom_params " + Marshal.OffsetOf<RawProxyStatus>("has_custom_params"));
+Console.WriteLine("can_generate " + Marshal.OffsetOf<RawProxyStatus>("can_generate"));
+Console.WriteLine("has_proxy " + Marshal.OffsetOf<RawProxyStatus>("has_proxy"));
 Console.WriteLine($"ThumbnailInfo {Unsafe.SizeOf<ThumbnailInfo>()}");
 Console.WriteLine("width " + Marshal.OffsetOf<ThumbnailInfo>("width"));
 Console.WriteLine("height " + Marshal.OffsetOf<ThumbnailInfo>("height"));

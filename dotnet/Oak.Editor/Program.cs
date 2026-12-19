@@ -151,6 +151,8 @@ internal sealed partial class Workspace : Window
         };
         Closed += (_, _) =>
         {
+            windowClosed = true;
+            proxyCancel?.Cancel();
             timer.Stop();
             timeline?.Thumbnails.Stop();
             timeline?.Waves.Stop();
@@ -244,6 +246,7 @@ internal sealed partial class Workspace : Window
         undoItem.IsEnabled = undo.IsEnabled = EditHistory.CanUndo;
         redoItem.IsEnabled = redo.IsEnabled = EditHistory.CanRedo;
         rows.Children.Clear();
+        proxyButtons.Clear();
         var sequences = document.Sequences;
         selection ??= sequences.FirstOrDefault().Name != null ? sequences[0].Id : null;
         Fill(sequences.FirstOrDefault(seq => seq.Id == selection) is { Name: not null } found ? found : null);
@@ -268,7 +271,11 @@ internal sealed partial class Workspace : Window
             var append = ActionButton(item.HasAudio ? item.Width > 0 ? Labels.AppendLinked : Labels.AppendAudio : Labels.Append, () => AppendMedia(item));
             append.IsEnabled = open.IsEnabled && selected != null;
             var row = Row(open, append);
-            if (item.Width > 0) row.Children.Insert(0, AngleSelector(item));
+            if (item.Width > 0)
+            {
+                row.Children.Insert(0, AngleSelector(item));
+                row.Children.Insert(1, ProxyButton(item.Id));
+            }
             rows.Children.Add(row);
         }
         UpdateCameraButton();
