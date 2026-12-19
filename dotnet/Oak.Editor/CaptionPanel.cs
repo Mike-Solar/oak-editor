@@ -1,3 +1,4 @@
+using Oak.Application;
 using System.Globalization;
 using Avalonia.Controls;
 using Avalonia.Media;
@@ -7,6 +8,7 @@ internal sealed partial class Workspace
 {
     private Panels right = null!;
     private Button addCaptionTrack = null!;
+    private Button importCaptions = null!;
     private readonly StackPanel captionRows = new() { Spacing = 12 };
     private readonly TextBox captionText = new() { AcceptsReturn = true, MinHeight = 72, TextWrapping = TextWrapping.Wrap };
     private readonly TextBox captionStart = new() { Text = "0", Width = 110 };
@@ -88,11 +90,13 @@ internal sealed partial class Workspace
     private Control BuildCaptions()
     {
         addCaptionTrack = ActionButton(Labels.AddCaptionTrack, AddCaptionTrack);
+        importCaptions = ActionButton(Labels.ImportCaptions, () => Pick(Operation.ImportCaptions));
         return ListPanel(new StackPanel
         {
             Spacing = 10,
             Children =
             {
+                importCaptions,
                 cueEditor,
                 Field(Labels.Captions, captionText),
                 Row(Field(Labels.StartFrame, captionStart), Field(Labels.FrameCount, captionLength)),
@@ -124,7 +128,7 @@ internal sealed partial class Workspace
 
     private void FillCaptions(Sequence? sequence, Captions? captions)
     {
-        addCaptionTrack.IsEnabled = sequence.HasValue;
+        importCaptions.IsEnabled = addCaptionTrack.IsEnabled = sequence.HasValue;
         CloseCue();
         var pending = layoutReaders.ToDictionary(p => p.Key, p => p.Value());
         layoutReaders.Clear();
@@ -210,6 +214,8 @@ internal sealed partial class Workspace
                 captionText.Clear();
             });
             insert.IsEnabled = move.IsEnabled = !track.Locked;
+            var export = ActionButton(Labels.ExportCaptions, () => Pick(Operation.ExportCaptions, track.Id), Labels.SubtitleExport);
+            export.IsEnabled = track.Cues.Count > 0;
             var detach = ActionButton($"{Labels.DetachStyle}  {captions.StyleLink(index)}",
                 () => Commit(captions.DetachStyle(index)), Labels.DetachStyle);
             detach.IsVisible = captions.StyleLink(index) != null;
@@ -220,9 +226,40 @@ internal sealed partial class Workspace
                 Children =
                 {
                     new TextBlock { Text = $"S{i + 1}   {track.Name}   ·   {track.Language}", FontWeight = FontWeight.Bold },
-                    Row(visible, toggleLock, insert), details, Row(anchor, move), Row(StyleButton(seq, captions, index, null), discard), detach
+                    Row(visible, toggleLock, insert), details, Row(anchor, move), Row(StyleButton(seq, captions, index, null), discard), detach, export
                 }
             });
         }
+    }
+
+    private async Task TransferCaptions(string path, Guid? trackId)
+    {
+        using var cancel = new CancellationTokenSource(TimeSpan.FromMinutes(2));
+        copying = cancel;
+        try { await TransferCaptions(path, trackId, cancel.Token); }
+        catch (OperationCanceledException) { status.Text = Labels.Cancelled; }
+        finally { copying = null; }
+    }
+
+    private async Task TransferCaptions(string path, Guid? trackId, CancellationToken cancellation)
+    {
+        var seq = selected ?? throw new InvalidOperationException(Labels.Select);
+        var before = document.ReadCaptions(seq.Id);
+        var extension = SubtitleFiles.Extension(path);
+        if (trackId.HasValue)
+        {
+            int index = Enumerable.Range(0, before.Tracks.Count).Single(i => before.Tracks[i].Id == trackId);
+            await Task.Run(() => SubtitleFiles.WriteNew(path, before.SerializeSubtitles(index, extension, seq), cancellation), cancellation);
+            status.Text = $"{Labels.ExportCaptions} · {path}";
+            return;
+        }
+        var data = await Task.Run(() => SubtitleFiles.Read(path), cancellation).WaitAsync(cancellation);
+        var (after, warnings) = await Task.Run(() =>
+            before.PreviewSubtitles(data, extension, seq.FrameRate), cancellation);
+        cancellation.ThrowIfCancellationRequested();
+        if (selected?.Id != seq.Id) throw new InvalidOperationException(Labels.Select);
+        Change(() => document.ReplaceCaptions(seq.Id, before, after));
+        right.Select(2);
+        status.Text = warnings.Length == 0 ? $"{Labels.ImportCaptions} · {path}" : string.Join(" · ", warnings);
     }
 }

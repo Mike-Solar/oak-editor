@@ -902,6 +902,38 @@ internal sealed partial class Workspace
         await Task.Delay(40);
         Click(Submit(Labels.Inherit));
         if (document.ReadCaptions(id).Style(0, original.Id).Color != "00FF00FF") throw new Exception("Reset style");
+        var directory = Directory.CreateTempSubdirectory();
+        try
+        {
+            string path = Path.Combine(directory.FullName, "字幕.vtt");
+            async Task Transfer(Button button, bool cancel = false)
+            {
+                chooseFile = _ => Task.FromResult<string?>(path);
+                Click(button);
+                if (cancel) copying!.Cancel();
+                for (int i = 0; picking && i < 500; i++) await Task.Delay(10);
+                if (picking) throw new TimeoutException();
+                UpdateLayout();
+            }
+            await Transfer(Find(0, Labels.ExportCaptions));
+            var output = File.ReadAllText(path);
+            if (!output.StartsWith("WEBVTT") || !output.Contains(original.Text))
+                throw new Exception($"Wrong subtitle output {status.Text}");
+            await Transfer(importCaptions, cancel: true);
+            if (captionRows.Children.Count != 2 || status.Text != Labels.Cancelled)
+                throw new Exception("Import committed after cancellation");
+            await Transfer(importCaptions);
+            if (captionRows.Children.Count != 3 || Track(2).Cues.Single().Text != original.Text ||
+                status.Text?.Contains("WebVTT") != true) throw new Exception($"Import failed {status.Text}");
+            Click(undo);
+            if (captionRows.Children.Count != 2) throw new Exception("Import undo");
+            File.WriteAllText(path, "invalid");
+            await Transfer(Find(0, Labels.ExportCaptions));
+            if (File.ReadAllText(path) != "invalid") throw new Exception("Overwritten");
+            await Transfer(importCaptions);
+            if (captionRows.Children.Count != 2) throw new Exception("Invalid subtitle accepted");
+        }
+        finally { chooseFile = ChooseFile; directory.Delete(true); }
         Console.WriteLine("CAPTIONS_OK");
     }
 

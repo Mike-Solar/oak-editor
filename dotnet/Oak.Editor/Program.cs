@@ -395,7 +395,7 @@ internal sealed partial class Workspace : Window
 
     private void Apply() => Change(() => document.Apply(Format()), true);
 
-    private enum Operation { Open, Save, Import, Library }
+    private enum Operation { Open, Save, Import, Library, ImportCaptions, ExportCaptions }
 
     private void ReleaseLibrary()
     {
@@ -464,6 +464,18 @@ internal sealed partial class Workspace : Window
 
     private async Task<string?> ChooseFile(Operation op)
     {
+        if (op is Operation.ImportCaptions or Operation.ExportCaptions)
+        {
+            var formats = new[] { "srt", "vtt", "ass" }.Select(ext =>
+                new FilePickerFileType(ext.ToUpperInvariant()) { Patterns = [$"*.{ext}", $"*.{ext.ToUpperInvariant()}"] }).ToArray();
+            using var file = op == Operation.ExportCaptions
+                ? await StorageProvider.SaveFilePickerAsync(new() { Title = Labels.SubtitleExport,
+                    FileTypeChoices = formats, DefaultExtension = "srt" })
+                : (await StorageProvider.OpenFilePickerAsync(new() { Title = Labels.ImportCaptions,
+                    AllowMultiple = false, FileTypeFilter = formats })).FirstOrDefault();
+            if (file == null) return null;
+            return file.TryGetLocalPath() ?? throw new IOException(Labels.LocalOnly);
+        }
         var ove = new FilePickerFileType("Oak") { Patterns = ["*.ove"] };
         using var item = op == Operation.Save
             ? await StorageProvider.SaveFilePickerAsync(new() { Title = Labels.ChooseNew, DefaultExtension = "ove", FileTypeChoices = [ove] })
@@ -473,17 +485,19 @@ internal sealed partial class Workspace : Window
         return item.TryGetLocalPath() ?? throw new IOException(Labels.LocalOnly);
     }
 
-    private async void Pick(Operation op)
+    private async void Pick(Operation op, Guid? trackId = null)
     {
         if (picking) return;
         picking = true;
         menu.IsEnabled = shellBody.IsEnabled = false;
         try
         {
-            if (op is Operation.Save or Operation.Import) EnsureApplied();
+            if (op is Operation.Save or Operation.Import or Operation.ImportCaptions or Operation.ExportCaptions) EnsureApplied();
             string? path = await chooseFile(op);
             if (path == null) return;
             if (op == Operation.Library) await LoadLibrary(path);
+            else if (op is Operation.ImportCaptions or Operation.ExportCaptions)
+                await TransferCaptions(path, trackId);
             else FileAction(op, path);
         }
         catch (Exception error) { status.Text = error.Message; }

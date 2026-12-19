@@ -11,6 +11,21 @@ internal static class CaptionChecks
         var empty = session.ReadCaptions(seq);
         var pair = empty.AddTrack("字幕", "zh-Hans", 1).AddTrack("English", "en")
             .Insert(0, 0, 15, "A 上方").Insert(1, 0, 30, "B Bottom");
+        var format = new Sequence(seq, "Captions", 640, 360, new(30000, 1001));
+        foreach (string ext in new[] { "srt", "vtt", "ass" })
+        {
+            string text = pair.SerializeSubtitles(1, ext, format);
+            if (ext == "srt" && !text.Contains("00:00:00,000 --> 00:00:01,001"))
+                throw new Exception("Wrong SRT timebase");
+            var preview = pair.PreviewSubtitles(System.Text.Encoding.UTF8.GetBytes(text), ext, format.FrameRate);
+            if (preview.Document.Tracks.Count != 3 || preview.Document.Tracks[2].Cues.Single() is not
+                { Start: 0, End: 30, Text: "B Bottom" } || (preview.Warnings.Length == 0) != (ext == "srt"))
+                throw new Exception($"Bad {ext} preview");
+        }
+        try { empty.PreviewSubtitles([255], "vtt", format.FrameRate); throw new Exception("Invalid UTF-8"); }
+        catch (InvalidDataException) { }
+        try { pair.SerializeSubtitles(2, "srt", format); throw new Exception("Invalid track"); }
+        catch (InvalidDataException) { }
         long before = EditHistory.Position;
         session.ReplaceCaptions(seq, empty, pair);
         try { session.ReplaceCaptions(seq, empty, pair); throw new Exception("Stale overwrite"); }

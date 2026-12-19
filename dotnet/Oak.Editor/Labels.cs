@@ -58,6 +58,9 @@ internal static class Labels
     public static string InputPort => Chinese ? "连接到此输入" : "Connect to input";
     public static string ConnectHint => Chinese ? "先点输出，再点目标输入。点击连线上的 × 可断开。" : "Select an output then an input. Click × on a wire to disconnect.";
     public static string Captions => Chinese ? "字幕" : "Captions";
+    public static string ImportCaptions => Chinese ? "导入字幕" : "Import subtitles";
+    public static string ExportCaptions => Chinese ? "导出此轨字幕" : "Export subtitle track";
+    public static string SubtitleExport => Chinese ? "另存为新的 SRT、VTT 或 ASS 文件" : "Save to a new SRT, VTT or ASS file";
     public static string AddCaptionTrack => Chinese ? "新建字幕轨" : "Add caption track";
     public static string StartFrame => Chinese ? "起始帧" : "Start frame";
     public static string FrameCount => Chinese ? "持续帧数" : "Frames";
