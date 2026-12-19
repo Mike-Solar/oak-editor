@@ -112,7 +112,7 @@ python3 test-playback.py
 
 使用 Quercus 迁移分支的 7f50222 或兼容构建。项目库测试只创建临时数据库。已有数据库的 IsLibrary 检查只读，OpenLibraryProject 通过指定路径和项目 UUID 打开工作副本，底层存储可能升级数据库。保留原始文件与 WAL 的一致备份。尚未将现有用户库切换到新程序。
 
-SDK 的 verify.sh 生成 C 和 NativeAOT 两边的布局输出并逐行比较，覆盖 92 项尺寸和偏移。测试验证解码器关闭后帧仍可读、读取期间并发释放、非顺序定位、中文路径、导入、订阅取消、失败不重试和序列属性的单步撤销与重做。属性编辑走 editor_edit，Quercus 在历史锁内记录此次修改的字段。历史栈属于进程，切换项目时必须划清边界。仍需覆盖后台任务取消、不同版本库和多工程并存。保留现有 Rust 入口。
+SDK 的 verify.sh 生成 C 和 NativeAOT 两边的布局输出并逐行比较，覆盖 105 项尺寸和偏移。测试验证解码器关闭后帧仍可读、读取期间并发释放、非顺序定位、中文路径、导入、订阅取消、失败不重试和序列属性的单步撤销与重做。属性编辑走 editor_edit，Quercus 在历史锁内记录此次修改的字段。历史栈属于进程，切换项目时必须划清边界。仍需覆盖后台任务取消、不同版本库和多工程并存。保留现有 Rust 入口。
 
 ### 播放时钟复测与 M2 恢复
 
@@ -138,7 +138,7 @@ SDK 的 verify.sh 生成 C 和 NativeAOT 两边的布局输出并逐行比较，
 cd dotnet
 ./Oak.SdkTests/verify.sh
 ./Oak.Editor/publish.sh
-env -u LD_LIBRARY_PATH ./Oak.Editor/smoke.sh 'Oak.SdkTests/artifacts/解码 🎬.mkv'
+env -u LD_LIBRARY_PATH ./Oak.Editor/smoke.sh '../Oak.SdkTests/artifacts/解码 🎬.mkv'
 ./Oak.Editor/artifacts/aot/Oak.Editor
 ```
 
@@ -180,3 +180,9 @@ env -u LD_LIBRARY_PATH ./Oak.Editor/smoke.sh 'Oak.SdkTests/artifacts/解码 🎬
 在序列查看器的画面列表中切换亮度直方图、亮度波形和矢量图。只在选择示波器时在后台分析 Quercus 渲染的预览图，排除查看器补上的黑边。直方图使用 64 个区间，波形按横向位置累计，矢量图显示 Cb、Cr 密度。sRGB 采用 BT.709 系数，PQ 采用 BT.2020 非恒定亮度系数。两者都分析全范围非线性信号，不能当作物理亮度或原片逐像素检测。直方图为非空区间至少绘制一个像素。切换显示模式保留当前帧和播放状态。
 
 SDK 测试覆盖黑白、纯红、非法值、越界信号与两组系数。窗口测试读取稀疏直方图的实际位图，核对三个模式的样本数，恢复画面后等待新的呈现回执，并在播放素材时切换序列示波器，检查音频仍有数据。
+
+### M3 多机位 SDK 和测试覆盖率
+
+* Quercus 迁移分支至少需要 b844c43。用两个不同的 FFV1 测试源创建多机位，从源序列逐轨渲染角度。比较素材、角度和节目输出的实际像素，验证切换、切割、逐步撤销重做和重新打开快照。在旧引擎中重做创建会丢失连接。C# 创建入口只接受空宿主序列和不同的视频素材，所有机位从零偏移开始。
+* 在 dotnet 目录执行 `dotnet restore Oak.UnitTests --locked-mode`、`dotnet test Oak.UnitTests -c Release --no-restore` 和 `dotnet tool restore`。独立 xUnit 测试无需显卡或 Quercus 动态库。Coverlet 版本由本地工具清单固定。在前述 SDK 与编辑器构建及原生测试完成后，保留 QUERCUS_LIB 和 Src 环境变量，执行 `./coverage.sh`。需要 Linux x64、隔离 KWin 和 PipeWire 环境。
+* 每轮先清空旧报告，按单元、SDK、多机位、音频、窗口、音画联动逐步合并托管 Release 的分支命中。最终 JSON 和 Cobertura 位于 dotnet/artifacts/coverage/total.*。统计 Oak.Application、Quercus.NET 和 Oak.Editor，排除测试程序集和窗口内的测试驱动 WorkspaceChecks.cs。快捷键测试注入文件选择结果，覆盖命令分派和取消路径，系统对话框仍需真机测试。NativeAOT、原生引擎、Wayland 补丁和独立验证程序不计入该百分比。

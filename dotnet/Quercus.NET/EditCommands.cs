@@ -65,7 +65,7 @@ public sealed unsafe partial class EditorSession
     private QuercusEditResult RunEdit(EditOperation op, QuercusEditParams parameters, string text)
     {
         CheckAccess();
-        if (op is not (EditOperation.SetSequenceParameters or EditOperation.PlaceFootageClip or EditOperation.PlaceFootageClipsLinked)) ArgumentException.ThrowIfNullOrWhiteSpace(text);
+        if (op is not (EditOperation.SetSequenceParameters or EditOperation.PlaceFootageClip or EditOperation.PlaceFootageClipsLinked or EditOperation.SwitchMulticam)) ArgumentException.ThrowIfNullOrWhiteSpace(text);
         var bytes = Utf8.GetBytes(text);
         Span<byte> error = stackalloc byte[1024];
         error.Clear();

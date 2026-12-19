@@ -42,7 +42,14 @@ public sealed unsafe partial class EditorSession
     /// supports a single active project color pipeline. A running native render
     /// retains the project, and cancellation suppresses delivery of its result.</summary>
     public Task<DisplayFrame> RenderAsync(ulong viewer, Rational time, int width, int height,
-        CancellationToken cancel = default)
+        CancellationToken cancel = default) => RenderAsync(viewer, null, time, width, height, cancel);
+
+    public Task<DisplayFrame> RenderAngleAsync(Multicam camera, Angle angle, Rational time,
+        int width, int height, CancellationToken cancel = default) =>
+        RenderAsync(camera.SourceSequence, angle.Track, time, width, height, cancel);
+
+    private Task<DisplayFrame> RenderAsync(ulong viewer, ulong? track, Rational time, int width, int height,
+        CancellationToken cancel)
     {
         CheckAccess();
         if (Native.node_id_is_valid(viewer) == 0 || time.Denominator <= 0 || time.Numerator < 0)
@@ -76,7 +83,9 @@ public sealed unsafe partial class EditorSession
                     var pixels = new float[checked(width * height * 4)];
                     fixed (float* data = pixels)
                     {
-                        if (Native.render_frame_f32(reference, viewer, time, width, height, data,
+                        if (track is ulong source)
+                            RenderTrack(reference, viewer, source, time, width, height, data, cancel);
+                        else if (Native.render_frame_f32(reference, viewer, time, width, height, data,
                             (nuint)pixels.Length) != pixels.Length) throw new InvalidDataException("Render failed");
                         cancel.ThrowIfCancellationRequested();
                         fixed (byte* output = "bt2020"u8, curve = "pq"u8)

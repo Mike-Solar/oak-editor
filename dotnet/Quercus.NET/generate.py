@@ -9,6 +9,8 @@ editor_new editor_open editor_save editor_release editor_project
 editor_save_to_bytes project_load_from_bytes editor_from_project_handle
 editor_marker_count editor_marker_name_at project_filename project_modified
 editor_current_sequence editor_set_current_sequence
+editor_multicam_clip_at editor_multicam_state editor_multicam_grid editor_multicam_source_track editor_multicam_source_name
+task_video_render_track task_take_video video_buffer_info video_buffer_copy_bytes video_buffer_release
 storage_is_sqlite_library editor_open_project_from_library_uri storage_library_create storage_library_count
 storage_library_list_json storage_close_sqlite_copy
 project_release project_node_count project_node_at project_root folder_child_count folder_child_at node_label node_id_is_valid
@@ -29,6 +31,8 @@ codec_frame_channel_count codec_frame_linesize_bytes codec_frame_allocated_size
 codec_frame_data codec_frame_release
 """.split()
 types = {
+    "VideoFrameInfo*": "VideoFrameInfo*", "FrameOrigin": "int", "VideoPixelFormat": "int",
+    "RawMulticamState*": "RawMulticamState*",
     "AudioBlockInfo*": "AudioBlockInfo*", "double*": "double*",
     "float*": "float*", "StreamVideoParams*": "StreamVideoParams*",
     "uint8_t": "byte", "int64_t": "long", "double": "double",
@@ -82,7 +86,7 @@ for name in functions:
         kind, arg = param.removeprefix("const ").rsplit(" ", 1)
         cs = types[kind]
         # editor_from_project_handle consumes its argument, not a borrowed SafeHandle.
-        if cs == "nint" and not name.endswith("_release") and name not in ("editor_from_project_handle", "audio_buffer_info", "audio_buffer_copy_samples"):
+        if cs == "nint" and not name.endswith("_release") and name not in ("editor_from_project_handle", "audio_buffer_info", "audio_buffer_copy_samples", "video_buffer_info", "video_buffer_copy_bytes"):
             cs = {"session": "DecoderHandle" if name.startswith("codec_") else "SessionHandle",
                   "project": "ProjectHandle", "this_": "FrameHandle",
                   "p": "OptionsHandle", "params": "OptionsHandle"}[arg]

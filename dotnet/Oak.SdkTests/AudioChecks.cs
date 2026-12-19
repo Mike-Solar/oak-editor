@@ -20,6 +20,22 @@ internal static class AudioChecks
         if (Environment.GetEnvironmentVariable("OAK_TEST_OUTPUT") == "private")
         {
             using var output = new AudioOutput();
+            try { using var duplicate = new AudioOutput(); throw new Exception("Two output owners"); }
+            catch (InvalidOperationException) { }
+            foreach (int size in new[] { 0, 1, 3 })
+            {
+                try { output.Push(new float[size]); throw new Exception("Partial stereo frame"); }
+                catch (ArgumentException) { }
+            }
+            Exception? wrongThread = null;
+            var worker = new Thread(() =>
+            {
+                try { output.Stop(); }
+                catch (Exception error) { wrongThread = error; }
+            });
+            worker.Start();
+            worker.Join();
+            if (wrongThread is not InvalidOperationException) throw new Exception("Wrong output owner");
             output.Stop();
             output.Push(source);
             output.Push(mix);
@@ -28,6 +44,9 @@ internal static class AudioChecks
             if (output.Seconds < 0.19 || output.QueuedFrames != 0) throw new Exception("No device clock");
             output.Stop();
             if (output.QueuedFrames != 0 || output.Seconds >= 0) throw new Exception("Output did not stop");
+            output.Dispose();
+            try { _ = output.Seconds; throw new Exception("Disposed clock"); }
+            catch (ObjectDisposedException) { }
         }
         EditHistory.Clear();
     }

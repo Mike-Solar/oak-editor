@@ -4,6 +4,7 @@ using System.Runtime.InteropServices;
 
 if (args is ["--layout"]) { Layout.Print(); return; }
 if (args is ["--audio", var audioFile]) { AudioChecks.Run(Path.GetFullPath(audioFile)); return; }
+if (args is ["--angles", var firstAngle, var secondAngle]) { CameraChecks.Run(firstAngle, secondAngle); return; }
 
 static void Expect<T>(Action action) where T : Exception
 {
@@ -60,6 +61,7 @@ try
 finally { dir.Delete(true); }
 
 if (args is not [var fixture, ..]) throw new ArgumentException("Expected a three-frame test clip");
+BoundaryChecks.Run(Path.GetFullPath(fixture));
 if (args.Length == 2)
 {
     using var multi = EditorSession.Create();
@@ -306,6 +308,7 @@ try
     if (journal.Tick()) throw new Exception("Unchanged project rewritten");
     editor.AddMarker(new Rational(1, 1), "恢复点");
     if (!journal.Tick()) throw new Exception("Missed marker");
+    Expect<ArgumentException>(() => journal.SaveCopy(copy + ".txt"));
     journal.SaveCopy(copy);
     byte[] saved = File.ReadAllBytes(copy);
     editor.AddMarker(new Rational(2, 1), "副本之后");
@@ -388,6 +391,8 @@ try
         clean.Create(format);
         clean.Flush();
         clean.SaveCopy(Path.Combine(root, "干净.ove"));
+        if (clean.Tick() || clean.Flush()) throw new Exception("Clean copy should not be checkpointed");
+        clean.Dispose();
     }
     if (RecoveryJournal.Find(root).Single() != lastCheckpoint) throw new Exception("Clean close isolation");
     Console.WriteLine("PASS: document boundary, media, error checkpoint, close and reopen");

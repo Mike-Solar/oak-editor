@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# Managed Release instrumentation. NativeAOT smoke checks run separately.
+set -euo pipefail
+: "${QUERCUS_LIB:?Set QUERCUS_LIB to the migration build}"
+: "${Src:?Set Src to the prepared Avalonia source directory}"
+QUERCUS_LIB=$(realpath -e "$QUERCUS_LIB")
+Src=$(realpath -e "$Src")
+export QUERCUS_LIB Src
+cd "$(dirname "$0")"
+export DOTNET_ROLL_FORWARD=Major LD_LIBRARY_PATH="$QUERCUS_LIB${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+ulimit -c 0
+out="$PWD/artifacts/coverage"
+mkdir -p "$out"
+for stage in unit sdk cameras audio windows total; do
+    rm -f -- "$out/$stage.json" "$out/$stage.cobertura.xml"
+done
+bin=bin/Release/net10.0/linux-x64
+sdk="Oak.SdkTests/$bin/Oak.SdkTests"
+editor="Oak.Editor/$bin/Oak.Editor"
+fixture="Oak.SdkTests/artifacts/解码 🎬.mkv"
+for media in "$fixture" Oak.SdkTests/artifacts/{multivideo,other}.mkv; do
+    test -s "$media" || { echo 'Run Oak.SdkTests/verify.sh first'; exit 1; }
+done
+dotnet build Oak.UnitTests -c Release --no-restore
+dotnet build Oak.SdkTests -c Release -r linux-x64 --no-restore
+dotnet build Oak.Editor -c Release -r linux-x64 -p:Src="$Src" --no-restore
+install -m 755 Oak.Editor/artifacts/aot/liboakgpu.so "Oak.Editor/$bin/"
+previous=()
+measure() {
+    local name=$1 assembly=$2 target=$3 args=$4
+    dotnet tool run coverlet "$assembly.dll" --target "$target" --targetargs "$args" \
+        --include-test-assembly --include '[Oak.Application]*' --include '[Quercus.NET]*' \
+        --include '[Oak.Editor]*' --exclude-by-file '**/WorkspaceChecks.cs' \
+        --format json --format cobertura --output "$out/$name" "${previous[@]}"
+    test -s "$out/$name.json" && test -s "$out/$name.cobertura.xml" || exit 1
+    previous=(--merge-with "$out/$name.json")
+}
+measure unit Oak.UnitTests/bin/Release/net10.0/Oak.UnitTests dotnet 'test Oak.UnitTests -c Release --no-build'
+measure sdk "$sdk" "$sdk" "\"$fixture\" Oak.SdkTests/artifacts/multivideo.mkv"
+measure cameras "$sdk" "$sdk" "--angles \"$fixture\" Oak.SdkTests/artifacts/other.mkv"
+measure audio "$sdk" bash "Oak.SdkTests/audio-test.sh $bin/Oak.SdkTests"
+measure windows "$editor" bash "Oak.Editor/smoke.sh \"../$fixture\" $bin/Oak.Editor"
+measure total "$editor" bash "Oak.SdkTests/audio-test.sh --editor ../$editor"

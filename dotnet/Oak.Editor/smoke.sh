@@ -2,6 +2,12 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 media=$(realpath "${1:?provide a test video}")
+export editor="${2:-artifacts/aot/Oak.Editor}"
+if [[ $# -gt 1 ]]; then
+    export test_lib="${QUERCUS_LIB:?Missing managed test library}/libquercus_engine.so"
+else
+    export test_lib=artifacts/aot/libquercus_engine.so
+fi
 unset DISPLAY WAYLAND_SOCKET SESSION_MANAGER
 runtime=$(mktemp -d)
 export XDG_RUNTIME_DIR="$runtime" XDG_CONFIG_HOME="$runtime/config" XDG_DATA_HOME="$runtime/data"
@@ -14,7 +20,7 @@ import ctypes as c
 import os
 from pathlib import Path
 
-lib = c.CDLL(str(Path("artifacts/aot/libquercus_engine.so").resolve()))
+lib = c.CDLL(str(Path(os.environ["test_lib"]).resolve()))
 create = lib.quercus_storage_library_create
 create.argtypes = [c.c_char_p, c.c_size_t, c.c_char_p, c.c_size_t, c.c_void_p, c.c_size_t]
 create.restype = c.c_int
@@ -41,7 +47,7 @@ test -S "$runtime/$WAYLAND_DISPLAY"
 for input in "$1" recover library; do
     language=en_US.UTF-8
     if [[ $input == recover ]]; then language=zh_CN.UTF-8; fi
-    timeout 25 env LC_ALL="$language" PATH=/nonexistent DOTNET_ROOT=/nonexistent artifacts/aot/Oak.Editor --smoke "$input" >artifacts/editor.log 2>&1 || { tail -30 artifacts/editor.log; exit 1; }
+    timeout 25 env LC_ALL="$language" PATH=/nonexistent DOTNET_ROOT=/nonexistent "$editor" --smoke "$input" >artifacts/editor.log 2>&1 || { tail -30 artifacts/editor.log; exit 1; }
     grep -x "UI_LANG=${language:0:2}" artifacts/editor.log
     if [[ "$input" == "$1" ]]; then
         if [[ -n ${OAK_LAYOUT_CAPTURE:-} ]]; then python3 check-layout.py "$OAK_LAYOUT_CAPTURE"; fi

@@ -100,10 +100,7 @@ public sealed unsafe class VideoFrame : IDisposable
             Width = Native.codec_frame_width(frame);
             Height = Native.codec_frame_height(frame);
             StrideBytes = Native.codec_frame_linesize_bytes(frame);
-            if (Width <= 0 || Height <= 0 || StrideBytes < checked(Width * 16) ||
-                StrideBytes % sizeof(float) != 0 ||
-                Native.codec_frame_allocated_size(frame) < (nuint)checked(StrideBytes * Height))
-                throw new InvalidDataException("Inconsistent frame geometry");
+            BufferShape.Decoded(Width, Height, StrideBytes, Native.codec_frame_allocated_size(frame));
             data = Native.codec_frame_data(frame);
             if (data == null) throw new InvalidDataException("Missing CPU pixels");
         }

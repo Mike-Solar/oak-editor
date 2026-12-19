@@ -25,6 +25,29 @@ public enum EditOperation : uint
     MarkerAdd = 38,
     PlaceFootageClip = 14,
     PlaceFootageClipsLinked = 18,
+    CreateMulticamSequence = 73,
+    SwitchMulticam = 72,
+}
+
+[StructLayout(LayoutKind.Sequential)]
+internal unsafe struct VideoFrameInfo
+{
+    internal int @width;
+    internal int @height;
+    internal int @linesize;
+    internal int @origin;
+    internal int @pixel_format;
+    internal nuint @byte_count;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+internal unsafe struct RawMulticamState
+{
+    internal ulong @sequence;
+    internal ulong @multicam;
+    internal ulong @clip;
+    internal int @source_count;
+    internal int @current_source;
 }
 
 [StructLayout(LayoutKind.Sequential)]
@@ -186,6 +209,26 @@ internal static unsafe partial class Native
     internal static partial ulong editor_current_sequence(SessionHandle session);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_editor_set_current_sequence")]
     internal static partial byte editor_set_current_sequence(SessionHandle session, ulong id);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_editor_multicam_clip_at")]
+    internal static partial ulong editor_multicam_clip_at(SessionHandle session, ulong sequence, Rational time);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_editor_multicam_state")]
+    internal static partial byte editor_multicam_state(SessionHandle session, ulong clip, RawMulticamState* @out);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_editor_multicam_grid")]
+    internal static partial byte editor_multicam_grid(int source_count, int* rows, int* cols);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_editor_multicam_source_track")]
+    internal static partial ulong editor_multicam_source_track(SessionHandle session, ulong multicam, int source);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_editor_multicam_source_name")]
+    internal static partial int editor_multicam_source_name(SessionHandle session, ulong multicam, int source, byte* buf, nuint buf_len);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_task_video_render_track")]
+    internal static partial ulong task_video_render_track(ProjectHandle project, ulong viewer, ulong track, Rational time, int width, int height, int pixel_format);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_task_take_video")]
+    internal static partial nint task_take_video(ulong id);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_video_buffer_info")]
+    internal static partial byte video_buffer_info(nint frame, VideoFrameInfo* @out);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_video_buffer_copy_bytes")]
+    internal static partial nuint video_buffer_copy_bytes(nint frame, byte* dst, nuint capacity);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_video_buffer_release")]
+    internal static partial void video_buffer_release(nint frame);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_storage_is_sqlite_library")]
     internal static partial byte storage_is_sqlite_library(byte* path, nuint path_len);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_editor_open_project_from_library_uri")]

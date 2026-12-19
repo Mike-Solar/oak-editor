@@ -26,3 +26,6 @@ ffmpeg -nostdin -v error -f lavfi -i "nullsrc=s=64x32:r=30,format=gbrp10le,geq=r
 ffmpeg -nostdin -v error -i artifacts/raw.mkv -c copy -color_primaries bt2020 -color_trc smpte2084 -y "$fixture"
 ffmpeg -nostdin -v error -i "$fixture" -stream_loop 1 -i "$fixture" -map 0:v:0 -map 1:v:0 -c copy -y artifacts/multivideo.mkv
 timeout 35 artifacts/aot/Oak.SdkTests "$fixture" artifacts/multivideo.mkv
+ffmpeg -v error -nostdin -f lavfi -i "nullsrc=s=64x32:r=30,format=gbrp10le,geq=r='X+N*24+480':g='Y':b='X'" \
+    -frames:v 3 -c:v ffv1 -color_range pc -colorspace rgb -color_primaries bt2020 -color_trc smpte2084 -y artifacts/other.mkv
+timeout 35 artifacts/aot/Oak.SdkTests --angles "$fixture" artifacts/other.mkv

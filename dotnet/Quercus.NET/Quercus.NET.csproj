@@ -8,5 +8,6 @@
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Oak.SdkTests" />
+    <InternalsVisibleTo Include="Oak.UnitTests" />
   </ItemGroup>
 </Project>

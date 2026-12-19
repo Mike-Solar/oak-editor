@@ -37,9 +37,9 @@ public sealed unsafe partial class EditorSession
                     try
                     {
                         AudioBlockInfo info;
-                        if (Native.audio_buffer_info(audio, &info) == 0 || info.sample_rate != 48000 ||
-                            info.channel_count != 2 || info.channel_layout != 3 || info.sample_count != (nuint)frames * 2)
-                            throw new InvalidDataException("Unexpected audio block shape");
+                        if (Native.audio_buffer_info(audio, &info) == 0)
+                            throw new InvalidDataException("Missing audio descriptor");
+                        BufferShape.Audio(info, frames);
                         var samples = new float[frames * 2];
                         fixed (float* data = samples)
                             if (Native.audio_buffer_copy_samples(audio, data, info.sample_count) != info.sample_count)
