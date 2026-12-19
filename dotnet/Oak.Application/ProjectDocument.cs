@@ -161,6 +161,13 @@ public sealed class ProjectDocument : IDisposable
     }
 
     public EffectGraph Graph(ulong sequence, ulong clip) => session.Graph(sequence, clip);
+    public IReadOnlyList<EffectParameter> Parameters(EffectGraph graph, ulong node) => session.Parameters(graph, node);
+    public void SetParameter(EffectGraph graph, ulong node, EffectParameter field, string text,
+        Rational? time = null, CurveMode mode = CurveMode.Linear) =>
+        Change(() => session.SetParameter(graph, node, field.Id, field.Element, text, time, mode));
+    public void RemoveKey(EffectGraph graph, ulong node, EffectParameter field, Rational time) =>
+        Change(() => session.RemoveKey(graph, node, field.Id, field.Element, time));
+
     public void InsertEffect(EffectGraph graph, string type) => Change(() => session.InsertEffect(graph, type));
     public void ChangeEffect(EffectGraph graph, ulong id, EditOperation op, int index = 0, bool enabled = true) =>
         Change(() => session.ChangeEffect(graph, id, op, index, enabled));

@@ -16,6 +16,31 @@ internal static class GraphChecks
         {
             ulong node = editor.InsertEffect(Read(), type.Id);
             if (!Read().Effects.Contains(node)) throw new Exception("Missing inserted effect " + type.Id);
+            var parameters = editor.Parameters(Read(), node);
+            if (type.Name == "OCIO LUT")
+            {
+                var file = parameters.Single(f => f.Id == "lut_file_in");
+                const string sample = "测试 🎬/路径.cube";
+                editor.SetParameter(Read(), node, file.Id, file.Element, sample);
+                if (editor.Parameters(Read(), node).Single(f => f.Id == file.Id).Value != sample)
+                    throw new Exception("LUT path changed");
+                var folder = Directory.CreateTempSubdirectory();
+                try
+                {
+                    string saved = Path.Combine(folder.FullName, "lut.ove");
+                    editor.Save(saved);
+                    using var copy = EditorSession.Open(saved);
+                    var s = copy.VideoSequences().Single().Id;
+                    var c = copy.Tracks(s).Single(t => t.Media == TrackMedia.Video && t.Blocks.Count > 0).Blocks[0].Id;
+                    var view = copy.Graph(s, c);
+                    if (copy.Parameters(view, view.Effects.Single()).Single(f => f.Id == file.Id).Value != sample)
+                        throw new Exception("Reopen LUT path");
+                }
+                finally { folder.Delete(true); }
+                EditHistory.Undo();
+                if (editor.Parameters(Read(), node).Single(f => f.Id == file.Id).Value != file.Value)
+                    throw new Exception("LUT undo");
+            }
             EditHistory.Undo();
         }
         var graph = Read();
@@ -28,6 +53,40 @@ internal static class GraphChecks
         if (graph.Effects.Single() != effect) throw new Exception("Footage in effect stack");
         try { editor.ChangeEffect(graph, source, EditOperation.EffectRemove); throw new Exception("Removed source"); }
         catch (ArgumentException) {}
+        EffectParameter Opacity() => editor.Parameters(Read(), effect).Single(f => f.Id == "opacity_in");
+        var alpha = Opacity();
+        editor.SetParameter(graph, effect, alpha.Id, alpha.Element, "0.3");
+        if (Opacity().Value != "0.3") throw new Exception("Parameter edit");
+        EditHistory.Undo();
+        if (Opacity().Value != alpha.Value) throw new Exception("Parameter undo");
+        var zero = new Rational(0, 1);
+        var last = new Rational(2, 3);
+        editor.SetParameter(Read(), effect, alpha.Id, alpha.Element, "0", zero);
+        editor.SetParameter(Read(), effect, alpha.Id, alpha.Element, "1", last);
+        if (Opacity().Keys.Count != 2) throw new Exception("Missing keys");
+        float Pixel(Rational time) => editor.RenderAsync(seq, time, 64, 32).GetAwaiter().GetResult().Pixels.Span[3];
+        float start = Pixel(zero), middle = Pixel(new(1, 3)), end = Pixel(last);
+        Console.WriteLine($"OPACITY {start} {middle} {end}");
+        if (!float.IsFinite(start) || !float.IsFinite(middle) || !float.IsFinite(end) ||
+            Math.Abs(start) > .01 || Math.Abs(middle - .5) > .01 || Math.Abs(end - 1) > .01)
+            throw new Exception("Wrong opacity interpolation");
+        try
+        {
+            editor.SetParameter(Read(), effect, alpha.Id, alpha.Element, "1", new(1, long.MaxValue));
+            throw new Exception("Rounded key time");
+        }
+        catch (ArgumentOutOfRangeException) {}
+        editor.SetParameter(Read(), effect, alpha.Id, alpha.Element, "0.25", new(4, 6));
+        if (Opacity().Keys.Count != 2 || Opacity().Keys.Last().Value != "0.25")
+            throw new Exception("Duplicate key");
+        EditHistory.Undo();
+        editor.RemoveKey(Read(), effect, alpha.Id, alpha.Element, new(4, 6));
+        if (Opacity().Keys.Count != 1) throw new Exception("Remove key");
+        EditHistory.Undo();
+        if (Opacity().Keys.Count != 2) throw new Exception("Undo remove key");
+        EditHistory.Undo();
+        EditHistory.Undo();
+        graph = Read();
         var second = editor.InsertEffect(graph,"org.olivevideoeditor.Olive.opacity");
         editor.ChangeEffect(Read(),second,EditOperation.EffectMove,0);
         if (!Read().Effects.SequenceEqual(new[] { second, effect })) throw new Exception("Effect order");

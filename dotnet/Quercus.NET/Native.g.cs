@@ -41,6 +41,46 @@ public enum EditOperation : uint
     EffectSetEnabled = 57,
     Connect = 43,
     Disconnect = 44,
+    SetNodeStandardValue = 58,
+    SetNodeTextValue = 63,
+    UpsertNodeKeyframe = 59,
+    RemoveNodeKeyframe = 60,
+}
+
+[StructLayout(LayoutKind.Sequential)]
+internal unsafe struct ValueRaw
+{
+    internal byte @has_pod;
+    internal NodeValue @pod;
+    internal byte @has_text;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+internal unsafe struct KeyframeRaw
+{
+    internal Rational @time;
+    internal ValueRaw @value;
+    internal int @interpolation;
+    internal double @bezier_in_x;
+    internal double @bezier_in_y;
+    internal double @bezier_out_x;
+    internal double @bezier_out_y;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+internal unsafe struct PropertyRaw
+{
+    internal ValueRaw @value;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+internal unsafe struct ParamRaw
+{
+    internal int @value_type;
+    internal uint @flags;
+    internal int @property_count;
+    internal int @value_count;
+    internal int @track_count;
 }
 
 [StructLayout(LayoutKind.Sequential)]
@@ -334,6 +374,34 @@ internal static unsafe partial class Native
     internal static partial int effect_factory_name_at(int index, byte* buf, nuint buf_len);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_effect_factory_type_id_at")]
     internal static partial int effect_factory_type_id_at(int index, byte* buf, nuint buf_len);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_editor_params_snapshot")]
+    internal static partial nint editor_params_snapshot(SessionHandle session, ulong node);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_editor_params_release")]
+    internal static partial void editor_params_release(nint @params);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_editor_params_count")]
+    internal static partial int editor_params_count(ParamHandle @params);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_editor_params_at")]
+    internal static partial byte editor_params_at(ParamHandle @params, int index, ParamRaw* @out);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_editor_params_input_at")]
+    internal static partial int editor_params_input_at(ParamHandle @params, int index, byte* buf, nuint len);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_editor_params_label_at")]
+    internal static partial int editor_params_label_at(ParamHandle @params, int index, byte* buf, nuint len);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_editor_params_value_element_at")]
+    internal static partial int editor_params_value_element_at(ParamHandle @params, int param, int index);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_editor_params_value_at")]
+    internal static partial byte editor_params_value_at(ParamHandle @params, int param, int element, ValueRaw* @out);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_editor_params_value_text_at")]
+    internal static partial int editor_params_value_text_at(ParamHandle @params, int param, int element, byte* buf, nuint len);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_editor_params_keyframe_count")]
+    internal static partial int editor_params_keyframe_count(ParamHandle @params, int param, int element);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_editor_params_keyframe_at")]
+    internal static partial byte editor_params_keyframe_at(ParamHandle @params, int param, int element, int index, KeyframeRaw* @out);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_editor_params_property_at")]
+    internal static partial byte editor_params_property_at(ParamHandle @params, int param, int property, PropertyRaw* @out);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_editor_params_property_key_at")]
+    internal static partial int editor_params_property_key_at(ParamHandle @params, int param, int property, byte* buf, nuint len);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_editor_params_property_text_at")]
+    internal static partial int editor_params_property_text_at(ParamHandle @params, int param, int property, byte* buf, nuint len);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_editor_new")]
     internal static partial nint editor_new();
     [LibraryImport("quercus_engine", EntryPoint = "quercus_editor_open")]

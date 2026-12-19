@@ -48,7 +48,7 @@ int main(int argc, char **argv) {
                            "cancel-drag", "escape", "single", "overlap", "reject",
                            "trim-head", "trim-drop", "trim-undo", "trim-tail", "trim-end", "tail-undo",
                            "effect-drag", "effect-drop", "graph-drag", "graph-drop",
-                           "wire-cut", "wire-output", "wire-input", "wire-undo"};
+                           "parameter-jump", "wire-cut", "wire-output", "wire-input", "wire-undo"};
     for (size_t i = 0; i < sizeof steps / sizeof *steps; ++i) {
         const char *step = steps[i];
         if (!point(step) || wl_display_roundtrip(display) < 0) return 6;
@@ -77,7 +77,7 @@ int main(int argc, char **argv) {
             }
             org_kde_kwin_fake_input_button(input, BTN_LEFT, WL_POINTER_BUTTON_STATE_RELEASED);
         } else if (!strcmp(step, "target") || !strcmp(step, "ruler") || !strcmp(step, "select") ||
-                   !strcmp(step, "wire-cut") || !strcmp(step, "wire-output") || !strcmp(step, "wire-input") ||
+                   !strcmp(step, "parameter-jump") || !strcmp(step, "wire-cut") || !strcmp(step, "wire-output") || !strcmp(step, "wire-input") ||
                    !strcmp(step, "extend") || !strcmp(step, "single")) {
             if (!strcmp(step, "extend") || !strcmp(step, "single")) org_kde_kwin_fake_input_keyboard_key(input, KEY_LEFTCTRL, WL_KEYBOARD_KEY_STATE_PRESSED);
             org_kde_kwin_fake_input_button(input, BTN_LEFT, WL_POINTER_BUTTON_STATE_PRESSED);

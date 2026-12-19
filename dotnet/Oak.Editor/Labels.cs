@@ -10,6 +10,11 @@ internal static class Labels
     public static string DisableProxy => Chinese ? "停用代理" : "Disable proxy";
     public static string ProxyReady => Chinese ? "代理已就绪" : "Proxy ready";
     public static string ProxyCancelled => Chinese ? "已取消代理转码" : "Proxy encoding cancelled";
+    public static string EditParameters => Chinese ? "在检查器中编辑参数" : "Edit parameters in inspector";
+    public static string MediaTime => Chinese ? "素材时间（秒，分数）" : "Media time (fractional seconds)";
+    public static string SetKey => Chinese ? "写入关键帧" : "Set keyframe";
+    public static string DeleteKey => Chinese ? "删除关键帧" : "Remove keyframe";
+    public static string[] Curves => Chinese ? ["保持", "线性", "贝塞尔"] : ["Hold", "Linear", "Bezier"];
     public static string Effects => Chinese ? "视频效果" : "Effects";
     public static string Nodes => Chinese ? "节点编辑器" : "Node editor";
     public static string ChooseClip => Chinese ? "请在时间轴选择一个视频片段" : "Select a video clip in the timeline";

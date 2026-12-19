@@ -34,7 +34,15 @@ internal sealed partial class Workspace
             }, x, top);
             var name = new TextBlock { Text = node.Label, Width = width - 28, TextTrimming = TextTrimming.CharacterEllipsis };
             ToolTip.SetTip(name, node.Type);
-            Place(name, x + 14, top + 10);
+            if (view.Effects.Contains(node.Id))
+            {
+                var jump = ActionButton(node.Label + "  ↗", () => JumpToParameters(node.Id), Labels.EditParameters);
+                jump.MaxWidth = width - 16;
+                jump.Height = 26;
+                jump.Padding = new Thickness(4, 0);
+                Place(jump, x + 8, top + 4);
+            }
+            else Place(name, x + 14, top + 10);
             if (node.HasOutput && node.Id != view.Clip)
             {
                 var port = new Button { Content = "▶", Width = 32, Height = 28,

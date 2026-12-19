@@ -488,6 +488,28 @@ internal sealed partial class Workspace
         await Task.Delay(180);
         await Step("graph-drag", opacity, new(12, 12), () => opacity.IsPressed);
         await Step("graph-drop", graphScroll, new(120, 120), () => graph?.Effects.Count == 2);
+        var edited = graph!.Effects[1];
+        var jump = nodeCanvas.Children.OfType<Button>().Last(b => Equals(ToolTip.GetTip(b), Labels.EditParameters));
+        this.right.Select(1);
+        await Step("parameter-jump", jump, new(15, 12), () =>
+            parameterTargets[edited].IsEffectivelyVisible && parameterTargets[edited].IsFocused);
+        EffectParameter Opacity() => document.Parameters(graph!, edited).Single(p => p.Id == "opacity_in");
+        Button ParameterButton(string hint) => effectStack.GetVisualDescendants().OfType<Button>()
+            .Last(b => Equals(ToolTip.GetTip(b), hint));
+        void Click(Button button) => button.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        ((TextBox)parameterTargets[edited]).Text = "NaN";
+        Click(ParameterButton(Labels.Apply));
+        if (Opacity().Value != "1") throw new Exception("Accepted NaN");
+        ((TextBox)parameterTargets[edited]).Text = "0.4";
+        Click(ParameterButton(Labels.Apply));
+        UpdateLayout();
+        if (Opacity().Value != "0.4") throw new Exception($"Apply opacity {status.Text}");
+        Click(ParameterButton(Labels.SetKey));
+        UpdateLayout();
+        if (Opacity().Keys.Single().Value != "0.4") throw new Exception("Write key");
+        Click(ParameterButton(Labels.DeleteKey));
+        UpdateLayout();
+        if (Opacity().Keys.Count != 0) throw new Exception("Delete key");
         var wire = graph!.Edges.Single(e => e.To == graph.Clip);
         var ids = graph.Nodes.Select(n => n.Id).Order().ToArray();
         Button Port(object tag) => nodeCanvas.Children.OfType<Button>().Single(b => Equals(b.Tag, tag));

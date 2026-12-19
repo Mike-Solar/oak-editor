@@ -30,6 +30,7 @@ internal sealed partial class Workspace
         outputNode = null;
         outputButton = null;
         effectStack.Children.Clear();
+        parameterTargets.Clear();
         nodeCanvas.Children.Clear();
         nodeCanvas.Width = 800;
         nodeCanvas.Height = 240;
@@ -51,6 +52,7 @@ internal sealed partial class Workspace
             var node = nodes[id];
             effectStack.Children.Add(new TextBlock { Text = node.Label });
             effectStack.Children.Add(EffectActions(view, node));
+            AddParameters(view, node);
         }
         var add = ActionButton("+ " + Labels.AddEffect, () => left.Select(3));
         add.IsEnabled = !view.Locked;
