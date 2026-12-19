@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 exec dbus-run-session -- bash -euo pipefail -s -- "$@" <<'SESSION'
 test -n "$DBUS_SESSION_BUS_ADDRESS"
-case ${1:-} in planes|steady|stream|cross|reconnect) ;; *) exit 2 ;; esac
+case ${1:-} in planes|steady|stream|busy|cross|reconnect|close) ;; *) exit 2 ;; esac
 if [[ $1 == planes ]]; then set -- planes xr30; else
 [[ ${2:-} =~ ^(30|60)$ && ${3:-60} =~ ^[1-9][0-9]{0,3}$ ]]
 fi
@@ -70,12 +70,35 @@ fi
 duration=16
 if [[ $1 == steady || $1 == stream ]]; then duration=${3:-60}; fi
 command=play
-if [[ $1 == stream ]]; then command=stream; fi
+unset OAK_PROBE_STALL
+if [[ $1 == stream || $1 == busy || $1 == close ]]; then command=stream; fi
+if [[ $1 == busy ]]; then export OAK_PROBE_STALL=1; fi
 debug=()
 if [[ $1 == cross ]]; then debug=(WAYLAND_DEBUG=client); fi
 env "${debug[@]}" timeout -k 5 "$((duration+15))" artifacts/aot/Oak.WaylandProbe "$command" "$2" "$duration" >"$log/client.log" 2>&1 &
 client=$!
 case $1 in
+    close)
+        sleep 4
+        js="$runtime/close.js"
+        cat > "$js" <<'JS'
+for (const w of workspace.windowList()) {
+    if (w.normalWindow && w.caption === "Oak GPU playback") w.closeWindow();
+}
+JS
+        id=$(qdbus6 org.kde.KWin /Scripting org.kde.kwin.Scripting.loadScript "$js")
+        qdbus6 org.kde.KWin "/Scripting/Script$id" org.kde.kwin.Script.run
+        status=0
+        wait "$client" || status=$?
+        client=
+        test "$status" = 2
+        if grep -q 'still attached' "$log/client.log"; then exit 1; fi
+        grep -qx 'close requested' "$log/client.log"
+        grep -Eq '^end frames=[1-9][0-9]* .*opens=1 closes=1$' "$log/client.log"
+        grep -q '^decoded=' "$log/client.log"
+        echo "PASS manual close drained playback"
+        exit 0
+        ;;
     cross)
         sleep 4
         move 1700
@@ -90,7 +113,7 @@ case $1 in
         sleep .5
         start
         ;;
-    steady|stream) ;;
+    steady|stream|busy) ;;
     *) exit 2 ;;
 esac
 wait "$client"

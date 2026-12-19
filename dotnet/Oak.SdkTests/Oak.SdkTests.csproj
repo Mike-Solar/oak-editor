@@ -9,5 +9,6 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../Quercus.NET/Quercus.NET.csproj" />
+    <ProjectReference Include="../Oak.Application/Oak.Application.csproj" />
   </ItemGroup>
 </Project>

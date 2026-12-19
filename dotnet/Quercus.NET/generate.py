@@ -6,6 +6,8 @@ import sys
 
 functions = """
 editor_new editor_open editor_save editor_release editor_project
+editor_save_to_bytes project_load_from_bytes editor_from_project_handle
+editor_marker_count editor_marker_name_at project_filename project_modified
 editor_current_sequence editor_set_current_sequence
 storage_is_sqlite_library editor_open_project_from_library_uri storage_library_create storage_library_count
 project_release project_node_count project_node_at node_label node_id_is_valid
@@ -19,7 +21,7 @@ codec_frame_data codec_frame_release
 """.split()
 types = {
     "uint8_t": "byte", "int64_t": "long", "double": "double",
-    "QuercusEditParams*": "QuercusEditParams*", "QuercusEditResult*": "QuercusEditResult*",
+    "TimeRange*": "TimeRange*", "QuercusEditParams*": "QuercusEditParams*", "QuercusEditResult*": "QuercusEditResult*",
     **{name: name for name in edit_layout.structs},
     "void": "void", "void*": "nint", "bool": "byte", "int32_t": "int",
     "uint32_t": "uint", "uint64_t": "ulong", "uint8_t*": "byte*",
@@ -68,7 +70,8 @@ for name in functions:
     for param in [] if params == "void" else params.split(", "):
         kind, arg = param.removeprefix("const ").rsplit(" ", 1)
         cs = types[kind]
-        if cs == "nint" and not name.endswith("_release"):
+        # editor_from_project_handle consumes its argument, not a borrowed SafeHandle.
+        if cs == "nint" and not name.endswith("_release") and name != "editor_from_project_handle":
             cs = {"session": "DecoderHandle" if name.startswith("codec_") else "SessionHandle",
                   "project": "ProjectHandle", "this_": "FrameHandle",
                   "p": "OptionsHandle", "params": "OptionsHandle"}[arg]

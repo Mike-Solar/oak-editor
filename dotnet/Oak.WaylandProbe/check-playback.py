@@ -24,12 +24,15 @@ require(shown >= rate * int(duration) * (.80 if sessions == 2 else .94), "Low pr
 require(shown >= frames * .97, "Too many dropped frames")
 counts = re.findall(r"feedback requested=\d+ presented=(\d+)", log)
 require(len(counts) == sessions and all(int(n) >= rate for n in counts), "No sustained presentation")
-if mode in ("steady", "stream"):
+if mode == "busy":
+    draws = re.findall(r"busy_draws=(\d+)", log)
+    require(len(draws) == 1 and int(draws[0]) >= rate, "Playback blocked by UI thread")
+if mode in ("steady", "stream", "busy"):
     gaps = re.findall(r"feedback requested=.*max_gap_ms=([0-9.]+)", log)
     ages = re.findall(r"final_age_ms=([0-9.]+)", log)
     require(len(gaps) == 1 and float(gaps[0]) <= 100, "Playback stalled for over 100 ms")
     require(len(ages) == 1 and float(ages[0]) <= 250, "No recent presentation at shutdown")
-if mode == "stream":
+if mode in ("stream", "busy"):
     lag = re.findall(r"max_lag=(\d+)", log)
     require(len(lag) == 1 and int(lag[0]) <= 1, "Decoded content lags by more than one tick")
     decoded, consumed, dropped = map(int, re.search(r"decoded=(\d+) consumed=(\d+) dropped=(\d+)", log).groups())

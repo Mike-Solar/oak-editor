@@ -14,6 +14,8 @@ cc -std=c11 -Wall -Werror -I"$QUERCUS_INCLUDE" artifacts/offsets.c -o artifacts/
 artifacts/offsets > artifacts/offsets.txt
 cc -std=c11 -Wall -Werror -I"$QUERCUS_INCLUDE" layout.c -L"$QUERCUS_LIB" -lquercus_engine -o artifacts/layout
 artifacts/layout
+cc -std=c11 -Wall -Werror -I"$QUERCUS_INCLUDE" snapshot.c -L"$QUERCUS_LIB" -lquercus_engine -o artifacts/snapshot
+artifacts/snapshot
 dotnet publish -c Release -r linux-x64 -p:PublishAotUsingRuntimePack=true \
     -p:NETCoreSdkRuntimeIdentifier=linux-x64 -o artifacts/aot
 artifacts/aot/Oak.SdkTests --layout > artifacts/managed.txt

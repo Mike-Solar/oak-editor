@@ -1,21 +1,22 @@
 diff --git a/src/Avalonia.Wayland/Server/Persistent/IWSurface.cs b/src/Avalonia.Wayland/Server/Persistent/IWSurface.cs
-index 8783db8..d3dc32a 100644
+index 8783db8..5550991 100644
 --- a/src/Avalonia.Wayland/Server/Persistent/IWSurface.cs
 +++ b/src/Avalonia.Wayland/Server/Persistent/IWSurface.cs
-@@ -16,6 +16,7 @@ internal interface IWSurface
+@@ -16,6 +16,8 @@ internal interface IWSurface
  {
      /// <summary>Tears down all wayland-side resources and unregisters this surface.</summary>
      void Disconnect();
++    void RequestSubsurfaceFrame(object key);
 +    void UpdateSubsurface(object key, SubsurfaceState? state);
 
      /// <summary>
      /// Sets the cursor and refreshes the pointer cursor if this surface is focused.
 diff --git a/src/Avalonia.Wayland/Server/Persistent/WSurface.Subsurfaces.cs b/src/Avalonia.Wayland/Server/Persistent/WSurface.Subsurfaces.cs
 new file mode 100644
-index 0000000..7f77ab6
+index 0000000..d78862a
 --- /dev/null
 +++ b/src/Avalonia.Wayland/Server/Persistent/WSurface.Subsurfaces.cs
-@@ -0,0 +1,122 @@
+@@ -0,0 +1,137 @@
 +using System;
 +using System.Collections.Generic;
 +using NWayland.Protocols.Viewporter;
@@ -29,6 +30,21 @@ index 0000000..7f77ab6
 +    private readonly Dictionary<object, Child> _live = new();
 +
 +    private readonly HashSet<object> _pending = new();
++
++    public void RequestSubsurfaceFrame(object key)
++    {
++        // The video clock posts out of band, so a stale request must never
++        // resurrect a removed child or overwrite a pending layout update.
++        if (WlSurface == null || !_wanted.TryGetValue(key, out var state))
++            return;
++        if (!CanCommitOutOfBand || _pending.Contains(key))
++        {
++            _pending.Add(key);
++            return;
++        }
++        PresentChild(key, state);
++        WlSurface.Commit();
++    }
 +
 +    public void UpdateSubsurface(object key, SubsurfaceState? state)
 +    {
@@ -220,10 +236,10 @@ index 994ff92..acc6cb6 100644
  }
 diff --git a/src/Avalonia.Wayland/WaylandSubsurfaceControl.cs b/src/Avalonia.Wayland/WaylandSubsurfaceControl.cs
 new file mode 100644
-index 0000000..35fcd17
+index 0000000..ec6bece
 --- /dev/null
 +++ b/src/Avalonia.Wayland/WaylandSubsurfaceControl.cs
-@@ -0,0 +1,136 @@
+@@ -0,0 +1,145 @@
 +using System;
 +using System.Collections.Generic;
 +using Avalonia.Controls;
@@ -262,7 +278,7 @@ index 0000000..35fcd17
 +    private readonly object _key = new();
 +    private Rect? _viewport;
 +    private PresentationSource? _root;
-+    private WindowImpl? _window;
++    private volatile WindowImpl? _window;
 +    private SubsurfaceState? _last;
 +    private readonly Func<IntPtr, IntPtr, IWaylandSubsurfaceRenderer> _factory;
 +
@@ -304,6 +320,12 @@ index 0000000..35fcd17
 +    }
 +
 +    private void UpdateLayoutState(object? sender, EventArgs args) => Update(false);
++
++    /// <summary>
++    /// Request a redraw from any thread using the last worker-side geometry.
++    /// No effect while detached. The producer should limit outstanding requests.
++    /// </summary>
++    public void RequestVideoFrame() => _window?.RequestSubsurfaceFrame(_key);
 +
 +    /// <summary>Schedule a new buffer from the UI thread.</summary>
 +    public void RequestFrame()
@@ -354,6 +376,9 @@ index 0000000..35fcd17
 +        _surfaceProxy?.UpdateSubsurface(key, state);
 +    }
 +
++    internal void RequestSubsurfaceFrame(object key) =>
++        _surfaceProxy?.RequestSubsurfaceFrame(key, Server.WaylandDispatchPriority.Oob);
++
 +    private void ReplaySubsurfaces()
 +    {
 +        foreach (var item in _children)
@@ -372,3 +397,16 @@ index 4519e67..adec0f6 100644
 
              var initialBatch = _handle.BasicInitCompleted.GetAwaiter().GetResult();
              _initialBatch = initialBatch;
+diff --git a/src/Avalonia.Wayland/WindowImpl.cs b/src/Avalonia.Wayland/WindowImpl.cs
+index 52c8e37..20d6833 100644
+--- a/src/Avalonia.Wayland/WindowImpl.cs
++++ b/src/Avalonia.Wayland/WindowImpl.cs
+@@ -20,7 +20,7 @@ namespace Avalonia.Wayland;
+ internal partial class WindowImpl : WindowBaseImpl, IWindowImpl, IWaylandOptionsToplevelImplFeature
+ {
+     private WaylandSurfaceCreateResult<WXdgTopLevelProxy>? _handle;
+-    private WXdgTopLevelProxy? _surfaceProxy;
++    private volatile WXdgTopLevelProxy? _surfaceProxy;
+     private WaylandTextInputMethod? _textInputMethod;
+     private bool _isActivated;
+     private Size _maxAutoSizeHint;

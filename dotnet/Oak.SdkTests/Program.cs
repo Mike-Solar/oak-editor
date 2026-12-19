@@ -1,3 +1,4 @@
+using Oak.Application;
 using Quercus;
 using System.Runtime.InteropServices;
 
@@ -168,4 +169,96 @@ unsafe
         Console.WriteLine("PASS: explicit SQLite library, Unicode path, invalid schema and missing row");
     }
     finally { dirCopy.Delete(true); }
+}
+
+var snapshots = Directory.CreateTempSubdirectory("oak-recovery-");
+try
+{
+    var original = Path.Combine(snapshots.FullName, "原始.ove");
+    using var editor = EditorSession.Create();
+    var seq = editor.CreateSequence("序列");
+    editor.SelectSequence(seq);
+    editor.Save(original);
+    var initialBytes = File.ReadAllBytes(original);
+    editor.AddMarker(new Rational(3, 1), "章节一");
+    bool wasModified = editor.IsModified;
+    var bytes = editor.CaptureOve();
+    if (editor.Filename != original || editor.IsModified != wasModified || bytes[^1] == 0 ||
+        !File.ReadAllBytes(original).AsSpan().SequenceEqual(initialBytes))
+        throw new Exception("Snapshot changed the original");
+    editor.Dispose();
+    using var restored = EditorSession.RestoreOve(bytes);
+    if (restored.MarkerNames().Single() != "章节一" || restored.Filename.Length != 0)
+        throw new Exception("Recovery lost the marker or retained the source path");
+    Expect<InvalidDataException>(() => EditorSession.RestoreOve([]).Dispose());
+    Expect<InvalidDataException>(() => EditorSession.RestoreOve("invalid"u8).Dispose());
+    Console.WriteLine("PASS: session snapshot retains markers and leaves original untouched");
+}
+finally
+{
+    EditHistory.Clear();
+    snapshots.Delete(true);
+}
+
+var recovery = Directory.CreateTempSubdirectory("oak-journal-");
+try
+{
+    string copy = Path.Combine(recovery.FullName, "副本.ove");
+    string checkpointDir = Path.Combine(recovery.FullName, "checkpoints");
+    var timer = new TestTime();
+    using var editor = EditorSession.Create();
+    using var journal = new RecoveryJournal(editor, checkpointDir, TimeSpan.FromMinutes(1), timer);
+    editor.CreateSequence("初稿");
+    if (journal.Tick()) throw new Exception("Premature autosave");
+    timer.Advance();
+    if (RecoveryJournal.Find(checkpointDir).Any()) throw new Exception("Unexpected checkpoint");
+    File.WriteAllText(checkpointDir, "blocked");
+    Expect<IOException>(() => RecoveryJournal.Find(checkpointDir).ToArray());
+    Expect<IOException>(() => journal.Tick());
+    File.Delete(checkpointDir);
+    if (!journal.Tick()) throw new Exception("Did not retry failed checkpoint");
+    timer.Advance();
+    if (journal.Tick()) throw new Exception("Unchanged project rewritten");
+    editor.AddMarker(new Rational(1, 1), "恢复点");
+    if (!journal.Tick()) throw new Exception("Missed marker");
+    journal.SaveCopy(copy);
+    byte[] saved = File.ReadAllBytes(copy);
+    editor.AddMarker(new Rational(2, 1), "副本之后");
+    Expect<IOException>(() => journal.SaveCopy(copy));
+    if (!saved.AsSpan().SequenceEqual(File.ReadAllBytes(copy)) ||
+        Directory.EnumerateFiles(recovery.FullName, "*.tmp").Any())
+        throw new Exception("Save copy clobbered an existing file or left staging data");
+    journal.Dispose();
+    editor.Dispose();
+    EditHistory.Clear();
+    Guid id = RecoveryJournal.Find(checkpointDir).Single();
+    using var fromDisk = RecoveryJournal.Recover(checkpointDir, id);
+    if (id != journal.Id || fromDisk.MarkerNames().Single() != "恢复点" || fromDisk.Filename != "")
+        throw new Exception("Interrupted project recovery");
+    using var next = new RecoveryJournal(fromDisk, checkpointDir, TimeSpan.FromMinutes(1), timer);
+    timer.Advance();
+    if (!next.Tick()) throw new Exception("Missing new checkpoint");
+    string checkpoint = Path.Combine(checkpointDir, $"oak-recovery-{next.Id:N}.ove");
+    File.Delete(checkpoint);
+    Directory.CreateDirectory(checkpoint);
+    Expect<UnauthorizedAccessException>(() => next.Close(discard: true));
+    Directory.Delete(checkpoint);
+    fromDisk.CreateSequence("错误后继续");
+    timer.Advance();
+    if (!next.Tick()) throw new Exception("Lost subscription after failed close");
+    next.Close(discard: true);
+    if (RecoveryJournal.Find(checkpointDir).Single() != id) throw new Exception("Discard touched another session");
+    Console.WriteLine("PASS: autosave cadence, retry, no-clobber copies, recovery and isolated discard");
+}
+finally
+{
+    EditHistory.Clear();
+    recovery.Delete(true);
+}
+
+sealed class TestTime : TimeProvider
+{
+    private long now;
+    public override long GetTimestamp() => now;
+    public void Advance() => now += TimestampFrequency * 60;
 }

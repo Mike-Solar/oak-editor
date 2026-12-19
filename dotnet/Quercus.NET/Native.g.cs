@@ -22,6 +22,7 @@ public enum EditOperation : uint
     SetSequenceParameters = 6,
     CreateFolder = 8,
     ImportFootage = 10,
+    MarkerAdd = 38,
 }
 
 [StructLayout(LayoutKind.Sequential)]
@@ -129,6 +130,20 @@ internal static unsafe partial class Native
     internal static partial void editor_release(nint session);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_editor_project")]
     internal static partial nint editor_project(SessionHandle session);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_editor_save_to_bytes")]
+    internal static partial int editor_save_to_bytes(SessionHandle session, byte* buf, nuint cap);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_project_load_from_bytes")]
+    internal static partial nint project_load_from_bytes(byte* bytes, nuint len, int* version_info, int* @error);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_editor_from_project_handle")]
+    internal static partial nint editor_from_project_handle(nint project);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_editor_marker_count")]
+    internal static partial int editor_marker_count(SessionHandle session);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_editor_marker_name_at")]
+    internal static partial int editor_marker_name_at(SessionHandle session, int index, byte* buf, nuint buf_len);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_project_filename")]
+    internal static partial int project_filename(ProjectHandle project, byte* buf, nuint buf_len);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_project_modified")]
+    internal static partial byte project_modified(ProjectHandle project);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_editor_current_sequence")]
     internal static partial ulong editor_current_sequence(SessionHandle session);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_editor_set_current_sequence")]

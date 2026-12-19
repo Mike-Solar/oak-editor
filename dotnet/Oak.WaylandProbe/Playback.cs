@@ -62,9 +62,24 @@ internal sealed partial class Playback : Application
         public Gpu(Playback owner, nint display, nint surface)
         {
             this.owner = owner;
-            handle = gpu_open(display, surface);
-            if (handle == 0) throw new InvalidOperationException("Vulkan setup failed");
-            Console.WriteLine($"attach {Interlocked.Increment(ref owner.opens)}");
+            // Reserve the clip before entering WSI. A reconnect can be opening
+            // a new renderer while the old one is already fully detached.
+            lock (owner.lifetime)
+            {
+                if (owner.stopping) throw new OperationCanceledException();
+                owner.active++;
+            }
+            try
+            {
+                handle = gpu_open(display, surface);
+                if (handle == 0) throw new InvalidOperationException("Vulkan setup failed");
+                Console.WriteLine($"attach {Interlocked.Increment(ref owner.opens)}");
+            }
+            catch
+            {
+                lock (owner.lifetime) owner.active--;
+                throw;
+            }
         }
         public PixelSize GetBufferSize(PixelSize suggestedSize) => new(clip.Width, clip.Height);
         public bool CommitsSurface => true;
@@ -89,8 +104,12 @@ internal sealed partial class Playback : Application
         }
         public void Dispose()
         {
-            Interlocked.Add(ref owner.presented, gpu_close(handle));
-            Console.WriteLine($"detach {Interlocked.Increment(ref owner.closes)}");
+            try
+            {
+                Interlocked.Add(ref owner.presented, gpu_close(handle));
+                Console.WriteLine($"detach {Interlocked.Increment(ref owner.closes)}");
+            }
+            finally { lock (owner.lifetime) owner.active--; }
         }
     }
 
@@ -98,6 +117,8 @@ internal sealed partial class Playback : Application
     private static int fps, seconds;
     private static bool finished;
     private readonly List<double> timings = new();
+    private readonly object lifetime = new();
+    private int active;
     private int opens, closes, presented, drawn, tick, completed = -1;
 
     internal static int Run(int rate, int duration, bool streaming)
@@ -118,25 +139,39 @@ internal sealed partial class Playback : Application
         var surface = new WaylandSubsurfaceControl((d, s) => new Gpu(this, d, s));
         var window = new Window { Title = "Oak GPU playback", Width = 720, Height = 405, Content = surface };
         desktop.MainWindow = window;
-        bool failed = false;
-        surface.Failed += e => { failed = true; Console.Error.WriteLine(e); };
+        bool failed = false, cancelled = false;
+        window.Closing += (_, e) =>
+        {
+            if (finished) return;
+            e.Cancel = true;
+            cancelled = true; // Early close must drain, and cannot certify a run.
+            Console.WriteLine("close requested");
+        };
+        surface.Failed += e =>
+        {
+            if (stopping && e is OperationCanceledException) return;
+            failed = true;
+            Console.Error.WriteLine(e);
+        };
         window.ScalingChanged += (_, _) => Console.WriteLine($"scale={window.RenderScaling} frames={drawn}");
         window.Opened += (_, _) =>
         {
             var clock = Stopwatch.StartNew();
             int lastReport = 0;
+            bool injected = false;
             bool draining = false, started = false;
             long previous = Stopwatch.GetTimestamp();
             DispatcherTimer.Run(() =>
             {
                 double gap = Stopwatch.GetElapsedTime(previous).TotalMilliseconds;
                 previous = Stopwatch.GetTimestamp();
-                if (!started && !failed)
+                if (!started && !failed && !cancelled)
                 {
                     if (Volatile.Read(ref completed) < 0 && clock.Elapsed.TotalSeconds < 8) return true;
                     failed = Volatile.Read(ref completed) < 0;
                     Console.WriteLine($"startup_ms={clock.Elapsed.TotalMilliseconds:F1}");
                     clock.Restart();
+                    if (!failed) StartClock(clock, surface);
                     started = true;
                 }
                 if (gap > 100) Console.Error.WriteLine($"{DateTime.UtcNow:O} UI timer gap_ms={gap:F1}");
@@ -147,31 +182,41 @@ internal sealed partial class Playback : Application
                     if (lastReport <= 10 || lastReport % 15 == 0)
                         Console.WriteLine($"t={lastReport} draws={drawn} tick={completed} scale={window.RenderScaling}");
                 }
-                if (!draining && (failed || next >= seconds * fps))
+                if (!injected && lastReport >= 3 && Environment.GetEnvironmentVariable("OAK_PROBE_STALL") == "1")
                 {
+                    injected = true;
+                    int before = Volatile.Read(ref drawn);
+                    Thread.Sleep(1200);
+                    Console.WriteLine($"busy_draws={Volatile.Read(ref drawn) - before}");
+                }
+                if (!failed && pumpError is { } error)
+                {
+                    Console.Error.WriteLine(error);
+                    failed = true;
+                }
+                if (!draining && (cancelled || failed || next >= seconds * fps))
+                {
+                    lock (lifetime) stopping = true;
                     draining = true;
                     window.Content = null;
                     return true;
                 }
                 if (draining)
                 {
-                    if (Volatile.Read(ref closes) != Volatile.Read(ref opens)) return true;
+                    if (pump?.IsAlive == true) return true;
+                    lock (lifetime) if (active != 0) return true;
                     timings.Sort();
                     double p95 = timings.Count > 0 ? timings[timings.Count * 95 / 100] : -1;
                     Console.WriteLine($"end frames={drawn} presented={presented} elapsed={clock.Elapsed.TotalSeconds:F3} p95={p95:F3}ms opens={opens} closes={closes}");
-                    bool ok = !failed && opens > 0 && presented > seconds * fps * .8;
+                    bool clean = !failed && pumpError == null && opens == closes;
+                    bool ok = clean && !cancelled && opens > 0 && presented > seconds * fps * .8;
                     clip.Dispose();
                     finished = true;
-                    desktop.Shutdown(ok ? 0 : 1);
+                    desktop.Shutdown(ok ? 0 : clean && cancelled ? 2 : 1);
                     return false;
                 }
-                if (next > tick && Volatile.Read(ref completed) >= tick && clip.Prepare(next))
-                {
-                    Volatile.Write(ref tick, next);
-                    surface.RequestFrame();
-                }
                 return true;
-            }, TimeSpan.FromMilliseconds(2));
+            }, TimeSpan.FromMilliseconds(10));
         };
         base.OnFrameworkInitializationCompleted();
     }

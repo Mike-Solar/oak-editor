@@ -2,7 +2,7 @@
 import re
 
 structs = ("TimeRange", "NodeValue", "ProxyParams", "QuercusEditParams", "QuercusEditResult")
-operations = ("CreateSequence", "SetSequenceParameters", "CreateFolder", "ImportFootage")
+operations = ("CreateSequence", "SetSequenceParameters", "CreateFolder", "ImportFootage", "MarkerAdd")
 
 
 def fields(header, name):
