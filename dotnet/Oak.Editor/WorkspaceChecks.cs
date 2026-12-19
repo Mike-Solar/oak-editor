@@ -1252,6 +1252,7 @@ internal sealed partial class Workspace
     {
         protected override void Dispose(bool disposing) { }
         internal int Count;
+        internal ulong? Cut;
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancel)
         {
             var json = System.Text.Json.Nodes.JsonNode.Parse(await request.Content!.ReadAsStringAsync(cancel))!;
@@ -1280,6 +1281,22 @@ internal sealed partial class Workspace
                     overview["sequences"]![0]!["tracks"]![0]!["clips"]!.AsArray().Count != 1)
                     throw new Exception("Assistant context");
                 return new HttpResponseMessage { Content = new StringContent("""{"choices":[{"message":{"content":"测试回复"}}]}""") };
+            }
+            if (Count > 3)
+            {
+                if (json["tools"]!.AsArray().Count != 3) throw new Exception("Edit tools");
+                if (Count % 2 == 0)
+                {
+                    var call = Cut is ulong id
+                        ? """{"name":"timeline.split_clip","arguments":"{\"clip\":\"ID\",\"time\":15}"}""".Replace("ID", id.ToString())
+                        : """{"name":"timeline.add_track","arguments":"{\"type\":\"audio\"}"}""";
+                    return new HttpResponseMessage { Content = new StringContent(
+                        """{"choices":[{"message":{"tool_calls":[{"id":"e","type":"function","function":CALL}]}}]}""".Replace("CALL", call)) };
+                }
+                var reply = json["messages"]![2]!["content"]!.GetValue<string>();
+                if (!System.Text.Json.Nodes.JsonNode.Parse(reply)!["proposed"]!.GetValue<bool>())
+                    throw new Exception("Premature application");
+                return new HttpResponseMessage { Content = new StringContent("""{"choices":[{"message":{"content":"建议"}}]}""") };
             }
             if (json["tools"] != null) throw new Exception("Leaked grants");
             await Task.Delay(Timeout.Infinite, cancel);
@@ -1314,6 +1331,52 @@ internal sealed partial class Workspace
         Click();
         for (int i = 0; i < 100 && assistantCancel != null; i++) await Task.Delay(25);
         if (answer.Text != Labels.Cancelled || !question.IsEnabled) throw new Exception("Cancel assistant");
+        var seq = selected!.Value;
+        int AudioTracks() => document.Tracks(seq.Id).Count(t => t.Media == TrackMedia.Audio);
+        TimelineTrack Video() => document.Tracks(seq.Id).Single(t => t.Media == TrackMedia.Video && t.Index == 0);
+        async Task Suggest()
+        {
+            long before = EditHistory.Position;
+            shareProject.IsChecked = allowEdit.IsChecked = true;
+            Click();
+            for (int i = 0; i < 100 && assistantCancel != null; i++) await Task.Delay(25);
+            if (suggestion.Children.Count != 3 || allowEdit.IsChecked == true || EditHistory.Position != before)
+                throw new Exception($"Missing or premature edit {answer.Text}");
+        }
+        void Decide(int index) => ((Button)suggestion.Children[index]).RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        int count = AudioTracks();
+        long position = EditHistory.Position;
+        await Suggest();
+        Decide(2);
+        if (AudioTracks() != count || suggestion.Children.Count != 0) throw new Exception("Dismiss");
+        await Suggest();
+        Decide(1);
+        if (AudioTracks() != count + 1 || EditHistory.Position != position + 1) throw new Exception("Append");
+        Change(document.Undo);
+        if (AudioTracks() != count) throw new Exception("Undo append");
+        await Suggest();
+        AddTrack(TrackMedia.Video);
+        Decide(1);
+        if (status.Text != Labels.AiStale || AudioTracks() != count) throw new Exception("Stale edit");
+        Change(document.Undo);
+        title.Text = "Other sequence";
+        Create();
+        var other = selected!.Value;
+        Fill(seq);
+        await Suggest();
+        Fill(other);
+        Fill(seq);
+        Decide(1);
+        if (status.Text != Labels.AiStale || AudioTracks() != count) throw new Exception("Revisited sequence");
+        position = EditHistory.Position;
+        fixture.Cut = Video().Blocks.Single().Id;
+        await Suggest();
+        if (((TextBlock)suggestion.Children[0]).Text?.Contains($"#{fixture.Cut} · {Labels.AiCut}") != true)
+            throw new Exception("Missing target in confirmation");
+        Decide(1);
+        if (Video().Blocks.Count != 2 || EditHistory.Position != position + 1) throw new Exception("Split");
+        Change(document.Undo);
+        if (Video().Blocks.Count != 1) throw new Exception("Undo split");
         Console.WriteLine("ASSISTANT_OK");
         Close();
     }

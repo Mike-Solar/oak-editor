@@ -89,6 +89,7 @@ public sealed partial class ProjectDocument : IDisposable
     public EditorSession.Overlay? OpenOverlay(EffectGraph graph, ulong node) => session.OpenOverlay(graph, node);
     public void RecordOverlayEdit()
     {
+        Revision++;
         dirty = true;
         journal.Invalidate();
     }
@@ -163,6 +164,7 @@ public sealed partial class ProjectDocument : IDisposable
     {
         ObjectDisposedException.ThrowIf(disposed, this);
         // A native command can fail after committing. Never retry implicitly.
+        Revision++;
         dirty = true;
         journal.Invalidate();
         edit();
@@ -194,6 +196,7 @@ public sealed partial class ProjectDocument : IDisposable
     {
         if (disposed || generating is not { IsCompleted: true }) return;
         generating = null;
+        Revision++;
         dirty = true;
         journal.Invalidate();
     }

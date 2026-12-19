@@ -147,4 +147,27 @@ public sealed class AssistantTests
         var error = await Assert.ThrowsAsync<HttpRequestException>(() => failure.AskAsync("test", false, false, _ => "", default));
         Assert.Equal("HTTP 403", error.Message);
     }
+
+    [Theory]
+    [InlineData(false, 0)]
+    [InlineData(true, 1)]
+    public async Task RequiresOverviewAndAllowsOnlyOneProposal(bool overview, int expected)
+    {
+        int proposals = 0;
+        using var client = Open(new(data =>
+        {
+            if (!overview) Assert.Null(data["tools"]);
+            else
+            {
+                var append = data["tools"]![1]!["function"]!;
+                Assert.Equal(EditProposal.Add, append["name"]!.GetValue<string>());
+                Assert.Contains("appending", append["description"]!.GetValue<string>());
+                Assert.Equal("type", Assert.Single(append["parameters"]!["properties"]!.AsObject()).Key);
+            }
+            return Calls(EditProposal.Add);
+        }));
+        await Assert.ThrowsAsync<InvalidDataException>(() =>
+            client.AskAsync("test", overview, false, n => n, default, (_, _) => proposals++));
+        Assert.Equal(expected, proposals);
+    }
 }

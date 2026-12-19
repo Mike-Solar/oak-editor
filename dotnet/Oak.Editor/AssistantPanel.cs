@@ -1,4 +1,5 @@
 using Avalonia.Controls;
+using Quercus;
 using Avalonia.Controls.Primitives;
 using Avalonia.Media;
 using Oak.Application;
@@ -13,6 +14,8 @@ internal sealed partial class Workspace
     private readonly SelectableTextBlock answer = new() { TextWrapping = TextWrapping.Wrap };
     private readonly CheckBox shareProject = new() { Content = new TextBlock { Text = Labels.AiProject, TextWrapping = TextWrapping.Wrap } };
     private readonly CheckBox shareMedia = new() { Content = new TextBlock { Text = Labels.AiMedia, TextWrapping = TextWrapping.Wrap } };
+    private readonly CheckBox allowEdit = new() { Content = new TextBlock { Text = Labels.AiEdits, TextWrapping = TextWrapping.Wrap }, IsEnabled = false };
+    private readonly StackPanel suggestion = new() { Spacing = 6 };
     private Button sendQuestion = null!;
     private CancellationTokenSource? assistantCancel;
     private Func<string, string?> assistantSetting = Environment.GetEnvironmentVariable;
@@ -28,6 +31,11 @@ internal sealed partial class Workspace
             target.Text = assistantEndpoint.AbsoluteUri;
         }
         catch (Exception ex) when (ex is ArgumentException or InvalidOperationException) { target.Text = Labels.AiConfig; }
+        shareProject.IsCheckedChanged += (_, _) =>
+        {
+            allowEdit.IsEnabled = shareProject.IsChecked == true;
+            if (!allowEdit.IsEnabled) allowEdit.IsChecked = false;
+        };
         sendQuestion = ActionButton(Labels.Ask, () => _ = AskAssistant());
         return new ScrollViewer
         {
@@ -35,9 +43,29 @@ internal sealed partial class Workspace
             Content = new StackPanel
             {
                 Margin = new Avalonia.Thickness(12), Spacing = 10,
-                Children = { target, question, shareProject, shareMedia, sendQuestion, answer }
+                Children = { target, question, shareProject, shareMedia, allowEdit, sendQuestion, suggestion, answer }
             }
         };
+    }
+
+    private void ShowSuggestion(EditProposal plan, long revision, long selectionAtSend)
+    {
+        bool Current() => selectionAtSend == selectionRevision && selected?.Id == plan.Sequence.Id && document.Revision == revision;
+        if (!Current()) { status.Text = Labels.AiStale; return; }
+        string track = (plan.Media == TrackMedia.Video ? "V" : "A") + (plan.Index + 1);
+        string action = plan.Clip == null ? Labels.AiAppend : $"#{plan.Clip} · {Labels.AiCut} {plan.Frame}";
+        suggestion.Children.Add(new TextBlock
+        {
+            Text = $"{Labels.AiPending}\n{plan.Sequence.Name} · {track} · {action}",
+            TextWrapping = TextWrapping.Wrap
+        });
+        suggestion.Children.Add(ActionButton(Labels.AiApply, () =>
+        {
+            suggestion.Children.Clear();
+            if (!Current()) { status.Text = Labels.AiStale; return; }
+            Change(() => document.ApplyProposal(plan, revision));
+        }));
+        suggestion.Children.Add(ActionButton(Labels.AiReject, suggestion.Children.Clear));
     }
 
     private async Task AskAssistant()
@@ -47,6 +75,8 @@ internal sealed partial class Workspace
         using var stop = new CancellationTokenSource();
         assistantCancel = stop;
         bool overview = shareProject.IsChecked == true, media = shareMedia.IsChecked == true;
+        suggestion.Children.Clear();
+        bool propose = overview && allowEdit.IsChecked == true;
         shareProject.IsChecked = shareMedia.IsChecked = false;
         shareProject.IsEnabled = shareMedia.IsEnabled = question.IsEnabled = false;
         sendQuestion.Content = Labels.AiCancel;
@@ -55,7 +85,19 @@ internal sealed partial class Workspace
         {
             using var service = new Assistant(assistantSetting, assistantTransport());
             if (service.Endpoint.AbsoluteUri != assistantEndpoint?.AbsoluteUri) throw new ArgumentException("Endpoint changed");
-            var text = await service.AskAsync(question.Text, overview, media, document.AssistantRead, stop.Token);
+            long revision = document.Revision, selectionAtSend = selectionRevision;
+            EditProposal? plan = null;
+            Action<string, System.Text.Json.Nodes.JsonObject>? resolve = null;
+            if (propose)
+            {
+                if (selected is not Sequence seq) { answer.Text = Labels.Select; return; }
+                EnsureApplied();
+                var tracks = document.Tracks(seq.Id);
+                resolve = (name, args) => plan = EditProposal.Resolve(seq, tracks, name, args);
+            }
+            var text = await service.AskAsync(question.Text, overview, media, document.AssistantRead, stop.Token, resolve);
+            if (!windowClosed && !stop.IsCancellationRequested && plan != null)
+                ShowSuggestion(plan, revision, selectionAtSend);
             if (!windowClosed) answer.Text = stop.IsCancellationRequested ? Labels.Cancelled : text;
         }
         catch (OperationCanceledException) { if (!windowClosed) answer.Text = stop.IsCancellationRequested ? Labels.Cancelled : Labels.AiFailed; }

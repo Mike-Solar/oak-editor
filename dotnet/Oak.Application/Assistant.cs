@@ -42,6 +42,14 @@ public sealed class Assistant : IDisposable
         using var input = typeof(Assistant).Assembly.GetManifestResourceStream(name)!;
         var schema = JsonNode.Parse(input)!.AsObject();
         string description = schema["description"]!.GetValue<string>();
+        if (name == EditProposal.Add)
+        {
+            description = "Propose appending one audio or video track to the active sequence. Omit index and sequence. Only one proposal per question. The user must confirm it.";
+            schema["properties"]!.AsObject().Remove("index");
+            schema["properties"]!.AsObject().Remove("sequence");
+        }
+        if (name == EditProposal.Split)
+            description = "Propose splitting a single unlocked audio or video clip in the active sequence. Use an interior frame. Only one proposal per question. The user must confirm it.";
         schema.Remove("description");
         schema.Remove("$schema");
         return new JsonObject
@@ -53,7 +61,7 @@ public sealed class Assistant : IDisposable
 
     // Each user message gets a fresh context and its own explicit sharing grants.
     public async Task<string> AskAsync(string prompt, bool overview, bool media,
-        Func<string, string> read, CancellationToken cancel)
+        Func<string, string> read, CancellationToken cancel, Action<string, JsonObject>? propose = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(prompt);
         if (prompt.Length > 8192) throw new ArgumentException("Prompt too long");
@@ -68,6 +76,12 @@ public sealed class Assistant : IDisposable
         var tools = new JsonArray();
         if (overview) tools.Add((JsonNode)Tool(Overview));
         if (media) tools.Add((JsonNode)Tool(Media));
+        bool proposed = false;
+        if (propose != null && overview)
+        {
+            tools.Add((JsonNode)Tool(EditProposal.Add));
+            tools.Add((JsonNode)Tool(EditProposal.Split));
+        }
         if (tools.Count > 0) body["tools"] = tools;
         for (int turn = 0; turn < 4; turn++)
         {
@@ -91,13 +105,28 @@ public sealed class Assistant : IDisposable
                 cancel.ThrowIfCancellationRequested();
                 var function = call?["function"];
                 string? name = function?["name"]?.GetValue<string>();
-                if (!(name == Overview && overview || name == Media && media))
-                    throw new InvalidDataException("Tool unavailable");
                 if (call?["id"]?.GetValue<string>() is not { Length: > 0 } id ||
                     call["type"]?.GetValue<string>() != "function" ||
-                    JsonNode.Parse(function!["arguments"]?.GetValue<string>() ?? "null") is not JsonObject { Count: 0 })
+                    JsonNode.Parse(function?["arguments"]?.GetValue<string>() ?? "null") is not JsonObject args)
                     throw new JsonException("Invalid tool call");
-                messages.Add((JsonNode)new JsonObject { ["role"] = "tool", ["tool_call_id"] = id, ["content"] = snapshot[name] });
+                string output;
+                if (name != null && snapshot.TryGetValue(name, out var data))
+                {
+                    if (args.Count != 0) throw new JsonException("Unexpected arguments");
+                    output = data;
+                }
+                else if (propose != null && overview && !proposed && name is EditProposal.Add or EditProposal.Split)
+                {
+                    propose(name, args);
+                    proposed = true;
+                    output = new JsonObject
+                    {
+                        ["ok"] = true, ["proposed"] = true, ["tool"] = name,
+                        ["note"] = "not applied; awaiting confirmation"
+                    }.ToJsonString();
+                }
+                else throw new InvalidDataException("Tool unavailable");
+                messages.Add((JsonNode)new JsonObject { ["role"] = "tool", ["tool_call_id"] = id, ["content"] = output });
             }
         }
         throw new InvalidOperationException();

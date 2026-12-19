@@ -4,6 +4,13 @@ internal static class Labels
 {
     private static bool Chinese => CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "zh";
 
+    public static string AiEdits => Chinese ? "允许建议一次剪辑（需共享工程概览）" : "Suggest one edit (requires project overview)";
+    public static string AiApply => Chinese ? "确认并执行" : "Apply this edit";
+    public static string AiReject => Chinese ? "忽略建议" : "Dismiss";
+    public static string AiStale => Chinese ? "工程或序列已变化，请重新提问。" : "The project or sequence changed. Ask again.";
+    public static string AiCut => Chinese ? "切割片段，帧号" : "Split clip at frame";
+    public static string AiAppend => Chinese ? "追加轨道" : "Append track";
+    public static string AiPending => Chinese ? "待确认，尚未修改工程" : "Pending confirmation. No changes applied.";
     public static string Ai => Chinese ? "AI 助手" : "AI assistant";
     public static string Ask => Chinese ? "发送" : "Send";
     public static string AiCancel => Chinese ? "取消" : "Cancel";

@@ -135,6 +135,7 @@ internal sealed partial class Workspace : Window
     private ProjectDocument document = null!;
     private ulong? selection;
     private Sequence? selected;
+    private long selectionRevision;
     private bool picking;
     private readonly StackPanel projects = new() { Spacing = 6 };
     private LibrarySnapshot? library;
@@ -411,8 +412,12 @@ internal sealed partial class Workspace : Window
     private void Fill(Sequence? value, bool keepSequenceFields = false)
     {
         ResetCameras();
-        if (selected?.Id != value?.Id) inspectedClip = null;
-        if (selected?.Id != value?.Id) document.PublishOpenFxProject(null);
+        if (selected?.Id != value?.Id)
+        {
+            selectionRevision++;
+            inspectedClip = null;
+            document.PublishOpenFxProject(null);
+        }
         selected = value;
         pluginDuration = document.PublishOpenFxProject(value?.Id);
         selection = value?.Id;

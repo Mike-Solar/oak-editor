@@ -8,6 +8,8 @@
   </PropertyGroup>
   <ItemGroup>
     <EmbeddedResource Include="../../ai/schema/tools/project.get_overview.json" LogicalName="project.get_overview" />
+    <EmbeddedResource Include="../../ai/schema/tools/timeline.add_track.json" LogicalName="timeline.add_track" />
+    <EmbeddedResource Include="../../ai/schema/tools/timeline.split_clip.json" LogicalName="timeline.split_clip" />
     <EmbeddedResource Include="../../ai/schema/tools/media.list_footage.json" LogicalName="media.list_footage" />
     <ProjectReference Include="../Quercus.NET/Quercus.NET.csproj" />
   </ItemGroup>
