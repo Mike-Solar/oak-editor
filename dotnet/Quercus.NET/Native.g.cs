@@ -87,6 +87,24 @@ internal unsafe struct AudioParams
 }
 
 [StructLayout(LayoutKind.Sequential)]
+internal unsafe struct ChannelStats
+{
+    internal double @peak_linear;
+    internal double @peak_db;
+    internal double @rms_linear;
+    internal double @rms_db;
+    internal double @vu_db;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+internal unsafe struct QuercusLevelStats
+{
+    internal double @max_peak_linear;
+    internal double @integrated_lufs;
+    internal int @silence;
+}
+
+[StructLayout(LayoutKind.Sequential)]
 internal unsafe struct QuercusTrackPlacement
 {
     internal int @kind;
@@ -351,6 +369,8 @@ internal static unsafe partial class Native
     internal static partial long audio_manager_output_queued_frames();
     [LibraryImport("quercus_engine", EntryPoint = "quercus_audio_manager_take_output_underrun_frames")]
     internal static partial long audio_manager_take_output_underrun_frames();
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_audio_levelmeter_analyze")]
+    internal static partial byte audio_levelmeter_analyze(float** planar, nuint samples_per_channel, nuint channels, ChannelStats* channel_stats, QuercusLevelStats* @out);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_undo_can_undo")]
     internal static partial byte undo_can_undo();
     [LibraryImport("quercus_engine", EntryPoint = "quercus_undo_can_redo")]

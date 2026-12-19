@@ -11,8 +11,18 @@ internal sealed partial class Viewer : DockPanel
 {
     private const int W = 640, H = 360;
     private readonly WaylandSubsurfaceControl plane;
-    private readonly TextBlock counter = new();
-    private readonly Button previous, next, play;
+    private readonly TextBlock counter = TimeLabel(Labels.CurrentTime, Brush.Parse("#E9B02A"));
+    private readonly TextBlock duration = TimeLabel(Labels.Duration, Brushes.LightGray);
+    private readonly Button first, previous, next, final, play;
+
+    private static TextBlock TimeLabel(string name, IBrush brush)
+    {
+        var text = new TextBlock { FontFamily = new FontFamily("Noto Sans Mono"), FontSize = 12,
+            Foreground = brush, VerticalAlignment = VerticalAlignment.Center };
+        Avalonia.Automation.AutomationProperties.SetName(text, name);
+        ToolTip.SetTip(text, name);
+        return text;
+    }
     private readonly PreviewTransport transport;
     private bool hasAudio, hasVideo;
     private readonly ScopeView scope = new();
@@ -45,9 +55,8 @@ internal sealed partial class Viewer : DockPanel
     {
         this.transport = transport;
         this.report = report;
-        play = new Button { Content = Labels.Play, IsEnabled = false };
-        play.Background = Panels.Accent;
-        play.Click += (_, _) => TogglePlay();
+        play = TransportButton("▶", Labels.Play, TogglePlay);
+        play.Background = Brush.Parse("#3570AD");
         Avalonia.Automation.AutomationProperties.SetName(this, label);
         plane = new WaylandSubsurfaceControl((d, s) => new Presenter(this, d, s))
             { Width = W, Height = H, IsVisible = false };
@@ -56,13 +65,24 @@ internal sealed partial class Viewer : DockPanel
             Clear();
             report(error.Message);
         };
-        previous = Step("◀", -1, Labels.Previous);
-        next = Step("▶", 1, Labels.Next);
-        var controls = new WrapPanel
+        first = TransportButton("|◀", Labels.First, () => Seek(0));
+        previous = TransportButton("◀◀", Labels.Previous, () => Seek(position - 1));
+        next = TransportButton("▶▶", Labels.Next, () => Seek(position + 1));
+        final = TransportButton("▶|", Labels.Last, () => Seek(last));
+        var buttons = new StackPanel
         {
-            HorizontalAlignment = HorizontalAlignment.Center,
-            Children = { previous, play, next, counter }
+            Orientation = Orientation.Horizontal, Spacing = 8,
+            Children = { first, previous, play, next, final }
         };
+        var controls = new Grid { ColumnDefinitions = new("*,Auto,*"), Height = 34, Margin = new Thickness(6, 0) };
+        Grid.SetColumn(buttons, 1);
+        controls.Children.Add(buttons);
+        var left = new Viewbox { Child = counter, StretchDirection = StretchDirection.DownOnly, HorizontalAlignment = HorizontalAlignment.Left };
+        var right = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Children = { duration } };
+        var end = new Viewbox { Child = right, StretchDirection = StretchDirection.DownOnly, HorizontalAlignment = HorizontalAlignment.Right };
+        Grid.SetColumn(end, 2);
+        controls.Children.Add(left);
+        controls.Children.Add(end);
         if (scopes)
         {
             ToolTip.SetTip(views, Labels.Scopes);
@@ -75,11 +95,8 @@ internal sealed partial class Viewer : DockPanel
                 scope.Reset();
                 Request(position);
             };
-            controls.Children.Add(views);
+            right.Children.Add(views);
         }
-        counter.Foreground = Brush.Parse("#E9B02A");
-        counter.VerticalAlignment = VerticalAlignment.Center;
-        counter.Margin = new Thickness(8, 0);
         SetDock(controls, Dock.Bottom);
         if (gridClick == null) Children.Add(controls);
         var screen = new Border
@@ -107,12 +124,17 @@ internal sealed partial class Viewer : DockPanel
         plane.RequestFrame();
     }
 
-    private Button Step(string label, int direction, string hint)
+    private static Button TransportButton(string label, string hint, Action action)
     {
-        var button = new Button { Content = label, IsEnabled = false };
+        var button = new Button
+        {
+            Content = label, Width = 26, Height = 23, Background = Brush.Parse("#333333"), MinHeight = 0, Padding = new Thickness(0),
+            HorizontalContentAlignment = HorizontalAlignment.Center, VerticalContentAlignment = VerticalAlignment.Center,
+            FontFamily = new FontFamily("DejaVu Sans"), FontSize = 12, IsEnabled = false
+        };
         Avalonia.Automation.AutomationProperties.SetName(button, hint);
         ToolTip.SetTip(button, hint);
-        button.Click += (_, _) => Seek(position + direction);
+        button.Click += (_, _) => action();
         return button;
     }
 
@@ -126,8 +148,8 @@ internal sealed partial class Viewer : DockPanel
         request = null;
         Id = null;
         document = null;
-        previous.IsEnabled = next.IsEnabled = plane.IsVisible = false;
-        counter.Text = "";
+        first.IsEnabled = previous.IsEnabled = next.IsEnabled = final.IsEnabled = plane.IsVisible = false;
+        duration.Text = counter.Text = "";
         Volatile.Write(ref image, null);
     }
 
@@ -147,7 +169,9 @@ internal sealed partial class Viewer : DockPanel
         rate = fps;
         document = project;
         Id = id;
-        last = Math.Max(0, FrameTime.Count(length, rate) - 1);
+        long frames = FrameTime.Count(length, rate);
+        duration.Text = Timecode.Format(frames, rate);
+        last = Math.Max(0, frames - 1);
         Seek(initial);
     }
 
@@ -159,7 +183,13 @@ internal sealed partial class Viewer : DockPanel
         Request(frame);
     }
 
-    internal void Playing(bool active) => play.Content = active ? Labels.Pause : Labels.Play;
+    internal void Playing(bool active)
+    {
+        play.Content = active ? "Ⅱ" : "▶";
+        string hint = active ? Labels.Pause : Labels.Play;
+        ToolTip.SetTip(play, hint);
+        Avalonia.Automation.AutomationProperties.SetName(play, hint);
+    }
 
     internal void ClickPlay() => play.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
 
@@ -190,9 +220,9 @@ internal sealed partial class Viewer : DockPanel
         tag++;
         position = Math.Clamp(frame, 0, last);
         PositionChanged?.Invoke(position);
-        counter.Text = $"{position} / {last}";
-        previous.IsEnabled = position > 0;
-        next.IsEnabled = position < last;
+        counter.Text = Timecode.Format(position, rate);
+        first.IsEnabled = previous.IsEnabled = position > 0;
+        final.IsEnabled = next.IsEnabled = position < last;
         if (!hasVideo) return;
         request = new();
         Pending = DrawAsync(document, id, request);

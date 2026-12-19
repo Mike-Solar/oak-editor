@@ -70,6 +70,11 @@ internal static class Labels
     public static string Cancelled => Chinese ? "已取消" : "Cancelled";
     public static string Source => Chinese ? "素材查看器" : "Source";
     public static string Timeline => Chinese ? "序列查看器" : "Sequence";
+    public static string OutputPeaks => Chinese ? "输出峰值 · 左 / 右 (dBFS)" : "Output peaks · L / R (dBFS)";
+    public static string First => Chinese ? "首帧" : "First frame";
+    public static string Last => Chinese ? "末帧" : "Last frame";
+    public static string CurrentTime => Chinese ? "当前时间码" : "Current timecode";
+    public static string Duration => Chinese ? "总时长" : "Duration";
     public static string Previous => Chinese ? "上一帧" : "Previous frame";
     public static string Next => Chinese ? "下一帧" : "Next frame";
     public static string Append => Chinese ? "追加视频到 V1" : "Append video to V1";

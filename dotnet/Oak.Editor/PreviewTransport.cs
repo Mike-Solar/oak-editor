@@ -5,6 +5,7 @@ using Quercus;
 /// <summary>One transport per window. All state changes resume on Avalonia's dispatcher.</summary>
 internal sealed class PreviewTransport : IDisposable
 {
+    internal event Action<StereoPeaks>? LevelsChanged;
     internal long ClockFrame { get; private set; }
     internal long ClockSample { get; private set; }
     internal long Queued => output?.QueuedFrames ?? 0;
@@ -30,6 +31,7 @@ internal sealed class PreviewTransport : IDisposable
         if (Active == null || (viewer != null && viewer != Active)) return;
         Active.Playing(false);
         Active = null;
+        LevelsChanged?.Invoke(StereoPeaks.Silence);
         var previous = current;
         current = null;
         previous?.Cancel();
@@ -44,6 +46,7 @@ internal sealed class PreviewTransport : IDisposable
         Task<float[]>? pending = null;
         try
         {
+            var levels = new PlaybackLevels();
             long cursor = start;
             if (cursor >= end) return;
             await viewer.Pending;
@@ -56,6 +59,7 @@ internal sealed class PreviewTransport : IDisposable
                 token.ThrowIfCancellationRequested();
                 output.Stop();
                 output.Push(block);
+                levels.Append(cursor, block);
                 // Ignore silence from the idle stream before this first push.
                 output.TakeUnderrunFrames();
                 cursor += first;
@@ -73,7 +77,20 @@ internal sealed class PreviewTransport : IDisposable
                 if (sample != lastSample) progress.Restart();
                 if (progress.Elapsed.TotalSeconds > 2) throw new IOException("Audio output stalled");
                 lastSample = sample;
-                if (sample >= end) break;
+                var peaks = levels.Consume(sample);
+                if (peaks.HasValue) LevelsChanged?.Invoke(peaks.Value);
+                if (sample >= end)
+                {
+                    // Keep the final partial window visible through a display refresh.
+                    if (peaks.HasValue)
+                    {
+                        ClockSample = end - 1;
+                        ClockFrame = checked((long)((Int128)(end - 1) * rate.Numerator / ((Int128)48000 * rate.Denominator)));
+                        viewer.Tick(long.MaxValue);
+                        await Task.Delay(40, token);
+                    }
+                    break;
+                }
                 long target = checked((long)((Int128)sample * rate.Numerator / ((Int128)48000 * rate.Denominator)));
                 if (audio && cursor < end && cursor - sample < 24000)
                 {
@@ -87,6 +104,7 @@ internal sealed class PreviewTransport : IDisposable
                         var block = await ready;
                         token.ThrowIfCancellationRequested();
                         output!.Push(block);
+                        levels.Append(cursor, block);
                         if (output.TakeUnderrunFrames() > 0)
                             throw new IOException("Audio buffer underrun");
                         cursor += count;

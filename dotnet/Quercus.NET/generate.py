@@ -24,6 +24,7 @@ footage_audio_stream_count footage_duration task_audio_render task_cancel task_e
 audio_buffer_info audio_buffer_copy_samples audio_buffer_release audio_manager_create_instance audio_manager_destroy_instance
 audio_manager_push_to_output audio_manager_seconds audio_manager_clear_buffered_output audio_manager_reset_output_clock
 audio_manager_stop_output audio_manager_output_queued_frames audio_manager_take_output_underrun_frames
+audio_levelmeter_analyze
 undo_can_undo undo_can_redo undo_undo undo_redo undo_clear undo_index undo_count undo_command_name
 codec_decoder_open codec_decoder_release codec_decoder_retrieve_video_frame
 codec_retrieve_params_new codec_retrieve_params_release codec_retrieve_params_set_stream
@@ -35,6 +36,7 @@ types = {
     "VideoFrameInfo*": "VideoFrameInfo*", "FrameOrigin": "int", "VideoPixelFormat": "int",
     "RawMulticamState*": "RawMulticamState*",
     "AudioBlockInfo*": "AudioBlockInfo*", "double*": "double*",
+    "float**": "float**", "ChannelStats*": "ChannelStats*", "QuercusLevelStats*": "QuercusLevelStats*",
     "float*": "float*", "StreamVideoParams*": "StreamVideoParams*",
     "uint8_t": "byte", "int64_t": "long", "double": "double",
     "TimeRange*": "TimeRange*", "QuercusEditParams*": "QuercusEditParams*", "QuercusEditResult*": "QuercusEditResult*",

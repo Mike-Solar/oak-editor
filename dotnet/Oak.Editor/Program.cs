@@ -205,8 +205,11 @@ internal sealed partial class Workspace : Window
         return panel;
     }
 
-    private static StackPanel Field(string label, Control input) =>
-        new() { Spacing = 5, Children = { new TextBlock { Text = label }, input } };
+    private static StackPanel Field(string label, Control input)
+    {
+        Avalonia.Automation.AutomationProperties.SetName(input, label);
+        return new() { Spacing = 5, Children = { new TextBlock { Text = label }, input } };
+    }
 
     private void Begin(EditorSession session)
     {

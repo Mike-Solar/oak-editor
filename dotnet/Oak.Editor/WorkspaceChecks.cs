@@ -1,5 +1,6 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Automation;
 using Avalonia.Input;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
@@ -49,6 +50,32 @@ internal sealed partial class Workspace
         if (!sourceViewer.IsEffectivelyVisible) throw new Exception("Tab restore");
         SendKey(buttons[0], Key.Up, KeyModifiers.None);
         if (!sourceViewer.IsEffectivelyVisible) throw new Exception("Unexpected tab change");
+    }
+
+    private async Task VerifyTransportButtons(Viewer viewer, bool withAudio)
+    {
+        T Find<T>(string label) where T : Control => viewer.GetVisualDescendants().OfType<T>()
+            .Single(c => AutomationProperties.GetName(c) == label);
+        void Press(string label, long expected)
+        {
+            var button = Find<Button>(label);
+            if (!button.IsEnabled || ToolTip.GetTip(button) as string != label) throw new Exception($"Missing {label}");
+            button.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+            if (viewer.Position != expected ||
+                Find<TextBlock>(Labels.CurrentTime).Text != Timecode.Format(expected, new(30, 1)))
+                throw new Exception($"Transport {label} {viewer.Position}");
+        }
+        if (Find<TextBlock>(Labels.Duration).Text != (withAudio ? "00:00:01:00" : "00:00:00:03"))
+            throw new Exception("Duration displayed last frame");
+        Press(Labels.Last, withAudio ? 29 : 2);
+        if (Find<Button>(Labels.Last).IsEnabled || Find<Button>(Labels.Next).IsEnabled)
+            throw new Exception("Can step beyond last");
+        Press(Labels.Previous, withAudio ? 28 : 1);
+        Press(Labels.First, 0);
+        if (Find<Button>(Labels.First).IsEnabled || Find<Button>(Labels.Previous).IsEnabled)
+            throw new Exception("Can step before zero");
+        Press(Labels.Next, 1);
+        await viewer.Pending;
     }
 
     internal async Task Verify(string media)
@@ -139,6 +166,8 @@ internal sealed partial class Workspace
             using var file = new FileStream(capture, FileMode.CreateNew);
             surface.Save(file, Avalonia.Media.Imaging.PngBitmapEncoderOptions.Default);
         }
+        await VerifyTransportButtons(sourceViewer, withAudio);
+        await VerifyTransportButtons(sequenceViewer, withAudio);
         new ScopeView().VerifySparseHistogram();
         for (int mode = 1; mode <= 3; mode++)
         {
@@ -219,12 +248,14 @@ internal sealed partial class Workspace
         sourceViewer.Seek(0);
         sourceViewer.ClickPlay();
         for (int i = 0; i < 150 && sourceViewer.Position < 5; i++) await Task.Delay(20);
+        if (meter.Levels.Left is not (> -23 and < -20) || meter.Levels.Right is not (> -23 and < -20))
+            throw new Exception($"Source stereo meter {meter.Levels}");
         if (sourceViewer.Position < 5 || transport.Active != sourceViewer)
             throw new Exception($"Source playback failed {status.Text}");
         sourceViewer.ClickPlay();
         long paused = sourceViewer.Position;
         await Task.Delay(350);
-        if (transport.Active != null || transport.Queued != 0 || sourceViewer.Position != paused)
+        if (transport.Active != null || transport.Queued != 0 || sourceViewer.Position != paused || meter.Levels != StereoPeaks.Silence)
             throw new Exception("Pause did not clear output");
         sourceViewer.ClickPlay();
         for (int i = 0; i < 150 && sourceViewer.Position <= paused; i++) await Task.Delay(20);
@@ -244,9 +275,11 @@ internal sealed partial class Workspace
         var frames = new Dictionary<long, long>();
         var feedback = new HashSet<long>();
         long lag = 0;
+        bool sequenceLevels = false;
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(6));
         while (!transport.Completion.IsCompleted)
         {
+            sequenceLevels |= meter.Levels.Left > -23 && meter.Levels.Right > -23;
             frames[sequenceViewer.RequestedTag] = sequenceViewer.Position;
             long tag = sequenceViewer.PresentedTag;
             if (frames.TryGetValue(tag, out long shown) && feedback.Add(tag))
@@ -256,10 +289,25 @@ internal sealed partial class Workspace
         await transport.Completion;
         await sequenceViewer.Pending;
         Console.WriteLine($"AV_FEEDBACK distinct={feedback.Count} max_observed_lag_frames={lag}");
+        if (!sequenceLevels || meter.Levels != StereoPeaks.Silence) throw new Exception("Program level meter");
         if (feedback.Count < 20 || lag > 5) throw new Exception("Sequence did not follow audio clock");
         if (transport.Queued != 0 || transport.Active != null || sequenceViewer.Position != 29)
             throw new Exception($"Program playback failed {status.Text}, frame {sequenceViewer.Position}");
         long lastFrame = sequenceViewer.Position;
+        // Resume with just 10 ms of tone left. No full meter window can complete.
+        var held = new System.Diagnostics.Stopwatch();
+        void OnTail(StereoPeaks peaks)
+        {
+            if (peaks.Left > -23 && peaks.Right > -23) held.Start();
+            else held.Stop();
+        }
+        transport.LevelsChanged += OnTail;
+        sourceViewer.ResumeAt(29, 47520);
+        await transport.Completion.WaitAsync(TimeSpan.FromSeconds(5));
+        transport.LevelsChanged -= OnTail;
+        if (held.ElapsedMilliseconds < 20 || held.IsRunning || meter.Levels != StereoPeaks.Silence)
+            throw new Exception($"Lost final meter window {held.ElapsedMilliseconds} ms");
+        Console.WriteLine($"METER_TAIL_MS={held.ElapsedMilliseconds}");
         FileAction(Operation.Import, wave);
         var audio = document.Sources.Single(item => item.Path == wave);
         if (!audio.HasAudio || audio.Width != 0 || sourceViewer.Id != audio.Id)

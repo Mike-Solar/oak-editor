@@ -10,7 +10,7 @@ using Quercus;
 internal sealed class Panels : DockPanel
 {
     internal static readonly IBrush Surface = Brush.Parse("#242424");
-    internal static readonly IBrush Accent = Brush.Parse("#3779B9");
+    internal static readonly IBrush Accent = Brush.Parse("#4A90D9");
     private readonly StackPanel strip = new() { Orientation = Orientation.Horizontal, Spacing = 1 };
     private readonly Grid host = new();
     private readonly ScrollViewer scroll;
@@ -84,6 +84,7 @@ internal sealed partial class Workspace
     private readonly StackPanel history = new() { Spacing = 2 };
     private readonly Grid shellBody = new();
     private Panels left = null!;
+    private readonly OutputMeter meter = new();
     private TimelineView timeline = null!;
 
     private static ScrollViewer ListPanel(Control contents) => new()
@@ -120,14 +121,19 @@ internal sealed partial class Workspace
             ResetCameras();
             if (camerasVisible) ScheduleCameras();
         };
+        transport.LevelsChanged += meter.Set;
         var center = new Panels((Labels.Timeline, sequenceViewer));
+        var monitors = new DockPanel();
+        DockPanel.SetDock(meter, Dock.Right);
+        monitors.Children.Add(meter);
+        monitors.Children.Add(center);
         right = new Panels((Labels.Properties, ListPanel(inspector)), (Labels.History, ListPanel(historyPanel)),
             (Labels.Captions, BuildCaptions()));
         var top = new Grid { ColumnDefinitions = new("22*,51*,27*"), ColumnSpacing = 4 };
-        Grid.SetColumn(center, 1);
+        Grid.SetColumn(monitors, 1);
         Grid.SetColumn(right, 2);
         top.Children.Add(left);
-        top.Children.Add(center);
+        top.Children.Add(monitors);
         top.Children.Add(right);
         timeline = new(frame => sequenceViewer.Seek(frame), addCaptionTrack);
         sequenceViewer.PositionChanged += timeline.MoveTo;

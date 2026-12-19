@@ -28,10 +28,11 @@ install -m 755 Oak.Editor/artifacts/aot/liboakgpu.so "Oak.Editor/$bin/"
 previous=()
 measure() {
     local name=$1 assembly=$2 target=$3 args=$4
+    shift 4
     dotnet tool run coverlet "$assembly.dll" --target "$target" --targetargs "$args" \
         --include-test-assembly --include '[Oak.Application]*' --include '[Quercus.NET]*' \
         --include '[Oak.Editor]*' --exclude-by-file '**/WorkspaceChecks.cs' \
-        --format json --format cobertura --output "$out/$name" "${previous[@]}"
+        --format json --format cobertura --output "$out/$name" "${previous[@]}" "$@"
     test -s "$out/$name.json" && test -s "$out/$name.cobertura.xml" || exit 1
     previous=(--merge-with "$out/$name.json")
 }
@@ -42,4 +43,4 @@ measure afv "$sdk" "$sdk" "--afv Oak.SdkTests/artifacts/tone.mkv Oak.SdkTests/ar
 measure audio "$sdk" bash "Oak.SdkTests/audio-test.sh $bin/Oak.SdkTests"
 measure windows "$editor" bash "Oak.Editor/smoke.sh \"../$fixture\" $bin/Oak.Editor"
 measure playback "$editor" bash "Oak.SdkTests/audio-test.sh --editor ../$editor"
-measure total "$editor" bash "Oak.SdkTests/audio-test.sh --cameras ../$editor"
+measure total "$editor" bash "Oak.SdkTests/audio-test.sh --cameras ../$editor" --threshold 80 --threshold-type branch --threshold-stat Total

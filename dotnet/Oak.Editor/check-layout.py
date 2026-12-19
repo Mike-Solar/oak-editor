@@ -33,3 +33,33 @@ actual = regions(sys.argv[1])
 print(f"panel anchors: reference={reference} actual={actual}")
 if any(abs(a - b) > 5 for a, b in zip(reference, actual, strict=True)):
     raise SystemExit("Panel geometry differs by more than 5 logical pixels")
+
+
+def transport(path):
+    with Image.open(path) as original:
+        image = original.convert("RGB").resize((1600, 900))
+    # Look for five button faces per viewer. Ignore the icons and antialiased corners.
+    for y in range(447, 458):
+        starts = []
+        previous = False
+        for x in range(90, 835):
+            rgb = image.getpixel((x, y))
+            face = rgb in ((51, 51, 51), (53, 112, 173))
+            if face and not previous:
+                start = x
+            elif previous and not face and x - start >= 16:
+                starts.append((x + start) / 2)
+            previous = face
+        if len(starts) == 10:
+            for i in (2, 7):
+                if image.getpixel((int(starts[i]), y)) != (53, 112, 173):
+                    raise SystemExit(f"Play control color mismatch in {path}")
+            return starts + [y]
+    raise SystemExit(f"Cannot locate transport buttons in {path}")
+
+
+expected = transport(Path(__file__).resolve().parents[2] / "design/Oak-UI设计图-主界面-效果栈版.png")
+observed = transport(sys.argv[1])
+print(f"transport: reference={expected} actual={observed}")
+if any(abs(a - b) > 4 for a, b in zip(expected, observed, strict=True)):
+    raise SystemExit("Transport controls differ by more than 4 logical pixels")
