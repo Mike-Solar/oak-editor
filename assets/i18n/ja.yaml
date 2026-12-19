@@ -99,8 +99,8 @@
 "menu.sequence.cache_clear": "レンダーキャッシュをクリア"
 "menu.sequence.settings": "シーケンス設定…"
 "subtitle.style.outline_color": "アウトラインカラー（RRGGBB）"
-"menu.file.import_subtitles": "Import Subtitles (SRT)…"
-"menu.file.export_subtitles": "Export Subtitles (SRT)…"
+"menu.file.import_subtitles": "Import Subtitles (SRT, VTT, ASS)…"
+"menu.file.export_subtitles": "Export Subtitles (SRT, VTT, ASS)…"
 "file.import_subtitles.title": "Import Subtitles"
 "menu.sequence.subtitle_properties": "Subtitle Style…"
 "menu.sequence.audio_properties": "Audio Properties…"
@@ -1265,3 +1265,5 @@
 "captions.glyph": "字形なし"
 
 "captions.collision": "重なり %"
+
+"captions.richLoss": "VTT は文字と位置、ASS は基本フォントと色も保持。改行は変わる場合があります。効果・部分装飾・動画は除外。"

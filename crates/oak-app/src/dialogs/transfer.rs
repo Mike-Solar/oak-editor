@@ -2,6 +2,7 @@ use super::*;
 use quercus_engine_rs::captions::{Captions, Cue, LegacyText};
 pub(crate) struct Transfer {
 	pub seq: u64,
+	warnings: String,
 	pub doc: Captions,
 	pub items: Vec<LegacyText>,
 	pub error: String,
@@ -13,6 +14,7 @@ pub(crate) struct Transfer {
 }
 impl Transfer {
 	pub fn new(
+		warnings: String,
 		seq: u64,
 		doc: Captions,
 		items: Vec<LegacyText>,
@@ -41,6 +43,7 @@ impl Transfer {
 		subscribe_checkbox(&offset, cx);
 		cx.observe(&offset, |_, _, cx| cx.notify()).detach();
 		Self {
+			warnings,
 			seq,
 			doc,
 			items,
@@ -91,7 +94,7 @@ impl Render for Transfer {
 				))
 			});
 		if self.frame.is_some() {
-			form = form.child(self.offset.clone())
+			form = form.child(self.offset.clone()).child(self.warnings.clone())
 		} else {
 			form = form.child(i18n::tr("captions.loss"))
 		}

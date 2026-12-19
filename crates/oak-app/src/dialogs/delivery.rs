@@ -47,6 +47,13 @@ impl Outputs {
 		cx.notify();
 		Some(existing)
 	}
+	fn extension(&self) -> String {
+		self.standalone
+			.as_ref()
+			.and_then(|(_, p)| p.extension()?.to_str())
+			.unwrap_or("srt")
+			.to_ascii_uppercase()
+	}
 	fn times(&self) -> Vec<i64> {
 		let mut times = self
 			.doc
@@ -80,7 +87,11 @@ impl Outputs {
 					} else {
 						""
 					},
-					if side { " SRT" } else { "" },
+					if side {
+						format!(" {}", self.extension())
+					} else {
+						String::new()
+					},
 					c.text
 				))
 			})
@@ -210,7 +221,7 @@ impl Render for Outputs {
 					))
 				}
 				form = form.child(row.child(button(
-					"SRT".into(),
+					self.extension(),
 					i,
 					true,
 					self.choice.sidecars.contains(&t.id),
@@ -251,7 +262,11 @@ impl Render for Outputs {
 			}
 		}
 		if self.legacy || !self.choice.sidecars.is_empty() {
-			form = form.child(i18n::tr("captions.plain"))
+			form = form.child(i18n::tr(if self.extension() == "SRT" || self.legacy {
+				"captions.plain"
+			} else {
+				"captions.richLoss"
+			}))
 		}
 		div()
 			.flex()

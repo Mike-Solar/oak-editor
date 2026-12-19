@@ -99,8 +99,8 @@
 "menu.sequence.cache_clear": "Очистить кэш рендеринга"
 "menu.sequence.settings": "Параметры последовательности…"
 "subtitle.style.outline_color": "Цвет контура (RRGGBB)"
-"menu.file.import_subtitles": "Import Subtitles (SRT)…"
-"menu.file.export_subtitles": "Export Subtitles (SRT)…"
+"menu.file.import_subtitles": "Import Subtitles (SRT, VTT, ASS)…"
+"menu.file.export_subtitles": "Export Subtitles (SRT, VTT, ASS)…"
 "file.import_subtitles.title": "Import Subtitles"
 "menu.sequence.subtitle_properties": "Subtitle Style…"
 "menu.sequence.audio_properties": "Audio Properties…"
@@ -1265,3 +1265,5 @@
 "captions.glyph": "Нет глифа"
 
 "captions.collision": "Перекрытие %"
+
+"captions.richLoss": "VTT сохраняет текст и позицию, ASS также шрифт и цвет. Переносы могут отличаться. Без эффектов и анимации."

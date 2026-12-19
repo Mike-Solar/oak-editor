@@ -94,3 +94,19 @@ frames, regardless of source rate. Click a warning to seek. Check again
 after edits. Reflow previews manual breaks before Apply and rejects
 locked, timed or emphasized text. Bounds include effect padding and
 conservatively include the travel of an active slide.
+
+## File exchange
+
+Choose a .vtt or .ass extension for standalone export. Video companion
+files still use SRT. Import previews spill overlapping cues into new lanes.
+WebVTT supports UTF-8 identifiers, percentage line, position and size,
+and horizontal alignment. Integer line numbers, regions and CSS are
+unsupported. Markup stays literal. ASS requires PlayResX/Y and standard
+v4+ field order. It reads named styles, primary color, font, basic weight,
+italic, underline, margins, alignment, layers and leading pos/an overrides.
+Coordinates scale with the aperture. Expect rounding within one output
+pixel at the anchor. Players can differ in wrapping, baselines and fonts.
+Script attachments are never loaded. ASS export refuses override syntax
+in text. Neither format carries motion, precise spans or effect stacks.
+Limits are 16 MiB input, 50,000 rich cues and 256 import lanes. WebVTT
+rounds to milliseconds and ASS to centiseconds.

@@ -1009,10 +1009,21 @@ impl<E: AppEngine> OakApp<E> {
 		let doc = e.captions();
 		let mut items = vec![];
 		let frame = path.as_ref().map(|_| e.clock_frame(Monitor::Program, cx).0);
+		let mut warnings = String::new();
 		let cues = doc.as_ref().map_err(Clone::clone).and_then(|_| {
 			if let Some(path) = path {
-				let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
-				return quercus_engine_rs::captions::parse_srt(&bytes, e.sequence_time_base(), 0);
+				use std::io::Read;
+				let mut bytes = vec![];
+				std::fs::File::open(&path)
+					.and_then(|f| f.take(16 * 1024 * 1024 + 1).read_to_end(&mut bytes))
+					.map_err(|e| e.to_string())?;
+				let input = quercus_engine_rs::captions::parse_subtitles(
+					&bytes,
+					path.extension().and_then(|v| v.to_str()).unwrap_or("srt"),
+					e.sequence_time_base(),
+				)?;
+				warnings = input.warnings.into_iter().collect::<Vec<_>>().join(" · ");
+				return Ok(input.cues);
 			}
 			for id in self.timeline.read(cx).selection().iter() {
 				let reason =
@@ -1028,6 +1039,7 @@ impl<E: AppEngine> OakApp<E> {
 		self.spawn_modal(cx, move |window, app| {
 			let content = app.new(|cx| {
 				crate::dialogs::transfer::Transfer::new(
+					warnings,
 					seq,
 					doc.unwrap_or_default(),
 					items,
@@ -1107,9 +1119,13 @@ impl<E: AppEngine> OakApp<E> {
 		if e.captions()? != d.doc {
 			return Err("Caption tracks changed. Reopen export.".into());
 		}
+		let format = e
+			.sequence_parameters(seq)
+			.map(|p| (p.format.width, p.format.height))
+			.unwrap_or((1920, 1080));
 		let files = d
 			.doc
-			.sidecars(&d.choice, &path, e.sequence_time_base(), None)?;
+			.subtitle_files(&d.choice, &path, e.sequence_time_base(), format)?;
 		if files.is_empty() {
 			return Err("Select a subtitle track".into());
 		}

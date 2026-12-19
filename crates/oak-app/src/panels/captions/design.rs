@@ -9,6 +9,7 @@ pub(super) struct Tools {
 	pub suppress: bool,
 	pub mixed: bool,
 	pub fallback: bool,
+	pub page: usize,
 	pub report: Option<Vec<quercus_engine_rs::captions::Diagnostic>>,
 	pub range: Option<(i64, i64)>,
 	pub rules: Vec<String>,
@@ -37,6 +38,7 @@ impl Tools {
 			suppress: true,
 			mixed: false,
 			fallback: false,
+			page: 0,
 			report: None,
 			range: None,
 			rules: vec![],
@@ -343,6 +345,8 @@ impl<E: AppEngine> CaptionsPanel<E> {
 			"slide" => a.motion = Motion::Slide,
 			"reveal" => a.motion = Motion::Reveal,
 			"highlight" => a.motion = Motion::Highlight,
+			"⏮" => t.page = t.page.saturating_sub(1),
+			"⏭" => t.page += 1,
 			"inspect" | "reflow" => return self.inspect(k, cx),
 			"setWords" => {
 				let (i, j) = self

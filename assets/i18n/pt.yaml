@@ -99,8 +99,8 @@
 "menu.sequence.cache_clear": "Limpar cache de renderização"
 "menu.sequence.settings": "Configurações da sequência…"
 "subtitle.style.outline_color": "Cor do contorno (RRGGBB)"
-"menu.file.import_subtitles": "Import Subtitles (SRT)…"
-"menu.file.export_subtitles": "Export Subtitles (SRT)…"
+"menu.file.import_subtitles": "Import Subtitles (SRT, VTT, ASS)…"
+"menu.file.export_subtitles": "Export Subtitles (SRT, VTT, ASS)…"
 "file.import_subtitles.title": "Import Subtitles"
 "menu.sequence.subtitle_properties": "Subtitle Style…"
 "menu.sequence.audio_properties": "Audio Properties…"
@@ -1265,3 +1265,5 @@
 "captions.glyph": "Glifo ausente"
 
 "captions.collision": "Sobreposição %"
+
+"captions.richLoss": "VTT mantém texto e posição, ASS também fonte e cor. Quebras podem mudar. Sem efeitos nem animação."

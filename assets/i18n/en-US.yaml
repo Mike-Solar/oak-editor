@@ -19,8 +19,8 @@
 "menu.file.clear_recent": "Clear Recent List"
 "menu.file.project_manager": "Project Manager…"
 "menu.file.import_footage": "Import Footage…"
-"menu.file.import_subtitles": "Import Subtitles (SRT)…"
-"menu.file.export_subtitles": "Export Subtitles (SRT)…"
+"menu.file.import_subtitles": "Import Subtitles (SRT, VTT, ASS)…"
+"menu.file.export_subtitles": "Export Subtitles (SRT, VTT, ASS)…"
 "file.import_subtitles.title": "Import Subtitles"
 "menu.file.export_project": "Export Project File…"
 "menu.file.save_as": "Save As…"
@@ -1263,3 +1263,5 @@
 "captions.glyph": "Missing glyph"
 
 "captions.collision": "Overlap %"
+
+"captions.richLoss": "VTT keeps text and position. ASS adds basic font and fill. Wrapping, fonts and alignment can differ. Effects, spans and animation are omitted."

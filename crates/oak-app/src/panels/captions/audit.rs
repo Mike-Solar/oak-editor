@@ -50,6 +50,7 @@ impl<E: AppEngine> CaptionsPanel<E> {
 		};
 		let e = self.engine.read(cx);
 		self.tools.rules = KEYS.iter().map(|k| self.tools.get(k, cx)).collect();
+		self.tools.page = 0;
 		self.tools.report = Some(self.doc.audit(
 			e.sequence_time_base(),
 			self.tools.range,
@@ -70,28 +71,38 @@ impl<E: AppEngine> CaptionsPanel<E> {
 			return d;
 		};
 		let f = self.tools.get("issueFilter", cx).to_lowercase();
-		d = d.child(format!("⚠ {}", rows.len()));
-		for (n, r) in rows
+		let visible = self
+			.index
+			.rows
+			.iter()
+			.map(|&(i, j)| self.doc.tracks[i].cues[j].id)
+			.collect::<HashSet<_>>();
+		let filtered = rows
 			.iter()
 			.enumerate()
+			.filter(|(_, r)| visible.contains(&r.id))
 			.filter(|(_, r)| {
-				self.index
-					.rows
-					.iter()
-					.any(|&(i, j)| self.doc.tracks[i].cues[j].id == r.id)
+				f.is_empty()
+					|| format!(
+						"{} {} {}",
+						r.track,
+						r.code,
+						crate::i18n::tr_or(&format!("captions.{}", r.code), r.code)
+					)
+					.to_lowercase()
+					.contains(&f)
 			})
-			.filter(|(_, r)| {
-				format!(
-					"{} {} {}",
-					r.track,
-					r.code,
-					crate::i18n::tr_or(&format!("captions.{}", r.code), r.code)
-				)
-				.to_lowercase()
-				.contains(&f)
-			})
-			.take(100)
-		{
+			.collect::<Vec<_>>();
+		let pages = filtered.len().div_ceil(100).max(1);
+		let page = self.tools.page.min(pages - 1);
+		d = d.child(
+			div()
+				.flex()
+				.child(self.button("⏮", false, cx))
+				.child(format!("⚠ {}  {}/{}", filtered.len(), page + 1, pages))
+				.child(self.button("⏭", false, cx)),
+		);
+		for (n, r) in filtered.into_iter().skip(page * 100).take(100) {
 			let id = r.id;
 			let name = format!(
 				"{} {} · {} {:.2} / {:.2}",

@@ -19,8 +19,8 @@
 "menu.file.clear_recent": "清除最近列表"
 "menu.file.project_manager": "项目管理器…"
 "menu.file.import_footage": "导入素材…"
-"menu.file.import_subtitles": "导入字幕（SRT）…"
-"menu.file.export_subtitles": "导出字幕（SRT）…"
+"menu.file.import_subtitles": "导入字幕（SRT, VTT, ASS）…"
+"menu.file.export_subtitles": "导出字幕（SRT, VTT, ASS）…"
 "file.import_subtitles.title": "导入字幕"
 "menu.file.export_project": "导出工程文件…"
 "menu.file.save_as": "另存为…"
@@ -1263,3 +1263,5 @@
 "captions.glyph": "缺失字形"
 
 "captions.collision": "重叠 %"
+
+"captions.richLoss": "VTT 保留文字和位置，ASS 另保留基本字体和填充。换行、字体、对齐可能不同。效果、局部样式和动画不导出。"

@@ -5446,50 +5446,57 @@ async fn native_captions_import_cancel_undo(cx: &mut TestAppContext) {
 	});
 	cx.run_until_parked();
 	let root = w.root(cx).unwrap();
-	let file = std::env::temp_dir().join(format!("import-{}.srt", std::process::id()));
-	std::fs::write(
-		&file,
-		"1\n00:00:00,000 --> 00:00:01,000\n你好\nworld\n\n2\n00:00:00,000 --> 00:00:00,500\nhello\n",
-	)
-	.unwrap();
-	for cancel in [true, false] {
-		cx.update(|app| {
-			root.update(app, |s, cx| {
-				if cancel {
-					s.close_modal(cx);
-					s.engine.update(cx, |e, cx| e.new_project(cx));
-				}
-				s.on_file_paths(FileAction::ImportSubtitles, vec![file.clone()], cx);
-			})
-		});
-		cx.run_until_parked();
-		cx.update(|app| {
-			root.update(app, |s, cx| {
-				assert!(matches!(s.modal, ModalState::Transfer { .. }));
-				s.on_modal(
-					&ModalEvent::ButtonClicked {
-						control: modal_ids::TRANSFER,
-						button: usize::from(cancel),
-					},
-					cx,
-				);
-				s.engine.update(cx, |e, cx| {
-					let d = e.captions().unwrap();
+	for (ext, body) in [
+		(
+			"vtt",
+			"WEBVTT\n\nintro\n00:00.000 --> 00:01.000 align:center\n你好\nworld\n\n00:00.000 --> 00:00.500\nhello",
+		),
+		(
+			"srt",
+			"1\n00:00:00,000 --> 00:00:01,000\n你好\nworld\n\n2\n00:00:00,000 --> 00:00:00,500\nhello\n",
+		),
+	] {
+		let file = std::env::temp_dir().join(format!("import-{}.{ext}", std::process::id()));
+		std::fs::write(&file, body).unwrap();
+		for cancel in [true, false] {
+			cx.update(|app| {
+				root.update(app, |s, cx| {
 					if cancel {
-						assert!(d.tracks.is_empty());
-						return;
+						s.close_modal(cx);
+						s.engine.update(cx, |e, cx| e.new_project(cx));
 					}
-					assert_eq!(d.tracks.len(), 2);
-					assert_eq!(d.tracks[0].cues[0].text, "你好\nworld");
-					e.undo(cx);
-					assert!(e.captions().unwrap().tracks.is_empty());
-					e.redo(cx);
-					assert_eq!(e.captions().unwrap(), d);
-				});
-			})
-		});
+					s.on_file_paths(FileAction::ImportSubtitles, vec![file.clone()], cx);
+				})
+			});
+			cx.run_until_parked();
+			cx.update(|app| {
+				root.update(app, |s, cx| {
+					assert!(matches!(s.modal, ModalState::Transfer { .. }));
+					s.on_modal(
+						&ModalEvent::ButtonClicked {
+							control: modal_ids::TRANSFER,
+							button: usize::from(cancel),
+						},
+						cx,
+					);
+					s.engine.update(cx, |e, cx| {
+						let d = e.captions().unwrap();
+						if cancel {
+							assert!(d.tracks.is_empty());
+							return;
+						}
+						assert_eq!(d.tracks.len(), 2);
+						assert_eq!(d.tracks[0].cues[0].text, "你好\nworld");
+						e.undo(cx);
+						assert!(e.captions().unwrap().tracks.is_empty());
+						e.redo(cx);
+						assert_eq!(e.captions().unwrap(), d);
+					});
+				})
+			});
+		}
+		std::fs::remove_file(file).unwrap();
 	}
-	std::fs::remove_file(file).unwrap();
 }
 
 #[gpui_kit::test]

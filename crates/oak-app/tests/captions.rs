@@ -224,6 +224,16 @@ fn simultaneous_captions() {
 	bind(106);
 	assert!(session.caption_bounds(seq, 0, 1).unwrap()[2] > m[2]);
 	session.replace_captions(seq, &spaced, &doc).unwrap();
+	// Compare the rendered layout box to independently authored percentages.
+	let input=quercus_engine_rs::captions::parse_subtitles(b"WEBVTT\n\nID\n00:00.040 --> 00:00.125 line:20%,start position:15%,line-left align:left\nHH","vtt",(1001,24000)).unwrap();
+	let mut placed = before.imported(input.cues, None, "en").unwrap();
+	placed.tracks[0].style = doc.tracks[0].style.clone();
+	session.replace_captions(seq, &doc, &placed).unwrap();
+	bind(107);
+	let [x, y, _, _] = session.caption_bounds(seq, 0, 1).unwrap();
+	assert!((x - 0.15).abs() < 0.001 && (y - 0.2).abs() < 0.001);
+	assert!(peak(&frame(1, 320, 180), 0, 65, 48) > 0.95);
+	session.replace_captions(seq, &placed, &doc).unwrap();
 	let mut hidden = doc.clone();
 	hidden.tracks[2].visible = false;
 	session.replace_captions(seq, &doc, &hidden).unwrap();
