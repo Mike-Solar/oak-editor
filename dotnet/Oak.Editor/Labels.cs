@@ -4,6 +4,11 @@ internal static class Labels
 {
     private static bool Chinese => CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "zh";
 
+    public static string VideoExport => Chinese ? "导出 MP4（H.264、AAC，烧录可见字幕）" : "Export MP4 (H.264, AAC, burn visible captions)";
+    public static string WaveExport => Chinese ? "导出 WAV（48 kHz 立体声）" : "Export WAV (48 kHz stereo)";
+    public static string CancelExport => Chinese ? "取消导出" : "Cancel export";
+    public static string Exported => Chinese ? "已导出" : "Exported";
+    public static string ExportBusy => Chinese ? "正在导出，请等待完成或取消导出" : "Wait for the current export or cancel it";
     public static string Overlay => Chinese ? "画面交互" : "Viewer controls";
     public static string NoOverlay => Chinese ? "插件没有画面交互控件" : "No viewer controls for this effect";
     public static string OverlayHelp => Chinese ? "在序列查看器中操作，按 Esc 退出" : "Edit in the sequence viewer. Press Esc to exit";

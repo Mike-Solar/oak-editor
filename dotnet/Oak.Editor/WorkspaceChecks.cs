@@ -1245,3 +1245,52 @@ internal sealed partial class Workspace
             throw new Exception("Last edit not restored or history leaked");
     }
 }
+
+internal sealed partial class Workspace
+{
+    internal async Task VerifyExport()
+    {
+        Console.WriteLine($"UI_LANG={System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName}");
+        SendKey(this, Key.N);
+        SendKey(this, Key.M);
+        if (status.Text != Labels.Select) throw new Exception("Export without sequence");
+        width.Text = "640";
+        height.Text = "360";
+        Create();
+        FileAction(Operation.Import, Environment.GetEnvironmentVariable("OAK_LINKED_MEDIA")!);
+        AppendMedia(document.Sources.Single());
+        var folder = Directory.CreateTempSubdirectory();
+        try
+        {
+            string video = Path.Combine(folder.FullName, "测试.mp4");
+            string audio = Path.Combine(folder.FullName, "测试.wav");
+            chooseFile = op => Task.FromResult<string?>(op == Operation.Video ? video : audio);
+            async Task Wait(bool start = false)
+            {
+                for (int i = 0; i < 300 && (picking || !start && encoding != null); i++) await Task.Delay(40);
+                if (picking || start != cancelExport.IsVisible) throw new Exception($"Export state {status.Text}");
+            }
+            SendKey(this, Key.M);
+            await Wait(true);
+            SendKey(this, Key.M);
+            if (status.Text != Labels.ExportBusy) throw new Exception("Concurrent export");
+            Close();
+            if (windowClosed) throw new Exception("Closed during export");
+            cancelExport.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+            await Wait();
+            if (status.Text != Labels.Cancelled || File.Exists(video)) throw new Exception($"Cancel {status.Text}");
+            SendKey(this, Key.M);
+            await Wait();
+            if (new FileInfo(video).Length == 0) throw new Exception("Video export");
+            Pick(Operation.Wave);
+            await Wait();
+            if (new FileInfo(audio).Length == 0 || !status.Text!.Contains(audio)) throw new Exception("Audio export");
+            Pick(Operation.Wave);
+            await Wait();
+            if (status.Text!.Contains(Labels.Exported) || folder.EnumerateFileSystemInfos().Count() != 2)
+                throw new Exception("Overwrote or leaked files");
+            Console.WriteLine("EXPORT_UI_OK");
+        }
+        finally { chooseFile = ChooseFile; folder.Delete(true); }
+    }
+}

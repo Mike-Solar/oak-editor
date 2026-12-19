@@ -11,7 +11,7 @@ export DOTNET_ROLL_FORWARD=Major LD_LIBRARY_PATH="$QUERCUS_LIB${LD_LIBRARY_PATH:
 ulimit -c 0
 out="$PWD/artifacts/coverage"
 mkdir -p "$out"
-for stage in unit sdk openfx cameras afv audio windows input playback total; do
+for stage in unit sdk export openfx cameras afv audio windows input playback total; do
     rm -f -- "$out/$stage.json" "$out/$stage.cobertura.xml"
 done
 bin=bin/Release/net10.0/linux-x64
@@ -45,6 +45,7 @@ if [[ -n ${OAK_TEST_OFX:-} ]]; then
 fi
 measure cameras "$sdk" "$sdk" "--angles \"$fixture\" Oak.SdkTests/artifacts/other.mkv"
 measure afv "$sdk" "$sdk" "--afv Oak.SdkTests/artifacts/tone.mkv Oak.SdkTests/artifacts/blue.mkv"
+measure export "$sdk" bash "Oak.SdkTests/export-test.sh $bin/Oak.SdkTests"
 measure audio "$sdk" bash "Oak.SdkTests/audio-test.sh $bin/Oak.SdkTests"
 measure windows "$editor" bash "Oak.Editor/smoke.sh \"../$fixture\" $bin/Oak.Editor"
 measure input "$editor" bash "Oak.Editor/input-test.sh $bin/Oak.Editor"

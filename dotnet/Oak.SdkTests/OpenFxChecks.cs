@@ -55,7 +55,9 @@ internal static class OpenFxChecks
                 saved.Single(f => f.Id == "animatedGain").Keys.Single().Value != "0.5")
                 throw new Exception("Lost OFX parameter");
             if (Environment.GetEnvironmentVariable("OAK_TEST_OVERLAY") == "1") CheckOverlay(session, Read, node);
+            CheckConcurrentExport(session, sequence);
             session.InsertEffect(Read(), plugin + ".slow");
+            CancelSlowExport(session, sequence);
             using var journal = new Oak.Application.RecoveryJournal(session, Path.GetTempPath(), TimeSpan.FromTicks(1));
             var pending = session.RenderAsync(sequence, new(1, 2), 64, 32);
             if (!SpinWait.SpinUntil(() => OpenFxRender.Active is { Fraction: > 0 }, 5000) ||
@@ -146,5 +148,70 @@ internal static class OpenFxChecks
         catch (ObjectDisposedException) { }
         session.ChangeEffect(read(), node, EditOperation.EffectRemove);
         Console.WriteLine("OPENFX_OVERLAY_OK");
+    }
+
+    private sealed class HoldProgress : IProgress<double>, IDisposable
+    {
+        internal readonly ManualResetEventSlim Started = new();
+        internal readonly ManualResetEventSlim Continue = new();
+        public void Report(double value)
+        {
+            Started.Set();
+            if (!Continue.Wait(10000)) throw new TimeoutException("Preview failed to release export");
+        }
+        public void Dispose() { Started.Dispose(); Continue.Dispose(); }
+    }
+
+    private static void CheckConcurrentExport(EditorSession session, ulong sequence)
+    {
+        var dir = Directory.CreateTempSubdirectory();
+        using var gate = new HoldProgress();
+        string file = Path.Combine(dir.FullName, "effect.mp4");
+        try
+        {
+            var export = session.ExportAsync(sequence, file, ExportPreset.H264, true, gate);
+            try
+            {
+                if (!gate.Started.Wait(5000)) throw new Exception("No export progress");
+                using var cancel = new CancellationTokenSource();
+                var preview = session.RenderAsync(sequence, new(1, 2), 64, 32, cancel.Token);
+                if (Task.WaitAny([preview], 150) >= 0 || OpenFxRender.Active != null)
+                    throw new Exception("Export progress leaked into preview");
+                cancel.Cancel();
+                try { preview.GetAwaiter().GetResult(); throw new Exception("Preview not cancelled"); }
+                catch (OperationCanceledException) { }
+            }
+            finally
+            {
+                gate.Continue.Set();
+                export.GetAwaiter().GetResult();
+            }
+            if (new FileInfo(file).Length == 0) throw new Exception("Preview cancellation stopped export");
+            Console.WriteLine("OFX_EXPORT_ISOLATION_OK");
+        }
+        finally { dir.Delete(true); }
+    }
+
+    private static void CancelSlowExport(EditorSession session, ulong sequence)
+    {
+        var dir = Directory.CreateTempSubdirectory();
+        try
+        {
+            string file = Path.Combine(dir.FullName, "slow.mp4");
+            using var gate = new HoldProgress();
+            using var cancel = new CancellationTokenSource();
+            var export = session.ExportAsync(sequence, file, ExportPreset.H264, true, gate, cancel.Token);
+            bool started = gate.Started.Wait(5000);
+            Thread.Sleep(300);
+            cancel.Cancel();
+            gate.Continue.Set();
+            bool stopped = Task.WaitAny([export], 1500) >= 0;
+            try { export.GetAwaiter().GetResult(); throw new Exception("Missing export cancellation"); }
+            catch (OperationCanceledException) { }
+            if (!started || !stopped || dir.EnumerateFileSystemInfos().Any())
+                throw new Exception("Slow plugin export cleanup");
+            Console.WriteLine("OFX_EXPORT_CANCEL_OK");
+        }
+        finally { dir.Delete(true); }
     }
 }

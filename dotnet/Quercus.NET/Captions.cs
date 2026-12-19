@@ -23,6 +23,13 @@ public sealed partial class Captions
     private readonly JsonNode root;
     public IReadOnlyList<CaptionTrack> Tracks { get; }
     internal byte[] Encode() => System.Text.Encoding.UTF8.GetBytes(root.ToJsonString());
+    internal byte[] EncodeWithoutTracks()
+    {
+        var document = root.DeepClone();
+        document["tracks"] = new JsonArray();
+        return System.Text.Encoding.UTF8.GetBytes(document.ToJsonString());
+    }
+
     internal static Captions Decode(ReadOnlySpan<byte> bytes) =>
         new(JsonNode.Parse(bytes) ?? throw new InvalidDataException("Empty caption document"));
 

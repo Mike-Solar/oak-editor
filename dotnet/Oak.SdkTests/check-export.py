@@ -1,0 +1,50 @@
+"""Decode the SDK's frozen one-second export and check its contents."""
+import array
+import json
+import pathlib
+import subprocess
+import sys
+
+base = pathlib.Path(sys.argv[1])
+video = str(base) + ".mp4"
+audio = str(base) + ".wav"
+
+
+def probe(file):
+    raw = subprocess.check_output(["ffprobe", "-v", "error", "-show_streams", "-of", "json", file])
+    return {s["codec_type"]: s for s in json.loads(raw)["streams"]}
+
+
+def decode(file, *args):
+    return subprocess.check_output(["ffmpeg", "-nostdin", "-v", "error", "-i", file, *args, "-"])
+
+
+streams = probe(video)
+assert streams["video"]["codec_name"] == "h264"
+assert streams["audio"]["codec_name"] == "aac"
+assert probe(audio)["audio"]["codec_name"] == "pcm_s16le"
+assert (streams["video"]["width"], streams["video"]["height"]) == (640, 360)
+assert streams["video"]["avg_frame_rate"] == "30/1"
+for track in (streams["audio"], probe(audio)["audio"]):
+    assert track["sample_rate"] == "48000" and track["channels"] == 2
+frame = 640 * 360 * 3
+data = decode(video, "-pix_fmt", "rgb24", "-f", "rawvideo")
+assert len(data) == 30 * frame
+for i in range(30):
+    rgb = data[i * frame:(i + 1) * frame]
+    assert rgb[0] > 190 and rgb[1] < 40 and rgb[2] < 40
+    white = sum(g > 180 for g in rgb[1::3])
+    assert (white > 60 if i < 15 else white == 0), (i, white)
+
+clean = decode(str(base) + "-clean.mp4", "-pix_fmt", "rgb24", "-f", "rawvideo")
+assert len(clean) == 30 * frame and max(clean[1::3]) < 60
+
+for file in (video, audio):
+    samples = array.array("f", decode(file, "-vn", "-ac", "1", "-ar", "48000", "-f", "f32le"))
+    if sys.byteorder == "big":
+        samples.byteswap()
+    assert 48000 <= len(samples) < 49024 and max(samples) > .04
+    crossings = sum(a <= 0 < b for a, b in zip(samples[4800:43200], samples[4801:43201]))
+    assert abs(crossings - 352) < 3, crossings
+assert not list(base.parent.glob(".oak-export-*"))
+print("EXPORT_CONTENT_OK")

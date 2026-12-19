@@ -59,3 +59,4 @@ if [[ ${OAK_TEST_SHADERTOY:-} == 1 ]]; then
     [[ $(grep -Fxc '[ofx-gl] readback complete: net.sf.openfx.Shadertoy' "$log") -ge 2 ]]
     echo SHADERTOY_GL_OK
 fi
+bash export-test.sh

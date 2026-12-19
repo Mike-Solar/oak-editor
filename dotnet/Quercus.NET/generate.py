@@ -8,6 +8,7 @@ functions = """
 editor_clip_audio_effect_keys editor_move_clip_audio_effect
 editor_clip_audio_state editor_clip_audio_effect_info editor_clip_audio_effect_param editor_add_clip_audio_effect
 editor_remove_clip_audio_effect editor_set_clip_audio_effect_enabled editor_set_clip_audio_effect_param
+project_deep_copy render_manager_is_initialized render_manager_init task_export task_export_captions_v1 task_state task_progress
 render_gpu_shutdown render_manager_shutdown render_textengine_install
 render_manager_init_ofx_worker ofx_cancel_render ofx_scan ofx_register_plugin_nodes ofx_shutdown
 effect_factory_dynamic_count effect_factory_dynamic_type_id_at effect_factory_dynamic_name_at effect_factory_dynamic_sub_category_at
@@ -65,7 +66,7 @@ types = {
     **{name + "*": name + "*" for name in ("ValueRaw", "KeyframeRaw", "PropertyRaw", "ParamRaw", "NodeValue")},
     "GraphEdgeRaw*": "GraphEdgeRaw*", "GraphNodeRaw*": "GraphNodeRaw*", "GraphPortRaw*": "GraphPortRaw*",
     "RawProxyStatus*": "RawProxyStatus*",
-    "ThumbnailInfo*": "ThumbnailInfo*",
+    "EncodingParams*": "EncodingParams*", "ThumbnailInfo*": "ThumbnailInfo*",
     "float": "float", "MinMax*": "MinMax*", "WaveformInfo*": "WaveformInfo*",
     "VideoFrameInfo*": "VideoFrameInfo*", "FrameOrigin": "int", "VideoPixelFormat": "int",
     "RawMulticamState*": "RawMulticamState*",

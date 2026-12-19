@@ -79,6 +79,25 @@ public sealed unsafe partial class EditorSession
 /// <summary>One serialized preview render. A stale progress button cannot cancel the next frame.</summary>
 public sealed unsafe class OpenFxRender
 {
+    // The C ABI routes progress and cancellation process-wide. Serialize
+    // exports and previews only when they share an OpenFX host.
+    internal readonly struct Lease : IDisposable
+    {
+        private static readonly SemaphoreSlim slot = new(1, 1);
+        private readonly bool held;
+
+        internal Lease(CancellationToken cancel)
+        {
+            held = EditorSession.OpenFxEnabled;
+            if (held) slot.Wait(cancel);
+        }
+
+        public void Dispose()
+        {
+            if (held) slot.Release();
+        }
+    }
+
     private static readonly object gate = new();
     private static OpenFxRender? current;
     private double fraction = -1;

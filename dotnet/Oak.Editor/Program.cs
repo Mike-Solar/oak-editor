@@ -76,6 +76,7 @@ internal sealed class App : Avalonia.Application
                     else if (media == "cameras") await window.VerifyCameras();
                     else if (media == "captions") await window.VerifyCaptions();
                     else if (media == "tracks") await window.VerifyTracks();
+                    else if (media == "export") await window.VerifyExport();
                     else if (media == "ofx") await window.VerifyOpenFx();
                     else if (media == "input") await window.VerifyInput();
                     else if (media == "recover") window.VerifyRecovery();
@@ -156,6 +157,10 @@ internal sealed partial class Workspace : Window
         cancelPlugin.IsVisible = false;
         DockPanel.SetDock(cancelPlugin, Dock.Bottom);
         shell.Children.Add(cancelPlugin);
+        cancelExport = ActionButton(Labels.CancelExport, () => encoding?.Cancel());
+        cancelExport.IsVisible = false;
+        DockPanel.SetDock(cancelExport, Dock.Bottom);
+        shell.Children.Add(cancelExport);
         shellBody.Children.Add(new ScrollViewer { Content = body, Margin = new Thickness(24) });
         shell.Children.Add(shellBody);
         Content = shell;
@@ -175,6 +180,7 @@ internal sealed partial class Workspace : Window
         });
         Closing += (_, e) =>
         {
+            if (encoding != null) { status.Text = Labels.ExportBusy; e.Cancel = true; return; }
             if (picking) { copying?.Cancel(); e.Cancel = true; return; }
             if (document == null) return;
             try
@@ -217,6 +223,7 @@ internal sealed partial class Workspace : Window
 
     internal bool StopClients()
     {
+        encoding?.Cancel();
         pluginTimer.Stop();
         windowClosed = true;
         camerasVisible = false;
@@ -261,6 +268,8 @@ internal sealed partial class Workspace : Window
         else
         {
             file.Items.Add(Item(Labels.Import, () => Pick(Operation.Import), "Ctrl+I"));
+            file.Items.Add(Item(Labels.VideoExport, () => Pick(Operation.Video), "Ctrl+M"));
+            file.Items.Add(Item(Labels.WaveExport, () => Pick(Operation.Wave)));
             file.Items.Add(Item(Labels.SaveCopy, () => Pick(Operation.Save), "Ctrl+Shift+S"));
         }
         file.Items.Add(new Separator());
@@ -466,7 +475,7 @@ internal sealed partial class Workspace : Window
 
     private void Apply() => Change(() => document.Apply(Format()), true);
 
-    private enum Operation { Open, Save, Import, Library, ImportCaptions, ExportCaptions }
+    private enum Operation { Open, Save, Video, Wave, Import, Library, ImportCaptions, ExportCaptions }
 
     private void ReleaseLibrary()
     {
@@ -535,6 +544,7 @@ internal sealed partial class Workspace : Window
 
     private async Task<string?> ChooseFile(Operation op)
     {
+        if (op is Operation.Video or Operation.Wave) return await ChooseExport(op);
         if (op is Operation.ImportCaptions or Operation.ExportCaptions)
         {
             var formats = new[] { "srt", "vtt", "ass" }.Select(ext =>
@@ -563,11 +573,24 @@ internal sealed partial class Workspace : Window
         menu.IsEnabled = shellBody.IsEnabled = false;
         try
         {
+            if (op is Operation.Video or Operation.Wave)
+            {
+                if (encoding != null) { status.Text = Labels.ExportBusy; return; }
+                if (selected == null) { status.Text = Labels.Select; return; }
+                EnsureApplied();
+                sequenceViewer.EndOverlay();
+                transport.Stop();
+            }
             if (op is Operation.Save or Operation.Import or Operation.ImportCaptions or Operation.ExportCaptions) EnsureApplied();
             if (op == Operation.Save) sequenceViewer.EndOverlay();
             string? path = await chooseFile(op);
             if (path == null) return;
-            if (op == Operation.Library) await LoadLibrary(path);
+            if (op is Operation.Video or Operation.Wave)
+            {
+                while (document.PreviewPending) await Task.Delay(40);
+                _ = Export(selected!.Value.Id, path, op == Operation.Video);
+            }
+            else if (op == Operation.Library) await LoadLibrary(path);
             else if (op is Operation.ImportCaptions or Operation.ExportCaptions)
                 await TransferCaptions(path, trackId);
             else
@@ -638,6 +661,7 @@ internal sealed partial class Workspace : Window
         switch (e.KeyModifiers, e.Key)
         {
             case (ctrl, Key.K) when split.IsEnabled: Try(SplitTargets); break;
+            case (ctrl, Key.M): Pick(Operation.Video); break;
             case (ctrl, Key.I): Pick(Operation.Import); break;
             case (ctrl | KeyModifiers.Shift, Key.S): Pick(Operation.Save); break;
             case (ctrl, Key.Z) when undo.IsEnabled: Try(() => Change(() => document.Undo())); break;

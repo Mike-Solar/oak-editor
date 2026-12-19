@@ -52,6 +52,39 @@ public enum EditOperation : uint
 }
 
 [StructLayout(LayoutKind.Sequential)]
+internal unsafe struct EncodingParams
+{
+    internal int @format;
+    internal byte @video_enabled;
+    internal int @video_codec;
+    internal int @video_width;
+    internal int @video_height;
+    internal int @video_time_base_num;
+    internal int @video_time_base_den;
+    internal int @video_pixel_format;
+    internal byte @audio_enabled;
+    internal int @audio_codec;
+    internal int @audio_sample_rate;
+    internal ulong @audio_channel_layout;
+    internal byte @subtitles_enabled;
+    internal int @export_length_num;
+    internal int @export_length_den;
+    internal byte @has_custom_range;
+    internal int @custom_range_in_num;
+    internal int @custom_range_in_den;
+    internal int @custom_range_out_num;
+    internal int @custom_range_out_den;
+    internal long @video_bit_rate;
+    internal long @audio_bit_rate;
+    internal byte @color_override_enabled;
+    internal int @color_primaries;
+    internal int @color_trc;
+    internal int @color_space;
+    internal int @video_rate_control;
+    internal int @video_quality;
+}
+
+[StructLayout(LayoutKind.Sequential)]
 internal unsafe struct OfxProjectMetadata
 {
     internal double @width;
@@ -380,6 +413,20 @@ internal static unsafe partial class Native
     internal static partial byte editor_set_clip_audio_effect_enabled(SessionHandle session, ulong clip, int index, byte enabled);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_editor_set_clip_audio_effect_param")]
     internal static partial byte editor_set_clip_audio_effect_param(SessionHandle session, ulong clip, int index, byte* input_id, nuint input_id_len, double value);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_project_deep_copy")]
+    internal static partial nint project_deep_copy(ProjectHandle project);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_render_manager_is_initialized")]
+    internal static partial byte render_manager_is_initialized();
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_render_manager_init")]
+    internal static partial byte render_manager_init(int backend);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_task_export")]
+    internal static partial ulong task_export(ProjectHandle project, ulong viewer, byte* filename, nuint filename_len, EncodingParams* @params);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_task_export_captions_v1")]
+    internal static partial ulong task_export_captions_v1(ProjectHandle project, ulong viewer, byte* filename, nuint filename_len, EncodingParams* @params, byte* captions, nuint captions_len);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_task_state")]
+    internal static partial int task_state(ulong id);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_task_progress")]
+    internal static partial double task_progress(ulong id);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_render_gpu_shutdown")]
     internal static partial byte render_gpu_shutdown();
     [LibraryImport("quercus_engine", EntryPoint = "quercus_render_manager_shutdown")]

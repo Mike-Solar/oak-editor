@@ -66,6 +66,7 @@ public sealed unsafe partial class EditorSession
         return Task.Run(() =>
         {
             using (reference)
+            using (new OpenFxRender.Lease(cancel))
             lock (renderLock)
             {
                 cancel.ThrowIfCancellationRequested();

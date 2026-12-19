@@ -42,7 +42,18 @@ public sealed class ProjectDocument : IDisposable
         return work;
     }
 
-    public bool PreviewPending => workers.Any(t => t != generating && !t.IsCompleted);
+    private Task? export;
+
+    public Task ExportAsync(ulong id, string path, ExportPreset preset, IProgress<double> progress, CancellationToken cancel)
+    {
+        ObjectDisposedException.ThrowIf(disposed, this);
+        if (export is { IsCompleted: false }) throw new InvalidOperationException("Export already running");
+        var work = session.ExportAsync(id, path, preset, true, progress, cancel);
+        workers.Add(work);
+        return export = work;
+    }
+
+    public bool PreviewPending => workers.Any(t => t != generating && t != export && !t.IsCompleted);
     public Guid Id => journal.Id;
     public IReadOnlyList<Sequence> Sequences => session.VideoSequences();
     public IReadOnlyList<string> Media => session.FootagePaths();
