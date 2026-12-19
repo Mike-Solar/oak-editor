@@ -378,7 +378,7 @@ internal sealed partial class Workspace
         {
             UpdateLayout();
             var p = control.TranslatePoint(offset, this) ?? throw new Exception("Detached control");
-            if (control is Button button && command is not ("drop" or "escape" or "reject"))
+            if (control is Button button && command is not ("drop" or "escape" or "reject" or "trim-drop" or "trim-end"))
             {
                 // Layout can already reflect the new clip positions while the compositor's
                 // input scene still targets the previous batch after undo or scrolling.
@@ -450,6 +450,32 @@ internal sealed partial class Workspace
         await Step("reject", clips[0], new(63, 14), () => timeline.PreviewCount == 0 && status.Text == Labels.Occupied);
         if (EditHistory.Position != position || !First(TrackMedia.Video).Blocks.SequenceEqual(originals) ||
             !First(TrackMedia.Audio).Blocks.SequenceEqual(pair)) throw new Exception("Overlap overwrote clips");
+        await Step("trim-head", clips[0], new(3, 14), () => timeline.PreviewCount == 2);
+        if (EditHistory.Position != position) throw new Exception("Trim published before release");
+        await Step("trim-drop", clips[0], new(51, 14), () => EditHistory.Position == position + 1);
+        var trimmed = First(TrackMedia.Video).Blocks[0];
+        var sound = First(TrackMedia.Audio).Blocks[0];
+        if (FrameTime.Count(trimmed.Start, seq.FrameRate) != 15 || !trimmed.End.Equals(originals[0].End) ||
+            !sound.Start.Equals(trimmed.Start) || !sound.End.Equals(pair[0].End) ||
+            !trimmed.Video!.Value.MediaIn.Equals(trimmed.Start) || Math.Abs(sound.Audio!.MediaIn - .5) > 1e-8)
+            throw new Exception("Incorrect linked head trim");
+        await Step("trim-undo", lanes, new(200, 12), () => EditHistory.Position == position);
+        if (!First(TrackMedia.Video).Blocks.SequenceEqual(originals) ||
+            !First(TrackMedia.Audio).Blocks.SequenceEqual(pair)) throw new Exception("Trim undo");
+        UpdateLayout();
+        clips = lanes.Children.OfType<Button>().OrderBy(Canvas.GetTop).ThenBy(Canvas.GetLeft).Take(2).ToArray();
+        var right = clips[1].Width - 3;
+        await Step("trim-tail", clips[1], new(right, 14), () => timeline.PreviewCount == 2);
+        await Step("trim-end", clips[1], new(right - 32, 14), () => EditHistory.Position == position + 1);
+        trimmed = First(TrackMedia.Video).Blocks[1];
+        sound = First(TrackMedia.Audio).Blocks[1];
+        if (FrameTime.Count(trimmed.End, seq.FrameRate) != FrameTime.Count(originals[1].End, seq.FrameRate) - 10 ||
+            !sound.End.Equals(trimmed.End) || !sound.Start.Equals(pair[1].Start) ||
+            !trimmed.Start.Equals(originals[1].Start) || !trimmed.Video!.Value.MediaIn.Equals(originals[1].Video!.Value.MediaIn) ||
+            sound.Audio!.MediaIn != pair[1].Audio!.MediaIn) throw new Exception("Incorrect linked tail trim");
+        await Step("tail-undo", lanes, new(200, 12), () => EditHistory.Position == position);
+        if (!First(TrackMedia.Video).Blocks.SequenceEqual(originals) ||
+            !First(TrackMedia.Audio).Blocks.SequenceEqual(pair)) throw new Exception("Tail undo");
         Console.WriteLine("WAYLAND_INPUT_OK");
     }
 

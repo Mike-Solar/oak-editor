@@ -1,0 +1,136 @@
+using System.Numerics;
+
+namespace Quercus;
+
+/// <summary>Trim a common edge of a linked group, keeping the opposite edge fixed.</summary>
+public sealed class ClipTrim
+{
+    private readonly ClipMove group;
+    private readonly long[] targets;
+    public bool Head { get; }
+    public long Earliest { get; }
+    public long Latest { get; }
+    public long Original { get; }
+    public IReadOnlyList<ClipMove.Span> Moving => group.Moving;
+
+    internal ClipTrim(ClipMove group, ClipMove.Span[] all, bool head, long available)
+    {
+        this.group = group;
+        Head = head;
+        ArgumentOutOfRangeException.ThrowIfNegative(available);
+        var first = Moving[0];
+        Original = head ? first.Start : first.End;
+        var ids = Moving.Select(b => b.Id).ToHashSet();
+        var fixedClips = all.Where(b => !ids.Contains(b.Id)).ToArray();
+        targets = fixedClips.SelectMany(b => new[] { b.Start, b.End }).Append(0).Distinct().ToArray();
+        Earliest = head ? Original - Math.Min(Original, available) : 0;
+        Latest = head ? long.MaxValue : Original + Math.Min(long.MaxValue - Original, available);
+        foreach (var block in Moving)
+        {
+            if ((head ? block.Start : block.End) != Original)
+                throw new InvalidOperationException("Linked edges do not align");
+            if (head) Latest = Math.Min(Latest, block.End - 1);
+            else Earliest = Math.Max(Earliest, block.Start + 1);
+            foreach (var other in fixedClips.Where(b => b.Track == block.Track))
+            {
+                if (other.Start < block.End && other.End > block.Start)
+                    throw new InvalidOperationException("Overlapping clip");
+                if (head && other.End <= Original) Earliest = Math.Max(Earliest, other.End);
+                if (!head && other.Start >= Original) Latest = Math.Min(Latest, other.Start);
+            }
+        }
+    }
+
+    public long Preview(long frame, long playhead, long tolerance)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(tolerance);
+        if (frame == Original) return Original;
+        long edge = Math.Clamp(frame, Earliest, Latest);
+        if (tolerance == 0) return edge;
+        return targets.Append(playhead).Where(t => t >= Earliest && t <= Latest && Math.Abs(t - edge) <= tolerance)
+            .OrderBy(t => Math.Abs(t - edge)).ThenBy(t => t).FirstOrDefault(edge);
+    }
+
+    public void Apply(EditorSession session, long frame)
+    {
+        if (frame == Original) return;
+        group.Validate(session);
+        var live = session.PlanTrim(group, Head);
+        if (frame < live.Earliest || frame > live.Latest || frame < Earliest || frame > Latest)
+            throw new InvalidOperationException("Trim exceeds source or adjacent clip");
+        session.CommitTrim(Moving, Head, frame);
+    }
+}
+
+public sealed unsafe partial class EditorSession
+{
+    public ClipTrim PlanTrim(ulong sequence, ulong clip, bool head) =>
+        PlanTrim(PlanMove(sequence, [clip]), head);
+
+    internal ClipTrim PlanTrim(ClipMove group, bool head)
+    {
+        var seq = VideoSequences().Single(s => s.Id == group.Sequence);
+        var tracks = Tracks(seq.Id);
+        long available = long.MaxValue;
+        foreach (var block in group.Moving)
+        {
+            if (Native.block_speed(project, block.Id) != 1 || Native.block_reversed(project, block.Id) != 0)
+                throw new InvalidOperationException("Retimed clip");
+            ulong footage = Native.block_footage(project, block.Id);
+            if (Native.node_id_is_valid(footage) == 0) throw new InvalidOperationException("No source file");
+            var offset = Native.block_media_in(project, block.Id);
+            if (offset.Numerator < 0 || offset.Denominator <= 0)
+                throw new InvalidOperationException("Invalid source offset");
+            if (head) available = Math.Min(available, SourceFrames(offset, seq.FrameRate));
+            else
+            {
+                bool video = tracks.Single(t => t.Id == block.Track).Media == TrackMedia.Video;
+                var duration = video ? Native.footage_video_stream_length(project, footage, 0) :
+                    Native.footage_duration(project, footage);
+                long room = SourceFrames(duration, seq.FrameRate, offset);
+                available = Math.Min(available, Math.Max(0, room - (block.End - block.Start)));
+                available = Math.Min(available, long.MaxValue / seq.FrameRate.Denominator - block.End);
+            }
+        }
+        return new(group, ClipMove.Spans(tracks, seq.FrameRate), head, available);
+    }
+
+    // Floor the preroll for head extension. For a tail, subtract the exact
+    // source offset before counting the last partially covered frame.
+    internal static long SourceFrames(Rational t, Rational rate, Rational? offset = null)
+    {
+        if (t.Numerator <= 0 || t.Denominator <= 0) return 0;
+        BigInteger n = t.Numerator, d = t.Denominator;
+        if (offset is { } start)
+        {
+            n = n * start.Denominator - d * start.Numerator;
+            if (n <= 0) return 0;
+            d *= start.Denominator;
+        }
+        n *= rate.Numerator;
+        d *= rate.Denominator;
+        return checked((long)((n + (offset.HasValue ? d - 1 : 0)) / d));
+    }
+
+    internal void CommitTrim(IReadOnlyList<ClipMove.Span> clips, bool head, long frame)
+    {
+        ReadOnlySpan<byte> name = "Trim linked clips"u8;
+        fixed (byte* p = name)
+            if (Native.undo_group_begin(p, (nuint)name.Length) == 0)
+                throw new InvalidOperationException("An undo group is already open");
+        try
+        {
+            foreach (var block in clips)
+                RunEdit(EditOperation.TrimClip, new()
+                {
+                    a = block.Id, in_ts = head ? frame : block.Start, out_ts = head ? block.End : frame
+                }, "");
+        }
+        catch
+        {
+            if (Native.undo_group_abort() == 0) throw new InvalidOperationException("Trim rollback failed");
+            throw;
+        }
+        if (Native.undo_group_end() == 0) throw new InvalidOperationException("Trim history commit failed");
+    }
+}

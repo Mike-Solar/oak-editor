@@ -29,6 +29,9 @@ internal static class Labels
     public static string Snap => Chinese ? "吸附" : "Snap";
     public static string SnapHint => Chinese ? "移动时吸附到播放头和剪辑边界" : "Snap to playhead and clip edges";
     public static string Occupied => Chinese ? "目标位置已有片段" : "Destination occupied";
+    public static string TrimHint => Chinese ? "拖动两端修剪联动片段" : "Drag an edge to trim linked clips";
+    public static string CannotTrim => Chinese ? "无法修剪，请检查锁定、速度和联动边界" :
+        "Cannot trim. Check track locks, speed and linked edges";
     public static string CannotMove => Chinese ? "请检查轨道锁定和片段的帧边界" : "Check track locks and clip frame boundaries";
     public static string Split => Chinese ? "切割目标轨" : "Split targeted tracks";
     public static string NothingToSplit => Chinese ? "请选择播放头下有片段的未锁定音视频轨" :

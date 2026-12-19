@@ -14,6 +14,7 @@ public sealed class ClipMove
     private readonly long min, max;
     private readonly EditorSession? owner;
     private readonly ulong sequence;
+    internal ulong Sequence => sequence;
     private readonly Rational rate;
     private readonly (ulong Id, TrackMedia Media, int Index, bool Locked)[] layout;
     private static (ulong, TrackMedia, int, bool)[] Layout(IEnumerable<TimelineTrack> tracks) =>
@@ -68,6 +69,7 @@ public sealed class ClipMove
     {
         ArgumentOutOfRangeException.ThrowIfNegative(tolerance);
         ArgumentOutOfRangeException.ThrowIfNegative(playhead);
+        if (requested == 0) return 0;
         long delta = Math.Max(min, requested);
         if (delta > max) return null;
         bool Clear(long shift)
@@ -103,16 +105,22 @@ public sealed class ClipMove
         return Clear(delta) ? delta : null;
     }
 
-    public void Apply(EditorSession session, long delta)
+    internal void Validate(EditorSession session)
     {
-        if (delta == 0) return;
         if (owner != session) throw new InvalidOperationException("Different project");
         var latest = session.VideoSequences().Single(s => s.Id == sequence);
         var tracks = session.Tracks(sequence);
         if (!latest.FrameRate.Equals(rate) || !Layout(tracks).SequenceEqual(layout) ||
             !Spans(tracks, rate).SequenceEqual(all) ||
-            links.Any(p => !session.LinkedBlocks(p.Key).Order().SequenceEqual(p.Value)) || Preview(delta, 0, 0) != delta)
+            links.Any(p => !session.LinkedBlocks(p.Key).Order().SequenceEqual(p.Value)))
             throw new InvalidOperationException("Timeline changed or occupied");
+    }
+
+    public void Apply(EditorSession session, long delta)
+    {
+        if (delta == 0) return;
+        Validate(session);
+        if (Preview(delta, 0, 0) != delta) throw new InvalidOperationException("Destination occupied");
         session.CommitMove(moving[0], moving.Skip(1).Select(b => b.Id).ToArray(), delta);
     }
 }

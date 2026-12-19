@@ -33,6 +33,7 @@ public enum EditOperation : uint
     SetTrackSolo = 75,
     SplitClipsPreservingLinks = 24,
     MoveClipWithLinks = 32,
+    TrimClip = 25,
 }
 
 [StructLayout(LayoutKind.Sequential)]
@@ -437,6 +438,12 @@ internal static unsafe partial class Native
     internal static partial long audio_manager_take_output_underrun_frames();
     [LibraryImport("quercus_engine", EntryPoint = "quercus_audio_levelmeter_analyze")]
     internal static partial byte audio_levelmeter_analyze(float** planar, nuint samples_per_channel, nuint channels, ChannelStats* channel_stats, QuercusLevelStats* @out);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_undo_group_begin")]
+    internal static partial byte undo_group_begin(byte* name, nuint name_len);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_undo_group_end")]
+    internal static partial byte undo_group_end();
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_undo_group_abort")]
+    internal static partial byte undo_group_abort();
     [LibraryImport("quercus_engine", EntryPoint = "quercus_undo_can_undo")]
     internal static partial byte undo_can_undo();
     [LibraryImport("quercus_engine", EntryPoint = "quercus_undo_can_redo")]

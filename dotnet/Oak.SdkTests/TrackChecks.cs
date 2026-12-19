@@ -147,6 +147,55 @@ internal static class TrackChecks
         Validate(5);
         session.PlanMove(seq, ids).Apply(session, -5);
         Validate(0);
+        long beforeTrim = EditHistory.Position;
+        var head = session.PlanTrim(seq, ids[0], true);
+        if (head.Moving.Count != 2 || head.Earliest != 0 || head.Latest != 13)
+            throw new Exception("Head trim range");
+        head.Apply(session, 0);
+        if (EditHistory.Position != beforeTrim) throw new Exception("No-op trim history");
+        try { head.Apply(session, 14); throw new Exception("Trim to nothing"); }
+        catch (InvalidOperationException) { }
+        try
+        {
+            session.CommitTrim([head.Moving[0], head.Moving[1] with { Id = seq }], true, 4);
+            throw new Exception("Invalid linked trim succeeded");
+        }
+        catch (EditException) { }
+        if (EditHistory.Position != beforeTrim || !Track(TrackMedia.Video).Blocks.SequenceEqual(initial) ||
+            !Track(TrackMedia.Audio).Blocks.SequenceEqual(sounds)) throw new Exception("Partial trim after rollback");
+        session.SetTrack(audio, TrackSwitch.Locked, true);
+        try { head.Apply(session, 4); throw new Exception("Stale trim"); }
+        catch (InvalidOperationException) { }
+        try { session.PlanTrim(seq, ids[0], true); throw new Exception("Locked trim"); }
+        catch (InvalidOperationException) { }
+        EditHistory.Undo();
+        head.Apply(session, 4);
+        if (EditHistory.Position != beforeTrim + 1) throw new Exception("Trim history");
+        void CheckHead()
+        {
+            var video = Track(TrackMedia.Video).Blocks.First();
+            var audio = Track(TrackMedia.Audio).Blocks.First();
+            if (!video.Start.Equals(new Rational(1001, 7500)) || !audio.Start.Equals(video.Start) ||
+                !video.End.Equals(initial[0].End) || !audio.End.Equals(sounds[0].End) ||
+                !video.Video!.Value.MediaIn.Equals(video.Start) || Math.Abs(audio.Audio!.MediaIn - 1001d / 7500) > 1e-9)
+                throw new Exception($"Head sync {video.Start.Numerator}/{video.Start.Denominator} {video.Video} {audio.Audio}");
+        }
+        CheckHead();
+        EditHistory.Undo();
+        Validate(0);
+        EditHistory.Redo();
+        CheckHead();
+        session.PlanTrim(seq, ids[0], true).Apply(session, 0);
+        Validate(0);
+        var tail = session.PlanTrim(seq, ids[0], false);
+        if (tail.Latest != 14 || tail.Earliest != 1) throw new Exception($"Tail range {tail.Latest}");
+        tail.Apply(session, 9);
+        foreach (var type in new[] { TrackMedia.Video, TrackMedia.Audio })
+            if (!Track(type).Blocks.First().End.Equals(new Rational(3003, 10000))) throw new Exception("Tail trim");
+        var extend = session.PlanTrim(seq, ids[0], false);
+        if (extend.Latest != 14) throw new Exception($"Cannot extend {extend.Latest}");
+        extend.Apply(session, 14);
+        Validate(0);
         EditHistory.Clear();
         Console.WriteLine("PASS: track switches, mute output, exact targeted split, bidirectional links and redo");
     }

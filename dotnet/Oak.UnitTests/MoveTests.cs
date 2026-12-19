@@ -17,6 +17,7 @@ public class MoveTests
     {
         var plan = Plan(1, 2, 1);
         Assert.Equal(2, plan.Moving.Count);
+        Assert.Equal(0L, plan.Preview(0, 7, 3));
         Assert.Equal(-2L, plan.Preview(-10, 0, 0));
         Assert.Equal(7L, plan.Preview(7, 0, 0));
         Assert.Equal(8L, plan.Preview(7, 0, 1));

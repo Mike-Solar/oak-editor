@@ -76,6 +76,9 @@ public sealed class ProjectDocument : IDisposable
     public void SetTrack(ulong track, TrackSwitch control, bool value) =>
         Change(() => session.SetTrack(track, control, value));
 
+    public ClipTrim PlanTrim(ulong sequence, ulong clip, bool head) => session.PlanTrim(sequence, clip, head);
+    public void Trim(ClipTrim plan, long frame) => Change(() => plan.Apply(session, frame));
+
     public ClipMove PlanMove(ulong sequence, IEnumerable<ulong> clips) => session.PlanMove(sequence, clips);
     public void Move(ClipMove plan, long delta) => Change(() => plan.Apply(session, delta));
 

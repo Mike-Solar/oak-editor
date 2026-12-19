@@ -45,39 +45,44 @@ int main(int argc, char **argv) {
     if (wl_display_roundtrip(display) < 0) return 5;
     const char *steps[] = {"target", "ruler", "cut", "wheel", "vertical", "undo",
                            "select", "extend", "drag", "drop", "restore",
-                           "cancel-drag", "escape", "single", "overlap", "reject"};
+                           "cancel-drag", "escape", "single", "overlap", "reject",
+                           "trim-head", "trim-drop", "trim-undo", "trim-tail", "trim-end", "tail-undo"};
     for (size_t i = 0; i < sizeof steps / sizeof *steps; ++i) {
-        if (!point(steps[i]) || wl_display_roundtrip(display) < 0) return 6;
+        const char *step = steps[i];
+        if (!point(step) || wl_display_roundtrip(display) < 0) return 6;
         usleep(60000);
-        if (i == 8 || i == 11 || i == 14) {
+        if (!strcmp(step, "drag") || !strcmp(step, "cancel-drag") || !strcmp(step, "overlap") ||
+            !strcmp(step, "trim-head") || !strcmp(step, "trim-tail")) {
             org_kde_kwin_fake_input_button(input, BTN_LEFT, WL_POINTER_BUTTON_STATE_PRESSED);
             if (wl_display_roundtrip(display) < 0) return 8;
             usleep(60000);
-            org_kde_kwin_fake_input_pointer_motion(input, wl_fixed_from_int(48), 0);
-        } else if (i == 12) {
+            org_kde_kwin_fake_input_pointer_motion(input, wl_fixed_from_int(!strcmp(step, "trim-tail") ? -32 : 48), 0);
+        } else if (!strcmp(step, "escape")) {
             org_kde_kwin_fake_input_keyboard_key(input, KEY_ESC, WL_KEYBOARD_KEY_STATE_PRESSED);
             org_kde_kwin_fake_input_keyboard_key(input, KEY_ESC, WL_KEYBOARD_KEY_STATE_RELEASED);
             if (wl_display_roundtrip(display) < 0) return 9;
             usleep(60000);
             org_kde_kwin_fake_input_button(input, BTN_LEFT, WL_POINTER_BUTTON_STATE_RELEASED);
-        } else if (i == 9 || i == 15) {
-            if (i == 9) {
+        } else if (!strcmp(step, "drop") || !strcmp(step, "reject") ||
+                   !strcmp(step, "trim-drop") || !strcmp(step, "trim-end")) {
+            if (!strcmp(step, "drop")) {
                 org_kde_kwin_fake_input_axis(input, WL_POINTER_AXIS_HORIZONTAL_SCROLL, wl_fixed_from_int(90));
                 if (wl_display_roundtrip(display) < 0) return 10;
                 usleep(60000);
             }
             org_kde_kwin_fake_input_button(input, BTN_LEFT, WL_POINTER_BUTTON_STATE_RELEASED);
-        } else if (i < 2 || i == 6 || i == 7 || i == 13) {
-            if (i == 7 || i == 13) org_kde_kwin_fake_input_keyboard_key(input, KEY_LEFTCTRL, WL_KEYBOARD_KEY_STATE_PRESSED);
+        } else if (!strcmp(step, "target") || !strcmp(step, "ruler") || !strcmp(step, "select") ||
+                   !strcmp(step, "extend") || !strcmp(step, "single")) {
+            if (!strcmp(step, "extend") || !strcmp(step, "single")) org_kde_kwin_fake_input_keyboard_key(input, KEY_LEFTCTRL, WL_KEYBOARD_KEY_STATE_PRESSED);
             org_kde_kwin_fake_input_button(input, BTN_LEFT, WL_POINTER_BUTTON_STATE_PRESSED);
             org_kde_kwin_fake_input_button(input, BTN_LEFT, WL_POINTER_BUTTON_STATE_RELEASED);
-            if (i == 7 || i == 13) org_kde_kwin_fake_input_keyboard_key(input, KEY_LEFTCTRL, WL_KEYBOARD_KEY_STATE_RELEASED);
-        } else if (i == 3) {
+            if (!strcmp(step, "extend") || !strcmp(step, "single")) org_kde_kwin_fake_input_keyboard_key(input, KEY_LEFTCTRL, WL_KEYBOARD_KEY_STATE_RELEASED);
+        } else if (!strcmp(step, "wheel")) {
             org_kde_kwin_fake_input_axis(input, WL_POINTER_AXIS_HORIZONTAL_SCROLL, wl_fixed_from_int(90));
-        } else if (i == 4) {
+        } else if (!strcmp(step, "vertical")) {
             org_kde_kwin_fake_input_axis(input, WL_POINTER_AXIS_VERTICAL_SCROLL, wl_fixed_from_int(30));
         } else {
-            uint32_t key = i == 2 ? KEY_K : KEY_Z;
+            uint32_t key = !strcmp(step, "cut") ? KEY_K : KEY_Z;
             org_kde_kwin_fake_input_keyboard_key(input, KEY_LEFTCTRL, WL_KEYBOARD_KEY_STATE_PRESSED);
             org_kde_kwin_fake_input_keyboard_key(input, key, WL_KEYBOARD_KEY_STATE_PRESSED);
             org_kde_kwin_fake_input_keyboard_key(input, key, WL_KEYBOARD_KEY_STATE_RELEASED);
