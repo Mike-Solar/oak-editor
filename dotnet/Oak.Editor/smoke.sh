@@ -43,6 +43,10 @@ for input in "$1" recover library; do
     if [[ $input == recover ]]; then language=zh_CN.UTF-8; fi
     timeout 25 env LC_ALL="$language" PATH=/nonexistent DOTNET_ROOT=/nonexistent artifacts/aot/Oak.Editor --smoke "$input" >artifacts/editor.log 2>&1 || { tail -30 artifacts/editor.log; exit 1; }
     grep -x "UI_LANG=${language:0:2}" artifacts/editor.log
+    if [[ "$input" == "$1" ]]; then
+        cp artifacts/editor.log artifacts/viewers.log
+        grep -x BOTH_VIEWERS_PRESENTED artifacts/viewers.log
+    fi
     grep -x OAK_EDITOR_OK artifacts/editor.log
     test -z "$(find "$runtime" -maxdepth 1 -name 'oak-library-copy-*' -print -quit)"
 done

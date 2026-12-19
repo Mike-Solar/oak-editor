@@ -7,8 +7,11 @@ test -r "$lib"
 nm -D --defined-only "$lib" | grep -w quercus_editor_save_to_bytes >/dev/null
 nm -D --defined-only "$lib" | grep -w quercus_storage_library_list_json >/dev/null
 nm -D --defined-only "$lib" | grep -w quercus_storage_close_sqlite_copy >/dev/null
+nm -D --defined-only "$lib" | grep -w quercus_footage_video_stream_length >/dev/null
 src=${Src:-$(../WaylandBackend/prepare.sh)}
 dotnet publish -c Release -r linux-x64 -o artifacts/aot \
     -p:PublishAotUsingRuntimePack=true -p:NETCoreSdkRuntimeIdentifier=linux-x64 \
     -p:RestoreLockedMode=true -p:Src="$src"
 install -m 755 "$lib" artifacts/aot/libquercus_engine.so
+../Oak.WaylandProbe/build-gpu.sh
+install -m 755 ../Oak.WaylandProbe/artifacts/aot/liboakgpu.so artifacts/aot/liboakgpu.so

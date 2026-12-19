@@ -12,6 +12,7 @@ struct feedback {
     struct wp_presentation *presentation;
     struct wp_presentation_feedback *pending[32];
     unsigned presented, discarded, requested;
+    uint64_t tag, last_presented_tag, pending_tags[32];
     clockid_t clock;
     uint64_t last, max_gap;
 };
@@ -51,6 +52,8 @@ static void presented(void *data, struct wp_presentation_feedback *p, uint32_t h
     if (f->presented > 0 && now >= f->last && now - f->last > f->max_gap)
         f->max_gap = now - f->last;
     f->last = now;
+    for (int i = 0; i < 32; ++i)
+        if (f->pending[i] == p) f->last_presented_tag = f->pending_tags[i];
     f->presented++;
     if (f->presented % 900 == 0)
         fprintf(stderr, "presented=%u discarded=%u max_gap_ms=%.2f\n", f->presented, f->discarded, f->max_gap / 1e6);
@@ -79,6 +82,7 @@ static bool feedback_request(struct feedback *f) {
         if (f->pending[i]) continue;
         f->pending[i] = wp_presentation_feedback(f->presentation, f->surface);
         if (!f->pending[i]) return false;
+        f->pending_tags[i] = f->tag;
         f->requested++;
         return wp_presentation_feedback_add_listener(f->pending[i], &listener, f) == 0;
     }

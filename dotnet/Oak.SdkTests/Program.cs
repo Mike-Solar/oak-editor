@@ -13,6 +13,10 @@ static void Expect<T>(Action action) where T : Exception
 
 if (Marshal.SizeOf<Rational>() != 16 || Marshal.OffsetOf<Rational>("Denominator") != 8)
     throw new Exception("Rational layout");
+var rounded = FrameTime.SourceLength(new(67, 1000), new(30, 1));
+if (FrameTime.Count(rounded, new(30, 1)) != 2 || FrameTime.Count(rounded, new(60, 1)) != 4 ||
+    FrameTime.Count(rounded, new(25, 1)) != 2 || FrameTime.Count(default, new(30, 1)) != 0)
+    throw new Exception("Coarse video duration");
 var dir = Directory.CreateTempSubdirectory("oak-sdk-");
 try
 {
@@ -47,7 +51,16 @@ try
 }
 finally { dir.Delete(true); }
 
-if (args is not [var fixture]) throw new ArgumentException("Expected a three-frame test clip");
+if (args is not [var fixture, ..]) throw new ArgumentException("Expected a three-frame test clip");
+if (args.Length == 2)
+{
+    using var multi = EditorSession.Create();
+    multi.Import(Path.GetFullPath(args[1]));
+    var video = multi.MediaItems().Single();
+    if (FrameTime.Count(video.Length, video.Rate) != 3) throw new Exception("Wrong video stream duration");
+    EditHistory.Clear();
+    Console.WriteLine("PASS: first video length excludes longer secondary video");
+}
 Expect<ArgumentOutOfRangeException>(() => new VideoDecoder(fixture, -1).Dispose());
 Expect<InvalidDataException>(() => new VideoDecoder(fixture + ".missing").Dispose());
 using var decoder = new VideoDecoder(fixture);
@@ -120,6 +133,25 @@ try
     var path = Path.GetFullPath(fixture);
     ulong media = session.Import(path);
     if (events.TryRead(out _) || session.FootagePath(media) != path) throw new Exception("Footage or unsubscribe");
+    var item = session.MediaItems().Single();
+    if (FrameTime.Count(item.Length, item.Rate) != 3) throw new Exception("Missing MKV duration");
+    if (item.Width != 64 || item.Height != 32 || item.Id != media) throw new Exception("Viewer media");
+    var firstSource = session.RenderAsync(media, new(0, 1), 64, 32).GetAwaiter().GetResult();
+    var second = session.RenderAsync(media, new(1, 30), 64, 32).GetAwaiter().GetResult();
+    Console.WriteLine($"Viewer samples {firstSource.Pixels.Span[0]} {second.Pixels.Span[0]} PQ={firstSource.IsPq}");
+    if (!firstSource.IsPq || Math.Round(firstSource.Pixels.Span[0] * 1023) != 80 ||
+        Math.Round(second.Pixels.Span[0] * 1023) != 104) throw new Exception("PQ source frame");
+    var empty = session.RenderAsync(seq, new(0, 1), 64, 32).GetAwaiter().GetResult();
+    if (empty.Pixels.Length != 8192) throw new Exception("Sequence render");
+    Expect<OperationCanceledException>(() => session.RenderAsync(media, new(0, 1), 64, 32, new(true)));
+    Expect<ArgumentOutOfRangeException>(() => session.RenderAsync(media, new(0, 1), int.MaxValue, int.MaxValue));
+    var clipSequence = session.CreateSequence("对照", 64, 32, new(30, 1));
+    session.PlaceVideo(media, 0, 0, 3);
+    var render = session.RenderAsync(clipSequence, new(1, 30), 64, 32);
+    if (session.CaptureOve().Length == 0) throw new Exception("Snapshot during render");
+    var cut = render.GetAwaiter().GetResult();
+    if (Math.Round(cut.Pixels.Span[0] * 1023) != 104)
+        throw new Exception($"Timeline frame value {cut.Pixels.Span[0]}");
     var project = Path.Combine(work.FullName, "测试.ove");
     session.Save(project);
     var shutdown = session.Subscribe();

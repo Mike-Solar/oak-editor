@@ -65,7 +65,7 @@ public sealed unsafe partial class EditorSession
     private QuercusEditResult RunEdit(EditOperation op, QuercusEditParams parameters, string text)
     {
         CheckAccess();
-        if (op != EditOperation.SetSequenceParameters) ArgumentException.ThrowIfNullOrWhiteSpace(text);
+        if (op is not (EditOperation.SetSequenceParameters or EditOperation.PlaceFootageClip)) ArgumentException.ThrowIfNullOrWhiteSpace(text);
         var bytes = Utf8.GetBytes(text);
         Span<byte> error = stackalloc byte[1024];
         error.Clear();
@@ -89,7 +89,7 @@ public sealed unsafe partial class EditorSession
                 var reason = Encoding.UTF8.GetString(length < 0 ? error : error[..length]);
                 throw new EditException(code, $"{op} failed ({code}) {reason}");
             }
-            if ((op is EditOperation.CreateSequence or EditOperation.CreateFolder or EditOperation.ImportFootage) && Native.node_id_is_valid(result.primary) == 0)
+            if ((op is EditOperation.CreateSequence or EditOperation.CreateFolder or EditOperation.ImportFootage or EditOperation.PlaceFootageClip) && Native.node_id_is_valid(result.primary) == 0)
                 throw new InvalidDataException("Command returned an invalid node");
             return result;
         }
@@ -126,6 +126,16 @@ public sealed unsafe partial class EditorSession
             a = sequence.Id, b = (ulong)sequence.Width, c = (ulong)sequence.Height,
             rate = sequence.FrameRate, enabled = sequence.Interlaced ? (byte)1 : (byte)0
         }, sequence.Name);
+    }
+
+    /// <summary>Place only video on the current sequence. Times are frame indices, end exclusive.</summary>
+    public ulong PlaceVideo(ulong footage, nuint track, long start, long end, long sourceStart = 0)
+    {
+        if (start < 0 || end <= start || sourceStart < 0) throw new ArgumentException("Invalid clip range");
+        return RunEdit(EditOperation.PlaceFootageClip, new()
+        {
+            a = footage, kind = 0, track_index = track, in_ts = start, out_ts = end, media_in_ts = sourceStart
+        }, "").primary;
     }
 
     public string FootagePath(ulong id)

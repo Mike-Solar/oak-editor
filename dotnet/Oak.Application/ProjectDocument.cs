@@ -35,6 +35,16 @@ public sealed class ProjectDocument : IDisposable
     public Guid Id => journal.Id;
     public IReadOnlyList<Sequence> Sequences => session.VideoSequences();
     public IReadOnlyList<string> Media => session.FootagePaths();
+    public IReadOnlyList<Footage> Sources => session.MediaItems();
+    public Rational Length(ulong sequence) => session.SequenceLength(sequence);
+    public Task<DisplayFrame> RenderAsync(ulong id, Rational time, int width, int height, CancellationToken cancel) =>
+        session.RenderAsync(id, time, width, height, cancel);
+
+    public void PlaceVideo(ulong sequence, ulong source, long start, long end)
+    {
+        session.SelectSequence(sequence);
+        Change(() => session.PlaceVideo(source, 0, start, end));
+    }
 
     private void Change(Action edit)
     {

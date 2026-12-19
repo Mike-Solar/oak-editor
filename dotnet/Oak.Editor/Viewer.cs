@@ -1,0 +1,170 @@
+using System.Runtime.InteropServices;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Layout;
+using Avalonia.Media;
+using Avalonia.Wayland;
+using Oak.Application;
+using Quercus;
+
+internal sealed partial class Viewer : StackPanel
+{
+    private const int W = 640, H = 360;
+    private readonly WaylandSubsurfaceControl plane;
+    private readonly TextBlock counter = new();
+    private readonly Button previous, next;
+    private readonly Action<string> report;
+    private CancellationTokenSource? request;
+    private sealed record Picture(long Tag, DisplayFrame Frame);
+    private Picture? image;
+    private long tag;
+    private ProjectDocument? document;
+    private Rational rate;
+    private long position, last;
+    private int width, height;
+    public ulong? Id { get; private set; }
+    public Task Pending { get; private set; } = Task.CompletedTask;
+    private Picture? shown;
+    private long presented;
+    internal bool Presented => Displayed && Volatile.Read(ref presented) == tag;
+    internal void RequestFeedback() => plane.RequestVideoFrame();
+    internal long Position => position;
+    public bool Displayed => image?.Tag == tag && ReferenceEquals(image, Volatile.Read(ref shown));
+
+    public Viewer(string label, Action<string> report)
+    {
+        this.report = report;
+        Spacing = 4;
+        plane = new WaylandSubsurfaceControl((d, s) => new Presenter(this, d, s))
+            { Width = W, Height = H, IsVisible = false };
+        plane.Failed += error => report(error.Message);
+        previous = Step("◀", -1, Labels.Previous);
+        next = Step("▶", 1, Labels.Next);
+        Children.Add(new StackPanel
+        {
+            Orientation = Orientation.Horizontal, Spacing = 8,
+            Children = { new TextBlock { Text = label, VerticalAlignment = VerticalAlignment.Center },
+                previous, next, counter }
+        });
+        Children.Add(new Border
+        {
+            Background = Brushes.Black, Height = 210,
+            Child = new Viewbox { Stretch = Stretch.Uniform, Child = plane }
+        });
+    }
+
+    private Button Step(string label, int direction, string hint)
+    {
+        var button = new Button { Content = label, IsEnabled = false };
+        ToolTip.SetTip(button, hint);
+        button.Click += (_, _) => Seek(position + direction);
+        return button;
+    }
+
+    public void Clear()
+    {
+        request?.Cancel();
+        Volatile.Write(ref presented, 0);
+        request = null;
+        Id = null;
+        document = null;
+        previous.IsEnabled = next.IsEnabled = plane.IsVisible = false;
+        counter.Text = "";
+        Volatile.Write(ref image, null);
+    }
+
+    public void Load(ProjectDocument project, ulong id, int w, int h, Rational fps, Rational length)
+    {
+        long initial = id == Id ? position : 0;
+        Clear();
+        if (w <= 0 || h <= 0 || fps.Numerator <= 0 || fps.Denominator <= 0) return;
+        double scale = Math.Min((double)W / w, (double)H / h);
+        width = Math.Clamp((int)Math.Round(w * scale), 1, W);
+        height = Math.Clamp((int)Math.Round(h * scale), 1, H);
+        rate = fps;
+        document = project;
+        Id = id;
+        last = Math.Max(0, FrameTime.Count(length, rate) - 1);
+        Seek(initial);
+    }
+
+    public void Seek(long frame)
+    {
+        if (document == null || Id is not ulong id) return;
+        request?.Cancel();
+        request = new();
+        tag++;
+        position = Math.Clamp(frame, 0, last);
+        counter.Text = $"{position} / {last}";
+        previous.IsEnabled = position > 0;
+        next.IsEnabled = position < last;
+        Pending = DrawAsync(document, id, request);
+    }
+
+    private async Task DrawAsync(ProjectDocument project, ulong id, CancellationTokenSource cancel)
+    {
+        try
+        {
+            var time = new Rational(checked(position * rate.Denominator), rate.Numerator);
+            var frame = await project.RenderAsync(id, time, width, height, cancel.Token);
+            cancel.Token.ThrowIfCancellationRequested();
+            var padded = new float[W * H * 4];
+            for (int y = 0; y < height; y++)
+                frame.Pixels.Span.Slice(y * width * 4, width * 4).CopyTo(
+                    padded.AsSpan(((y + (H - height) / 2) * W + (W - width) / 2) * 4));
+            Volatile.Write(ref image, new Picture(tag, new(W, H, frame.IsPq, padded)));
+            plane.IsVisible = true;
+            plane.RequestFrame();
+        }
+        catch (OperationCanceledException) when (cancel.IsCancellationRequested) { }
+        catch (Exception error)
+        {
+            if (!cancel.IsCancellationRequested)
+            {
+                Volatile.Write(ref image, null);
+                counter.Text = "—";
+                plane.IsVisible = false;
+                report(error.Message);
+            }
+        }
+        finally
+        {
+            if (request == cancel) request = null;
+            cancel.Dispose();
+        }
+    }
+
+    private sealed partial class Presenter : IWaylandSubsurfaceRenderer
+    {
+        [LibraryImport("oakgpu")] private static partial nint gpu_open(nint display, nint surface);
+        [LibraryImport("oakgpu")] private static partial long gpu_presented(nint handle);
+        [LibraryImport("oakgpu")] private static partial uint gpu_close(nint handle);
+        [LibraryImport("oakgpu")] private static unsafe partial int gpu_preview(nint handle, float* pixels, int w, int h, int pq, long tag);
+        private readonly nint handle;
+        private readonly Viewer owner;
+        public Presenter(Viewer owner, nint display, nint surface)
+        {
+            this.owner = owner;
+            handle = gpu_open(display, surface);
+            if (handle == 0) throw new InvalidOperationException("Vulkan preview unavailable");
+        }
+
+        public PixelSize GetBufferSize(PixelSize suggestedSize) => new(W, H);
+        public bool CommitsSurface => true;
+        public unsafe void Draw(PixelSize size)
+        {
+            var picture = Volatile.Read(ref owner.image);
+            if (picture == null) return;
+            var frame = picture.Frame;
+            fixed (float* p = frame.Pixels.Span)
+            {
+                int result = gpu_preview(handle, p, W, H, frame.IsPq ? 1 : 0, picture.Tag);
+                if (result == 1) return;
+                if (result != 0) throw new InvalidOperationException($"Vulkan submission failed ({result})");
+            }
+            Volatile.Write(ref owner.presented, gpu_presented(handle));
+            Volatile.Write(ref owner.shown, picture);
+        }
+        public void Dispose() => gpu_close(handle);
+    }
+}

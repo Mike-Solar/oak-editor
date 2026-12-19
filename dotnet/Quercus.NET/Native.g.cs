@@ -23,6 +23,18 @@ public enum EditOperation : uint
     CreateFolder = 8,
     ImportFootage = 10,
     MarkerAdd = 38,
+    PlaceFootageClip = 14,
+}
+
+[StructLayout(LayoutKind.Sequential)]
+internal unsafe struct StreamVideoParams
+{
+    internal int @width;
+    internal int @height;
+    internal Rational @frame_rate;
+    internal int @pixel_format;
+    internal int @channels;
+    internal int @interlaced;
 }
 
 [StructLayout(LayoutKind.Sequential)]
@@ -188,6 +200,22 @@ internal static unsafe partial class Native
     internal static partial int editor_edit(SessionHandle session, uint op, QuercusEditParams* @params, QuercusEditResult* result, byte* @error, nuint error_len);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_editor_edit_unsubscribe")]
     internal static partial byte editor_edit_unsubscribe(SessionHandle session, ulong id);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_footage_video_params")]
+    internal static partial byte footage_video_params(ProjectHandle project, ulong id, int ordinal, StreamVideoParams* @out);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_footage_video_stream_length")]
+    internal static partial Rational footage_video_stream_length(ProjectHandle project, ulong id, int ordinal);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_sequence_length")]
+    internal static partial Rational sequence_length(ProjectHandle project, ulong id);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_project_setting")]
+    internal static partial int project_setting(ProjectHandle project, byte* key, nuint key_len, byte* buf, nuint buf_len);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_render_frame_f32")]
+    internal static partial int render_frame_f32(ProjectHandle project, ulong viewer, Rational time, int width, int height, float* dst, nuint dst_capacity);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_core_color_set_pipeline_settings")]
+    internal static partial byte core_color_set_pipeline_settings(byte* working, nuint working_len, byte* gamut, nuint gamut_len, byte* transfer, nuint transfer_len);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_core_color_get_working_space")]
+    internal static partial int core_color_get_working_space(byte* buf, nuint buf_len);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_core_colormath_working_to_display_target")]
+    internal static partial byte core_colormath_working_to_display_target(float* data, nuint len, byte* working, nuint working_len, byte* gamut, nuint gamut_len, byte* transfer, nuint transfer_len);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_undo_can_undo")]
     internal static partial byte undo_can_undo();
     [LibraryImport("quercus_engine", EntryPoint = "quercus_undo_can_redo")]

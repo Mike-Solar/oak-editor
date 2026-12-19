@@ -13,6 +13,8 @@ storage_is_sqlite_library editor_open_project_from_library_uri storage_library_c
 storage_library_list_json storage_close_sqlite_copy
 project_release project_node_count project_node_at project_root folder_child_count folder_child_at node_label node_id_is_valid
 sequence_frame_rate sequence_geometry sequence_interlaced footage_filename editor_edit editor_edit_unsubscribe
+footage_video_params footage_video_stream_length sequence_length project_setting render_frame_f32
+core_color_set_pipeline_settings core_color_get_working_space core_colormath_working_to_display_target
 undo_can_undo undo_can_redo undo_undo undo_redo undo_clear undo_index undo_count undo_command_name
 codec_decoder_open codec_decoder_release codec_decoder_retrieve_video_frame
 codec_retrieve_params_new codec_retrieve_params_release codec_retrieve_params_set_stream
@@ -21,6 +23,7 @@ codec_frame_channel_count codec_frame_linesize_bytes codec_frame_allocated_size
 codec_frame_data codec_frame_release
 """.split()
 types = {
+    "float*": "float*", "StreamVideoParams*": "StreamVideoParams*",
     "uint8_t": "byte", "int64_t": "long", "double": "double",
     "TimeRange*": "TimeRange*", "QuercusEditParams*": "QuercusEditParams*", "QuercusEditResult*": "QuercusEditResult*",
     **{name: name for name in edit_layout.structs},

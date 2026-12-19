@@ -7,6 +7,11 @@ public sealed unsafe partial class EditorSession
     public byte[] CaptureOve()
     {
         CheckAccess();
+        lock (renderLock) return CaptureExclusive();
+    }
+
+    private byte[] CaptureExclusive()
+    {
         int size = Native.editor_save_to_bytes(session, null, 0);
         if (size <= 0 || size >= Array.MaxLength) throw new IOException($"Snapshot failed ({size})");
         byte[] xml = new byte[size + 1];

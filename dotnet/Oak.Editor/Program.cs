@@ -38,7 +38,7 @@ internal sealed class App : Avalonia.Application
                 {
                     if (media == "recover") window.VerifyRecovery();
                     else if (media == "library") await window.VerifyLibrary();
-                    else window.Verify(media);
+                    else await window.Verify(media);
                 }
                 catch (Exception error) { Console.Error.WriteLine(error); desktop.Shutdown(1); return; }
                 Console.WriteLine("OAK_EDITOR_OK");
@@ -61,6 +61,7 @@ internal sealed class Workspace : Window
         DataDirectory(), "oak-nativeaot", "recovery");
     private readonly TextBlock status = new() { TextWrapping = Avalonia.Media.TextWrapping.Wrap };
     private readonly StackPanel body = new() { Spacing = 14 };
+    private readonly Viewer sourceViewer, sequenceViewer;
     private readonly StackPanel rows = new() { Spacing = 6 };
     private readonly TextBox title = new() { Text = Labels.SequenceName, MinWidth = 180 };
     private readonly TextBox width = new() { Text = "1920", Width = 86 };
@@ -83,8 +84,10 @@ internal sealed class Workspace : Window
     public Workspace()
     {
         Title = Labels.WindowTitle;
-        Width = 1040;
-        Height = 680;
+        sourceViewer = new Viewer(Labels.Source, error => status.Text = error);
+        sequenceViewer = new Viewer(Labels.Timeline, error => status.Text = error);
+        Width = 1240;
+        Height = 820;
         MinWidth = 880;
         MinHeight = 480;
         undo = ActionButton(Labels.Undo, () => Change(() => document.Undo()), "Ctrl+Z");
@@ -128,6 +131,8 @@ internal sealed class Workspace : Window
         Closed += (_, _) =>
         {
             timer.Stop();
+            sourceViewer.Clear();
+            sequenceViewer.Clear();
             ReleaseLibrary();
             try { document?.Dispose(); }
             catch (Exception error) { Console.Error.WriteLine(error.Message); }
@@ -201,6 +206,11 @@ internal sealed class Workspace : Window
         body.Children.Clear();
         body.Children.Add(Row(ActionButton(Labels.Import, () => Pick(Operation.Import), "Ctrl+I"),
             ActionButton(Labels.SaveCopy, () => Pick(Operation.Save), "Ctrl+Shift+S"), undo, redo));
+        var viewers = new Grid { ColumnDefinitions = new ColumnDefinitions("*,*"), ColumnSpacing = 12 };
+        Grid.SetColumn(sequenceViewer, 1);
+        viewers.Children.Add(sourceViewer);
+        viewers.Children.Add(sequenceViewer);
+        body.Children.Add(viewers);
         body.Children.Add(new TextBlock { Text = Labels.Properties, FontSize = 22 });
         body.Children.Add(Row(Field(Labels.Name, title), Field(Labels.Width, width), Field(Labels.Height, height),
             Field(Labels.Numerator, numerator), Field(Labels.Denominator, denominator), interlaced));
@@ -218,6 +228,7 @@ internal sealed class Workspace : Window
         redoItem.IsEnabled = redo.IsEnabled = EditHistory.CanRedo;
         rows.Children.Clear();
         var sequences = document.Sequences;
+        selection ??= sequences.FirstOrDefault().Name != null ? sequences[0].Id : null;
         Fill(sequences.FirstOrDefault(seq => seq.Id == selection) is { Name: not null } found ? found : null);
         foreach (var seq in sequences)
         {
@@ -229,14 +240,32 @@ internal sealed class Workspace : Window
             });
             rows.Children.Add(button);
         }
-        foreach (var path in document.Media)
+        var sources = document.Sources;
+        if (!sources.Any(item => item.Id == sourceViewer.Id)) sourceViewer.Clear();
+        foreach (var item in sources)
         {
-            var label = new TextBlock { Text = Path.GetFileName(path) };
-            ToolTip.SetTip(label, path);
-            rows.Children.Add(label);
+            var open = ActionButton(Path.GetFileName(item.Path), () => ShowSource(item));
+            ToolTip.SetTip(open, item.Path);
+            open.IsEnabled = item.Width > 0;
+            var append = ActionButton(Labels.Append, () => AppendVideo(item));
+            append.IsEnabled = open.IsEnabled && selected != null;
+            rows.Children.Add(Row(open, append));
         }
         if (EditHistory.Position > 0)
             rows.Children.Add(new TextBlock { Text = $"{Labels.History}   {EditHistory.Position} / {EditHistory.Count}    {EditHistory.Name(EditHistory.Position - 1)}" });
+    }
+
+    private void ShowSource(Footage item) =>
+        sourceViewer.Load(document, item.Id, item.Width, item.Height, item.Rate, FrameTime.SourceLength(item.Length, item.Rate));
+
+    private void AppendVideo(Footage item)
+    {
+        var seq = selected ?? throw new InvalidOperationException(Labels.Select);
+        long start = FrameTime.Count(document.Length(seq.Id), seq.FrameRate);
+        long count = FrameTime.Count(FrameTime.SourceLength(item.Length, item.Rate), seq.FrameRate);
+        if (count == 0) throw new InvalidDataException("Unknown video duration");
+        Change(() => document.PlaceVideo(seq.Id, item.Id, start, checked(start + count)));
+        sequenceViewer.Seek(start);
     }
 
     private static readonly Sequence DefaultFormat = new(0, Labels.SequenceName, 1920, 1080, new Rational(30, 1));
@@ -257,6 +286,9 @@ internal sealed class Workspace : Window
         foreach (var field in fields) field.IsUndoEnabled = true;
         interlaced.IsChecked = seq.Interlaced;
         apply.IsEnabled = value.HasValue;
+        if (value.HasValue)
+            sequenceViewer.Load(document, seq.Id, seq.Width, seq.Height, seq.FrameRate, document.Length(seq.Id));
+        else sequenceViewer.Clear();
     }
 
     private void EnsureApplied()
@@ -386,6 +418,8 @@ internal sealed class Workspace : Window
             case Operation.Open: Begin(EditorSession.RestoreOve(File.ReadAllBytes(path))); break;
             case Operation.Import:
                 Change(() => document.Import(path));
+                if (document.Sources.LastOrDefault(item => item.Path == path) is { Width: > 0 } source)
+                    ShowSource(source);
                 status.Text = $"{Labels.Imported}   {Path.GetFileName(path)}";
                 break;
             case Operation.Save:
@@ -437,7 +471,7 @@ internal sealed class Workspace : Window
         target.RaiseEvent(new KeyEventArgs { RoutedEvent = KeyDownEvent, Key = key, KeyModifiers = modifiers });
     }
 
-    internal void Verify(string media)
+    internal async Task Verify(string media)
     {
         Console.WriteLine($"UI_LANG={System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName}");
         if (Title != "Oak   /   Project" || menu.Items[0] is not MenuItem { Header: "File" })
@@ -468,6 +502,27 @@ internal sealed class Workspace : Window
         redoItem.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(MenuItem.ClickEvent));
         if (width.Text != "1280") throw new Exception("Menu redo");
         FileAction(Operation.Import, media);
+        AppendVideo(document.Sources.Single());
+        await Task.WhenAll(sourceViewer.Pending, sequenceViewer.Pending);
+        sourceViewer.Seek(1);
+        if (sourceViewer.Presented) throw new Exception("Stale frame accepted");
+        sequenceViewer.Seek(1);
+        await Task.WhenAll(sourceViewer.Pending, sequenceViewer.Pending);
+        for (int i = 0; i < 150 && (!sourceViewer.Displayed || !sequenceViewer.Displayed); i++)
+            await Task.Delay(40);
+        if (!sourceViewer.Displayed || !sequenceViewer.Displayed)
+            throw new Exception($"Missing viewer frame {status.Text}");
+        if (sourceViewer.Position != 1 || sequenceViewer.Position != 1)
+            throw new Exception("Seek did not advance");
+        for (int i = 0; i < 40 && (!sourceViewer.Presented || !sequenceViewer.Presented); i++)
+        {
+            await Task.Delay(50);
+            sourceViewer.RequestFeedback();
+            sequenceViewer.RequestFeedback();
+        }
+        if (!sourceViewer.Presented || !sequenceViewer.Presented)
+            throw new Exception("Missing KWin feedback");
+        Console.WriteLine("BOTH_VIEWERS_PRESENTED");
         if (!document.Flush()) throw new Exception("Flush");
         string path = Path.Combine(recovery, $"测试-{Guid.NewGuid():N}.ove");
         try

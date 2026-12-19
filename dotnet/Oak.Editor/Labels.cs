@@ -42,4 +42,10 @@ internal static class Labels
     public static string Reading => Chinese ? "正在复制项目库，按 Esc 取消" : "Copying library, Esc to cancel";
     public static string Empty => Chinese ? "项目库为空" : "Empty library";
     public static string Cancelled => Chinese ? "已取消" : "Cancelled";
+    public static string Source => Chinese ? "素材查看器" : "Source";
+    public static string Timeline => Chinese ? "序列查看器" : "Sequence";
+    public static string Previous => Chinese ? "上一帧" : "Previous frame";
+    public static string Next => Chinese ? "下一帧" : "Next frame";
+    public static string Append => Chinese ? "追加视频到 V1" : "Append video to V1";
+    public static string Select => Chinese ? "请先选择序列" : "Select a sequence first";
 }

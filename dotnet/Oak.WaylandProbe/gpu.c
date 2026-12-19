@@ -22,7 +22,7 @@ struct gpu_plane {
     pl_buf staging[3];
     struct histogram transfer, acquire, render, submit, shader;
     unsigned next_slot;
-    bool half;
+    bool half, srgb;
     int logged;
 };
 
@@ -136,7 +136,7 @@ static int draw(struct gpu_plane *p, int index, const float *data, int stride, i
     struct pl_frame src = {
         .num_planes = 1,
         .planes = {{.texture = p->frames[index], .components = 4, .component_mapping = {0, 1, 2, 3}}},
-        .repr = pl_color_repr_rgb, .color = pl_color_space_hdr10
+        .repr = pl_color_repr_rgb, .color = p->srgb ? pl_color_space_srgb : pl_color_space_hdr10
     };
     struct pl_frame dst;
     pl_frame_from_swapchain(&dst, &target);
@@ -164,4 +164,19 @@ int gpu_draw(struct gpu_plane *p, int index, const float *data, int stride, int 
     int result = draw(p, index, data, stride, width, height);
     if (result && wl_display_get_error(p->feedback.display)) return 1;
     return result;
+}
+
+
+// Editor previews always stream into the same fixed-size staging planes.
+// Legacy projects are display-referred sRGB. libplacebo maps them to the
+// HDR10 swapchain instead of interpreting the bytes as PQ.
+int gpu_preview(struct gpu_plane *p, const float *data, int width, int height, int pq, uint64_t tag) {
+    if (!p || !data || width != 640 || height != 360) return -1;
+    p->srgb = !pq;
+    p->feedback.tag = tag;
+    return gpu_draw(p, -1, data, width * 16, width, height);
+}
+
+uint64_t gpu_presented(const struct gpu_plane *p) {
+    return p->feedback.last_presented_tag;
 }

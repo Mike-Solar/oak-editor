@@ -5,6 +5,13 @@ internal static class Layout { internal static void Print() {
 Console.WriteLine($"Rational {Unsafe.SizeOf<Rational>()}");
 Console.WriteLine("num " + Marshal.OffsetOf<Rational>("Numerator"));
 Console.WriteLine("den " + Marshal.OffsetOf<Rational>("Denominator"));
+Console.WriteLine($"StreamVideoParams {Unsafe.SizeOf<StreamVideoParams>()}");
+Console.WriteLine("width " + Marshal.OffsetOf<StreamVideoParams>("width"));
+Console.WriteLine("height " + Marshal.OffsetOf<StreamVideoParams>("height"));
+Console.WriteLine("frame_rate " + Marshal.OffsetOf<StreamVideoParams>("frame_rate"));
+Console.WriteLine("pixel_format " + Marshal.OffsetOf<StreamVideoParams>("pixel_format"));
+Console.WriteLine("channels " + Marshal.OffsetOf<StreamVideoParams>("channels"));
+Console.WriteLine("interlaced " + Marshal.OffsetOf<StreamVideoParams>("interlaced"));
 Console.WriteLine($"TimeRange {Unsafe.SizeOf<TimeRange>()}");
 Console.WriteLine("in_ " + Marshal.OffsetOf<TimeRange>("in_"));
 Console.WriteLine("out " + Marshal.OffsetOf<TimeRange>("out"));
