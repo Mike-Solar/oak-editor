@@ -25,14 +25,15 @@ internal sealed class TimelineView : DockPanel
     private readonly Canvas ruler = new() { Height = RulerHeight, Background = Panels.Surface };
     private Rational rate;
     private ulong? current;
+    private Captions? captions;
 
-    public TimelineView(Action<long> seek)
+    public TimelineView(Action<long> seek, Button addCaptionTrack)
     {
         this.seek = seek;
         var tools = new StackPanel
         {
             Orientation = Orientation.Horizontal, Spacing = 6,
-            Children = { ZoomButton("−", Labels.ZoomOut, .5), ZoomButton("+", Labels.ZoomIn, 2), scale }
+            Children = { addCaptionTrack, ZoomButton("−", Labels.ZoomOut, .5), ZoomButton("+", Labels.ZoomIn, 2), scale }
         };
         SetDock(tools, Dock.Top);
         Children.Add(tools);
@@ -74,7 +75,7 @@ internal sealed class TimelineView : DockPanel
         pixelsPerSecond = Math.Clamp(before * factor, 3, 3072);
         double center = scroll.Viewport.Width / 2;
         double anchor = (scroll.Offset.X + center) / before;
-        Load(loaded, snapshot, duration);
+        Load(loaded, snapshot, duration, captions);
         scroll.UpdateLayout();
         scroll.Offset = new Vector(Math.Max(0, anchor * pixelsPerSecond - center), scroll.Offset.Y);
     }
@@ -100,8 +101,9 @@ internal sealed class TimelineView : DockPanel
     internal double Head => Canvas.GetLeft(playhead);
     internal int BlockCount => lanes.Children.Count - 2;
 
-    public void Load(Sequence? sequence, IReadOnlyList<TimelineTrack> tracks, Rational length)
+    public void Load(Sequence? sequence, IReadOnlyList<TimelineTrack> tracks, Rational length, Captions? captions = null)
     {
+        this.captions = captions;
         if (current != sequence?.Id) { scroll.Offset = default; frame = 0; }
         duration = length;
         loaded = sequence;
@@ -116,6 +118,23 @@ internal sealed class TimelineView : DockPanel
         names.Children.Add(new TextBlock { Text = sequence?.Name, Height = RulerHeight, Padding = new Thickness(8, 5),
             TextTrimming = TextTrimming.CharacterEllipsis, Width = 168 });
         double y = RulerHeight, end = X(length);
+        void AddClip(double x, double width, string label, string color, long first)
+        {
+            end = Math.Max(end, x + width);
+            var clip = new Button
+            {
+                Content = new TextBlock { Text = label, TextTrimming = TextTrimming.CharacterEllipsis },
+                Background = Brush.Parse(color), Width = Math.Max(1, width - 1), Height = RowHeight - 2,
+                MinWidth = 0, Padding = new Thickness(4, 2), ClipToBounds = true,
+                HorizontalContentAlignment = HorizontalAlignment.Left, VerticalContentAlignment = VerticalAlignment.Top
+            };
+            AutomationProperties.SetName(clip, label);
+            ToolTip.SetTip(clip, label);
+            clip.Click += (_, _) => seek(first);
+            Canvas.SetLeft(clip, x);
+            Canvas.SetTop(clip, y + 1);
+            lanes.Children.Add(clip);
+        }
         foreach (var track in tracks.OrderBy(t => t.Media == TrackMedia.Subtitle ? -1 : (int)t.Media)
                      .ThenBy(t => t.Media == TrackMedia.Audio ? t.Index : -t.Index))
         {
@@ -131,22 +150,16 @@ internal sealed class TimelineView : DockPanel
             {
                 double x = X(block.Start), width = X(block.End) - x;
                 if (width <= 0) continue;
-                end = Math.Max(end, x + width);
                 string label = string.IsNullOrEmpty(block.Name) ? $"{name} · {block.Id}" : block.Name;
-                var clip = new Button
-                {
-                    Content = new TextBlock { Text = label, TextTrimming = TextTrimming.CharacterEllipsis },
-                    Background = Brush.Parse(color), Width = Math.Max(1, width - 1), Height = RowHeight - 2,
-                    MinWidth = 0, Padding = new Thickness(4, 2), ClipToBounds = true,
-                    HorizontalContentAlignment = HorizontalAlignment.Left, VerticalContentAlignment = VerticalAlignment.Top
-                };
-                AutomationProperties.SetName(clip, label);
-                ToolTip.SetTip(clip, label);
-                long first = FrameTime.Count(block.Start, rate);
-                clip.Click += (_, _) => seek(first);
-                Canvas.SetLeft(clip, x);
-                Canvas.SetTop(clip, y + 1);
-                lanes.Children.Add(clip);
+                AddClip(x, width, label, color, FrameTime.Count(block.Start, rate));
+            }
+            if (track.Media == TrackMedia.Subtitle && captions != null)
+            {
+                var layer = captions.Tracks[track.Index];
+                double unit = pixelsPerSecond * rate.Denominator / rate.Numerator;
+                foreach (var cue in layer.Cues)
+                    AddClip(cue.Start * unit, (cue.End - cue.Start) * unit, cue.Text,
+                        layer.Visible ? color : "#544A5B", cue.Start);
             }
             y += RowHeight;
         }

@@ -2,6 +2,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using Oak.Application;
 using Quercus;
 
@@ -280,6 +281,82 @@ internal sealed partial class Workspace
             throw new Exception("Audio-only append failed");
         await sequenceViewer.Pending;
         Console.WriteLine($"PLAYBACK_OK paused={paused} last={lastFrame}");
+    }
+
+    internal async Task VerifyCaptions()
+    {
+        Console.WriteLine($"UI_LANG={System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName}");
+        SendKey(this, Key.N);
+        if (addCaptionTrack.IsEnabled) throw new Exception("Caption button without a sequence");
+        width.Text = "640";
+        height.Text = "360";
+        Create();
+        static void Click(Button button)
+        {
+            if (!button.IsEnabled) throw new Exception($"Disabled {button.Content}");
+            button.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        }
+        Button Find(int index, string label) => captionRows.Children[index].GetVisualDescendants()
+            .OfType<Button>().Single(b => b.Content as string == label);
+        var id = selected!.Value.Id;
+        CaptionTrack Track(int index) => document.ReadCaptions(id).Tracks[index];
+        Click(addCaptionTrack);
+        Click(addCaptionTrack);
+        UpdateLayout();
+        if (!captionRows.IsEffectivelyVisible || captionRows.Children.Count != 2 ||
+            Track(0).Anchor != 7 || Track(1).Anchor != 1)
+            throw new Exception($"Caption tracks {status.Text}");
+        void Insert(int index, string start, string length, string text)
+        {
+            captionStart.Text = start;
+            captionLength.Text = length;
+            captionText.Text = text;
+            Click(Find(index, Labels.InsertCaption));
+        }
+        foreach (var (start, length, text) in new[] { ("x", "1", "a"), ("-1", "2", "a"),
+            ("0", "-", "a"), ("0", "0", "a"), (int.MaxValue.ToString(), "1", "a"),
+            ("0", long.MaxValue.ToString(), "a"), ("0", "1", " "), ("0", "1", "a\0b") })
+        {
+            Insert(0, start, length, text);
+            if (status.Text != Labels.InvalidCaption || timeline.BlockCount != 0)
+                throw new Exception("Invalid caption accepted");
+        }
+        Insert(0, "5", "30", "中文");
+        Insert(1, "5", "45", "English");
+        await sequenceViewer.Pending;
+        for (int i = 0; i < 100 && !sequenceViewer.Presented; i++)
+        {
+            await Task.Delay(40);
+            sequenceViewer.RequestFeedback();
+        }
+        if (!sequenceViewer.Presented || sequenceViewer.Position != 5 || timeline.BlockCount != 2 ||
+            captionStart.Text != "50" || !string.IsNullOrEmpty(captionText.Text))
+            throw new Exception($"Missing caption {status.Text} {sequenceViewer.Presented} pos={sequenceViewer.Position} blocks={timeline.BlockCount} start={captionStart.Text} text={captionText.Text}");
+        long before = EditHistory.Position;
+        Insert(1, "6", "2", "Conflict");
+        if (captionText.Text != "Conflict" || EditHistory.Position != before) throw new Exception("Draft lost");
+        Click(Find(0, Labels.Lock));
+        if (!Track(0).Locked || Find(0, Labels.InsertCaption).IsEnabled || Find(0, Labels.ApplyPosition).IsEnabled)
+            throw new Exception("Caption lock");
+        Click(Find(0, Labels.Hide));
+        if (Track(0).Visible) throw new Exception("Hide locked track");
+        Click(Find(0, Labels.Show));
+        Click(Find(0, Labels.Unlock));
+        captionRows.Children[0].GetVisualDescendants().OfType<ComboBox>().Single().SelectedIndex = 3;
+        Click(Find(0, Labels.ApplyPosition));
+        if (Track(0).Anchor != 3 || !Track(0).Visible || Track(0).Locked) throw new Exception("Reposition");
+        Click(undo);
+        if (Track(0).Anchor != 7) throw new Exception("Caption undo");
+        Click(redo);
+        if (Track(0).Anchor != 3) throw new Exception("Caption redo");
+        timeline.Zoom(2);
+        sequenceViewer.Seek(0);
+        Click(timeline.GetVisualDescendants().OfType<Button>()
+            .Single(b => b.Content is TextBlock { Text: "中文" }));
+        if (sequenceViewer.Position != 5) throw new Exception("Caption timeline seek");
+        Click(right.GetVisualDescendants().OfType<Button>().Single(b => b.Content as string == Labels.UsePlayhead));
+        if (captionStart.Text != "5") throw new Exception("Caption playhead");
+        Console.WriteLine("CAPTIONS_OK");
     }
 
     internal async Task VerifyCameras()

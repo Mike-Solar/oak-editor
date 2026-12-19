@@ -4,6 +4,22 @@ internal static class Labels
 {
     private static bool Chinese => CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "zh";
 
+    public static string Captions => Chinese ? "字幕" : "Captions";
+    public static string AddCaptionTrack => Chinese ? "新建字幕轨" : "Add caption track";
+    public static string StartFrame => Chinese ? "起始帧" : "Start frame";
+    public static string FrameCount => Chinese ? "持续帧数" : "Frames";
+    public static string UsePlayhead => Chinese ? "从播放头开始" : "Start at playhead";
+    public static string Show => Chinese ? "显示" : "Show";
+    public static string Hide => Chinese ? "隐藏" : "Hide";
+    public static string Lock => Chinese ? "锁定" : "Lock";
+    public static string Unlock => Chinese ? "解锁" : "Unlock";
+    public static string InsertCaption => Chinese ? "插入字幕" : "Insert caption";
+    public static string Anchor => Chinese ? "字幕位置" : "Caption position";
+    public static string ApplyPosition => Chinese ? "应用位置" : "Apply position";
+    public static string InvalidCaption => Chinese ? "请填写字幕、非负起始帧和正的持续帧数" :
+        "Enter text, a nonnegative start frame and a positive duration";
+    public static string[] Anchors => Chinese ? ["左上", "上中", "右上", "左中", "中心", "右中", "左下", "下中", "右下"] :
+        ["Top left", "Top center", "Top right", "Middle left", "Center", "Middle right", "Bottom left", "Bottom center", "Bottom right"];
     public static string ZoomOut => Chinese ? "缩小时间线" : "Zoom out timeline";
     public static string ZoomIn => Chinese ? "放大时间线" : "Zoom in timeline";
     public static string Cameras => Chinese ? "多机位" : "Multicam";

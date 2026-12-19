@@ -44,6 +44,10 @@ public sealed class ProjectDocument : IDisposable
     public Task<float[]> MixAsync(ulong id, long start, int frames, CancellationToken cancel) =>
         session.MixAsync(id, start, frames, cancel);
 
+    public Captions ReadCaptions(ulong sequence) => session.ReadCaptions(sequence);
+    public void ReplaceCaptions(ulong sequence, Captions before, Captions after) =>
+        Change(() => session.ReplaceCaptions(sequence, before, after));
+
     public Multicam? CameraAt(ulong sequence, Rational time) => session.CameraAt(sequence, time);
 
     public Task<DisplayFrame> RenderAngleAsync(Multicam state, Angle angle, Rational time,

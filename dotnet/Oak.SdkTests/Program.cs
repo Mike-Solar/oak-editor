@@ -23,6 +23,7 @@ foreach (long frame in new long[] { 0, 1, 2, 99999, 1000000 })
         throw new Exception("Fractional resume jitter");
 }
 ScopeChecks.Run();
+CaptionChecks.Run();
 var rounded = FrameTime.SourceLength(new(67, 1000), new(30, 1));
 if (FrameTime.Count(rounded, new(30, 1)) != 2 || FrameTime.Count(rounded, new(60, 1)) != 4 ||
     FrameTime.Count(rounded, new(25, 1)) != 2 || FrameTime.Count(default, new(30, 1)) != 0)

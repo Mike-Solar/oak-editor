@@ -37,6 +37,7 @@ internal sealed class App : Avalonia.Application
                 try
                 {
                     if (media == "cameras") await window.VerifyCameras();
+                    else if (media == "captions") await window.VerifyCaptions();
                     else if (media == "recover") window.VerifyRecovery();
                     else if (media == "library") await window.VerifyLibrary();
                     else await window.Verify(media);
@@ -291,7 +292,9 @@ internal sealed partial class Workspace : Window
         interlaced.IsChecked = seq.Interlaced;
         apply.IsEnabled = value.HasValue;
         var length = value.HasValue ? document.Length(seq.Id) : default;
-        timeline.Load(value, value.HasValue ? document.Tracks(seq.Id) : [], length);
+        var captions = value.HasValue ? document.ReadCaptions(seq.Id) : null;
+        FillCaptions(value, captions);
+        timeline.Load(value, value.HasValue ? document.Tracks(seq.Id) : [], length, captions);
         if (value.HasValue)
             sequenceViewer.Load(document, seq.Id, seq.Width, seq.Height, seq.FrameRate, length, true);
         else sequenceViewer.Clear();

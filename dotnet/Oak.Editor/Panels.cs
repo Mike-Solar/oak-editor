@@ -121,14 +121,15 @@ internal sealed partial class Workspace
             if (camerasVisible) ScheduleCameras();
         };
         var center = new Panels((Labels.Timeline, sequenceViewer));
-        var right = new Panels((Labels.Properties, ListPanel(inspector)), (Labels.History, ListPanel(historyPanel)));
+        right = new Panels((Labels.Properties, ListPanel(inspector)), (Labels.History, ListPanel(historyPanel)),
+            (Labels.Captions, BuildCaptions()));
         var top = new Grid { ColumnDefinitions = new("22*,51*,27*"), ColumnSpacing = 4 };
         Grid.SetColumn(center, 1);
         Grid.SetColumn(right, 2);
         top.Children.Add(left);
         top.Children.Add(center);
         top.Children.Add(right);
-        timeline = new(frame => sequenceViewer.Seek(frame));
+        timeline = new(frame => sequenceViewer.Seek(frame), addCaptionTrack);
         sequenceViewer.PositionChanged += timeline.MoveTo;
         sequenceViewer.PositionChanged += _ => ScheduleCameras();
         var lower = new Panels((Labels.Tracks, timeline));
