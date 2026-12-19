@@ -48,7 +48,7 @@ internal sealed class App : Avalonia.Application
     }
 }
 
-internal sealed class Workspace : Window
+internal sealed partial class Workspace : Window
 {
     private static string DataDirectory()
     {
@@ -87,8 +87,8 @@ internal sealed class Workspace : Window
         Title = Labels.WindowTitle;
         sourceViewer = new Viewer(transport, Labels.Source, error => status.Text = error);
         sequenceViewer = new Viewer(transport, Labels.Timeline, error => status.Text = error);
-        Width = 1240;
-        Height = 820;
+        Width = 1600;
+        Height = 900;
         MinWidth = 880;
         MinHeight = 480;
         undo = ActionButton(Labels.Undo, () => Change(() => document.Undo()), "Ctrl+Z");
@@ -96,13 +96,14 @@ internal sealed class Workspace : Window
         apply = ActionButton(Labels.Apply, Apply);
         undoItem = Item(Labels.Undo, () => Change(() => document.Undo()), "Ctrl+Z");
         redoItem = Item(Labels.Redo, () => Change(() => document.Redo()), "Ctrl+Shift+Z");
-        var shell = new DockPanel { Margin = new Thickness(28) };
+        var shell = new DockPanel { Margin = new Thickness(4), Background = Avalonia.Media.Brush.Parse("#181818") };
         DockPanel.SetDock(menu, Dock.Top);
         shell.Children.Add(menu);
         UpdateMenu();
         DockPanel.SetDock(status, Dock.Bottom);
         shell.Children.Add(status);
-        shell.Children.Add(new ScrollViewer { Content = body });
+        shellBody.Children.Add(new ScrollViewer { Content = body, Margin = new Thickness(24) });
+        shell.Children.Add(shellBody);
         Content = shell;
         body.Children.Add(new TextBlock { Text = "Oak", FontSize = 32 });
         body.Children.Add(Row(ActionButton(Labels.NewProject, () => Begin(EditorSession.Create()), "Ctrl+N"),
@@ -207,20 +208,7 @@ internal sealed class Workspace : Window
         document = new(session, recovery);
         ReleaseLibrary();
         UpdateMenu();
-        body.Children.Clear();
-        body.Children.Add(Row(ActionButton(Labels.Import, () => Pick(Operation.Import), "Ctrl+I"),
-            ActionButton(Labels.SaveCopy, () => Pick(Operation.Save), "Ctrl+Shift+S"), undo, redo));
-        var viewers = new Grid { ColumnDefinitions = new ColumnDefinitions("*,*"), ColumnSpacing = 12 };
-        Grid.SetColumn(sequenceViewer, 1);
-        viewers.Children.Add(sourceViewer);
-        viewers.Children.Add(sequenceViewer);
-        body.Children.Add(viewers);
-        body.Children.Add(new TextBlock { Text = Labels.Properties, FontSize = 22 });
-        body.Children.Add(Row(Field(Labels.Name, title), Field(Labels.Width, width), Field(Labels.Height, height),
-            Field(Labels.Numerator, numerator), Field(Labels.Denominator, denominator), interlaced));
-        body.Children.Add(Row(ActionButton(Labels.Create, Create), apply, ActionButton(Labels.Discard, () => Fill(selected))));
-        body.Children.Add(new Separator());
-        body.Children.Add(rows);
+        BuildLayout();
         status.Text = Labels.WorkingCopy;
         Refresh();
         timer.Start();
@@ -255,13 +243,15 @@ internal sealed class Workspace : Window
             append.IsEnabled = open.IsEnabled && selected != null;
             rows.Children.Add(Row(open, append));
         }
-        if (EditHistory.Position > 0)
-            rows.Children.Add(new TextBlock { Text = $"{Labels.History}   {EditHistory.Position} / {EditHistory.Count}    {EditHistory.Name(EditHistory.Position - 1)}" });
+        UpdateHistory();
     }
 
-    private void ShowSource(Footage item) =>
+    private void ShowSource(Footage item)
+    {
+        left.Select(0);
         sourceViewer.Load(document, item.Id, item.Width, item.Height, item.Width > 0 ? item.Rate : new Rational(30, 1),
             item.Width > 0 ? FrameTime.SourceLength(item.Length, item.Rate) : item.Length, item.HasAudio);
+    }
 
     private void AppendMedia(Footage item)
     {
@@ -291,8 +281,10 @@ internal sealed class Workspace : Window
         foreach (var field in fields) field.IsUndoEnabled = true;
         interlaced.IsChecked = seq.Interlaced;
         apply.IsEnabled = value.HasValue;
+        var length = value.HasValue ? document.Length(seq.Id) : default;
+        timeline.Load(value, value.HasValue ? document.Tracks(seq.Id) : [], length);
         if (value.HasValue)
-            sequenceViewer.Load(document, seq.Id, seq.Width, seq.Height, seq.FrameRate, document.Length(seq.Id), true);
+            sequenceViewer.Load(document, seq.Id, seq.Width, seq.Height, seq.FrameRate, length, true);
         else sequenceViewer.Clear();
     }
 
@@ -347,7 +339,7 @@ internal sealed class Workspace : Window
     {
         if (picking || document != null) return;
         picking = true;
-        menu.IsEnabled = body.IsEnabled = false;
+        menu.IsEnabled = shellBody.IsEnabled = false;
         status.Text = Labels.Opening;
         using var cancel = new CancellationTokenSource(TimeSpan.FromMinutes(2));
         copying = cancel;
@@ -363,7 +355,7 @@ internal sealed class Workspace : Window
         {
             copying = null;
             picking = false;
-            menu.IsEnabled = body.IsEnabled = true;
+            menu.IsEnabled = shellBody.IsEnabled = true;
         }
     }
 
@@ -399,7 +391,7 @@ internal sealed class Workspace : Window
     {
         if (picking) return;
         picking = true;
-        menu.IsEnabled = body.IsEnabled = false;
+        menu.IsEnabled = shellBody.IsEnabled = false;
         try
         {
             if (op is Operation.Save or Operation.Import) EnsureApplied();
@@ -414,7 +406,7 @@ internal sealed class Workspace : Window
             else FileAction(op, path);
         }
         catch (Exception error) { status.Text = error.Message; }
-        finally { picking = false; menu.IsEnabled = body.IsEnabled = true; }
+        finally { picking = false; menu.IsEnabled = shellBody.IsEnabled = true; }
     }
 
     private void FileAction(Operation op, string path)
@@ -491,6 +483,13 @@ internal sealed class Workspace : Window
         catch (InvalidOperationException) { }
         Apply();
         if (!undoItem.IsEnabled || !undo.IsEnabled || document.Sequences.Single().Width != 1280) throw new Exception("Apply");
+        await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+        if (shellBody.Bounds.Width < 1500 || sourceViewer.Bounds.Width >= sequenceViewer.Bounds.Width ||
+            !title.IsEffectivelyVisible || timeline.Bounds.Width != shellBody.Bounds.Width)
+            throw new Exception($"Workspace layout {shellBody.Bounds} {sourceViewer.Bounds} {sequenceViewer.Bounds} {timeline.Bounds}");
+        timeline.Load(selected, [], new Rational(60, 1));
+        if (timeline.CanvasWidth < 60 * 96) throw new Exception("Trailing gap lost");
+        Fill(selected);
         if (!title.Focus()) throw new Exception("Text focus");
         SendKey(title, Key.Z);
         if (document.Sequences.Single().Width != 1280 || title.Text != Labels.SequenceName)
@@ -529,6 +528,27 @@ internal sealed class Workspace : Window
         if (!sourceViewer.Presented || !sequenceViewer.Presented)
             throw new Exception("Missing KWin feedback");
         Console.WriteLine("BOTH_VIEWERS_PRESENTED");
+        bool withAudio = Environment.GetEnvironmentVariable("OAK_TEST_OUTPUT") == "private";
+        if (timeline.BlockCount != (withAudio ? 2 : 1) || timeline.FrameAt(3.2) != 1 ||
+            Math.Abs(timeline.Head - 3.2) > .01)
+            throw new Exception($"Timeline mapping failed {timeline.BlockCount} {timeline.Head}");
+        if (Environment.GetEnvironmentVariable("OAK_LAYOUT_CAPTURE") is string capture)
+        {
+            using var surface = new Avalonia.Media.Imaging.RenderTargetBitmap(new(1600, 900));
+            surface.Render(this);
+            using var file = new FileStream(capture, FileMode.CreateNew);
+            surface.Save(file, Avalonia.Media.Imaging.PngBitmapEncoderOptions.Default);
+        }
+        timeline.Zoom(2);
+        if (Math.Abs(timeline.Head - 6.4) > .01 || timeline.FrameAt(6.4) != 1)
+            throw new Exception("Zoom changed frame mapping");
+        timeline.Zoom(.5);
+        left.Select(1);
+        await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+        if (!rows.IsEffectivelyVisible || sourceViewer.IsEffectivelyVisible) throw new Exception("Project tab");
+        left.Select(0);
+        await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+        if (rows.IsEffectivelyVisible || !sourceViewer.IsEffectivelyVisible) throw new Exception("Source tab");
         if (Environment.GetEnvironmentVariable("OAK_TEST_OUTPUT") == "private")
             await VerifyPlayback(Path.ChangeExtension(media, ".wav"));
         if (!document.Flush()) throw new Exception("Flush");
@@ -580,6 +600,9 @@ internal sealed class Workspace : Window
         sourceViewer.ClickPlay();
         for (int i = 0; i < 150 && sourceViewer.Position <= paused; i++) await Task.Delay(20);
         if (transport.Queued <= 0 || sourceViewer.Position <= paused) throw new Exception("Resume failed");
+        left.Select(1);
+        if (transport.Active != null || transport.Queued != 0) throw new Exception("Hidden viewer still playing");
+        left.Select(0);
         sequenceViewer.Seek(0);
         sequenceViewer.ClickPlay();
         if (transport.Active != sequenceViewer) throw new Exception("Switch did not take ownership");

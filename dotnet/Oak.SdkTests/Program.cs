@@ -154,6 +154,13 @@ try
     Expect<ArgumentOutOfRangeException>(() => session.RenderAsync(media, new(0, 1), int.MaxValue, int.MaxValue));
     var clipSequence = session.CreateSequence("对照", 64, 32, new(30, 1));
     session.PlaceVideo(media, 0, 0, 3);
+    var track = session.Tracks(clipSequence).Single(t => t.Media == TrackMedia.Video && t.Index == 0);
+    var placed = track.Blocks.Single();
+    if (placed.Start.Numerator != 0 || FrameTime.Count(placed.End, new(30, 1)) != 3)
+        throw new Exception($"Wrong timeline range {placed}");
+    EditHistory.Undo();
+    if (session.Tracks(clipSequence).Any(t => t.Blocks.Count > 0)) throw new Exception("Ghost clip");
+    EditHistory.Redo();
     var render = session.RenderAsync(clipSequence, new(1, 30), 64, 32);
     if (session.CaptureOve().Length == 0) throw new Exception("Snapshot during render");
     var cut = render.GetAwaiter().GetResult();

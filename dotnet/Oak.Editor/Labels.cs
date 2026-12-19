@@ -4,6 +4,10 @@ internal static class Labels
 {
     private static bool Chinese => CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "zh";
 
+    public static string ZoomOut => Chinese ? "缩小时间线" : "Zoom out timeline";
+    public static string ZoomIn => Chinese ? "放大时间线" : "Zoom in timeline";
+    public static string Project => Chinese ? "项目" : "Project";
+    public static string Tracks => Chinese ? "时间线" : "Timeline";
     public static string FileMenu => Chinese ? "文件" : "File";
     public static string EditMenu => Chinese ? "编辑" : "Edit";
     public static string Close => Chinese ? "关闭窗口" : "Close window";

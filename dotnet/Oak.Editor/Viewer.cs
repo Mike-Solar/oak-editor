@@ -7,7 +7,7 @@ using Avalonia.Wayland;
 using Oak.Application;
 using Quercus;
 
-internal sealed partial class Viewer : StackPanel
+internal sealed partial class Viewer : DockPanel
 {
     private const int W = 640, H = 360;
     private readonly WaylandSubsurfaceControl plane;
@@ -33,6 +33,7 @@ internal sealed partial class Viewer : StackPanel
     internal long RequestedTag => tag;
     internal bool Presented => Displayed && Volatile.Read(ref presented) == tag;
     internal void RequestFeedback() => plane.RequestVideoFrame();
+    internal event Action<long>? PositionChanged;
     internal long Position => position;
     public bool Displayed => image?.Tag == tag && ReferenceEquals(image, Volatile.Read(ref shown));
 
@@ -41,8 +42,9 @@ internal sealed partial class Viewer : StackPanel
         this.transport = transport;
         this.report = report;
         play = new Button { Content = Labels.Play, IsEnabled = false };
+        play.Background = Panels.Accent;
         play.Click += (_, _) => TogglePlay();
-        Spacing = 4;
+        Avalonia.Automation.AutomationProperties.SetName(this, label);
         plane = new WaylandSubsurfaceControl((d, s) => new Presenter(this, d, s))
             { Width = W, Height = H, IsVisible = false };
         plane.Failed += error =>
@@ -52,15 +54,19 @@ internal sealed partial class Viewer : StackPanel
         };
         previous = Step("◀", -1, Labels.Previous);
         next = Step("▶", 1, Labels.Next);
-        Children.Add(new StackPanel
+        var controls = new WrapPanel
         {
-            Orientation = Orientation.Horizontal, Spacing = 8,
-            Children = { new TextBlock { Text = label, VerticalAlignment = VerticalAlignment.Center },
-                previous, play, next, counter }
-        });
+            HorizontalAlignment = HorizontalAlignment.Center,
+            Children = { previous, play, next, counter }
+        };
+        counter.Foreground = Brush.Parse("#E9B02A");
+        counter.VerticalAlignment = VerticalAlignment.Center;
+        counter.Margin = new Thickness(8, 0);
+        SetDock(controls, Dock.Bottom);
+        Children.Add(controls);
         Children.Add(new Border
         {
-            Background = Brushes.Black, Height = 210,
+            Background = Brushes.Black,
             Child = new Viewbox { Stretch = Stretch.Uniform, Child = plane }
         });
     }
@@ -68,6 +74,7 @@ internal sealed partial class Viewer : StackPanel
     private Button Step(string label, int direction, string hint)
     {
         var button = new Button { Content = label, IsEnabled = false };
+        Avalonia.Automation.AutomationProperties.SetName(button, hint);
         ToolTip.SetTip(button, hint);
         button.Click += (_, _) => Seek(position + direction);
         return button;
@@ -107,9 +114,11 @@ internal sealed partial class Viewer : StackPanel
         Seek(initial);
     }
 
+    internal void Pause() => transport.Stop(this);
+
     public void Seek(long frame)
     {
-        transport.Stop(this);
+        transport.Stop();
         Request(frame);
     }
 
@@ -136,6 +145,7 @@ internal sealed partial class Viewer : StackPanel
         request?.Cancel();
         tag++;
         position = Math.Clamp(frame, 0, last);
+        PositionChanged?.Invoke(position);
         counter.Text = $"{position} / {last}";
         previous.IsEnabled = position > 0;
         next.IsEnabled = position < last;
@@ -209,6 +219,11 @@ internal sealed partial class Viewer : StackPanel
             Volatile.Write(ref owner.presented, gpu_presented(handle));
             Volatile.Write(ref owner.shown, picture);
         }
-        public void Dispose() => gpu_close(handle);
+        public void Dispose()
+        {
+            Volatile.Write(ref owner.shown, null);
+            Volatile.Write(ref owner.presented, 0);
+            gpu_close(handle);
+        }
     }
 }

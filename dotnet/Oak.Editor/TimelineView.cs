@@ -1,0 +1,167 @@
+using Avalonia;
+using Avalonia.Automation;
+using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
+using Avalonia.Input;
+using Avalonia.Layout;
+using Avalonia.Media;
+using Oak.Application;
+using Quercus;
+
+internal sealed class TimelineView : DockPanel
+{
+    private double pixelsPerSecond = 96;
+    private long frame;
+    private Sequence? loaded;
+    private Rational duration;
+    private IReadOnlyList<TimelineTrack> snapshot = [];
+    private readonly TextBlock scale = new() { VerticalAlignment = VerticalAlignment.Center };
+    private const double RowHeight = 54, RulerHeight = 32;
+    private readonly Action<long> seek;
+    private readonly Canvas lanes = new() { Background = Brush.Parse("#222222"), ClipToBounds = true };
+    private readonly Border playhead = new() { Width = 2, Background = Brush.Parse("#4798E4"), IsHitTestVisible = false };
+    private readonly StackPanel names = new();
+    private readonly ScrollViewer scroll;
+    private readonly Canvas ruler = new() { Height = RulerHeight, Background = Panels.Surface };
+    private Rational rate;
+    private ulong? current;
+
+    public TimelineView(Action<long> seek)
+    {
+        this.seek = seek;
+        var tools = new StackPanel
+        {
+            Orientation = Orientation.Horizontal, Spacing = 6,
+            Children = { ZoomButton("−", Labels.ZoomOut, .5), ZoomButton("+", Labels.ZoomIn, 2), scale }
+        };
+        SetDock(tools, Dock.Top);
+        Children.Add(tools);
+        var headers = new Border
+        {
+            Width = 168, ClipToBounds = true, Background = Brush.Parse("#2E2E2E"),
+            Child = new Canvas { Children = { names } }
+        };
+        SetDock(headers, Dock.Left);
+        Children.Add(headers);
+        scroll = new ScrollViewer
+        {
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = lanes
+        };
+        scroll.ScrollChanged += (_, _) => Canvas.SetTop(names, -scroll.Offset.Y);
+        scroll.AddHandler(PointerWheelChangedEvent, Scroll, Avalonia.Interactivity.RoutingStrategies.Tunnel);
+        lanes.PointerPressed += (_, e) =>
+        {
+            if (current == null || !e.GetCurrentPoint(lanes).Properties.IsLeftButtonPressed) return;
+            seek(FrameAt(e.GetPosition(lanes).X));
+            e.Handled = true;
+        };
+        Children.Add(scroll);
+    }
+
+    private Button ZoomButton(string text, string hint, double factor)
+    {
+        var button = new Button { Content = text, Width = 32, HorizontalContentAlignment = HorizontalAlignment.Center };
+        AutomationProperties.SetName(button, hint);
+        ToolTip.SetTip(button, hint);
+        button.Click += (_, _) => Zoom(factor);
+        return button;
+    }
+
+    internal void Zoom(double factor)
+    {
+        double before = pixelsPerSecond;
+        pixelsPerSecond = Math.Clamp(before * factor, 3, 3072);
+        double center = scroll.Viewport.Width / 2;
+        double anchor = (scroll.Offset.X + center) / before;
+        Load(loaded, snapshot, duration);
+        scroll.UpdateLayout();
+        scroll.Offset = new Vector(Math.Max(0, anchor * pixelsPerSecond - center), scroll.Offset.Y);
+    }
+
+    private void Scroll(object? sender, PointerWheelEventArgs e)
+    {
+        var d = e.Delta;
+        if (e.KeyModifiers == KeyModifiers.Shift && d.X == 0) d = new Vector(d.Y, 0);
+        scroll.Offset = new Vector(Math.Clamp(scroll.Offset.X - d.X * 48, 0,
+            Math.Max(0, scroll.Extent.Width - scroll.Viewport.Width)), Math.Clamp(scroll.Offset.Y - d.Y * 48, 0,
+            Math.Max(0, scroll.Extent.Height - scroll.Viewport.Height)));
+        e.Handled = true;
+    }
+
+    private double X(Rational time) => time.Denominator <= 0 ? 0 : pixelsPerSecond * time.Numerator / time.Denominator;
+    internal long FrameAt(double x) => (long)Math.Floor(Math.Max(0, x) * rate.Numerator / (pixelsPerSecond * rate.Denominator));
+    internal void MoveTo(long position)
+    {
+        frame = position;
+        Canvas.SetLeft(playhead, frame * pixelsPerSecond * rate.Denominator / rate.Numerator);
+    }
+    internal double CanvasWidth => lanes.Width;
+    internal double Head => Canvas.GetLeft(playhead);
+    internal int BlockCount => lanes.Children.Count - 2;
+
+    public void Load(Sequence? sequence, IReadOnlyList<TimelineTrack> tracks, Rational length)
+    {
+        if (current != sequence?.Id) { scroll.Offset = default; frame = 0; }
+        duration = length;
+        loaded = sequence;
+        snapshot = tracks;
+        scale.Text = $"{pixelsPerSecond:0} px/s";
+        current = sequence?.Id;
+        rate = sequence?.FrameRate ?? new Rational(30, 1);
+        lanes.Children.Clear();
+        names.Children.Clear();
+        ruler.Children.Clear();
+        lanes.Children.Add(ruler);
+        names.Children.Add(new TextBlock { Text = sequence?.Name, Height = RulerHeight, Padding = new Thickness(8, 5),
+            TextTrimming = TextTrimming.CharacterEllipsis, Width = 168 });
+        double y = RulerHeight, end = X(length);
+        foreach (var track in tracks.OrderBy(t => t.Media == TrackMedia.Subtitle ? -1 : (int)t.Media)
+                     .ThenBy(t => t.Media == TrackMedia.Audio ? t.Index : -t.Index))
+        {
+            var (prefix, color) = track.Media switch
+            {
+                TrackMedia.Video => ("V", "#316F57"),
+                TrackMedia.Audio => ("A", "#286553"),
+                _ => ("S", "#81569D")
+            };
+            string name = prefix + (track.Index + 1);
+            names.Children.Add(new TextBlock { Text = name, Height = RowHeight, Padding = new Thickness(10, 16) });
+            foreach (var block in track.Blocks)
+            {
+                double x = X(block.Start), width = X(block.End) - x;
+                if (width <= 0) continue;
+                end = Math.Max(end, x + width);
+                string label = string.IsNullOrEmpty(block.Name) ? $"{name} · {block.Id}" : block.Name;
+                var clip = new Button
+                {
+                    Content = new TextBlock { Text = label, TextTrimming = TextTrimming.CharacterEllipsis },
+                    Background = Brush.Parse(color), Width = Math.Max(1, width - 1), Height = RowHeight - 2,
+                    MinWidth = 0, Padding = new Thickness(4, 2), ClipToBounds = true,
+                    HorizontalContentAlignment = HorizontalAlignment.Left, VerticalContentAlignment = VerticalAlignment.Top
+                };
+                AutomationProperties.SetName(clip, label);
+                ToolTip.SetTip(clip, label);
+                long first = FrameTime.Count(block.Start, rate);
+                clip.Click += (_, _) => seek(first);
+                Canvas.SetLeft(clip, x);
+                Canvas.SetTop(clip, y + 1);
+                lanes.Children.Add(clip);
+            }
+            y += RowHeight;
+        }
+        lanes.Width = ruler.Width = Math.Max(1800, end + 2 * pixelsPerSecond);
+        lanes.Height = playhead.Height = Math.Max(y, 350);
+        long step = Math.Max((long)Math.Ceiling(80 / pixelsPerSecond), (long)Math.Ceiling(lanes.Width / pixelsPerSecond / 500));
+        for (int i = 0; i <= 500 && (double)i * step * pixelsPerSecond < lanes.Width; i++)
+        {
+            long second = checked(i * step);
+            var tick = new TextBlock { Text = $"│ {second / 60:00}:{second % 60:00}", FontSize = 12, Foreground = Brushes.Silver };
+            Canvas.SetLeft(tick, second * pixelsPerSecond);
+            Canvas.SetTop(tick, 8);
+            ruler.Children.Add(tick);
+        }
+        lanes.Children.Add(playhead);
+        MoveTo(frame);
+    }
+}

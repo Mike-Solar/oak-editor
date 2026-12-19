@@ -36,6 +36,7 @@ public sealed class ProjectDocument : IDisposable
     public IReadOnlyList<Sequence> Sequences => session.VideoSequences();
     public IReadOnlyList<string> Media => session.FootagePaths();
     public IReadOnlyList<Footage> Sources => session.MediaItems();
+    public IReadOnlyList<TimelineTrack> Tracks(ulong sequence) => session.Tracks(sequence);
     public Rational Length(ulong sequence) => session.SequenceLength(sequence);
     public Task<DisplayFrame> RenderAsync(ulong id, Rational time, int width, int height, CancellationToken cancel) =>
         session.RenderAsync(id, time, width, height, cancel);

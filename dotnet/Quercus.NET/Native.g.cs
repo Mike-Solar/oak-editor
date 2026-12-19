@@ -214,6 +214,28 @@ internal static unsafe partial class Native
     internal static partial int node_label(ProjectHandle project, ulong id, byte* buf, nuint buf_len);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_node_id_is_valid")]
     internal static partial byte node_id_is_valid(ulong id);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_sequence_track_list_count")]
+    internal static partial int sequence_track_list_count(ProjectHandle project, ulong id);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_sequence_track_list_at")]
+    internal static partial ulong sequence_track_list_at(ProjectHandle project, ulong id, int index);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_tracklist_kind")]
+    internal static partial int tracklist_kind(ProjectHandle project, ulong id);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_tracklist_track_count")]
+    internal static partial int tracklist_track_count(ProjectHandle project, ulong id);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_tracklist_track_at")]
+    internal static partial ulong tracklist_track_at(ProjectHandle project, ulong id, int index);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_track_block_count")]
+    internal static partial int track_block_count(ProjectHandle project, ulong id);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_track_block_at")]
+    internal static partial ulong track_block_at(ProjectHandle project, ulong id, int index);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_block_in")]
+    internal static partial Rational block_in(ProjectHandle project, ulong id);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_block_out")]
+    internal static partial Rational block_out(ProjectHandle project, ulong id);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_block_footage")]
+    internal static partial ulong block_footage(ProjectHandle project, ulong id);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_node_kind")]
+    internal static partial int node_kind(ProjectHandle project, ulong id);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_sequence_frame_rate")]
     internal static partial Rational sequence_frame_rate(ProjectHandle project, ulong id);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_sequence_geometry")]

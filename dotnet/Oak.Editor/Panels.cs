@@ -1,0 +1,148 @@
+using Avalonia;
+using Avalonia.Automation;
+using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
+using Avalonia.Input;
+using Avalonia.Layout;
+using Avalonia.Media;
+using Quercus;
+
+internal sealed class Panels : DockPanel
+{
+    internal static readonly IBrush Surface = Brush.Parse("#242424");
+    internal static readonly IBrush Accent = Brush.Parse("#3779B9");
+    private readonly StackPanel strip = new() { Orientation = Orientation.Horizontal, Spacing = 1 };
+    private readonly Grid host = new();
+    private readonly ScrollViewer scroll;
+    private int index = -1;
+
+    public Panels(params (string Title, Control Panel)[] tabs)
+    {
+        Background = Surface;
+        ClipToBounds = true;
+        scroll = new ScrollViewer
+        {
+            Content = strip, HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Disabled
+        };
+        scroll.AddHandler(PointerWheelChangedEvent, ScrollTabs, Avalonia.Interactivity.RoutingStrategies.Tunnel);
+        SetDock(scroll, Dock.Top);
+        Children.Add(scroll);
+        Children.Add(host);
+        foreach (var (title, panel) in tabs)
+        {
+            int i = host.Children.Count;
+            var button = new Button
+            {
+                Content = title, Foreground = Brushes.White, CornerRadius = new(0),
+                Padding = new Thickness(13, 4), FontSize = 13, BorderThickness = new(0)
+            };
+            AutomationProperties.SetName(button, title);
+            ToolTip.SetTip(button, title);
+            button.Click += (_, _) => Select(i);
+            button.KeyDown += (_, e) =>
+            {
+                if (e.Key is not (Key.Right or Key.Left)) return;
+                Select((i + (e.Key == Key.Right ? 1 : -1) + tabs.Length) % tabs.Length);
+                strip.Children[index].Focus();
+                e.Handled = true;
+            };
+            strip.Children.Add(button);
+            host.Children.Add(panel);
+        }
+        Select(0);
+    }
+
+    internal void Select(int i)
+    {
+        if (index == i) return;
+        if (index >= 0 && host.Children[index] is Viewer viewer) viewer.Pause();
+        index = i;
+        for (int j = 0; j < host.Children.Count; j++)
+        {
+            host.Children[j].IsVisible = j == i;
+            ((Button)strip.Children[j]).Background = j == i ? Accent : Surface;
+        }
+        strip.Children[i].BringIntoView();
+    }
+
+    private void ScrollTabs(object? sender, PointerWheelEventArgs e)
+    {
+        double limit = scroll.Extent.Width - scroll.Viewport.Width;
+        if (limit <= 0) return;
+        double delta = Math.Abs(e.Delta.X) > Math.Abs(e.Delta.Y) ? e.Delta.X : e.Delta.Y;
+        scroll.Offset = new Vector(Math.Clamp(scroll.Offset.X - delta * 48, 0, limit), 0);
+        e.Handled = true;
+    }
+}
+
+internal sealed partial class Workspace
+{
+    private readonly StackPanel history = new() { Spacing = 2 };
+    private readonly Grid shellBody = new();
+    private Panels left = null!;
+    private TimelineView timeline = null!;
+
+    private static ScrollViewer ListPanel(Control contents) => new()
+    {
+        Content = contents, Padding = new Thickness(10),
+        HorizontalScrollBarVisibility = ScrollBarVisibility.Auto
+    };
+
+    private void BuildLayout()
+    {
+        var inspector = new StackPanel
+        {
+            Spacing = 12,
+            Children =
+            {
+                Field(Labels.Name, title), Row(Field(Labels.Width, width), Field(Labels.Height, height)),
+                Row(Field(Labels.Numerator, numerator), Field(Labels.Denominator, denominator)), interlaced,
+                Row(ActionButton(Labels.Create, Create), apply),
+                ActionButton(Labels.Discard, () => Fill(selected))
+            }
+        };
+        var project = new StackPanel
+        {
+            Spacing = 10,
+            Children = { Row(ActionButton(Labels.Import, () => Pick(Operation.Import), "Ctrl+I"),
+                ActionButton(Labels.SaveCopy, () => Pick(Operation.Save), "Ctrl+Shift+S")), rows }
+        };
+        var historyPanel = new StackPanel { Spacing = 8, Children = { Row(undo, redo), history } };
+        left = new Panels((Labels.Source, sourceViewer), (Labels.Project, ListPanel(project)));
+        var center = new Panels((Labels.Timeline, sequenceViewer));
+        var right = new Panels((Labels.Properties, ListPanel(inspector)), (Labels.History, ListPanel(historyPanel)));
+        var top = new Grid { ColumnDefinitions = new("22*,51*,27*"), ColumnSpacing = 4 };
+        Grid.SetColumn(center, 1);
+        Grid.SetColumn(right, 2);
+        top.Children.Add(left);
+        top.Children.Add(center);
+        top.Children.Add(right);
+        timeline = new(frame => sequenceViewer.Seek(frame));
+        sequenceViewer.PositionChanged += timeline.MoveTo;
+        var lower = new Panels((Labels.Tracks, timeline));
+        Grid.SetRow(lower, 1);
+        shellBody.Children.Clear();
+        shellBody.RowDefinitions = new("53*,47*");
+        shellBody.RowSpacing = 5;
+        shellBody.Children.Add(top);
+        shellBody.Children.Add(lower);
+    }
+
+    private void UpdateHistory()
+    {
+        history.Children.Clear();
+        long current = EditHistory.Position;
+        long count = EditHistory.Count;
+        history.Children.Add(new TextBlock { Text = $"{current} / {count}" });
+        // Keep native command lookups bounded on long projects.
+        long first = Math.Max(0, Math.Min(current - 50, count - 100));
+        for (long i = first; i < Math.Min(first + 100, count); i++)
+            history.Children.Add(new TextBlock
+            {
+                Text = $"{i + 1}    {EditHistory.Name(i)}", Padding = new Thickness(5),
+                Background = i + 1 == current ? Panels.Accent : Brushes.Transparent,
+                Opacity = i < current ? 1 : .55
+            });
+    }
+}
