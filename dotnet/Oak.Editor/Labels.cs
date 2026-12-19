@@ -37,4 +37,9 @@ internal static class Labels
     public static string LocalOnly => Chinese ? "需要本地路径" : "Choose a local path";
     public static string Imported => Chinese ? "已导入" : "Imported";
     public static string Saved => Chinese ? "已另存" : "Saved copy";
+    public static string Library => Chinese ? "打开数据库副本" : "Open library copy";
+    public static string Opening => Chinese ? "正在打开项目，按 Esc 取消" : "Opening project, Esc to cancel";
+    public static string Reading => Chinese ? "正在复制项目库，按 Esc 取消" : "Copying library, Esc to cancel";
+    public static string Empty => Chinese ? "项目库为空" : "Empty library";
+    public static string Cancelled => Chinese ? "已取消" : "Cancelled";
 }

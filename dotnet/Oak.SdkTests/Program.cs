@@ -150,6 +150,9 @@ unsafe
         if (EditorSession.IsLibrary(path) || File.ReadAllText(path) != "invalid")
             throw new Exception("Wrong schema accepted or modified");
         File.Delete(path);
+        Expect<FileNotFoundException>(() => LibrarySnapshot.CreateAsync(path).GetAwaiter().GetResult());
+        Expect<OperationCanceledException>(() => LibrarySnapshot.CreateAsync(path, new(true)).GetAwaiter().GetResult());
+        using var reader = new WalFixture(path);
         var uri = EditorSession.LibraryUri(path);
         byte[] uuid = new byte[128];
         var name = "测试 🎬"u8;
@@ -161,6 +164,41 @@ unsafe
                 throw new Exception($"Library creation failed ({length})");
         }
         var key = System.Text.Encoding.UTF8.GetString(uuid, 0, length);
+        byte[] main = File.ReadAllBytes(path);
+        byte[] wal = File.ReadAllBytes(path + "-wal");
+        if (wal.Length == 0) throw new Exception("No live WAL");
+        using (var snapshot = LibrarySnapshot.CreateAsync(path).GetAwaiter().GetResult())
+        {
+            if (snapshot.Projects.Single() != new LibraryEntry(key, "测试 🎬")) throw new Exception("WAL entry");
+            Expect<OperationCanceledException>(() => snapshot.ReadProject(0, new(true)));
+            using var restored = EditorSession.RestoreOve(snapshot.ReadProject(0));
+            restored.CreateSequence("副本独有");
+            if (restored.Filename.Length != 0 || restored.VideoSequences().Single().Name != "副本独有")
+                throw new Exception("Copy was not detached");
+        }
+        if (OperatingSystem.IsLinux() && Directory.EnumerateFiles("/proc/self/fd").Any(fd =>
+            new FileInfo(fd).LinkTarget?.Contains("oak-library-copy-", StringComparison.Ordinal) == true))
+            throw new Exception("Temporary database remains open");
+        if (!main.AsSpan().SequenceEqual(File.ReadAllBytes(path)) ||
+            !wal.AsSpan().SequenceEqual(File.ReadAllBytes(path + "-wal")))
+            throw new Exception("Library backup changed the source");
+        // Force multiple SQLite page batches and a second JSON read after the initial 64 KiB.
+        string longName = new string('界', 450000);
+        byte[] longBytes = System.Text.Encoding.UTF8.GetBytes(longName);
+        fixed (byte* root = uri, title = longBytes, id = uuid)
+            if (Native.storage_library_create(root, (nuint)uri.Length, title, (nuint)longBytes.Length,
+                id, (nuint)uuid.Length) <= 0) throw new Exception("Large library fixture");
+        using var cancellation = new CancellationTokenSource();
+        var progress = new CancelAfterBatch(cancellation);
+        var previous = Directory.GetDirectories(Path.GetTempPath(), "oak-library-copy-*");
+        Expect<OperationCanceledException>(() => LibrarySnapshot.CreateAsync(path, cancellation.Token, progress)
+            .GetAwaiter().GetResult());
+        if (progress.Remaining <= 0 || Directory.GetDirectories(Path.GetTempPath(), "oak-library-copy-*").Except(previous).Any())
+            throw new Exception("Cancelled backup did not release its private copy");
+        using (var retry = LibrarySnapshot.CreateAsync(path).GetAwaiter().GetResult())
+            if (retry.Projects.Count != 2 || !retry.Projects.Any(row => row.Name == longName))
+                throw new Exception("Large listing after cancellation");
+        Console.WriteLine("PASS: consistent WAL copy, mid-backup cancellation, cleanup, large listing retry");
         if (!EditorSession.IsLibrary(path)) throw new Exception("Valid library rejected");
         Expect<ArgumentException>(() => EditorSession.OpenLibraryProject(path, key + "&project=other").Dispose());
         Expect<InvalidDataException>(() => EditorSession.OpenLibraryProject(path, "missing").Dispose());
@@ -308,6 +346,12 @@ try
     Console.WriteLine("PASS: document boundary, media, error checkpoint, close and reopen");
 }
 finally { profile.Delete(true); }
+
+sealed class CancelAfterBatch(CancellationTokenSource cancellation) : IProgress<int>
+{
+    public int Remaining { get; private set; }
+    public void Report(int value) { Remaining = value; cancellation.Cancel(); }
+}
 
 sealed class TestTime : TimeProvider
 {

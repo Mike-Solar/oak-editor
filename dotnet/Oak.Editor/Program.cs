@@ -32,9 +32,14 @@ internal sealed class App : Avalonia.Application
         var window = new Workspace();
         desktop.MainWindow = window;
         if (desktop.Args is ["--smoke", var media])
-            window.Opened += (_, _) => DispatcherTimer.RunOnce(() =>
+            window.Opened += (_, _) => DispatcherTimer.RunOnce(async () =>
             {
-                try { if (media == "recover") window.VerifyRecovery(); else window.Verify(media); }
+                try
+                {
+                    if (media == "recover") window.VerifyRecovery();
+                    else if (media == "library") await window.VerifyLibrary();
+                    else window.Verify(media);
+                }
                 catch (Exception error) { Console.Error.WriteLine(error); desktop.Shutdown(1); return; }
                 Console.WriteLine("OAK_EDITOR_OK");
                 desktop.Shutdown();
@@ -71,6 +76,9 @@ internal sealed class Workspace : Window
     private ulong? selection;
     private Sequence? selected;
     private bool picking;
+    private readonly StackPanel projects = new() { Spacing = 6 };
+    private LibrarySnapshot? library;
+    private CancellationTokenSource? copying;
 
     public Workspace()
     {
@@ -94,7 +102,9 @@ internal sealed class Workspace : Window
         Content = shell;
         body.Children.Add(new TextBlock { Text = "Oak", FontSize = 32 });
         body.Children.Add(Row(ActionButton(Labels.NewProject, () => Begin(EditorSession.Create()), "Ctrl+N"),
-            ActionButton(Labels.Open, () => Pick(Operation.Open), "Ctrl+O")));
+            ActionButton(Labels.Open, () => Pick(Operation.Open), "Ctrl+O"),
+            ActionButton(Labels.Library, () => Pick(Operation.Library), "Ctrl+L")));
+        body.Children.Add(projects);
         Try(() =>
         {
             foreach (var id in RecoveryJournal.Find(recovery))
@@ -106,7 +116,7 @@ internal sealed class Workspace : Window
         });
         Closing += (_, e) =>
         {
-            if (picking) { e.Cancel = true; return; }
+            if (picking) { copying?.Cancel(); e.Cancel = true; return; }
             if (document == null) return;
             try
             {
@@ -118,6 +128,7 @@ internal sealed class Workspace : Window
         Closed += (_, _) =>
         {
             timer.Stop();
+            ReleaseLibrary();
             try { document?.Dispose(); }
             catch (Exception error) { Console.Error.WriteLine(error.Message); }
         };
@@ -153,6 +164,7 @@ internal sealed class Workspace : Window
         {
             file.Items.Add(Item(Labels.NewProject, () => Begin(EditorSession.Create()), "Ctrl+N"));
             file.Items.Add(Item(Labels.Open, () => Pick(Operation.Open), "Ctrl+O"));
+            file.Items.Add(Item(Labels.Library, () => Pick(Operation.Library), "Ctrl+L"));
         }
         else
         {
@@ -184,6 +196,7 @@ internal sealed class Workspace : Window
     private void Begin(EditorSession session)
     {
         document = new(session, recovery);
+        ReleaseLibrary();
         UpdateMenu();
         body.Children.Clear();
         body.Children.Add(Row(ActionButton(Labels.Import, () => Pick(Operation.Import), "Ctrl+I"),
@@ -280,7 +293,69 @@ internal sealed class Workspace : Window
 
     private void Apply() => Change(() => document.Apply(Format()), true);
 
-    private enum Operation { Open, Save, Import }
+    private enum Operation { Open, Save, Import, Library }
+
+    private void ReleaseLibrary()
+    {
+        projects.Children.Clear();
+        try { library?.Dispose(); }
+        catch (Exception error) { Console.Error.WriteLine(error.Message); }
+        library = null;
+    }
+
+    private Task? opening;
+
+    private async Task OpenEntry(LibrarySnapshot snapshot, int index)
+    {
+        if (picking || document != null) return;
+        picking = true;
+        menu.IsEnabled = body.IsEnabled = false;
+        status.Text = Labels.Opening;
+        using var cancel = new CancellationTokenSource(TimeSpan.FromMinutes(2));
+        copying = cancel;
+        try
+        {
+            var bytes = await Task.Run(() => snapshot.ReadProject(index, cancel.Token), cancel.Token);
+            cancel.Token.ThrowIfCancellationRequested();
+            Begin(EditorSession.RestoreOve(bytes));
+        }
+        catch (OperationCanceledException) { status.Text = Labels.Cancelled; }
+        catch (Exception error) { status.Text = error.Message; }
+        finally
+        {
+            copying = null;
+            picking = false;
+            menu.IsEnabled = body.IsEnabled = true;
+        }
+    }
+
+    private async Task LoadLibrary(string path)
+    {
+        status.Text = Labels.Reading;
+        using var cancel = new CancellationTokenSource(TimeSpan.FromMinutes(2));
+        copying = cancel;
+        try
+        {
+            var result = await LibrarySnapshot.CreateAsync(path, cancel.Token);
+            if (cancel.IsCancellationRequested)
+            {
+                result.Dispose();
+                cancel.Token.ThrowIfCancellationRequested();
+            }
+            ReleaseLibrary();
+            library = result;
+            projects.Children.Add(new TextBlock { Text = Path.GetFileName(path), FontSize = 20 });
+            for (int i = 0; i < result.Projects.Count; i++)
+            {
+                int index = i;
+                var entry = result.Projects[i];
+                projects.Children.Add(ActionButton($"{entry.Name}    {entry.Uuid}", () => opening = OpenEntry(result, index)));
+            }
+            status.Text = result.Projects.Count == 0 ? Labels.Empty : Labels.WorkingCopy;
+        }
+        catch (OperationCanceledException) { status.Text = Labels.Cancelled; }
+        finally { copying = null; }
+    }
 
     private async void Pick(Operation op)
     {
@@ -289,13 +364,16 @@ internal sealed class Workspace : Window
         menu.IsEnabled = body.IsEnabled = false;
         try
         {
-            if (op != Operation.Open) EnsureApplied();
+            if (op is Operation.Save or Operation.Import) EnsureApplied();
             var ove = new FilePickerFileType("Oak") { Patterns = ["*.ove"] };
             using var item = op == Operation.Save
                 ? await StorageProvider.SaveFilePickerAsync(new() { Title = Labels.ChooseNew, DefaultExtension = "ove", FileTypeChoices = [ove] })
                 : (await StorageProvider.OpenFilePickerAsync(new() { AllowMultiple = false,
                     FileTypeFilter = op == Operation.Open ? [ove] : null })).FirstOrDefault();
-            if (item != null) FileAction(op, item.TryGetLocalPath() ?? throw new IOException(Labels.LocalOnly));
+            if (item == null) return;
+            string path = item.TryGetLocalPath() ?? throw new IOException(Labels.LocalOnly);
+            if (op == Operation.Library) await LoadLibrary(path);
+            else FileAction(op, path);
         }
         catch (Exception error) { status.Text = error.Message; }
         finally { picking = false; menu.IsEnabled = body.IsEnabled = true; }
@@ -321,12 +399,19 @@ internal sealed class Workspace : Window
     protected override void OnKeyDown(KeyEventArgs e)
     {
         base.OnKeyDown(e);
+        if (e.Key == Key.Escape && copying != null)
+        {
+            copying.Cancel();
+            e.Handled = true;
+            return;
+        }
         if (e.Handled || picking) return;
         const KeyModifiers ctrl = KeyModifiers.Control;
         if (document == null)
         {
             if (e.KeyModifiers != ctrl) return;
             if (e.Key == Key.N) Try(() => Begin(EditorSession.Create()));
+            else if (e.Key == Key.L) Pick(Operation.Library);
             else if (e.Key == Key.O) Pick(Operation.Open);
             else return;
             e.Handled = true;
@@ -405,6 +490,23 @@ internal sealed class Workspace : Window
         if (title.Text != "关窗前" || EditHistory.Position != position ||
             !document.Sequences.Any(seq => seq.Name == "序列 A"))
             throw new Exception("Text history crossed sequences");
+    }
+
+    internal async Task VerifyLibrary()
+    {
+        Console.WriteLine($"UI_LANG={System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName}");
+        string path = Path.Combine(Path.GetTempPath(), "项目库.db");
+        byte[] before = File.ReadAllBytes(path);
+        await LoadLibrary(path);
+        if (projects.Children.Count != 2 || projects.Children[1] is not Button button ||
+            button.Content is not string label || !label.StartsWith("项目 🎬", StringComparison.Ordinal))
+            throw new Exception("Library entry missing");
+        button.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        await (opening ?? throw new Exception("Project button did not start loading"));
+        if (document == null || library != null || !before.AsSpan().SequenceEqual(File.ReadAllBytes(path)))
+            throw new Exception("Library selection failed");
+        Create();
+        if (document.Sequences.Count != 1) throw new Exception("Library copy is not editable");
     }
 
     internal void VerifyRecovery()

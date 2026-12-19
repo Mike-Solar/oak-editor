@@ -8,7 +8,22 @@ export XDG_RUNTIME_DIR="$runtime" XDG_CONFIG_HOME="$runtime/config" XDG_DATA_HOM
 export XDG_CACHE_HOME="$runtime/cache" XDG_STATE_HOME="$runtime/state" WAYLAND_DISPLAY=oak-editor-test
 trap 'rm -rf -- "$runtime"' EXIT
 mkdir -p "$XDG_DATA_HOME"
-export runtime
+export runtime TMPDIR="$runtime"
+python3 - <<'FIXTURE'
+import ctypes as c
+import os
+from pathlib import Path
+
+lib = c.CDLL(str(Path("artifacts/aot/libquercus_engine.so").resolve()))
+create = lib.quercus_storage_library_create
+create.argtypes = [c.c_char_p, c.c_size_t, c.c_char_p, c.c_size_t, c.c_void_p, c.c_size_t]
+create.restype = c.c_int
+uri = ("quercusdb+sqlite://" + os.environ["TMPDIR"] + "/项目库.db").encode()
+name = "项目 🎬".encode()
+uuid = c.create_string_buffer(128)
+if not 0 < create(uri, len(uri), name, len(name), uuid, len(uuid)) < len(uuid):
+    raise RuntimeError("Cannot create test library")
+FIXTURE
 dbus-run-session -- bash -euo pipefail -s -- "$media" <<'SESSION'
 cleanup() {
     if [[ -n ${kwin:-} ]]; then kill "$kwin" 2>/dev/null || true; wait "$kwin" || true; fi
@@ -23,11 +38,12 @@ for n in {1..100}; do
     sleep .1
 done
 test -S "$runtime/$WAYLAND_DISPLAY"
-for input in "$1" recover; do
+for input in "$1" recover library; do
     language=en_US.UTF-8
     if [[ $input == recover ]]; then language=zh_CN.UTF-8; fi
     timeout 25 env LC_ALL="$language" PATH=/nonexistent DOTNET_ROOT=/nonexistent artifacts/aot/Oak.Editor --smoke "$input" >artifacts/editor.log 2>&1 || { tail -30 artifacts/editor.log; exit 1; }
     grep -x "UI_LANG=${language:0:2}" artifacts/editor.log
     grep -x OAK_EDITOR_OK artifacts/editor.log
+    test -z "$(find "$runtime" -maxdepth 1 -name 'oak-library-copy-*' -print -quit)"
 done
 SESSION
