@@ -393,6 +393,15 @@ pub fn key_bindings() -> Vec<KeyBinding> {
 		};
 		let context = Some(context);
 		for key in effective_keys(entry) {
+			let context = if !entry.cpp_id.starts_with("multicamswitch")
+				&& matches!(key.as_str(), "left" | "right" | "up" | "down")
+			{
+				Some(Rc::new(
+					KeyBindingContextPredicate::parse("!Input && !CaptionPlacement").unwrap(),
+				))
+			} else {
+				context.clone()
+			};
 			let binding = KeyBinding::load(
 				&key,
 				(entry.build)(),

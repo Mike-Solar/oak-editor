@@ -1097,3 +1097,19 @@
 "captions.start": "Quadro inicial"
 
 "captions.end": "Quadro final (exclusivo)"
+
+"captions.track": "Faixa"
+
+"captions.cue": "Legenda"
+
+"captions.reset": "Redefinir"
+
+"captions.override": "Posição própria"
+
+"captions.inherit": "Herda da faixa"
+
+"captions.warning": "Sobreposição ou corte"
+
+"captions.top": "Topo"
+
+"captions.bottom": "Base"

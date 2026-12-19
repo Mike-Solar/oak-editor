@@ -1188,6 +1188,8 @@ pub struct RealEngine {
 	/// selection event). Also drives the node graph's scope: while a single
 	/// clip is selected, the editor shows that clip's context chain only.
 	selected_clip: Option<ClipId>,
+	caption_target: Option<super::engine::CaptionTarget>,
+	caption_individual: bool,
 	/// The whole timeline selection (the effect stack only ever sees
 	/// [`Self::selected_clip`]; the multi-clip set is what a group drag
 	/// moves together).
@@ -1561,6 +1563,8 @@ impl RealEngine {
 			waveforms: Mutex::new(None),
 			selected_item: None,
 			selected_clip: None,
+			caption_target: None,
+			caption_individual: false,
 			selected_clips: Vec::new(),
 			selected_graph_node: None,
 			clipboard: Vec::new(),
@@ -3132,6 +3136,7 @@ impl RealEngine {
 		self.thumb_generation = self.thumb_generation.wrapping_add(1);
 		*self.thumbnails.lock().unwrap() = ThumbnailState::default();
 		self.tracks.clear();
+		self.caption_target = None;
 
 		self.sequence_info = None;
 		self.project_info = Project {
@@ -3300,6 +3305,7 @@ impl RealEngine {
 	fn rebuild_timeline(&mut self) {
 		let (Some(project), Some(seq)) = (self.project_ref(), self.sequence) else {
 			self.tracks.clear();
+			self.caption_target = None;
 			return;
 		};
 		let tb = self.time_base();
@@ -3333,10 +3339,12 @@ impl RealEngine {
 		}
 		if let Err(err) = self.project_captions(&mut out) {
 			self.tracks.clear();
+			self.caption_target = None;
 			self.edit_error = Some(err);
 			return;
 		}
 		self.tracks = out;
+		self.refresh_caption_target();
 		// M12 P4: refresh the audio waveforms for the visible audio clips.
 		if let Some(cache) = self.waveform_cache() {
 			for track in &self.tracks {
@@ -4363,6 +4371,7 @@ impl AppEngine for RealEngine {
 		}
 		self.selected_clip = (clips.len() == 1).then(|| clips[0]);
 		self.selected_clips = clips;
+		self.refresh_caption_target();
 		self.selected_graph_node = self.selected_clip.map(|clip| clip.0);
 		cx.notify();
 	}
@@ -5926,6 +5935,32 @@ impl AppEngine for RealEngine {
 		cx.notify();
 	}
 
+	fn caption_target(&self) -> Option<&super::engine::CaptionTarget> {
+		self.caption_target.as_ref()
+	}
+	fn caption_scope(&mut self, individual: bool, cx: &mut Context<Self>) {
+		self.caption_individual = individual;
+		self.refresh_caption_target();
+		cx.notify()
+	}
+	fn position_caption(
+		&mut self,
+		target: &super::engine::CaptionTarget,
+		layout: Option<quercus_engine_rs::captions::Layout>,
+		cx: &mut Context<Self>,
+	) {
+		if self.caption_target.as_ref() != Some(target) || target.locked {
+			return;
+		}
+		let result = self.captions().and_then(|old| {
+			let next = old.positioned(target.cue, target.individual, layout)?;
+			self.replace_captions(target.sequence, &old, &next, cx)
+		});
+		if let Err(e) = result {
+			self.edit_error = Some(e);
+			cx.notify()
+		}
+	}
 	fn captions(&self) -> Result<quercus_engine_rs::captions::Captions, String> {
 		self.editor_session()
 			.ok_or("No active project")?
@@ -9085,6 +9120,50 @@ mod session_smoke_tests {
 
 	/// The live SDK session survives a full open → import → undo/redo →
 	/// marker → work-area round trip through the real engine.
+	#[gpui_kit::test]
+	async fn native_captions_placement(cx: &mut TestAppContext) {
+		use quercus_engine_rs::captions::{Cue, Track};
+		let _lock = crate::oakui::graphops::test_lock();
+		cx.update(|cx| {
+			gpui_kit::init(cx);
+			cx.init_colors();
+		});
+		let engine = cx.update(|cx| cx.new(RealEngine::create));
+		cx.update(|app| {
+			engine.update(app, |e, cx| {
+				e.new_project(cx);
+				let seq = e.current_sequence_id().unwrap();
+				let old = e.captions().unwrap();
+				let mut next = old.clone();
+				for language in ["zh", "en", "en"] {
+					let mut t = Track::new(language, language);
+					t.cues.push(Cue::new(7, 350, "dialogue"));
+					next.tracks.push(t);
+				}
+				assert!(e.replace_captions(seq + 1, &old, &next, cx).is_err());
+				e.replace_captions(seq, &old, &next, cx).unwrap();
+				let id = next.tracks[1].cues[0].id;
+				e.set_selected_clips(vec![ClipId(crate::oakui::engine::caption_key(id))], cx);
+				e.caption_scope(true, cx);
+				let target = e.caption_target().unwrap().clone();
+				assert_eq!(target.cue, id);
+				let mut l = target.layout.clone();
+				l.anchor = 1;
+				e.position_caption(&target, Some(l.clone()), cx);
+				let moved = next.positioned(id, true, Some(l)).unwrap();
+				assert_eq!(e.captions().unwrap(), moved);
+				e.undo(cx);
+				assert_eq!(e.captions().unwrap(), next);
+				e.redo(cx);
+				assert_eq!(e.captions().unwrap(), moved);
+				e.set_selected_clips(vec![ClipId(crate::oakui::engine::caption_key(id))], cx);
+				let target = e.caption_target().unwrap().clone();
+				assert!(target.overridden);
+				e.position_caption(&target, None, cx);
+				assert_eq!(e.captions().unwrap(), next);
+			});
+		});
+	}
 	#[gpui_kit::test]
 	async fn native_captions_extend_sequence(cx: &mut TestAppContext) {
 		use quercus_engine_rs::captions::{Cue, Track};

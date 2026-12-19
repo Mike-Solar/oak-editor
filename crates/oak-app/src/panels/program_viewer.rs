@@ -125,6 +125,7 @@ pub struct ProgramViewerPanel<E: AppEngine> {
 	interact_error: Option<String>,
 	overlay_failure: Option<u64>,
 	dragging: Option<u64>,
+	caption_drag: Option<captions::Drag>,
 	/// The active body tab.
 	tab: ProgramViewTab,
 	/// The scope samples backing the three scope widgets.
@@ -164,6 +165,10 @@ impl<E: AppEngine> ProgramViewerPanel<E> {
 			&viewer,
 			|this, _viewer, event: &ViewerEvent, cx| match event {
 				ViewerEvent::InteractFocus(focused) => {
+					if !focused {
+						this.caption_drag = None;
+						cx.notify()
+					}
 					let status =
 						crate::oakui::ofx::set_interact_focus(*focused, this.interact_seconds(cx));
 					this.report_interact(status, cx);
@@ -172,15 +177,24 @@ impl<E: AppEngine> ProgramViewerPanel<E> {
 							.update(cx, |e, cx| e.ofx_control_changed(true, cx));
 					}
 				}
-				ViewerEvent::PictureChanged => cx.notify(),
+				ViewerEvent::PictureChanged => {
+					this.caption_drag = None;
+					cx.notify()
+				}
 				ViewerEvent::InteractPointer {
 					kind,
 					position,
 					button,
 					pressed,
-				} => this.forward_interact_pointer(*kind, *position, *button, *pressed, cx),
+				} => {
+					if !this.caption_pointer(*kind, *position, cx) {
+						this.forward_interact_pointer(*kind, *position, *button, *pressed, cx)
+					}
+				}
 				ViewerEvent::InteractKey { down, keystroke } => {
-					this.forward_interact_key(*down, keystroke, cx)
+					if !*down || !this.caption_key(&keystroke.key, cx) {
+						this.forward_interact_key(*down, keystroke, cx)
+					}
 				}
 				// The widget already toggled its own overlay state; nothing to
 				// forward to the engine.
@@ -266,6 +280,7 @@ impl<E: AppEngine> ProgramViewerPanel<E> {
 			interact_error: None,
 			overlay_failure: None,
 			dragging: None,
+			caption_drag: None,
 			tab: ProgramViewTab::Picture,
 			scope_state,
 			histogram,
@@ -776,6 +791,7 @@ impl<E: AppEngine> ProgramViewerPanel<E> {
 impl<E: AppEngine> Render for ProgramViewerPanel<E> {
 	fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
 		self.sync_frame(_window.scale_factor(), cx);
+		self.sync_caption(cx);
 
 		let colors = cx.default_colors().clone();
 		let format = self
@@ -997,3 +1013,5 @@ impl<E: AppEngine> Panel for ProgramViewerPanel<E> {
 
 #[cfg(test)]
 mod tests;
+
+mod captions;

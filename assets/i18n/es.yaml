@@ -1097,3 +1097,19 @@
 "captions.start": "Fotograma inicial"
 
 "captions.end": "Fotograma final (excluido)"
+
+"captions.track": "Pista"
+
+"captions.cue": "Entrada"
+
+"captions.reset": "Restablecer"
+
+"captions.override": "Posición propia"
+
+"captions.inherit": "Heredar de pista"
+
+"captions.warning": "Solapamiento o recorte"
+
+"captions.top": "Arriba"
+
+"captions.bottom": "Abajo"

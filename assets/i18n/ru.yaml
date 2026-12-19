@@ -1097,3 +1097,19 @@
 "captions.start": "Первый кадр"
 
 "captions.end": "Конечный кадр (не включая)"
+
+"captions.track": "Дорожка"
+
+"captions.cue": "Реплика"
+
+"captions.reset": "Сброс"
+
+"captions.override": "Своя позиция"
+
+"captions.inherit": "Как на дорожке"
+
+"captions.warning": "Перекрытие или обрезка"
+
+"captions.top": "Сверху"
+
+"captions.bottom": "Снизу"

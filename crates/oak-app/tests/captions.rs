@@ -96,6 +96,12 @@ fn simultaneous_captions() {
 			.fold(0f32, f32::max)
 	};
 	for (i, x, y) in [(0, 160, 155), (1, 160, 25), (2, 34, 25)] {
+		let [a, b, w, h] = session.caption_bounds(seq, i, 1).unwrap();
+		assert!(
+			(a..=a + w).contains(&(x as f64 / 320.)) && (b..=b + h).contains(&(y as f64 / 180.)),
+			"{a} {b} {w} {h}"
+		);
+		assert!(session.caption_bounds(seq, i, 3).is_none());
 		assert!(peak(&base, i, x, y) > 0.95, "{mode}: missing {i}");
 	}
 	for tick in [2, 0, 3, 1] {

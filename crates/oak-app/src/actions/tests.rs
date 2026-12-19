@@ -111,6 +111,17 @@ fn multicam_bindings_are_scoped_to_the_panel_context() {
 				panel_context,
 				"the source-switch binding must be gated on the MulticamPanel key context"
 			);
+		} else if binding.action().partial_eq(&PrevFrame)
+			|| binding.action().partial_eq(&NextFrame)
+			|| binding.action().partial_eq(&GoToPrevCut)
+			|| binding.action().partial_eq(&GoToNextCut)
+		{
+			assert_eq!(
+				binding.predicate(),
+				Some(Rc::new(
+					KeyBindingContextPredicate::parse("!Input && !CaptionPlacement").unwrap()
+				))
+			);
 		} else {
 			assert_eq!(
 				binding.predicate(),

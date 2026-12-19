@@ -1219,6 +1219,17 @@ pub trait AppEngine:
 		None
 	}
 
+	fn caption_target(&self) -> Option<&CaptionTarget> {
+		None
+	}
+	fn caption_scope(&mut self, _individual: bool, _cx: &mut Context<Self>) {}
+	fn position_caption(
+		&mut self,
+		_target: &CaptionTarget,
+		_layout: Option<quercus_engine_rs::captions::Layout>,
+		_cx: &mut Context<Self>,
+	) {
+	}
 	/// Native subtitle tracks in the current sequence, back to front.
 	fn captions(&self) -> Result<quercus_engine_rs::captions::Captions, String> {
 		Err("No active caption sequence".into())
@@ -2369,4 +2380,28 @@ mod tests;
 /// UUID v4 low halves carry the variant bit above ordinary graph generations.
 pub(crate) fn caption_key(id: quercus_engine_rs::captions::Id) -> u64 {
 	id.as_u128() as u64
+}
+
+/// Inspector and viewer state for the selected native subtitle.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CaptionTarget {
+	pub sequence: u64,
+	pub cue: quercus_engine_rs::captions::Id,
+	pub start: i64,
+	pub end: i64,
+	pub layout: quercus_engine_rs::captions::Layout,
+	pub individual: bool,
+	pub overridden: bool,
+	pub locked: bool,
+	pub rect: Option<[f64; 4]>,
+	pub warning: bool,
+	pub size: (u32, u32),
+}
+impl CaptionTarget {
+	pub fn draggable(&self, frame: i64) -> bool {
+		!self.locked
+			&& self.rect.is_some()
+			&& (self.start..self.end).contains(&frame)
+			&& (self.individual || !self.overridden)
+	}
 }

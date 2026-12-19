@@ -1095,3 +1095,19 @@
 "captions.start": "起始帧"
 
 "captions.end": "结束帧（不含）"
+
+"captions.track": "轨道"
+
+"captions.cue": "单条"
+
+"captions.reset": "重置"
+
+"captions.override": "单条覆盖"
+
+"captions.inherit": "继承轨道"
+
+"captions.warning": "字幕重叠或越界"
+
+"captions.top": "顶部"
+
+"captions.bottom": "底部"

@@ -415,6 +415,7 @@ pub struct ViewerWidget<C: PlaybackClock> {
 	cpu_image: Option<Arc<RenderImage>>,
 	focus_handle: FocusHandle,
 	safe_margins: SafeMargins,
+	caption_guide: Option<[f64; 6]>,
 	zoom: ViewerZoom,
 	canonical: Option<(f32, f32)>,
 	pan: (f32, f32),
@@ -495,6 +496,7 @@ impl<C: PlaybackClock> ViewerWidget<C> {
 			cpu_image: None,
 			focus_handle,
 			safe_margins: SafeMargins::Off,
+			caption_guide: None,
 			zoom: ViewerZoom::Fit,
 			canonical: None,
 			pan: (0., 0.),
@@ -615,6 +617,12 @@ impl<C: PlaybackClock> ViewerWidget<C> {
 	}
 
 	/// The current safe-margin overlay state.
+	pub(crate) fn set_caption_guide(&mut self, guide: Option<[f64; 6]>, cx: &mut Context<Self>) {
+		if self.caption_guide != guide {
+			self.caption_guide = guide;
+			cx.notify()
+		}
+	}
 	pub fn safe_margins(&self) -> SafeMargins {
 		self.safe_margins
 	}
@@ -881,6 +889,9 @@ impl<C: PlaybackClock> Render for ViewerWidget<C> {
 			// interact forwarding while the user is interacting with the
 			// picture (the panel decides what an active interact consumes).
 			.track_focus(&self.focus_handle)
+			.when(self.caption_guide.is_some(), |d| {
+				d.key_context("CaptionPlacement")
+			})
 			.on_mouse_down(
 				MouseButton::Middle,
 				cx.listener(|this, event: &gpui_kit::MouseDownEvent, _, _| {
@@ -977,7 +988,14 @@ impl<C: PlaybackClock> Render for ViewerWidget<C> {
 					}
 				}),
 			)
-			.on_key_down(cx.listener(|_this, event: &KeyDownEvent, _window, cx| {
+			.on_key_down(cx.listener(|this, event: &KeyDownEvent, _window, cx| {
+				if this.caption_guide.is_some()
+					&& matches!(
+						event.keystroke.key.as_str(),
+						"left" | "right" | "up" | "down" | "escape"
+					) {
+					cx.stop_propagation();
+				}
 				cx.emit(ViewerEvent::InteractKey {
 					down: true,
 					keystroke: event.keystroke.clone(),
@@ -1106,6 +1124,24 @@ impl<C: PlaybackClock> Render for ViewerWidget<C> {
 			);
 		}
 
+		if let (Some(rect), Some([x, y, w, h, mx, my])) = (self.picture_rect(), self.caption_guide)
+		{
+			for (x, y, w, h, color) in [
+				(mx, my, 1. - 2. * mx, 1. - 2. * my, colors.border),
+				(x, y, w, h, colors.selected),
+			] {
+				picture = picture.child(
+					div()
+						.absolute()
+						.left(px(rect.left + x as f32 * rect.width))
+						.top(px(rect.top + y as f32 * rect.height))
+						.w(px(w as f32 * rect.width))
+						.h(px(h as f32 * rect.height))
+						.border_1()
+						.border_color(color),
+				);
+			}
+		}
 		if self.show_fps {
 			picture = picture.child(
 				div()

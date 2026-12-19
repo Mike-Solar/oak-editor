@@ -1097,3 +1097,19 @@
 "captions.start": "Première image"
 
 "captions.end": "Image de fin (exclue)"
+
+"captions.track": "Piste"
+
+"captions.cue": "Segment"
+
+"captions.reset": "Réinitialiser"
+
+"captions.override": "Position personnalisée"
+
+"captions.inherit": "Hérite de la piste"
+
+"captions.warning": "Chevauchement ou rognage"
+
+"captions.top": "Haut"
+
+"captions.bottom": "Bas"

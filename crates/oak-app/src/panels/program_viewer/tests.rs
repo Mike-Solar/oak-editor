@@ -440,3 +440,83 @@ async fn scopes_tab_renders_from_the_current_frame(cx: &mut TestAppContext) {
 		assert!(Arc::ptr_eq(&state.chroma, &chroma_arc));
 	});
 }
+
+#[gpui_kit::test]
+async fn native_captions_gesture(cx: &mut TestAppContext) {
+	use crate::{app::OakApp, oakui::RealEngine};
+	use gpui_kit::Focusable;
+	use quercus_engine_rs::captions::{Cue, Track};
+	let _lock = stack_lock();
+	cx.update(|cx| {
+		gpui_kit::init(cx);
+		cx.init_colors();
+	});
+	let window = cx.open_window(size(px(1600.), px(900.)), |w, cx| {
+		OakApp::<RealEngine>::new(w, None, cx)
+	});
+	cx.run_until_parked();
+	let root = window.root(cx).unwrap();
+	let panel = cx.update(|cx| root.read(cx).test_program_panel());
+	let engine = cx.update(|cx| panel.read(cx).engine.clone());
+	let viewer = cx.update(|cx| panel.read(cx).viewer.clone());
+	let doc = cx.update(|cx| {
+		engine.update(cx, |e, cx| {
+			e.new_project(cx);
+			let mut d = e.captions().unwrap();
+			let old = d.clone();
+			for lang in ["zh", "en"] {
+				let mut t = Track::new(lang, lang);
+				t.cues.push(Cue::new(0, 30, "Caption"));
+				d.tracks.push(t);
+			}
+			e.replace_captions(e.current_sequence_id().unwrap(), &old, &d, cx)
+				.unwrap();
+			e.set_selected_clips(
+				vec![crate::widgets::timeline::ClipId(
+					crate::oakui::engine::caption_key(d.tracks[1].cues[0].id),
+				)],
+				cx,
+			);
+			d
+		})
+	});
+	cx.run_until_parked();
+	let visual = VisualTestContext::from_window(window.into(), cx).into_mut();
+	visual.update(|w, cx| {
+		viewer.read(cx).focus_handle(cx).focus(w, cx);
+		w.draw(cx).clear(cx);
+	});
+	visual.simulate_keystrokes("right");
+	visual.update(|w, cx| {
+		assert!(engine.read(cx).captions().unwrap().tracks[1].layout.x > 0.);
+		engine.update(cx, |e, cx| e.undo(cx));
+		w.draw(cx).clear(cx);
+		panel.update(cx, |p, cx| {
+			let t = p.current_caption(cx).unwrap();
+			assert!(t.warning);
+			let [x, y, a, b] = t.rect.unwrap();
+			let r = viewer.read(cx).picture_rect().unwrap();
+			let pt = |dx: f32| {
+				gpui_kit::point(
+					r.left + r.width * ((x + a / 2.) as f32 + dx),
+					r.top + r.height * (y + b / 2.) as f32,
+				)
+			};
+			use InteractPointerKind::*;
+			for cancel in [true, false] {
+				assert!(p.caption_pointer(Down, pt(0.), cx));
+				assert!(p.caption_pointer(Move, pt(0.05), cx));
+				assert!(p.caption_pointer(Move, pt(0.125), cx));
+				if cancel {
+					assert!(p.caption_key("escape", cx));
+				}
+				assert_eq!(p.caption_pointer(Up, pt(0.125), cx), !cancel);
+				let d = engine.read(cx).captions().unwrap();
+				assert_eq!(d.tracks[0], doc.tracks[0]);
+				assert!((d.tracks[1].layout.x - if cancel { 0. } else { 0.125 }).abs() < 1e-5);
+			}
+			engine.update(cx, |e, cx| e.undo(cx));
+			assert_eq!(engine.read(cx).captions().unwrap(), doc);
+		});
+	});
+}

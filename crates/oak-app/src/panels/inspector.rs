@@ -38,6 +38,7 @@ use crate::panels::ofx_params::OfxParamsView;
 
 /// The inspector / effect stack panel.
 pub struct InspectorPanel<E: AppEngine> {
+	captions: Option<captions::Controls>,
 	/// The panel's focus handle (the dock's zoom/focus and the
 	/// shell's focused-panel routing need it).
 	focus_handle: FocusHandle,
@@ -123,6 +124,7 @@ impl<E: AppEngine> InspectorPanel<E> {
 			pending_add: None,
 			context_menu,
 			context_effect: None,
+			captions: None,
 		}
 	}
 
@@ -380,6 +382,13 @@ impl<E: AppEngine> Render for InspectorPanel<E> {
 					.child(error.to_owned()),
 			);
 		}
+		let target = self.engine.read(cx).caption_target().cloned();
+		if let Some(target) = target {
+			return root
+				.child(self.position_controls(target, _window, cx))
+				.into_any_element();
+		}
+		self.captions = None;
 		root = root.child(self.stack.clone());
 		// The add-effect menu sits below the stack while an add is
 		// pending. It only makes sense while the engine has a stack
@@ -392,7 +401,7 @@ impl<E: AppEngine> Render for InspectorPanel<E> {
 			}
 		}
 		// The right-click popup renders anchored above the panel.
-		root.child(self.context_menu.widget())
+		root.child(self.context_menu.widget()).into_any_element()
 	}
 }
 
@@ -453,5 +462,6 @@ pub(crate) fn stack_card_menu(enabled: bool, removable: bool) -> Menu {
 	])
 }
 
+mod captions;
 #[cfg(test)]
 mod tests;

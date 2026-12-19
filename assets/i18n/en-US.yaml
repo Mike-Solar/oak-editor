@@ -1095,3 +1095,19 @@
 "captions.start": "First frame"
 
 "captions.end": "End frame (exclusive)"
+
+"captions.track": "Track"
+
+"captions.cue": "Cue"
+
+"captions.reset": "Reset"
+
+"captions.override": "Cue override"
+
+"captions.inherit": "Inherits track"
+
+"captions.warning": "Overlap or clipping"
+
+"captions.top": "Top"
+
+"captions.bottom": "Bottom"

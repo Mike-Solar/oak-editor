@@ -1002,3 +1002,10 @@ pub(crate) use app_args::{AppArgs, build_root};
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+impl<E: AppEngine> OakApp<E> {
+	pub(crate) fn test_program_panel(&self) -> Entity<ProgramViewerPanel<E>> {
+		self.panels.program_viewer.clone()
+	}
+}

@@ -1097,3 +1097,19 @@
 "captions.start": "開始フレーム"
 
 "captions.end": "終了フレーム（含まない）"
+
+"captions.track": "トラック"
+
+"captions.cue": "字幕"
+
+"captions.reset": "リセット"
+
+"captions.override": "個別位置"
+
+"captions.inherit": "トラックを継承"
+
+"captions.warning": "重なりまたは見切れ"
+
+"captions.top": "上部"
+
+"captions.bottom": "下部"

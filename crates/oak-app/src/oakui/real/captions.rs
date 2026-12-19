@@ -117,3 +117,63 @@ impl RealEngine {
 		}
 	}
 }
+
+use super::super::engine::CaptionTarget;
+impl RealEngine {
+	pub(super) fn refresh_caption_target(&mut self) {
+		self.caption_target = self.resolve_caption();
+	}
+	fn resolve_caption(&self) -> Option<CaptionTarget> {
+		let id = self.selected_clip?;
+		let row = self
+			.tracks
+			.iter()
+			.find(|t| t.kind == TrackKind::Subtitle && t.clips.iter().any(|c| c.id == id))?;
+		let seq = self.sequence?;
+		let session = self.editor_session()?;
+		let doc = session.captions(seq).ok()?;
+		let t = doc.tracks.get(row.track_index)?;
+		let cue = t
+			.cues
+			.iter()
+			.find(|c| super::super::engine::caption_key(c.id) == id.0)?;
+		let rect = session.caption_bounds(seq, row.track_index, cue.start);
+		let warning = rect.is_some_and(|[x, y, w, h]| {
+			x < 0.
+				|| y < 0.
+				|| x + w > 1.
+				|| y + h > 1.
+				|| doc.tracks.iter().enumerate().any(|(i, t)| {
+					i != row.track_index
+						&& t.visible
+						&& t.cues
+							.iter()
+							.filter(|other| other.end > cue.start && other.start < cue.end)
+							.any(|other| {
+								session.caption_bounds(seq, i, other.start).is_some_and(
+									|[a, b, c, d]| x < a + c && a < x + w && y < b + d && b < y + h,
+								)
+							})
+				})
+		});
+		let info = self.sequence_info.as_ref()?;
+		Some(CaptionTarget {
+			sequence: seq.raw(),
+			cue: cue.id,
+			start: cue.start,
+			end: cue.end,
+			layout: if self.caption_individual {
+				cue.layout.as_ref().unwrap_or(&t.layout)
+			} else {
+				&t.layout
+			}
+			.clone(),
+			individual: self.caption_individual,
+			overridden: cue.layout.is_some(),
+			locked: t.locked,
+			rect,
+			warning,
+			size: (info.format.width, info.format.height),
+		})
+	}
+}
