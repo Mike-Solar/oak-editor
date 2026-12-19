@@ -61,6 +61,8 @@ public sealed unsafe partial class EditorSession
             for (int j = 0; j < raw.value_count; j++)
             {
                 int element = Native.editor_params_value_element_at(handle, i, j);
+                const uint arrayFlag = 1u << 2;
+                if (element >= 0 && (raw.flags & arrayFlag) == 0) continue;
                 ValueRaw value;
                 if (Native.editor_params_value_at(handle, i, element, &value) == 0)
                     throw new InvalidDataException("Missing value");

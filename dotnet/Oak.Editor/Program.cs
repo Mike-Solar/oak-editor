@@ -22,6 +22,12 @@ internal sealed class App : Avalonia.Application
         bool stopped;
         try
         {
+            if (args.Contains("--ofx") || args is ["--smoke", "ofx"])
+            {
+                var worker = Path.Combine(AppContext.BaseDirectory, "quercus-worker");
+                int count = EditorSession.EnableOpenFx(worker);
+                Console.WriteLine($"OpenFX registered {count} plugin types");
+            }
             result = AppBuilder.Configure<App>().With(wayland).UseWayland().UseSkia().UseHarfBuzz()
                 .StartWithClassicDesktopLifetime(args);
         }
@@ -70,6 +76,7 @@ internal sealed class App : Avalonia.Application
                     else if (media == "cameras") await window.VerifyCameras();
                     else if (media == "captions") await window.VerifyCaptions();
                     else if (media == "tracks") await window.VerifyTracks();
+                    else if (media == "ofx") await window.VerifyOpenFx();
                     else if (media == "input") await window.VerifyInput();
                     else if (media == "recover") window.VerifyRecovery();
                     else if (media == "library") await window.VerifyLibrary();
@@ -105,6 +112,8 @@ internal sealed partial class Workspace : Window
     private readonly TextBox numerator = new() { Text = "30", Width = 90 };
     private readonly TextBox denominator = new() { Text = "1", Width = 80 };
     private readonly CheckBox interlaced = new() { Content = Labels.Interlaced };
+    private double pluginDuration;
+    private readonly DispatcherTimer pluginTimer = new() { Interval = TimeSpan.FromMilliseconds(40) };
     private readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromSeconds(2) };
     private readonly Button undo, redo, apply;
     private readonly Menu menu = new();
@@ -175,6 +184,7 @@ internal sealed partial class Workspace : Window
 
     internal bool StopClients()
     {
+        pluginTimer.Stop();
         windowClosed = true;
         camerasVisible = false;
         return shutdown.Stop(() => proxyCancel?.Cancel(), timer.Stop,
@@ -254,6 +264,21 @@ internal sealed partial class Workspace : Window
         status.Text = Labels.WorkingCopy;
         Refresh();
         timer.Start();
+        if (EditorSession.OpenFxEnabled)
+        {
+            pluginTimer.Tick += (_, _) => Try(() =>
+            {
+                if (!picking && selected is { } seq && EditorSession.TakeOpenFxSeek() is { } seconds)
+                {
+                    double frame = Math.Round(Math.Clamp(seconds, 0, pluginDuration) *
+                        seq.FrameRate.Numerator / seq.FrameRate.Denominator);
+                    if (frame != sequenceViewer.Position) sequenceViewer.Seek(checked((long)frame));
+                    else EditorSession.PublishOpenFxTime(sequenceViewer.Position * (double)seq.FrameRate.Denominator /
+                        seq.FrameRate.Numerator, pluginDuration);
+                }
+            });
+            pluginTimer.Start();
+        }
     }
 
     private void Refresh(bool keepSequenceFields = false)
@@ -320,7 +345,9 @@ internal sealed partial class Workspace : Window
     {
         ResetCameras();
         if (selected?.Id != value?.Id) inspectedClip = null;
+        if (selected?.Id != value?.Id) document.PublishOpenFxProject(null);
         selected = value;
+        pluginDuration = document.PublishOpenFxProject(value?.Id);
         selection = value?.Id;
         var seq = value ?? DefaultFormat;
         if (!keepSequenceFields) ResetSequenceFields(seq);

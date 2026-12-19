@@ -98,6 +98,7 @@ public sealed unsafe partial class EditorSession
             types.Add(new(type,
                 GraphText((p, n) => Native.effect_factory_name_at(i, p, n))));
         }
+        AddOpenFx(types);
         return types.AsReadOnly();
     }
 

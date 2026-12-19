@@ -747,6 +747,34 @@ internal sealed partial class Workspace
         Console.WriteLine("TRACKS_OK");
     }
 
+    internal async Task VerifyOpenFx()
+    {
+        Console.WriteLine($"UI_LANG={System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName}");
+        SendKey(this, Key.N);
+        width.Text = "64";
+        height.Text = "32";
+        Create();
+        var seq = selected!.Value;
+        Change(() => document.PlaceTitle(seq.Id, null, 0, 60, "Title"));
+        var clip = document.Tracks(seq.Id).SelectMany(t => t.Blocks).Single(b => b.IsClip);
+        Inspect(clip.Id);
+        left.Select(3);
+        UpdateLayout();
+        var button = effectLibrary.Children.OfType<Button>().Single(b => Equals(b.Tag, "org.quercus.test-plugin"));
+        button.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        UpdateLayout();
+        if (graph?.Effects.Count != 1) throw new Exception($"OFX insertion {status.Text}");
+        var field = effectStack.GetVisualDescendants().OfType<TextBox>().Single(b => Equals(b.Tag, "gain"));
+        field.Text = "0.25";
+        var submit = ((StackPanel)field.Parent!).Children.OfType<Button>().Single(b => Equals(ToolTip.GetTip(b), Labels.Apply));
+        submit.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        if (document.Parameters(graph, graph.Effects.Single()).Single(p => p.Id == "gain").Value != "0.25")
+            throw new Exception($"OFX parameter {status.Text}");
+        await sequenceViewer.Pending;
+        if (pluginDuration <= 0) throw new Exception("Missing OFX metadata");
+        Console.WriteLine("OPENFX_UI_OK");
+    }
+
     internal async Task VerifyCaptions()
     {
         Console.WriteLine($"UI_LANG={System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName}");

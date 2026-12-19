@@ -150,6 +150,12 @@ internal sealed partial class Workspace
         timeline.SwitchTrack += (track, control, value) =>
             Try(() => Change(() => document.SetTrack(track, control, value)));
         sequenceViewer.PositionChanged += timeline.MoveTo;
+        sequenceViewer.PositionChanged += frame =>
+        {
+            if (selected is { } seq)
+                EditorSession.PublishOpenFxTime(frame * (double)seq.FrameRate.Denominator /
+                    seq.FrameRate.Numerator, pluginDuration);
+        };
         sequenceViewer.PositionChanged += _ => ScheduleCameras();
         graphScroll = ListPanel(nodeCanvas);
         lower = new Panels((Labels.Tracks, timeline), (Labels.Nodes, graphScroll));

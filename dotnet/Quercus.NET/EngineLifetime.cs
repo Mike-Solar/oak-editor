@@ -7,6 +7,7 @@ public static class EngineLifetime
     public static bool Shutdown()
     {
         Native.render_manager_shutdown();
+        if (EditorSession.OpenFxEnabled) Native.ofx_shutdown();
         return Native.render_gpu_shutdown() != 0;
     }
 }

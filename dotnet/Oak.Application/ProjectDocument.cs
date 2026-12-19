@@ -64,6 +64,8 @@ public sealed class ProjectDocument : IDisposable
     public void ReviseTitle(EffectGraph graph, string original, string value) =>
         Change(() => session.ReviseTitle(graph, original, value));
 
+    public double PublishOpenFxProject(ulong? sequence) => session.PublishOpenFxProject(sequence);
+
     public Captions ReadCaptions(ulong sequence) => session.ReadCaptions(sequence);
     public void ReplaceCaptions(ulong sequence, Captions before, Captions after) =>
         Change(() => session.ReplaceCaptions(sequence, before, after));

@@ -52,6 +52,21 @@ public enum EditOperation : uint
 }
 
 [StructLayout(LayoutKind.Sequential)]
+internal unsafe struct OfxProjectMetadata
+{
+    internal double @width;
+    internal double @height;
+    internal double @offset_x;
+    internal double @offset_y;
+    internal double @extent_width;
+    internal double @extent_height;
+    internal double @pixel_aspect_ratio;
+    internal double @frame_rate;
+    internal double @effect_duration;
+    internal byte @interactive;
+}
+
+[StructLayout(LayoutKind.Sequential)]
 internal unsafe struct QuercusClipAudioEffectInfo
 {
     internal fixed byte @type_id[128];
@@ -367,6 +382,32 @@ internal static unsafe partial class Native
     internal static partial void render_manager_shutdown();
     [LibraryImport("quercus_engine", EntryPoint = "quercus_render_textengine_install")]
     internal static partial void render_textengine_install();
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_render_manager_init_ofx_worker")]
+    internal static partial byte render_manager_init_ofx_worker(byte* worker, nuint worker_len);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_ofx_scan")]
+    internal static partial int ofx_scan();
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_ofx_register_plugin_nodes")]
+    internal static partial int ofx_register_plugin_nodes();
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_ofx_shutdown")]
+    internal static partial void ofx_shutdown();
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_effect_factory_dynamic_count")]
+    internal static partial int effect_factory_dynamic_count();
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_effect_factory_dynamic_type_id_at")]
+    internal static partial int effect_factory_dynamic_type_id_at(int index, byte* buf, nuint buf_len);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_effect_factory_dynamic_name_at")]
+    internal static partial int effect_factory_dynamic_name_at(int index, byte* buf, nuint buf_len);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_effect_factory_dynamic_sub_category_at")]
+    internal static partial int effect_factory_dynamic_sub_category_at(int index, byte* buf, nuint buf_len);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_ofx_sequence_metadata")]
+    internal static partial byte ofx_sequence_metadata(ProjectHandle project, ulong sequence, byte interactive, OfxProjectMetadata* @out);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_ofx_set_project_metadata")]
+    internal static partial void ofx_set_project_metadata(double width, double height, double offset_x, double offset_y, double extent_width, double extent_height, double pixel_aspect_ratio, double frame_rate, double effect_duration, byte interactive);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_ofx_set_viewer_time")]
+    internal static partial void ofx_set_viewer_time(double time, double range_min, double range_max);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_ofx_clear_viewer")]
+    internal static partial void ofx_clear_viewer();
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_ofx_take_viewer_seek")]
+    internal static partial byte ofx_take_viewer_seek(double* @out);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_editor_add_ref")]
     internal static partial void editor_add_ref(SessionHandle session);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_editor_proxy_status")]

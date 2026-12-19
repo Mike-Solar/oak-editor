@@ -9,6 +9,9 @@ editor_clip_audio_effect_keys editor_move_clip_audio_effect
 editor_clip_audio_state editor_clip_audio_effect_info editor_clip_audio_effect_param editor_add_clip_audio_effect
 editor_remove_clip_audio_effect editor_set_clip_audio_effect_enabled editor_set_clip_audio_effect_param
 render_gpu_shutdown render_manager_shutdown render_textengine_install
+render_manager_init_ofx_worker ofx_scan ofx_register_plugin_nodes ofx_shutdown
+effect_factory_dynamic_count effect_factory_dynamic_type_id_at effect_factory_dynamic_name_at effect_factory_dynamic_sub_category_at
+ofx_sequence_metadata ofx_set_project_metadata ofx_set_viewer_time ofx_clear_viewer ofx_take_viewer_seek
 editor_add_ref editor_proxy_status editor_proxy_path editor_proxy_generate editor_proxy_complete
 node_id_invalid editor_graph_snapshot editor_graph_release editor_graph_revision editor_graph_can_connect
 editor_graph_node_count editor_graph_node_at editor_graph_node_label_at editor_graph_node_type_at
@@ -52,6 +55,7 @@ codec_frame_channel_count codec_frame_linesize_bytes codec_frame_allocated_size
 codec_frame_data codec_frame_release
 """.split()
 types = {
+    "OfxProjectMetadata*": "OfxProjectMetadata*", "double*": "double*",
     "QuercusClipAudioState*": "QuercusClipAudioState*", "QuercusClipAudioEffectInfo*": "QuercusClipAudioEffectInfo*",
     **{name + "*": name + "*" for name in ("ValueRaw", "KeyframeRaw", "PropertyRaw", "ParamRaw", "NodeValue")},
     "GraphEdgeRaw*": "GraphEdgeRaw*", "GraphNodeRaw*": "GraphNodeRaw*", "GraphPortRaw*": "GraphPortRaw*",

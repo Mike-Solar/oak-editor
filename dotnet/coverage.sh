@@ -11,7 +11,7 @@ export DOTNET_ROLL_FORWARD=Major LD_LIBRARY_PATH="$QUERCUS_LIB${LD_LIBRARY_PATH:
 ulimit -c 0
 out="$PWD/artifacts/coverage"
 mkdir -p "$out"
-for stage in unit sdk cameras afv audio windows input playback total; do
+for stage in unit sdk openfx cameras afv audio windows input playback total; do
     rm -f -- "$out/$stage.json" "$out/$stage.cobertura.xml"
 done
 bin=bin/Release/net10.0/linux-x64
@@ -38,6 +38,11 @@ measure() {
 }
 measure unit Oak.UnitTests/bin/Release/net10.0/Oak.UnitTests dotnet 'test Oak.UnitTests -c Release --no-build'
 measure sdk "$sdk" "$sdk" "\"$fixture\" Oak.SdkTests/artifacts/multivideo.mkv"
+if [[ -n ${OAK_TEST_OFX:-} ]]; then
+    : "${OFX_PLUGIN_PATH:?Missing test plugin directory}"
+    install -m 755 "$QUERCUS_LIB/quercus-worker" "Oak.Editor/$bin/"
+    measure openfx "$sdk" "$sdk" "--ofx \"$QUERCUS_LIB/quercus-worker\""
+fi
 measure cameras "$sdk" "$sdk" "--angles \"$fixture\" Oak.SdkTests/artifacts/other.mkv"
 measure afv "$sdk" "$sdk" "--afv Oak.SdkTests/artifacts/tone.mkv Oak.SdkTests/artifacts/blue.mkv"
 measure audio "$sdk" bash "Oak.SdkTests/audio-test.sh $bin/Oak.SdkTests"

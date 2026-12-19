@@ -5,6 +5,17 @@ internal static class Layout { internal static void Print() {
 Console.WriteLine($"Rational {Unsafe.SizeOf<Rational>()}");
 Console.WriteLine("num " + Marshal.OffsetOf<Rational>("Numerator"));
 Console.WriteLine("den " + Marshal.OffsetOf<Rational>("Denominator"));
+Console.WriteLine($"OfxProjectMetadata {Unsafe.SizeOf<OfxProjectMetadata>()}");
+Console.WriteLine("width " + Marshal.OffsetOf<OfxProjectMetadata>("width"));
+Console.WriteLine("height " + Marshal.OffsetOf<OfxProjectMetadata>("height"));
+Console.WriteLine("offset_x " + Marshal.OffsetOf<OfxProjectMetadata>("offset_x"));
+Console.WriteLine("offset_y " + Marshal.OffsetOf<OfxProjectMetadata>("offset_y"));
+Console.WriteLine("extent_width " + Marshal.OffsetOf<OfxProjectMetadata>("extent_width"));
+Console.WriteLine("extent_height " + Marshal.OffsetOf<OfxProjectMetadata>("extent_height"));
+Console.WriteLine("pixel_aspect_ratio " + Marshal.OffsetOf<OfxProjectMetadata>("pixel_aspect_ratio"));
+Console.WriteLine("frame_rate " + Marshal.OffsetOf<OfxProjectMetadata>("frame_rate"));
+Console.WriteLine("effect_duration " + Marshal.OffsetOf<OfxProjectMetadata>("effect_duration"));
+Console.WriteLine("interactive " + Marshal.OffsetOf<OfxProjectMetadata>("interactive"));
 Console.WriteLine($"QuercusClipAudioEffectInfo {Unsafe.SizeOf<QuercusClipAudioEffectInfo>()}");
 Console.WriteLine("type_id " + Marshal.OffsetOf<QuercusClipAudioEffectInfo>("type_id"));
 Console.WriteLine("enabled " + Marshal.OffsetOf<QuercusClipAudioEffectInfo>("enabled"));

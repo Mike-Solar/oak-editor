@@ -2,6 +2,7 @@ using Oak.Application;
 using Quercus;
 using System.Runtime.InteropServices;
 
+if (args is ["--ofx", var worker]) { OpenFxChecks.Run(worker); return; }
 if (args is ["--layout"]) { Layout.Print(); return; }
 if (args is ["--graph", var graphFile]) { GraphChecks.Run(graphFile); return; }
 if (args is ["--proxy", var inputFile, var blueFile]) { ProxyChecks.Run(inputFile, blueFile); return; }
