@@ -74,13 +74,16 @@ use gpui_kit::{
 use quercus_engine_rs::edit::EditCommand;
 use quercus_engine_rs::editor::EditorSession;
 use quercus_engine_rs::editor::TrackKind as DomainTrackKind;
-use quercus_engine_rs::node::{NodeId, NodeKind};
+use quercus_engine_rs::node::{
+	NodeId, NodeKind, undo_group_abort, undo_group_begin, undo_group_end,
+};
 use quercus_engine_rs::state::Config;
 use quercus_engine_rs::types::{Rational, TimeRange};
 
 use super::engine::{
-	AppEngine, EngineGateway, ExportSession, LibraryProject, Monitor, MulticamState, Project,
-	ScopeData, Sequence, SequenceParameters, VideoFormat, WizardFootage, WizardSyncOffset,
+	AppEngine, AudioBusEdit, ClipAudioCommit, EngineGateway, ExportSession, LibraryProject,
+	Monitor, MulticamState, Project, ScopeData, Sequence, SequenceParameters, VideoFormat,
+	WizardFootage, WizardSyncOffset,
 };
 use super::frames::{f32_rgba_to_bgra_image, synthetic_frame_samples};
 use super::graphops::{self, ProjectRef};
@@ -3456,6 +3459,33 @@ impl RealEngine {
 		cx.notify();
 	}
 
+	/// Runs an audio mutation inside one undo group.
+	///
+	/// On `Err`, `AudioUndoGuard` rolls the project back before playback audio
+	/// is reset so background workers cannot deliver chunks rendered against
+	/// uncommitted state.
+	fn run_audio_transaction(
+		&mut self,
+		name: &str,
+		cx: &mut Context<Self>,
+		apply: impl FnOnce(&EditorSession) -> Result<(), String>,
+	) -> Result<(), String> {
+		let session = self.editor_session().ok_or("no project open")?;
+		let guard = AudioUndoGuard::begin(name)?;
+		let result = apply(&session).and_then(|()| guard.commit());
+		match result {
+			Ok(()) => {
+				self.apply_stack_change(cx);
+				Ok(())
+			}
+			Err(err) => {
+				let frame = self.program_clock.read(cx).transport.frame().0;
+				self.reset_program_audio(frame);
+				Err(err)
+			}
+		}
+	}
+
 	/// Snapshots one track (with its clips) from the SDK project queries.
 	///
 	/// `project` is the open project, `track` the track node, `kind` its domain
@@ -6335,41 +6365,38 @@ impl AppEngine for RealEngine {
 		session.audio_bus_effects()
 	}
 
-	fn set_audio_bus_limiter(
+	fn edit_audio_bus_effects(
 		&mut self,
-		enabled: bool,
-		ceiling_db: f64,
-		release_ms: f64,
+		edits: &[AudioBusEdit],
 		cx: &mut Context<Self>,
 	) -> Result<(), String> {
-		let Some(session) = self.editor_session() else {
-			return Err("no project open".into());
-		};
-		let limiter = "org.olivevideoeditor.Olive.limiter";
-		let mut indices: Vec<usize> = session
-			.audio_bus_effects()
-			.iter()
-			.enumerate()
-			.filter(|(_, effect)| effect.type_id == limiter)
-			.map(|(index, _)| index)
-			.collect();
-		for index in indices.drain(..).rev() {
-			session.remove_audio_bus_effect(index);
+		if edits.is_empty() {
+			return Ok(());
 		}
-		if enabled {
-			if !session.add_audio_bus_effect(limiter, i32::MAX as usize) {
-				return Err("failed to add master limiter".into());
-			}
-			let index = session.audio_bus_effects().len().saturating_sub(1);
-			if !session.set_audio_bus_effect_param(index, "ceiling_db", ceiling_db)
-				|| !session.set_audio_bus_effect_param(index, "release_ms", release_ms)
-			{
-				return Err("failed to set master limiter parameters".into());
-			}
+		self.run_audio_transaction("Edit Master Bus Effects", cx, |session| {
+			apply_bus_edits(session, edits)
+		})
+	}
+
+	fn commit_audio_properties(
+		&mut self,
+		clip_edits: Option<&ClipAudioCommit>,
+		bus_edits: &[AudioBusEdit],
+		cx: &mut Context<Self>,
+	) -> Result<(), String> {
+		let clip_edits = clip_edits.filter(|clip| !clip.is_empty());
+		if clip_edits.is_none() && bus_edits.is_empty() {
+			return Ok(());
 		}
-		self.rebuild_timeline();
-		cx.notify();
-		Ok(())
+		self.run_audio_transaction("Audio Properties", cx, |session| {
+			if let Some(clip) = clip_edits {
+				apply_clip_audio_commit(session, clip)?;
+			}
+			if !bus_edits.is_empty() {
+				apply_bus_edits(session, bus_edits)?;
+			}
+			Ok(())
+		})
 	}
 
 	fn set_subtitle_style(
@@ -8642,6 +8669,104 @@ pub fn library_list() -> Result<Vec<LibraryProject>, String> {
 	graphops::library_list()
 }
 
+struct AudioUndoGuard {
+	pending: bool,
+}
+
+impl AudioUndoGuard {
+	fn begin(name: &str) -> Result<Self, String> {
+		if !undo_group_begin(name) {
+			return Err("failed to start audio properties edit".into());
+		}
+		Ok(Self { pending: true })
+	}
+
+	fn commit(mut self) -> Result<(), String> {
+		self.pending = false;
+		undo_group_end()
+			.then_some(())
+			.ok_or_else(|| "failed to record audio properties edit".into())
+	}
+}
+
+impl Drop for AudioUndoGuard {
+	fn drop(&mut self) {
+		if self.pending && !undo_group_abort() {
+			eprintln!("[real engine] failed to roll back audio undo group");
+		}
+	}
+}
+
+fn apply_bus_edits(session: &EditorSession, edits: &[AudioBusEdit]) -> Result<(), String> {
+	for edit in edits {
+		let applied = match *edit {
+			AudioBusEdit::Add(type_id) => session.add_audio_bus_effect(type_id, i32::MAX as usize),
+			AudioBusEdit::Remove(index) => session.remove_audio_bus_effect(index),
+			AudioBusEdit::SetEnabled(index, enabled) => {
+				session.set_audio_bus_effect_enabled(index, enabled)
+			}
+			AudioBusEdit::SetParam(index, input, value) => {
+				session.set_audio_bus_effect_param(index, input, value)
+			}
+		};
+		if !applied {
+			return Err("failed to edit master bus effects".into());
+		}
+	}
+	Ok(())
+}
+
+fn apply_clip_audio_commit(session: &EditorSession, clip: &ClipAudioCommit) -> Result<(), String> {
+	let id = NodeId::from_raw(clip.clip);
+	if let Some(gain) = clip.gain {
+		if !session.set_clip_gain(id, gain) {
+			return Err("failed to set clip gain".into());
+		}
+	}
+	if let Some(pan) = clip.pan {
+		if !session.set_clip_pan(id, pan) {
+			return Err("failed to set clip pan".into());
+		}
+	}
+	if let Some((fade_in, fade_out)) = clip.fade {
+		if !session.set_clip_fade(
+			id,
+			Rational::new((fade_in * 1000.0) as i64, 1000),
+			Rational::new((fade_out * 1000.0) as i64, 1000),
+		) {
+			return Err("failed to set clip fade".into());
+		}
+	}
+	for (index, params) in &clip.updates {
+		for (input, value) in params {
+			if !session.set_clip_audio_effect_param(id, *index, input, *value) {
+				return Err("failed to set audio effect parameter".into());
+			}
+		}
+	}
+	for index in &clip.enable_indices {
+		if !session.set_clip_audio_effect_enabled(id, *index, true) {
+			return Err("failed to set audio effect enabled".into());
+		}
+	}
+	for index in clip.removals.iter().rev() {
+		if !session.remove_clip_audio_effect(id, *index) {
+			return Err("failed to remove audio effect".into());
+		}
+	}
+	for (offset, (type_id, params)) in clip.additions.iter().enumerate() {
+		if !session.add_clip_audio_effect(id, type_id, i32::MAX as usize) {
+			return Err("failed to add clip audio effect".into());
+		}
+		for (input, value) in params {
+			if !session.set_clip_audio_effect_param(id, clip.final_len + offset, input, *value) {
+				return Err("failed to set audio effect parameter".into());
+			}
+		}
+	}
+	Ok(())
+}
+
 #[cfg(test)]
 mod session_smoke_tests {
 	use super::*;
@@ -8661,6 +8786,113 @@ mod session_smoke_tests {
 
 	fn test_media() -> std::path::PathBuf {
 		std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/demo.mp4")
+	}
+
+	#[gpui_kit::test]
+	async fn master_bus_edits_round_trip_as_one_undo_step(cx: &mut TestAppContext) {
+		struct UndoClearGuard;
+		impl Drop for UndoClearGuard {
+			fn drop(&mut self) {
+				quercus_engine_rs::node::undo_clear();
+			}
+		}
+
+		let _lock = crate::oakui::graphops::test_lock();
+		let _undo_guard = UndoClearGuard;
+		let engine = cx.update(|cx| {
+			gpui_kit::init(cx);
+			cx.init_colors();
+			cx.new(RealEngine::create)
+		});
+		cx.update(|cx| {
+			engine.update(cx, |engine, cx| {
+				engine.new_project(cx);
+				engine
+					.edit_audio_bus_effects(
+						&[
+							AudioBusEdit::Add("org.olivevideoeditor.Olive.limiter"),
+							AudioBusEdit::SetParam(0, "ceiling_db", -3.0),
+							AudioBusEdit::SetParam(0, "release_ms", 75.0),
+						],
+						cx,
+					)
+					.unwrap();
+				let before = engine.audio_bus_effects();
+				let history = engine.history_index();
+				let edits = [
+					AudioBusEdit::Add("org.olivevideoeditor.Olive.volume"),
+					AudioBusEdit::SetParam(1, "volume_in", 0.5),
+					AudioBusEdit::SetEnabled(0, false),
+				];
+				engine.edit_audio_bus_effects(&edits, cx).unwrap();
+				let after = engine.audio_bus_effects();
+				assert_eq!(after.len(), 2);
+				assert_eq!(after[0].type_id, "org.olivevideoeditor.Olive.limiter");
+				assert!(!after[0].enabled);
+				assert_eq!(after[0].params, before[0].params);
+				assert_eq!(after[1].type_id, "org.olivevideoeditor.Olive.volume");
+				assert!(after[1].enabled);
+				assert_eq!(after[1].params, vec![("volume_in".into(), 0.5)]);
+				assert_eq!(engine.history_index(), history + 1);
+				engine.undo(cx);
+				assert_eq!(engine.audio_bus_effects(), before);
+				engine.redo(cx);
+				assert_eq!(engine.audio_bus_effects(), after);
+
+				// A failing command mid-batch rolls back earlier writes and preserves redo state.
+				engine.undo(cx);
+				let history_at_before = engine.history_index();
+				let can_redo_at_before = engine.can_redo();
+				let failed = engine.edit_audio_bus_effects(
+					&[
+						AudioBusEdit::Add("org.olivevideoeditor.Olive.volume"),
+						AudioBusEdit::SetParam(1, "volume_in", f64::NAN),
+					],
+					cx,
+				);
+				assert!(failed.is_err());
+				assert_eq!(engine.audio_bus_effects(), before);
+				assert_eq!(engine.history_index(), history_at_before);
+				assert_eq!(engine.can_redo(), can_redo_at_before);
+
+				// Combined clip + bus commit rolls back clip writes if the bus step fails,
+				// and rejects upfront when an external undo group is already open.
+				engine
+					.drop_generator_clip(
+						"org.olivevideoeditor.Olive.solidgenerator",
+						0,
+						Frame::ZERO,
+						cx,
+					)
+					.unwrap();
+				let clip = engine.track(0).unwrap().clips()[0].id().0;
+				let initial_clip = engine.clip_audio(clip).unwrap();
+				let clip_commit = ClipAudioCommit {
+					clip,
+					gain: Some(2.0),
+					..Default::default()
+				};
+				let failed_combined = engine.commit_audio_properties(
+					Some(&clip_commit),
+					&[
+						AudioBusEdit::Add("org.olivevideoeditor.Olive.volume"),
+						AudioBusEdit::SetParam(1, "volume_in", f64::NAN),
+					],
+					cx,
+				);
+				assert!(failed_combined.is_err());
+				assert_eq!(engine.clip_audio(clip), Some(initial_clip.clone()));
+				assert_eq!(engine.audio_bus_effects(), before);
+
+				assert!(undo_group_begin("External Txn"));
+				let blocked = engine.commit_audio_properties(Some(&clip_commit), &[], cx);
+				assert!(blocked.is_err());
+				assert_eq!(engine.clip_audio(clip), Some(initial_clip));
+				assert!(undo_group_abort());
+
+				engine.close_project(cx);
+			});
+		});
 	}
 
 	#[gpui_kit::test]
@@ -8859,6 +9091,206 @@ mod session_smoke_tests {
 				assert!(e.last_display.lock().unwrap().is_empty());
 				assert!(e.program_render_error(cx).is_none());
 			})
+		});
+	}
+
+	#[gpui_kit::test]
+	async fn combined_audio_properties_commit_round_trips_clip_and_bus_as_one_undo_step(
+		cx: &mut TestAppContext,
+	) {
+		struct UndoClearGuard;
+		impl Drop for UndoClearGuard {
+			fn drop(&mut self) {
+				quercus_engine_rs::node::undo_clear();
+			}
+		}
+
+		let _lock = crate::oakui::graphops::test_lock();
+		let _undo_guard = UndoClearGuard;
+		let engine = cx.update(|cx| {
+			gpui_kit::init(cx);
+			cx.init_colors();
+			cx.new(RealEngine::create)
+		});
+		cx.update(|cx| {
+			engine.update(cx, |engine, cx| {
+				engine.new_project(cx);
+				engine
+					.drop_generator_clip(
+						"org.olivevideoeditor.Olive.solidgenerator",
+						0,
+						Frame::ZERO,
+						cx,
+					)
+					.unwrap();
+				let clip = engine.track(0).unwrap().clips()[0].id().0;
+				engine
+					.add_clip_audio_effect(&[clip], "org.olivevideoeditor.Olive.volume", cx)
+					.unwrap();
+				engine
+					.set_clip_audio_effect_param(clip, 0, "volume_in", 0.5, cx)
+					.unwrap();
+				engine
+					.set_clip_audio_effect_enabled(clip, 0, false, cx)
+					.unwrap();
+				engine
+					.edit_audio_bus_effects(
+						&[
+							AudioBusEdit::Add("org.olivevideoeditor.Olive.limiter"),
+							AudioBusEdit::SetParam(0, "ceiling_db", -6.0),
+							AudioBusEdit::SetParam(0, "release_ms", 75.0),
+						],
+						cx,
+					)
+					.unwrap();
+
+				let before_clip = engine.clip_audio(clip).unwrap();
+				assert_eq!(before_clip.effects.len(), 1);
+				assert!(!before_clip.effects[0].enabled);
+				assert_eq!(before_clip.effects[0].volume, Some(0.5));
+				let before_bus = engine.audio_bus_effects();
+				let before_history = engine.history_index();
+
+				let clip_commit = ClipAudioCommit {
+					clip,
+					gain: Some(1.5),
+					pan: Some(-0.25),
+					fade: Some((0.5, 0.25)),
+					updates: vec![(0, vec![("volume_in".into(), 0.8)])],
+					enable_indices: vec![0],
+					removals: Vec::new(),
+					final_len: 1,
+					additions: Vec::new(),
+				};
+				let bus_edits = [
+					AudioBusEdit::SetEnabled(0, false),
+					AudioBusEdit::Add("org.olivevideoeditor.Olive.eq"),
+					AudioBusEdit::SetParam(1, "low_gain_db", 6.0),
+				];
+				engine
+					.commit_audio_properties(Some(&clip_commit), &bus_edits, cx)
+					.unwrap();
+
+				let after_clip = engine.clip_audio(clip).unwrap();
+				assert_eq!(after_clip.gain, 1.5);
+				assert_eq!(after_clip.pan, -0.25);
+				assert_eq!(after_clip.fade_in, Rational::new(500, 1000));
+				assert_eq!(after_clip.fade_out, Rational::new(250, 1000));
+				assert_eq!(after_clip.effects.len(), 1);
+				assert!(after_clip.effects[0].enabled);
+				assert_eq!(after_clip.effects[0].volume, Some(0.8));
+
+				let after_bus = engine.audio_bus_effects();
+				assert_eq!(after_bus.len(), 2);
+				assert_eq!(after_bus[0].type_id, "org.olivevideoeditor.Olive.limiter");
+				assert!(!after_bus[0].enabled);
+				assert_eq!(after_bus[0].params, before_bus[0].params);
+				assert_eq!(after_bus[1].type_id, "org.olivevideoeditor.Olive.eq");
+				assert!(after_bus[1].enabled);
+				assert_eq!(after_bus[1].params, vec![("low_gain_db".into(), 6.0)]);
+				assert_eq!(engine.history_index(), before_history + 1);
+
+				engine.undo(cx);
+				assert_eq!(engine.clip_audio(clip), Some(before_clip.clone()));
+				assert_eq!(engine.audio_bus_effects(), before_bus);
+				assert_eq!(engine.history_index(), before_history);
+
+				engine.redo(cx);
+				assert_eq!(engine.clip_audio(clip), Some(after_clip));
+				assert_eq!(engine.audio_bus_effects(), after_bus);
+				assert_eq!(engine.history_index(), before_history + 1);
+
+				engine.close_project(cx);
+			});
+		});
+	}
+
+	#[gpui_kit::test]
+	async fn failed_audio_commit_discards_in_flight_playback(cx: &mut TestAppContext) {
+		struct UndoClearGuard;
+		impl Drop for UndoClearGuard {
+			fn drop(&mut self) {
+				quercus_engine_rs::node::undo_clear();
+			}
+		}
+
+		let _lock = crate::oakui::graphops::test_lock();
+		let _undo_guard = UndoClearGuard;
+		let engine = cx.update(|cx| {
+			gpui_kit::init(cx);
+			cx.init_colors();
+			cx.new(RealEngine::create)
+		});
+		cx.update(|cx| {
+			engine.update(cx, |engine, cx| {
+				engine.new_project(cx);
+				engine.program_playing = true;
+
+				let sample = |value: f32| super::super::renderops::RenderedAudio {
+					data: vec![value; 16],
+					sample_rate: 48_000,
+					channel_count: 2,
+				};
+
+				let stale_tx = engine.audio_tx.lock().unwrap().clone();
+				stale_tx.send((0, sample(0.5))).unwrap();
+				let failed_bus = engine.edit_audio_bus_effects(
+					&[
+						AudioBusEdit::Add("org.olivevideoeditor.Olive.volume"),
+						AudioBusEdit::SetParam(0, "volume_in", f64::NAN),
+					],
+					cx,
+				);
+				assert!(failed_bus.is_err());
+				assert!(engine.audio_bus_effects().is_empty());
+				assert!(
+					engine.audio_rx.lock().unwrap().try_recv().is_err(),
+					"failed edit_audio_bus_effects must discard queued in-flight audio"
+				);
+				assert!(
+					stale_tx.send((1, sample(0.25))).is_err(),
+					"old audio worker sender must be detached after rollback reset"
+				);
+
+				engine
+					.drop_generator_clip(
+						"org.olivevideoeditor.Olive.solidgenerator",
+						0,
+						Frame::ZERO,
+						cx,
+					)
+					.unwrap();
+				let clip = engine.track(0).unwrap().clips()[0].id().0;
+				let initial_clip = engine.clip_audio(clip).unwrap();
+				let clip_commit = ClipAudioCommit {
+					clip,
+					gain: Some(2.0),
+					..Default::default()
+				};
+				let stale_tx = engine.audio_tx.lock().unwrap().clone();
+				stale_tx.send((2, sample(0.75))).unwrap();
+				let failed_combined = engine.commit_audio_properties(
+					Some(&clip_commit),
+					&[
+						AudioBusEdit::Add("org.olivevideoeditor.Olive.volume"),
+						AudioBusEdit::SetParam(0, "volume_in", f64::NAN),
+					],
+					cx,
+				);
+				assert!(failed_combined.is_err());
+				assert_eq!(engine.clip_audio(clip), Some(initial_clip));
+				assert!(engine.audio_bus_effects().is_empty());
+				assert!(
+					engine.audio_rx.lock().unwrap().try_recv().is_err(),
+					"failed commit_audio_properties must discard queued in-flight audio"
+				);
+				assert!(
+					stale_tx.send((3, sample(0.25))).is_err(),
+					"old audio worker sender must be detached after combined rollback reset"
+				);
+
+				engine.close_project(cx);
+			});
 		});
 	}
 

@@ -492,6 +492,55 @@ struct EyedropperMailbox {
 
 impl gpui_kit::Global for EyedropperMailbox {}
 
+/// One edit against the master-bus chain as it stands after preceding edits.
+#[derive(Debug, Clone, PartialEq)]
+pub enum AudioBusEdit {
+	/// Append an enabled effect with the engine's default parameters.
+	Add(&'static str),
+	/// Remove the effect at this chain position.
+	Remove(usize),
+	/// Change whether the effect at this position participates in the mix.
+	SetEnabled(usize, bool),
+	/// Change one scalar input of the effect at this position.
+	SetParam(usize, &'static str, f64),
+}
+
+/// Staged per-clip edits from the Audio Properties dialog.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ClipAudioCommit {
+	/// Target clip id.
+	pub clip: u64,
+	/// Updated clip gain, when changed.
+	pub gain: Option<f64>,
+	/// Updated clip pan, when changed.
+	pub pan: Option<f64>,
+	/// Updated `(fade_in_s, fade_out_s)`, when either fade changed.
+	pub fade: Option<(f64, f64)>,
+	/// `(index, params)` parameter updates for existing effects.
+	pub updates: Vec<(usize, Vec<(String, f64)>)>,
+	/// Existing effect indices to re-enable.
+	pub enable_indices: Vec<usize>,
+	/// Existing effect indices to remove (ascending; applied in reverse).
+	pub removals: Vec<usize>,
+	/// Surviving effect count after removals.
+	pub final_len: usize,
+	/// `(type_id, params)` effects to append.
+	pub additions: Vec<(String, Vec<(String, f64)>)>,
+}
+
+impl ClipAudioCommit {
+	/// Returns `true` when no clip mix or effect edits are staged.
+	pub fn is_empty(&self) -> bool {
+		self.gain.is_none()
+			&& self.pan.is_none()
+			&& self.fade.is_none()
+			&& self.updates.is_empty()
+			&& self.enable_indices.is_empty()
+			&& self.removals.is_empty()
+			&& self.additions.is_empty()
+	}
+}
+
 /// The full app-facing engine surface: the gateway plus every widget
 /// data-source trait and the app-only operations (clocks, viewer frames,
 /// edits, undo/redo, file operations).
@@ -1346,21 +1395,65 @@ pub trait AppEngine:
 		Vec::new()
 	}
 
-	/// Replaces the master-bus limiter settings.
-	///
-	/// `enabled` toggles the limiter, `ceiling_db` is the output ceiling
-	/// in dBFS (0 = full scale, negative leaves headroom) and
-	/// `release_ms` the release time in milliseconds. `Err` when the
-	/// engine has no audio-bus support (the default) or no project is
-	/// open.
-	fn set_audio_bus_limiter(
+	/// Applies staged master-bus edits in order as one undoable change.
+	fn edit_audio_bus_effects(
 		&mut self,
-		_enabled: bool,
-		_ceiling_db: f64,
-		_release_ms: f64,
+		_edits: &[AudioBusEdit],
 		_cx: &mut Context<Self>,
 	) -> Result<(), String> {
 		Err("audio bus is not supported".into())
+	}
+
+	/// Applies staged per-clip and master-bus edits from Audio Properties.
+	fn commit_audio_properties(
+		&mut self,
+		clip_edits: Option<&ClipAudioCommit>,
+		bus_edits: &[AudioBusEdit],
+		cx: &mut Context<Self>,
+	) -> Result<(), String> {
+		if let Some(clip) = clip_edits.filter(|clip| !clip.is_empty()) {
+			if let Some(gain) = clip.gain {
+				self.set_clip_audio_gain(&[clip.clip], gain, cx)?;
+			}
+			if let Some(pan) = clip.pan {
+				self.set_clip_audio_pan(&[clip.clip], pan, cx)?;
+			}
+			if let Some((fade_in, fade_out)) = clip.fade {
+				self.set_clip_audio_fade(
+					&[clip.clip],
+					((fade_in * 1000.0) as i64, 1000),
+					((fade_out * 1000.0) as i64, 1000),
+					cx,
+				)?;
+			}
+			for (index, params) in &clip.updates {
+				for (input, value) in params {
+					self.set_clip_audio_effect_param(clip.clip, *index, input, *value, cx)?;
+				}
+			}
+			for index in &clip.enable_indices {
+				self.set_clip_audio_effect_enabled(clip.clip, *index, true, cx)?;
+			}
+			for index in clip.removals.iter().rev() {
+				self.remove_clip_audio_effect(clip.clip, *index, cx)?;
+			}
+			for (offset, (type_id, params)) in clip.additions.iter().enumerate() {
+				self.add_clip_audio_effect(&[clip.clip], type_id, cx)?;
+				for (input, value) in params {
+					self.set_clip_audio_effect_param(
+						clip.clip,
+						clip.final_len + offset,
+						input,
+						*value,
+						cx,
+					)?;
+				}
+			}
+		}
+		if !bus_edits.is_empty() {
+			self.edit_audio_bus_effects(bus_edits, cx)?;
+		}
+		Ok(())
 	}
 
 	/// Reads a clip's audio mix (gain, pan, fades) and effect chain.

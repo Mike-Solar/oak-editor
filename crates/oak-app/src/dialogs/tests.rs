@@ -2869,3 +2869,320 @@ async fn action_search_filters_navigates_and_executes(cx: &mut gpui_kit::TestApp
 
 	crate::i18n::set_language_code(&previous_language);
 }
+#[gpui_kit::test]
+async fn master_bus_controls_stage_chain_edits(cx: &mut gpui_kit::TestAppContext) {
+	use crate::oakui::engine::AudioBusEdit;
+	use quercus_engine_rs::editor::AudioBusEffect;
+
+	cx.update(|cx| {
+		gpui_kit::init(cx);
+		cx.init_colors();
+	});
+	let before = vec![
+		AudioBusEffect {
+			type_id: "org.olivevideoeditor.Olive.limiter".into(),
+			enabled: true,
+			params: vec![("ceiling_db".into(), -3.0), ("release_ms".into(), 75.0)],
+		},
+		AudioBusEffect {
+			type_id: "org.olivevideoeditor.Olive.volume".into(),
+			enabled: true,
+			params: vec![("volume_in".into(), 8.0)],
+		},
+	];
+	let window = cx.open_window(gpui_kit::size(px(640.0), px(800.0)), |window, cx| {
+		AudioPropertiesContent::new(&Default::default(), &before, window, cx)
+	});
+	let content = window.root(cx).unwrap();
+	let mut visual = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+	let click = |visual: &mut gpui_kit::VisualTestContext, selector, checkbox: bool| {
+		visual.update(|window, cx| window.draw(cx).clear(cx));
+		let bounds = visual
+			.debug_bounds(selector)
+			.unwrap_or_else(|| panic!("Missing {selector}"));
+		let mut point = bounds.center();
+		if checkbox {
+			point.x = bounds.origin.x + px(8.0);
+		}
+		visual.simulate_click(point, gpui_kit::Modifiers::none());
+	};
+
+	// An untouched out-of-range stored gain (8.0 > 4.0) stays unchanged; typing 4 emits SetParam.
+	assert_eq!(
+		visual.read(|cx| content.read(cx).bus_effect_edits(cx)),
+		Vec::new()
+	);
+	click(&mut visual, "master-bus-param-1-volume_in", false);
+	visual.simulate_keystrokes("4");
+	assert_eq!(
+		visual.read(|cx| content.read(cx).bus_effect_edits(cx)),
+		vec![AudioBusEdit::SetParam(1, "volume_in", 4.0)]
+	);
+
+	click(&mut visual, "master-bus-enable-0", true);
+	click(&mut visual, "master-bus-remove-1", false);
+	click(&mut visual, "master-bus-add-pan", false);
+	click(&mut visual, "master-bus-param-1-panning_in", false);
+	visual.simulate_keystrokes("end");
+	for selector in [
+		"master-bus-add-volume",
+		"master-bus-add-eq",
+		"master-bus-add-compressor",
+		"master-bus-add-limiter",
+		"master-bus-add-gate",
+	] {
+		visual.update(|window, cx| window.draw(cx).clear(cx));
+		let add = visual.debug_bounds(selector).unwrap();
+		visual.simulate_click(add.center(), gpui_kit::Modifiers::none());
+	}
+	assert_eq!(
+		visual.read(|cx| content.read(cx).bus_effect_edits(cx)),
+		vec![
+			AudioBusEdit::Remove(1),
+			AudioBusEdit::SetEnabled(0, false),
+			AudioBusEdit::Add("org.olivevideoeditor.Olive.pan"),
+			AudioBusEdit::SetParam(1, "panning_in", 1.0),
+			AudioBusEdit::Add("org.olivevideoeditor.Olive.volume"),
+			AudioBusEdit::Add("org.olivevideoeditor.Olive.eq"),
+			AudioBusEdit::Add("org.olivevideoeditor.Olive.compressor"),
+			AudioBusEdit::Add("org.olivevideoeditor.Olive.limiter"),
+			AudioBusEdit::Add("org.olivevideoeditor.Olive.gate"),
+		]
+	);
+}
+
+#[gpui_kit::test]
+async fn clip_audio_controls_preserve_untouched_effects_and_stage_only_edits(
+	cx: &mut gpui_kit::TestAppContext,
+) {
+	use crate::oakui::engine::ClipAudioCommit;
+	use quercus_engine_rs::editor::{ClipAudioEffect, ClipAudioState};
+
+	cx.update(|cx| {
+		gpui_kit::init(cx);
+		cx.init_colors();
+	});
+
+	let click = |visual: &mut gpui_kit::VisualTestContext, selector, checkbox: bool| {
+		visual.update(|window, cx| window.draw(cx).clear(cx));
+		let bounds = visual
+			.debug_bounds(selector)
+			.unwrap_or_else(|| panic!("Missing {selector}"));
+		let mut point = bounds.center();
+		if checkbox {
+			point.x = bounds.origin.x + px(8.0);
+		}
+		visual.simulate_click(point, gpui_kit::Modifiers::none());
+	};
+
+	// 1. Gain-only edit with ALL 7 built-in clip effects bypassed, a duplicate
+	//    Volume instance, an out-of-range stored param, and an unrecognized effect.
+	let all_bypassed = ClipAudioState {
+		gain: 1.0,
+		effects: vec![
+			ClipAudioEffect {
+				sidechain_track: None,
+				type_id: "org.olivevideoeditor.Olive.volume".into(),
+				enabled: false,
+				volume: Some(8.0),
+				pan: None,
+				params: vec![("volume_in".into(), 8.0)],
+			},
+			ClipAudioEffect {
+				sidechain_track: None,
+				type_id: "org.olivevideoeditor.Olive.volume".into(),
+				enabled: true,
+				volume: Some(1.25),
+				pan: None,
+				params: vec![("volume_in".into(), 1.25)],
+			},
+			ClipAudioEffect {
+				sidechain_track: None,
+				type_id: "org.olivevideoeditor.Olive.pan".into(),
+				enabled: false,
+				volume: None,
+				pan: Some(-0.5),
+				params: vec![("panning_in".into(), -0.5)],
+			},
+			ClipAudioEffect {
+				sidechain_track: None,
+				type_id: "org.olivevideoeditor.Olive.eq".into(),
+				enabled: false,
+				volume: None,
+				pan: None,
+				params: vec![("low_gain_db".into(), 3.0)],
+			},
+			ClipAudioEffect {
+				sidechain_track: None,
+				type_id: "org.olivevideoeditor.Olive.compressor".into(),
+				enabled: false,
+				volume: None,
+				pan: None,
+				params: vec![("threshold_db".into(), -18.0)],
+			},
+			ClipAudioEffect {
+				sidechain_track: None,
+				type_id: "org.olivevideoeditor.Olive.limiter".into(),
+				enabled: false,
+				volume: None,
+				pan: None,
+				params: vec![("ceiling_db".into(), -3.0)],
+			},
+			ClipAudioEffect {
+				sidechain_track: None,
+				type_id: "org.olivevideoeditor.Olive.gate".into(),
+				enabled: false,
+				volume: None,
+				pan: None,
+				params: vec![("threshold_db".into(), -35.0)],
+			},
+			ClipAudioEffect {
+				sidechain_track: None,
+				type_id: "org.olivevideoeditor.Olive.ducking".into(),
+				enabled: false,
+				volume: None,
+				pan: None,
+				params: vec![("amount_db".into(), -9.0)],
+			},
+			ClipAudioEffect {
+				sidechain_track: None,
+				type_id: "com.example.CustomAudioEffect".into(),
+				enabled: true,
+				volume: None,
+				pan: None,
+				params: Vec::new(),
+			},
+		],
+		..Default::default()
+	};
+	let window = cx.open_window(gpui_kit::size(px(640.0), px(4000.0)), |window, cx| {
+		AudioPropertiesContent::new(&all_bypassed, &[], window, cx)
+	});
+	let content = window.root(cx).unwrap();
+	let mut visual = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+	assert!(!visual.read(|cx| content.read(cx).clip_changed(cx)));
+	assert_eq!(
+		visual.read(|cx| content.read(cx).clip_audio_commit(7, cx)),
+		None
+	);
+	click(&mut visual, "clip-audio-gain", false);
+	visual.simulate_keystrokes("2");
+	assert_eq!(
+		visual.read(|cx| content.read(cx).clip_audio_commit(7, cx)),
+		Some(ClipAudioCommit {
+			clip: 7,
+			gain: Some(2.0),
+			final_len: all_bypassed.effects.len(),
+			..Default::default()
+		})
+	);
+
+	// 2. Explicit edits: removing bound Pan (index 0) and bound enabled Volume (index 2)
+	//    keeps bypassed Volume (index 1) intact and sorts removals ascending; checking
+	//    bypassed EQ (index 3) + editing one param re-enables and updates only that param;
+	//    checking absent Limiter appends it after final_len.
+	let mixed_chain = ClipAudioState {
+		gain: 1.0,
+		effects: vec![
+			ClipAudioEffect {
+				sidechain_track: None,
+				type_id: "org.olivevideoeditor.Olive.pan".into(),
+				enabled: true,
+				volume: None,
+				pan: Some(0.25),
+				params: vec![("panning_in".into(), 0.25)],
+			},
+			ClipAudioEffect {
+				sidechain_track: None,
+				type_id: "org.olivevideoeditor.Olive.volume".into(),
+				enabled: false,
+				volume: Some(0.5),
+				pan: None,
+				params: vec![("volume_in".into(), 0.5)],
+			},
+			ClipAudioEffect {
+				sidechain_track: None,
+				type_id: "org.olivevideoeditor.Olive.volume".into(),
+				enabled: true,
+				volume: Some(1.25),
+				pan: None,
+				params: vec![("volume_in".into(), 1.25)],
+			},
+			ClipAudioEffect {
+				sidechain_track: None,
+				type_id: "org.olivevideoeditor.Olive.eq".into(),
+				enabled: false,
+				volume: None,
+				pan: None,
+				params: vec![("low_gain_db".into(), 3.0)],
+			},
+		],
+		..Default::default()
+	};
+	let window = cx.open_window(gpui_kit::size(px(640.0), px(4000.0)), |window, cx| {
+		AudioPropertiesContent::new(&mixed_chain, &[], window, cx)
+	});
+	let content = window.root(cx).unwrap();
+	let mut visual = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+	click(&mut visual, "clip-effect-enable-volume", true);
+	click(&mut visual, "clip-effect-enable-pan", true);
+	click(&mut visual, "clip-effect-enable-eq", true);
+	click(&mut visual, "clip-effect-param-eq-low_gain_db", false);
+	visual.simulate_keystrokes("6");
+	click(&mut visual, "clip-effect-enable-limiter", true);
+	assert_eq!(
+		visual.read(|cx| content.read(cx).clip_audio_commit(9, cx)),
+		Some(ClipAudioCommit {
+			clip: 9,
+			updates: vec![(3, vec![("low_gain_db".into(), 6.0)])],
+			enable_indices: vec![3],
+			removals: vec![0, 2],
+			final_len: 2,
+			additions: vec![(
+				"org.olivevideoeditor.Olive.limiter".into(),
+				vec![("ceiling_db".into(), -1.0), ("release_ms".into(), 50.0)],
+			)],
+			..Default::default()
+		})
+	);
+
+	// 3. When all instances of a type are bypassed, checking its section re-enables
+	//    only the first instance without removing or altering the second.
+	let two_bypassed = ClipAudioState {
+		gain: 1.0,
+		effects: vec![
+			ClipAudioEffect {
+				sidechain_track: None,
+				type_id: "org.olivevideoeditor.Olive.volume".into(),
+				enabled: false,
+				volume: Some(0.5),
+				pan: None,
+				params: vec![("volume_in".into(), 0.5)],
+			},
+			ClipAudioEffect {
+				sidechain_track: None,
+				type_id: "org.olivevideoeditor.Olive.volume".into(),
+				enabled: false,
+				volume: Some(1.5),
+				pan: None,
+				params: vec![("volume_in".into(), 1.5)],
+			},
+		],
+		..Default::default()
+	};
+	let window = cx.open_window(gpui_kit::size(px(640.0), px(4000.0)), |window, cx| {
+		AudioPropertiesContent::new(&two_bypassed, &[], window, cx)
+	});
+	let content = window.root(cx).unwrap();
+	let mut visual = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+	click(&mut visual, "clip-effect-enable-volume", true);
+	assert_eq!(
+		visual.read(|cx| content.read(cx).clip_audio_commit(11, cx)),
+		Some(ClipAudioCommit {
+			clip: 11,
+			enable_indices: vec![0],
+			final_len: 2,
+			..Default::default()
+		})
+	);
+}
