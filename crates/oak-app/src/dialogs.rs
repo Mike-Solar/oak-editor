@@ -928,6 +928,7 @@ impl<E: crate::oakui::engine::AppEngine> Render for ProjectPropertiesContent<E> 
 // ---------------------------------------------------------------------------
 mod about;
 mod audio;
+pub(crate) mod captions;
 mod export;
 mod keyboard;
 mod multicam;

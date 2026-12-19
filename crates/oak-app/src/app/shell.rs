@@ -42,6 +42,7 @@ pub(crate) mod modal_ids {
 	/// The speed/duration prompt (编辑 → 速度/持续时间 on the timeline).
 	pub const CLIP_SPEED: usize = 24;
 	/// Subtitle font/size/outline editor.
+	pub const CAPTIONS: usize = 27;
 	pub const SUBTITLE_PROPERTIES: usize = 25;
 	/// Per-clip audio gain/pan/fade + effect parameter editor.
 	pub const AUDIO_PROPERTIES: usize = 26;
@@ -176,6 +177,10 @@ pub(crate) enum ModalState<E: AppEngine> {
 		content: Entity<crate::dialogs::MulticamWizardContent<E>>,
 	},
 	/// Subtitle font/size/outline editor.
+	Captions {
+		modal: Entity<Modal>,
+		content: Entity<crate::dialogs::captions::Editor>,
+	},
 	SubtitleProperties {
 		modal: Entity<Modal>,
 		content: Entity<crate::dialogs::SubtitleStyleContent>,
@@ -233,6 +238,7 @@ impl<E: AppEngine> ModalState<E> {
 			| ModalState::SequenceProperties { modal, .. }
 			| ModalState::DropSequenceChoice { modal, .. }
 			| ModalState::MulticamWizard { modal, .. }
+			| ModalState::Captions { modal, .. }
 			| ModalState::SubtitleProperties { modal, .. }
 			| ModalState::AudioProperties { modal, .. }
 			| ModalState::EntryRename { modal, .. } => Some(modal.clone()),

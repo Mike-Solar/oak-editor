@@ -1,6 +1,65 @@
 use super::*;
 
 impl<E: AppEngine> OakApp<E> {
+	pub(crate) fn open_captions(&mut self, cx: &mut Context<Self>) {
+		if !matches!(self.modal, ModalState::None) {
+			return;
+		}
+		let e = self.engine.read(cx);
+		let seq = e.current_sequence_id().unwrap_or_default();
+		let result = e.captions();
+		let err = result.as_ref().err().cloned();
+		let doc = result.unwrap_or_default();
+		let frame = e.clock_frame(Monitor::Program, cx).0;
+		let selection = self
+			.timeline
+			.read(cx)
+			.selection()
+			.iter()
+			.next()
+			.map(|c| c.0);
+		let selected = self
+			.timeline
+			.read(cx)
+			.selected_tracks()
+			.iter()
+			.next()
+			.copied();
+		let target = selected.and_then(|index| {
+			(0..e.track_count())
+				.rev()
+				.filter(|&i| {
+					e.track(i)
+						.is_some_and(|t| t.kind() == crate::widgets::timeline::TrackKind::Subtitle)
+				})
+				.position(|i| i == index)
+		});
+		self.spawn_modal(cx, move |window, app| {
+			let content = app.new(|cx| {
+				let mut editor = crate::dialogs::captions::Editor::new(
+					seq, doc, selection, target, frame, window, cx,
+				);
+				if let Some(err) = err {
+					editor.error = err;
+					editor.unavailable = true
+				}
+				editor
+			});
+			let modal = app.new(|cx| {
+				Modal::new(
+					modal_ids::CAPTIONS,
+					ModalOptions::new(crate::i18n::tr("captions.title"), px(540.0))
+						.with_button(DialogButton::primary(crate::i18n::tr("dialog.ok")))
+						.with_button(DialogButton::cancel(crate::i18n::tr("dialog.cancel"))),
+					window,
+					cx,
+				)
+				.with_content(content.clone())
+			});
+			ModalState::Captions { modal, content }
+		});
+	}
+
 	/// Opens the proxy settings dialog (Tools > Proxy Settings; the C++
 	/// `ProxyDialog`): the global generation settings plus the footage
 	/// proxy list with Generate / Delete buttons.

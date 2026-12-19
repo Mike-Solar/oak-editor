@@ -1063,3 +1063,37 @@
 "inspector.context.disable": "Désactiver"
 "inspector.context.remove": "Retirer"
 "inspector.context.rename": "Renommer"
+
+"captions.title": "Pistes de sous-titres…"
+
+"captions.add": "Nouvelle piste de sous-titres"
+
+"captions.rename": "Changer le nom ou la langue"
+
+"captions.duplicate": "Dupliquer la piste"
+
+"captions.up": "Monter la piste"
+
+"captions.down": "Descendre la piste"
+
+"captions.isolate": "Isoler / rétablir la visibilité"
+
+"captions.remove": "Supprimer la piste"
+
+"captions.insert": "Ajouter un sous-titre"
+
+"captions.edit": "Modifier le sous-titre sélectionné"
+
+"captions.copy": "Copier le sous-titre sélectionné"
+
+"captions.confirm": "Supprimer la piste et tous ses sous-titres"
+
+"captions.name": "Nom de la piste"
+
+"captions.language": "Code de langue"
+
+"captions.text": "Texte du sous-titre"
+
+"captions.start": "Première image"
+
+"captions.end": "Image de fin (exclue)"

@@ -1061,3 +1061,37 @@
 "inspector.context.disable": "Disable"
 "inspector.context.remove": "Remove"
 "inspector.context.rename": "Rename"
+
+"captions.title": "Caption tracks…"
+
+"captions.add": "New subtitle track"
+
+"captions.rename": "Rename or change language"
+
+"captions.duplicate": "Duplicate track"
+
+"captions.up": "Move track up"
+
+"captions.down": "Move track down"
+
+"captions.isolate": "Isolate track / restore visibility"
+
+"captions.remove": "Delete track"
+
+"captions.insert": "Add subtitle"
+
+"captions.edit": "Edit selected subtitle"
+
+"captions.copy": "Copy selected subtitle"
+
+"captions.confirm": "Confirm deletion of this track and all its subtitles"
+
+"captions.name": "Track name"
+
+"captions.language": "Language tag (e.g. en, zh-Hans)"
+
+"captions.text": "Subtitle text"
+
+"captions.start": "First frame"
+
+"captions.end": "End frame (exclusive)"

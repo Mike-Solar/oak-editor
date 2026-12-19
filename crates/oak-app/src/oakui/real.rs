@@ -1309,6 +1309,7 @@ pub struct RealEngine {
 	last_snapshot_push: Option<std::time::Instant>,
 }
 
+mod captions;
 mod effect_time;
 impl RealEngine {
 	/// Render one tick's worth of audio at the program playhead and queue
@@ -3297,8 +3298,8 @@ impl RealEngine {
 	/// requested from the shared cache (asynchronously). Leaves `self.tracks`
 	/// empty when no project or sequence is open.
 	fn rebuild_timeline(&mut self) {
-		self.tracks.clear();
 		let (Some(project), Some(seq)) = (self.project_ref(), self.sequence) else {
+			self.tracks.clear();
 			return;
 		};
 		let tb = self.time_base();
@@ -3329,6 +3330,11 @@ impl RealEngine {
 					));
 				}
 			}
+		}
+		if let Err(err) = self.project_captions(&mut out) {
+			self.tracks.clear();
+			self.edit_error = Some(err);
+			return;
 		}
 		self.tracks = out;
 		// M12 P4: refresh the audio waveforms for the visible audio clips.
@@ -3492,6 +3498,13 @@ impl RealEngine {
 	/// Looks up the snapshot clip's block node by `ClipId` (the id IS the
 	/// block's stable identity).
 	fn clip_block(&self, id: ClipId) -> Option<NodeId> {
+		if self
+			.tracks
+			.iter()
+			.any(|t| t.kind == TrackKind::Subtitle && t.clips.iter().any(|c| c.id == id))
+		{
+			return None;
+		}
 		let block = graphops::id_of(id.0)?;
 		let project = self.project_ref()?;
 		matches!(
@@ -4250,6 +4263,11 @@ impl AppEngine for RealEngine {
 		let Some(track) = self.tracks.get(index) else {
 			return;
 		};
+		if track.kind == TrackKind::Subtitle && !track.clips.is_empty() {
+			self.edit_error = Some(crate::i18n::tr("captions.confirm").into());
+			cx.notify();
+			return;
+		}
 		let track_id = track.track;
 		let Some(project) = self.project.clone() else {
 			return;
@@ -5013,6 +5031,9 @@ impl AppEngine for RealEngine {
 	}
 
 	fn apply_timeline_event(&mut self, event: &TimelineEvent, cx: &mut Context<Self>) {
+		if self.caption_event(event, cx) {
+			return;
+		}
 		match event {
 			TimelineEvent::PlayheadChanged(frame) => {
 				let current = self.clock_frame(Monitor::Program, cx);
@@ -5331,7 +5352,7 @@ impl AppEngine for RealEngine {
 		let targets: Vec<NodeId> = self
 			.tracks
 			.iter()
-			.filter(|track| !track.locked)
+			.filter(|track| !track.locked && track.kind != TrackKind::Subtitle)
 			.flat_map(|track| {
 				track.clips.iter().filter_map(|clip| {
 					if clip.range.start.0 < frame.0 && frame.0 < clip.range.end.0 {
@@ -5450,7 +5471,22 @@ impl AppEngine for RealEngine {
 		self.apply_edit(result, "clear workarea", cx);
 	}
 
+	fn delete_captions(&mut self, clips: &[ClipId], cx: &mut Context<Self>) -> bool {
+		let Some(id) = clips.iter().find(|id| {
+			self.tracks
+				.iter()
+				.any(|t| t.kind == TrackKind::Subtitle && t.clips.iter().any(|c| c.id == **id))
+		}) else {
+			return false;
+		};
+		self.caption_edit(*id, clips, cx, |_, _, _, ids| {
+			Ok(quercus_engine_rs::captions::Edit::Delete(ids))
+		})
+	}
 	fn delete_clip(&mut self, clip: ClipId, ripple: bool, cx: &mut Context<Self>) {
+		if self.delete_captions(&[clip], cx) {
+			return;
+		}
 		let (Some(block), Some(project)) = (self.clip_block(clip), self.project.clone()) else {
 			return;
 		};
@@ -9083,6 +9119,117 @@ mod session_smoke_tests {
 				assert_eq!(e.captions().unwrap(), old);
 				e.redo(cx);
 				assert_eq!(e.captions().unwrap(), next);
+				let lanes = e
+					.tracks
+					.iter()
+					.enumerate()
+					.filter(|(_, t)| t.kind == TrackKind::Subtitle)
+					.map(|(i, t)| (i, t.clips[0].id))
+					.collect::<Vec<_>>();
+				let clip = lanes[0].1;
+				let drag = |at| TimelineEvent::ClipMoveRequested {
+					clip,
+					new_track: lanes[1].0,
+					new_start: Frame(at),
+				};
+				e.apply_timeline_event(&drag(7), cx);
+				assert_eq!(e.captions().unwrap(), next);
+				e.apply_timeline_event(&drag(350), cx);
+				assert_eq!(e.captions().unwrap().tracks[1].cues.len(), 2);
+				e.apply_timeline_event(
+					&TimelineEvent::ClipTrimRequested {
+						clip,
+						edge: TrimEdge::End,
+						new_frame: Frame(500),
+					},
+					cx,
+				);
+				assert_eq!(e.sequence_length().0, 500);
+				e.delete_captions(&[clip, lanes[1].1], cx);
+				assert!(e.captions().unwrap().tracks[1].cues.is_empty());
+				e.undo(cx);
+				assert_eq!(e.captions().unwrap().tracks[1].cues.len(), 2);
+				e.undo(cx);
+				e.undo(cx);
+				assert_eq!(e.captions().unwrap(), next);
+				let video = e
+					.tracks
+					.iter()
+					.position(|t| t.kind == TrackKind::Video)
+					.unwrap();
+				e.add_adjustment_layer(video, Frame(0), cx).unwrap();
+				e.request_frame(Monitor::Program, Frame(15), cx);
+				e.split_at_playhead(cx);
+				assert_eq!(e.tracks[video].clips.len(), 2);
+				assert_eq!(e.captions().unwrap(), next);
+				let audio = |e: &RealEngine| {
+					e.tracks
+						.iter()
+						.filter(|t| t.kind == TrackKind::Audio)
+						.map(|t| (t.track, t.muted, t.locked, t.clips.len()))
+						.collect::<Vec<_>>()
+				};
+				let original = audio(e);
+				let mut hidden = next.clone();
+				hidden.tracks.push(Track::new("Fourth", "es"));
+				hidden.tracks.push(Track::new("Fifth", "fr"));
+				hidden.tracks[0].visible = false;
+				hidden.tracks[1].locked = true;
+				e.replace_captions(seq, &next, &hidden, cx).unwrap();
+				let locked = e
+					.tracks
+					.iter()
+					.position(|t| t.kind == TrackKind::Subtitle && t.locked)
+					.unwrap();
+				e.apply_timeline_event(
+					&TimelineEvent::ClipMoveRequested {
+						clip,
+						new_track: locked,
+						new_start: Frame(350),
+					},
+					cx,
+				);
+				assert_eq!(e.captions().unwrap(), hidden);
+				let isolate = quercus_engine_rs::captions::Edit::Isolate(hidden.tracks[0].id);
+				let one = hidden.edited(isolate.clone()).unwrap();
+				e.replace_captions(seq, &hidden, &one, cx).unwrap();
+				e.set_selected_clips(vec![clip], cx);
+				assert_eq!(e.captions().unwrap(), one);
+				let project = quercus_engine_rs::node::Project::from_xml_bytes(
+					&e.project_ref().unwrap().to_xml_bytes().unwrap(),
+				)
+				.unwrap()
+				.0
+				.unwrap();
+				let id = project
+					.node_ids()
+					.into_iter()
+					.find(|&id| project.node_kind(id) == Some(NodeKind::Sequence))
+					.unwrap();
+				let reopened = EditorSession::from_project(project)
+					.unwrap()
+					.captions(id)
+					.unwrap();
+				assert_eq!(reopened.edited(isolate.clone()).unwrap(), hidden);
+				e.replace_captions(seq, &one, &one.edited(isolate).unwrap(), cx)
+					.unwrap();
+				assert_eq!(e.captions().unwrap(), hidden);
+				let mut dup = hidden
+					.edited(quercus_engine_rs::captions::Edit::Duplicate(
+						hidden.tracks[0].id,
+					))
+					.unwrap();
+				e.replace_captions(seq, &hidden, &dup, cx).unwrap();
+				let before = dup.clone();
+				dup.tracks[1].cues[0].text = "copy".into();
+				e.replace_captions(seq, &before, &dup, cx).unwrap();
+				e.undo(cx);
+				assert_eq!(e.captions().unwrap(), before);
+				e.redo(cx);
+				assert_eq!(e.captions().unwrap(), dup);
+				assert_eq!(dup.tracks[0].cues, hidden.tracks[0].cues);
+				assert_eq!(audio(e), original);
+				assert_eq!(e.tracks[video].clips.len(), 2);
 			})
 		});
 	}

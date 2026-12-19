@@ -117,7 +117,8 @@ define_actions! {
 	Revert { cpp: "revert", i18n: "menu.file.revert", keys: ["f12"], route: Global, menu_id: 1005 };
 	Import { cpp: "import", i18n: "menu.file.import_footage", keys: ["secondary-i"], route: Global, menu_id: 108 };
 	ImportSubtitles { cpp: "importsubtitles", i18n: "menu.file.import_subtitles", keys: [], route: Global, menu_id: 610 };
-	SubtitleProperties { cpp: "subtitleproperties", i18n: "menu.sequence.subtitle_properties", keys: [], route: Global, menu_id: 613 };
+	CaptionTracks { cpp:"captiontracks", i18n:"captions.title", keys:[], route:Global, menu_id:614 };
+ SubtitleProperties { cpp: "subtitleproperties", i18n: "menu.sequence.subtitle_properties", keys: [], route: Global, menu_id: 613 };
 	ExportSubtitles { cpp: "exportsubtitles", i18n: "menu.file.export_subtitles", keys: [], route: Global, menu_id: 611 };
 	Export { cpp: "export", i18n: "menu.file.export_media", keys: ["secondary-m"], route: Global, menu_id: 106 };
 	ProjectProperties { cpp: "projectproperties", i18n: "menu.file.project_properties", keys: ["shift-f10"], route: Global, menu_id: 1006 };

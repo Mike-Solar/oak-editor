@@ -5398,3 +5398,38 @@ async fn ofx_program_viewer_tracks_retained_dock_panel(cx: &mut TestAppContext) 
 		});
 	}
 }
+
+#[gpui_kit::test]
+async fn native_captions_menu_commits_to_real_timeline(cx: &mut TestAppContext) {
+	let _guard = crate::oakui::graphops::test_lock();
+	cx.update(|cx| {
+		gpui_kit::init(cx);
+		cx.init_colors()
+	});
+	let window = cx.open_window(size(px(1600.), px(900.)), |w, cx| {
+		OakApp::<crate::oakui::RealEngine>::new(w, None, cx)
+	});
+	cx.run_until_parked();
+	let root = window.root(cx).unwrap();
+	cx.update(|app| {
+		root.update(app, |shell, cx| {
+			shell.close_modal(cx);
+			shell.engine.update(cx, |e, cx| e.new_project(cx));
+			shell.dispatch_action_id(crate::actions::ActionId::CaptionTracks, cx);
+		})
+	});
+	cx.run_until_parked();
+	cx.update(|app| {
+		root.update(app, |shell, cx| {
+			assert!(matches!(shell.modal, ModalState::Captions { .. }));
+			shell.on_modal(
+				&ModalEvent::ButtonClicked {
+					control: modal_ids::CAPTIONS,
+					button: 0,
+				},
+				cx,
+			);
+			assert_eq!(shell.engine.read(cx).captions().unwrap().tracks.len(), 1);
+		})
+	});
+}

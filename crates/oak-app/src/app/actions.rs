@@ -280,6 +280,7 @@ impl<E: AppEngine> OakApp<E> {
 			A::ProxySettings => self.open_proxy_dialog(cx),
 			A::ProjectProperties => self.open_project_properties(cx),
 			A::MulticamWizard => self.open_multicam_wizard(cx),
+			A::CaptionTracks => self.open_captions(cx),
 			A::SubtitleProperties => self.open_subtitle_properties(cx),
 			A::AudioProperties => self.open_audio_properties(cx),
 			A::NewSequence => self.open_new_sequence(cx),
@@ -407,6 +408,9 @@ impl<E: AppEngine> OakApp<E> {
 			self.timeline.read(cx).selection().iter().copied().collect();
 		if ids.is_empty() {
 			println!("[timeline] delete: nothing selected");
+			return;
+		}
+		if self.engine.update(cx, |e, cx| e.delete_captions(&ids, cx)) {
 			return;
 		}
 		for id in ids {

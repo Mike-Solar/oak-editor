@@ -967,6 +967,9 @@ pub trait AppEngine:
 
 	/// Deletes the clip with `clip` id, rippling following content left when
 	/// `ripple` is set.
+	fn delete_captions(&mut self, _clips: &[ClipId], _cx: &mut Context<Self>) -> bool {
+		false
+	}
 	fn delete_clip(&mut self, clip: ClipId, ripple: bool, cx: &mut Context<Self>);
 
 	/// Copy the selected clips to the engine clipboard (C++ Copy).
@@ -2362,3 +2365,8 @@ pub struct ExportSession {
 
 #[cfg(test)]
 mod tests;
+
+/// UUID v4 low halves carry the variant bit above ordinary graph generations.
+pub(crate) fn caption_key(id: quercus_engine_rs::captions::Id) -> u64 {
+	id.as_u128() as u64
+}

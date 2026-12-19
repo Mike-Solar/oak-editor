@@ -20,7 +20,7 @@ impl<V: gpui_kit::Render> gpui_kit::Render for TestHost<V> {
 
 /// Opens a window hosting the content built by `build`, returning the
 /// window handle and the content entity.
-fn windowed_content<V: gpui_kit::Render>(
+pub(super) fn windowed_content<V: gpui_kit::Render>(
 	cx: &mut gpui_kit::TestAppContext,
 	build: impl FnOnce(&mut gpui_kit::Window, &mut gpui_kit::Context<V>) -> V,
 ) -> (gpui_kit::AnyWindowHandle, gpui_kit::Entity<V>) {
@@ -43,7 +43,7 @@ fn windowed_content<V: gpui_kit::Render>(
 
 /// Runs `f` against the content inside its window (the windowed setters
 /// need `&mut Window`).
-fn update_content<V: gpui_kit::Render>(
+pub(super) fn update_content<V: gpui_kit::Render>(
 	cx: &mut gpui_kit::TestAppContext,
 	window: gpui_kit::AnyWindowHandle,
 	content: &gpui_kit::Entity<V>,

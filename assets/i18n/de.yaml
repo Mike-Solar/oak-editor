@@ -1063,3 +1063,37 @@
 "inspector.context.disable": "Deaktivieren"
 "inspector.context.remove": "Entfernen"
 "inspector.context.rename": "Umbenennen"
+
+"captions.title": "Untertitelspuren…"
+
+"captions.add": "Neue Untertitelspur"
+
+"captions.rename": "Name oder Sprache ändern"
+
+"captions.duplicate": "Spur duplizieren"
+
+"captions.up": "Nach oben"
+
+"captions.down": "Nach unten"
+
+"captions.isolate": "Isolieren / Sichtbarkeit wiederherstellen"
+
+"captions.remove": "Spur löschen"
+
+"captions.insert": "Untertitel hinzufügen"
+
+"captions.edit": "Auswahl bearbeiten"
+
+"captions.copy": "Auswahl kopieren"
+
+"captions.confirm": "Spur mit allen Untertiteln löschen"
+
+"captions.name": "Spurname"
+
+"captions.language": "Sprachcode"
+
+"captions.text": "Untertiteltext"
+
+"captions.start": "Erstes Bild"
+
+"captions.end": "Endbild (exklusiv)"

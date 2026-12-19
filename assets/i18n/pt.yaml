@@ -1063,3 +1063,37 @@
 "inspector.context.disable": "Desativar"
 "inspector.context.remove": "Remover"
 "inspector.context.rename": "Renomear"
+
+"captions.title": "Faixas de legendas…"
+
+"captions.add": "Nova faixa de legendas"
+
+"captions.rename": "Alterar nome ou idioma"
+
+"captions.duplicate": "Duplicar faixa"
+
+"captions.up": "Subir faixa"
+
+"captions.down": "Descer faixa"
+
+"captions.isolate": "Isolar / restaurar visibilidade"
+
+"captions.remove": "Excluir faixa"
+
+"captions.insert": "Adicionar legenda"
+
+"captions.edit": "Editar legenda selecionada"
+
+"captions.copy": "Copiar legenda selecionada"
+
+"captions.confirm": "Excluir a faixa e suas legendas"
+
+"captions.name": "Nome da faixa"
+
+"captions.language": "Código de idioma"
+
+"captions.text": "Texto da legenda"
+
+"captions.start": "Quadro inicial"
+
+"captions.end": "Quadro final (exclusivo)"

@@ -1063,3 +1063,37 @@
 "inspector.context.disable": "無効にする"
 "inspector.context.remove": "削除"
 "inspector.context.rename": "名前を変更"
+
+"captions.title": "字幕トラック…"
+
+"captions.add": "字幕トラックを追加"
+
+"captions.rename": "名前または言語を変更"
+
+"captions.duplicate": "トラックを複製"
+
+"captions.up": "上へ移動"
+
+"captions.down": "下へ移動"
+
+"captions.isolate": "単独表示 / 表示を復元"
+
+"captions.remove": "トラックを削除"
+
+"captions.insert": "字幕を追加"
+
+"captions.edit": "選択した字幕を編集"
+
+"captions.copy": "選択した字幕をコピー"
+
+"captions.confirm": "トラックと字幕をすべて削除"
+
+"captions.name": "トラック名"
+
+"captions.language": "言語タグ"
+
+"captions.text": "字幕テキスト"
+
+"captions.start": "開始フレーム"
+
+"captions.end": "終了フレーム（含まない）"

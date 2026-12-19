@@ -465,6 +465,26 @@ impl<E: AppEngine> OakApp<E> {
 						}
 					}
 				}
+				modal_ids::CAPTIONS => {
+					if let ModalState::Captions { content, .. } = &self.modal {
+						let content = content.clone();
+						if *button != 0 {
+							self.close_modal(cx);
+							return;
+						}
+						let result = content.read(cx).edit(cx).and_then(|(seq, before, after)| {
+							self.engine
+								.update(cx, |e, cx| e.replace_captions(seq, &before, &after, cx))
+						});
+						match result {
+							Ok(()) => self.close_modal(cx),
+							Err(err) => content.update(cx, |dialog, cx| {
+								dialog.error = err;
+								cx.notify()
+							}),
+						}
+					}
+				}
 				modal_ids::SUBTITLE_PROPERTIES => {
 					if let ModalState::SubtitleProperties { content, .. } = &self.modal {
 						let content = content.clone();

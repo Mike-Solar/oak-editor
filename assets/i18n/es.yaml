@@ -1063,3 +1063,37 @@
 "inspector.context.disable": "Desactivar"
 "inspector.context.remove": "Quitar"
 "inspector.context.rename": "Cambiar nombre"
+
+"captions.title": "Pistas de subtítulos…"
+
+"captions.add": "Nueva pista de subtítulos"
+
+"captions.rename": "Cambiar nombre o idioma"
+
+"captions.duplicate": "Duplicar pista"
+
+"captions.up": "Subir pista"
+
+"captions.down": "Bajar pista"
+
+"captions.isolate": "Aislar / restaurar visibilidad"
+
+"captions.remove": "Eliminar pista"
+
+"captions.insert": "Añadir subtítulo"
+
+"captions.edit": "Editar subtítulo seleccionado"
+
+"captions.copy": "Copiar subtítulo seleccionado"
+
+"captions.confirm": "Eliminar la pista con todos sus subtítulos"
+
+"captions.name": "Nombre de pista"
+
+"captions.language": "Código de idioma"
+
+"captions.text": "Texto del subtítulo"
+
+"captions.start": "Fotograma inicial"
+
+"captions.end": "Fotograma final (excluido)"

@@ -1063,3 +1063,37 @@
 "inspector.context.disable": "Отключить"
 "inspector.context.remove": "Удалить"
 "inspector.context.rename": "Переименовать"
+
+"captions.title": "Дорожки субтитров…"
+
+"captions.add": "Новая дорожка субтитров"
+
+"captions.rename": "Изменить имя или язык"
+
+"captions.duplicate": "Дублировать дорожку"
+
+"captions.up": "Переместить вверх"
+
+"captions.down": "Переместить вниз"
+
+"captions.isolate": "Изолировать / восстановить видимость"
+
+"captions.remove": "Удалить дорожку"
+
+"captions.insert": "Добавить субтитр"
+
+"captions.edit": "Изменить выбранный субтитр"
+
+"captions.copy": "Копировать выбранный субтитр"
+
+"captions.confirm": "Удалить дорожку со всеми субтитрами"
+
+"captions.name": "Имя дорожки"
+
+"captions.language": "Код языка"
+
+"captions.text": "Текст субтитра"
+
+"captions.start": "Первый кадр"
+
+"captions.end": "Конечный кадр (не включая)"

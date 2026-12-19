@@ -1061,3 +1061,37 @@
 "inspector.context.disable": "禁用"
 "inspector.context.remove": "移除"
 "inspector.context.rename": "重命名"
+
+"captions.title": "字幕轨道…"
+
+"captions.add": "新建字幕轨道"
+
+"captions.rename": "重命名或更改语言"
+
+"captions.duplicate": "复制轨道"
+
+"captions.up": "上移轨道"
+
+"captions.down": "下移轨道"
+
+"captions.isolate": "独显轨道 / 恢复显隐"
+
+"captions.remove": "删除轨道"
+
+"captions.insert": "添加字幕"
+
+"captions.edit": "编辑所选字幕"
+
+"captions.copy": "复制所选字幕"
+
+"captions.confirm": "确认删除此轨道及其全部字幕"
+
+"captions.name": "轨道名称"
+
+"captions.language": "语言标签（例如 en、zh-Hans）"
+
+"captions.text": "字幕内容"
+
+"captions.start": "起始帧"
+
+"captions.end": "结束帧（不含）"
