@@ -1,0 +1,17 @@
+# Local side-by-side NativeAOT preview, assembled by arch.sh.
+pkgname=oak-editor-nativeaot
+pkgver=@VERSION@
+pkgrel=1
+pkgdesc='Oak Video Editor (experimental NativeAOT Wayland build)'
+arch=('x86_64')
+url='https://github.com/OakVideoEditorCommunity/oak-editor'
+license=('GPL-3.0-or-later')
+options=('!debug' '!strip')
+depends=('glibc' 'libgcc' 'libstdc++' 'alsa-lib' 'libpipewire' 'libx11'
+         'sndio' 'bzip2' 'numactl' 'libva' 'libvdpau' 'libdrm' 'libplacebo'
+         'libxkbcommon' 'libglvnd' 'vulkan-icd-loader' 'wayland' 'icu'
+         'fontconfig' 'freetype2' 'xz' 'zlib' 'dbus')
+optdepends=('ffmpeg: proxy creation' 'xdg-desktop-portal: file selection')
+package() {
+    cp -a "$startdir/payload/usr" "$pkgdir/"
+}

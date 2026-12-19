@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# Verify our own local build without installing it or exposing the .NET SDK.
+set -euo pipefail
+package=$(realpath "${1:?Arch preview package}")
+media=$(realpath "${2:?test video from Oak.SdkTests/verify.sh}")
+cd "$(dirname "$0")"
+work=$(mktemp -d /var/tmp/oak-package.XXXXXXXX)
+trap 'rm -rf -- "$work"' EXIT
+root="$work/root"
+mkdir -p "$root" "$work/editor/artifacts" "$work/home"
+bsdtar -xf "$package" -C "$root"
+app=oak-editor-nativeaot
+bin="$root/usr/lib/$app"
+test "$(realpath "$root/usr/bin/$app")" = "$bin/Oak.Editor"
+test -z "$(find "$root/usr" -type f \( -iname '*.dll' -o -iname '*.pdb' -o -iname '*.dbg' -o -iname '*.runtimeconfig.json' \) -print -quit)"
+test -z "$(find "$root/usr/bin" -mindepth 1 ! -name "$app" -print -quit)"
+cp "$media" "$(dirname "$media")/other.mkv" "$(dirname "$media")/tone.mkv" "$work/"
+media="$work/$(basename "$media")"
+cp ../Oak.Editor/smoke.sh "$work/editor/"
+cp ../test-bus.conf "$work/"
+unset LD_LIBRARY_PATH DOTNET_ROOT DOTNET_CLI_HOME NUGET_PACKAGES
+unset OAK_CLOSE_STRESS OAK_LAYOUT_CAPTURE OAK_TEST_OFX OAK_TEST_OVERLAY OAK_TEST_OUTPUT
+export HOME="$work/home" QUERCUS_LIB="$bin" TMPDIR="$work"
+bwrap --die-with-parent --unshare-net --ro-bind / / --dev-bind /dev /dev \
+    --proc /proc --bind "$work" "$work" --tmpfs /usr/share/dotnet --tmpfs /home --tmpfs /tmp \
+    --chdir "$work/editor" -- /bin/bash -ec '
+        if command -v dotnet; then exit 1; fi
+        bash smoke.sh "$1" "$2"
+    ' _ "$media" "$root/usr/bin/$app"
+echo ARCH_PREVIEW_OK

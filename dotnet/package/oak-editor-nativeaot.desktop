@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Oak Editor (NativeAOT Preview)
+Name[zh_CN]=Oak 编辑器（NativeAOT 预览版）
+Comment=Experimental video editor for Wayland
+Exec=oak-editor-nativeaot
+TryExec=oak-editor-nativeaot
+Icon=oak-editor-nativeaot
+Terminal=false
+Categories=AudioVideo;Video;AudioVideoEditing;

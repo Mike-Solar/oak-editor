@@ -1,0 +1,17 @@
+# Arch Linux x86_64 并行预览
+
+此脚本只打本地测试包。使用静态 FFmpeg 构建的 Quercus 迁移 SDK，先按迁移计划运行 `Oak.SdkTests/verify.sh` 和 `Oak.Editor/publish.sh`，保留同一次发布的 obj、NuGet 缓存和调试符号。需要 makepkg、desktop-file-utils、binutils、bubblewrap、KWin、Vulkan 驱动和测试所需的 FFmpeg。
+
+在 dotnet 目录运行以下命令。将 AVALONIA_LICENSE 指向 WaylandBackend/prepare.sh 固定版本的源码许可证。
+
+```bash
+export AVALONIA_LICENSE=/path/to/Avalonia/licence.md
+out=$(mktemp -d /var/tmp/oak-preview.XXXXXXXX)
+./package/arch.sh Oak.Editor "$out"
+(cd "$out" && sha256sum -c *.sha256)
+./package/test-arch.sh "$out"/*.pkg.tar.zst 'Oak.SdkTests/artifacts/解码 🎬.mkv'
+```
+
+独立包名和启动命令均为 `oak-editor-nativeaot`。使用 Wayland，恢复目录为 `$XDG_DATA_HOME/oak-nativeaot/recovery`，未设置 XDG_DATA_HOME 时使用用户本地数据目录。程序不注册文件关联。旧版和预览版之间用 OVE 副本交换工程，并保留各自的数据库备份。预览包不含共享 .NET 运行时和 SDK，调试符号保留在构建目录中。
+
+仅对自己刚构建的可信包运行测试。测试将包解压到临时目录，在无网络、隐藏 /home 和系统 .NET 目录的环境中用独立 KWin 运行窗口回归。主机仍提供系统库和图形驱动。此流程不调用安装或卸载命令。发布前仍需验证干净系统安装、升级、回退、依赖许可证清单和发行签名。
