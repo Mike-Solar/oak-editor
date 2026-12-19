@@ -16,3 +16,8 @@ install -m 755 "$lib" artifacts/aot/libquercus_engine.so
 install -m 755 "$QUERCUS_LIB/quercus-worker" artifacts/aot/quercus-worker
 ../Oak.WaylandProbe/build-gpu.sh
 install -m 755 ../Oak.WaylandProbe/artifacts/aot/liboakgpu.so artifacts/aot/liboakgpu.so
+if [[ -n ${OAK_OPP_READER:-} ]]; then
+    install -m 755 "$OAK_OPP_READER" artifacts/aot/oak-opp-reader
+else
+    rm -f artifacts/aot/oak-opp-reader
+fi

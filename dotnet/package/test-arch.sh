@@ -17,6 +17,12 @@ test -z "$(find "$root/usr/bin" -mindepth 1 ! -name "$app" -print -quit)"
 cp "$media" "$(dirname "$media")/other.mkv" "$(dirname "$media")/tone.mkv" "$work/"
 media="$work/$(basename "$media")"
 cp ../Oak.Editor/smoke.sh "$work/editor/"
+if [[ -x "$bin/oak-opp-reader" ]]; then
+    cp ../Oak.Editor/read-plugin.py "$work/editor/"
+    export OAK_TEST_OPP=1
+else
+    unset OAK_TEST_OPP
+fi
 cp ../test-bus.conf "$work/"
 unset LD_LIBRARY_PATH DOTNET_ROOT DOTNET_CLI_HOME NUGET_PACKAGES
 unset OAK_CLOSE_STRESS OAK_LAYOUT_CAPTURE OAK_TEST_OFX OAK_TEST_OVERLAY OAK_TEST_OUTPUT

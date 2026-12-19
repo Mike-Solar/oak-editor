@@ -4,7 +4,7 @@ namespace Oak.Application;
 
 /// <summary>One active document per process until Quercus has per-project history.
 /// Takes ownership of the supplied session, including on initialization failure.</summary>
-public sealed class ProjectDocument : IDisposable
+public sealed partial class ProjectDocument : IDisposable
 {
     private readonly EditorSession session;
     private readonly RecoveryJournal journal;

@@ -17,7 +17,9 @@ usr="$work/payload/usr"
 app=oak-editor-nativeaot
 bin="$usr/lib/$app"
 licenses="$usr/share/licenses/$app"
-for name in Oak.Editor quercus-worker liboakgpu.so libquercus_engine.so libHarfBuzzSharp.so libSkiaSharp.so; do
+files=(Oak.Editor quercus-worker liboakgpu.so libquercus_engine.so libHarfBuzzSharp.so libSkiaSharp.so)
+if [[ -x "$aot/oak-opp-reader" ]]; then files+=(oak-opp-reader); fi
+for name in "${files[@]}"; do
     install -Dm755 "$aot/$name" "$bin/$name"
     readelf -h "$bin/$name" | grep -F 'Advanced Micro Devices X86-64' >/dev/null
     libraries=$(env -u LD_LIBRARY_PATH ldd "$bin/$name")

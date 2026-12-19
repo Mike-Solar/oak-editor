@@ -14,9 +14,17 @@ using Quercus;
 internal sealed class App : Avalonia.Application
 {
     private static Workspace? workspace;
+    private static string? readManifest;
 
     public static int Main(string[] args)
     {
+        try
+        {
+            var options = EditorOptions.Parse(args);
+            readManifest = options.ReadManifest;
+            args = options.Remaining;
+        }
+        catch (ArgumentException ex) { Console.Error.WriteLine(ex.Message); return 64; }
         var wayland = new WaylandPlatformOptions();
         int result;
         bool stopped;
@@ -60,7 +68,7 @@ internal sealed class App : Avalonia.Application
             base.OnFrameworkInitializationCompleted();
             return;
         }
-        var window = new Workspace();
+        var window = new Workspace { ExtensionManifest = readManifest };
         workspace = window;
         desktop.MainWindow = window;
         if (desktop.Args is ["--smoke", var media])
@@ -76,6 +84,7 @@ internal sealed class App : Avalonia.Application
                     else if (media == "cameras") await window.VerifyCameras();
                     else if (media == "captions") await window.VerifyCaptions();
                     else if (media == "tracks") await window.VerifyTracks();
+                    else if (media == "extension") await window.VerifyExtension();
                     else if (media == "exchange") await window.VerifyExchange();
                     else if (media == "export") await window.VerifyExport();
                     else if (media == "ofx") await window.VerifyOpenFx();
@@ -228,7 +237,7 @@ internal sealed partial class Workspace : Window
         pluginTimer.Stop();
         windowClosed = true;
         camerasVisible = false;
-        return shutdown.Stop(() => proxyCancel?.Cancel(), timer.Stop,
+        return shutdown.Stop(StopExtension, stopReader.Dispose, () => proxyCancel?.Cancel(), timer.Stop,
             () => timeline?.Thumbnails.Stop(), () => timeline?.Waves.Stop(),
             ResetCameras, transport.Dispose, sourceViewer.Clear, sequenceViewer.Clear,
             ReleaseLibrary, () => document?.Dispose());
@@ -309,6 +318,7 @@ internal sealed partial class Workspace : Window
         status.Text = Labels.WorkingCopy;
         Refresh();
         timer.Start();
+        if (ExtensionManifest != null) Try(() => StartExtension(ExtensionManifest));
         if (EditorSession.OpenFxEnabled)
         {
             pluginTimer.Tick += (_, _) => Try(() =>

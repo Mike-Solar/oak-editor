@@ -315,3 +315,11 @@ SDK 测试在目标序列前移除一个效果，创建空槽，再导出带字�
 使用 Quercus `dab26be` 或更新的兼容版本。欢迎页可打开本地 OTIO 或 FCPXML 的工作副本。文件菜单可以导出根目录序列的基础音视频剪辑。目标必须是新文件，Esc 取消。导出不改变恢复日志和未保存状态。请另存 OVE 保留完整工程，交换格式不保证效果、字幕、链接关系、转场、变速或嵌套序列。本地文件 URI 和相对路径按交换文件所在目录解析。缺失素材保留为离线引用。OTIO 的画幅使用自定义元数据 `quercus.canvas`，其他软件可能忽略此字段。
 
 验证包含两种格式的 C ABI 往返、片头空白、媒体入点、帧率、画幅、逐像素预览对比、静音段和有效混音。重新编码 MP4 后独立解码，逐帧检查切点。窗口测试通过打开入口导入并分别导出。尚未在 Final Cut Pro 等外部剪辑器中验证。
+
+### M6 只读 OPP/1 扩展
+
+`cargo build --locked --release -p oak-extensions --bin oak-opp-reader` 构建外部宿主。将 `OAK_OPP_READER` 设为该二进制的绝对路径后执行 `dotnet/Oak.Editor/publish.sh`，并用 `OAK_TEST_OPP=1` 跑窗口测试和覆盖率测试。Arch 预览脚本在发布目录含宿主时一并打包。
+
+在 Wayland 下运行 `Oak.Editor --opp-read /absolute/path/plugin.toml`，创建或打开工程后才启动指定插件。默认不启动。仅对信任的本地程序使用，插件拥有当前用户的系统权限。扩展进程复用 Rust 宿主的清单验证、握手、心跳和重启机制。C# 按 OPP/1 返回当前工程、素材和时间线快照。工作副本的工程路径为空，授予 media.read 会暴露素材路径。
+
+已接入 project.get_info、media.list_footage 和 timeline.get_structure。每次握手重新协商只读权限。未接入扩展写操作、主动事件推送、面板或共享内存。回归用独立 Python 插件校验跨进程查询、媒体引用、错误响应、重启后权限缩减、心跳和正常退出。插件测试和安装包验证需要 /usr/bin/python3。

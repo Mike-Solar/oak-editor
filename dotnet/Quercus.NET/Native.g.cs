@@ -706,6 +706,10 @@ internal static unsafe partial class Native
     internal static partial int tracklist_track_count(ProjectHandle project, ulong id);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_tracklist_track_at")]
     internal static partial ulong tracklist_track_at(ProjectHandle project, ulong id, int index);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_project_name")]
+    internal static partial int project_name(ProjectHandle project, byte* buf, nuint buf_len);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_block_enabled")]
+    internal static partial byte block_enabled(ProjectHandle project, ulong id);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_block_length")]
     internal static partial Rational block_length(ProjectHandle project, ulong id);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_block_media_in")]

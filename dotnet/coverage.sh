@@ -25,6 +25,7 @@ dotnet build Oak.UnitTests -c Release --no-restore
 dotnet build Oak.SdkTests -c Release -r linux-x64 --no-restore
 dotnet build Oak.Editor -c Release -r linux-x64 -p:Src="$Src" --no-restore
 install -m 755 Oak.Editor/artifacts/aot/liboakgpu.so "Oak.Editor/$bin/"
+if [[ ${OAK_TEST_OPP:-} == 1 ]]; then install -m 755 "${OAK_OPP_READER:?Missing extension broker}" "Oak.Editor/$bin/"; fi
 previous=()
 measure() {
     local name=$1 assembly=$2 target=$3 args=$4

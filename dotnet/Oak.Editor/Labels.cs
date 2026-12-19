@@ -4,6 +4,7 @@ internal static class Labels
 {
     private static bool Chinese => CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "zh";
 
+    public static string ExtensionStopped => Chinese ? "扩展宿主已停止" : "Extension host stopped";
     public static string TimelineExport => Chinese ? "导出剪辑时间线（不含效果和字幕）" : "Export cuts (no effects or captions)";
     public static string ExchangeNotice => Chinese ? "仅交换基础剪辑。请另存 OVE 保留完整工程。" : "Basic cuts only. Save an OVE copy to keep the full project.";
     public static string ExchangeBusy => Chinese ? "正在交换时间线，按 Esc 取消" : "Transferring timelines · Esc to cancel";

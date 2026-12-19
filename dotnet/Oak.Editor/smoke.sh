@@ -47,6 +47,24 @@ test -S "$runtime/$WAYLAND_DISPLAY"
 export OAK_CAMERA_LEFT="$1" OAK_CAMERA_RIGHT="$(dirname "$1")/other.mkv"
 export OAK_LINKED_MEDIA="$(dirname "$1")/tone.mkv"
 cases=(welcome "$1" recover library cameras captions captions-zh tracks export exchange)
+if [[ ${OAK_TEST_OPP:-} == 1 ]]; then
+    cases+=(extension)
+    export OAK_TEST_MANIFEST="$runtime/plugin.toml"
+    cp read-plugin.py "$runtime/"
+    cat >"$OAK_TEST_MANIFEST" <<MANIFEST
+id = "org.oak.reader-test"
+name = "test"
+version = "1"
+api = 1
+capabilities = ["project.read", "timeline.read", "media.read", "timeline.edit"]
+[process]
+command = ["/usr/bin/python3", "read-plugin.py"]
+env_passthrough = ["OAK_LINKED_MEDIA"]
+[restart]
+max = 1
+backoff_ms = 100
+MANIFEST
+fi
 if [[ -n ${OAK_TEST_OFX:-} ]]; then cases+=(ofx); fi
 if [[ ${OAK_CLOSE_STRESS:-} == 1 ]]; then
     # Close with outstanding seeks, camera planes and timeline data.
@@ -62,7 +80,9 @@ for input in "${cases[@]}"; do
     if [[ $input == recover || $input == cameras ]]; then language=zh_CN.UTF-8; fi
     toolpath=/nonexistent
     if [[ $input == tracks ]]; then toolpath="$runtime/proxy-tools"; fi
-    timeout 25 env LC_ALL="$language" PATH="$toolpath" DOTNET_ROOT=/nonexistent "$editor" --smoke "$input" >artifacts/editor.log 2>&1 || { tail -30 artifacts/editor.log; exit 1; }
+    extra=()
+    if [[ $input == extension ]]; then extra=(--opp-read "$OAK_TEST_MANIFEST"); fi
+    timeout 25 env LC_ALL="$language" PATH="$toolpath" DOTNET_ROOT=/nonexistent "$editor" --smoke "$input" "${extra[@]}" >artifacts/editor.log 2>&1 || { tail -30 artifacts/editor.log; exit 1; }
     grep -x "UI_LANG=${language:0:2}" artifacts/editor.log
     if [[ "$input" == "$1" ]]; then
         if [[ -n ${OAK_LAYOUT_CAPTURE:-} ]]; then python3 check-layout.py "$OAK_LAYOUT_CAPTURE"; fi
@@ -74,6 +94,7 @@ for input in "${cases[@]}"; do
     if [[ $input == captions ]]; then grep -x CAPTIONS_OK artifacts/editor.log; fi
     if [[ $input == export ]]; then grep -x EXPORT_UI_OK artifacts/editor.log; fi
     if [[ $input == exchange ]]; then grep -x EXCHANGE_UI_OK artifacts/editor.log; fi
+    if [[ $input == extension ]]; then grep -x EXTENSION_OK artifacts/editor.log; fi
     if [[ $input == ofx ]]; then grep -x OPENFX_UI_OK artifacts/editor.log; fi
     if [[ $input == ofx && ${OAK_TEST_OVERLAY:-} == 1 ]]; then grep -x OVERLAY_UI_OK artifacts/editor.log; fi
     if [[ $input == tracks ]]; then grep -x AUDIO_PANEL_OK artifacts/editor.log; grep -x PROXY_CONTROLS_OK artifacts/editor.log; grep -x TRACKS_OK artifacts/editor.log; fi

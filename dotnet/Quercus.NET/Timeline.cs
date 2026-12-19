@@ -4,6 +4,9 @@ public enum TrackMedia { Video, Audio, Subtitle }
 public enum TrackSwitch { Locked, Muted, Solo }
 public sealed record TimelineBlock(ulong Id, string Name, Rational Start, Rational End, bool IsClip)
 {
+    public ulong? FootageId { get; init; }
+    public Rational MediaIn { get; init; }
+    public bool Enabled { get; init; }
     public VideoSource? Video { get; init; }
     public AudioSource? Audio { get; init; }
     internal bool Spans(Rational point) => IsClip &&
@@ -15,6 +18,15 @@ public sealed record TimelineTrack(ulong Id, TrackMedia Media, int Index, IReadO
 
 public sealed unsafe partial class EditorSession
 {
+    public string ProjectName
+    {
+        get
+        {
+            CheckAccess();
+            return GraphText((p, n) => Native.project_name(project, p, n));
+        }
+    }
+
     /// <summary>Snapshot the live tracks in list order, leaving gaps as empty time.</summary>
     public IReadOnlyList<TimelineTrack> Tracks(ulong sequence)
     {
@@ -62,7 +74,12 @@ public sealed unsafe partial class EditorSession
                                 Native.block_speed(project, block), Native.block_reversed(project, block) != 0);
                         }
                     }
-                    blocks.Add(new(block, name, start, end, type == 5) { Audio = audio, Video = video });
+                    blocks.Add(new(block, name, start, end, type == 5) {
+                        Audio = audio, Video = video,
+                        MediaIn = Native.block_media_in(project, block),
+                        Enabled = Native.block_enabled(project, block) != 0,
+                        FootageId = Native.node_id_is_valid(footage) != 0 ? footage : null
+                    });
                 }
                 tracks.Add(new(track, (TrackMedia)kind, j, blocks, Native.track_locked(project, track) != 0,
                     Native.track_muted(project, track) != 0, Native.track_solo(project, track) != 0));

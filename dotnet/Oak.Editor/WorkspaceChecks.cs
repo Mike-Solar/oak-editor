@@ -1248,6 +1248,36 @@ internal sealed partial class Workspace
 
 internal sealed partial class Workspace
 {
+    internal async Task VerifyExtension()
+    {
+        Console.WriteLine($"UI_LANG={System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName}");
+        // Fill a real pipe whose reader is not consuming input. Stop while the write is pending.
+        using (var child = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("/usr/bin/sleep", "0.4")
+            { UseShellExecute = false, RedirectStandardInput = true })!)
+        {
+            using var stop = new CancellationTokenSource();
+            var write = child.StandardInput.BaseStream.WriteAsync(new byte[4 * 1024 * 1024], stop.Token);
+            if (write.IsCompleted) throw new Exception("Expected backpressure");
+            stop.Cancel();
+            Reap(child);
+            try { await write; throw new Exception("Unexpected write success"); }
+            catch (Exception ex) when (ex is OperationCanceledException or IOException or ObjectDisposedException) { }
+        }
+        SendKey(this, Key.N);
+        width.Text = "640";
+        height.Text = "360";
+        Create();
+        FileAction(Operation.Import, Environment.GetEnvironmentVariable("OAK_LINKED_MEDIA")!);
+        AppendMedia(document.Sources.Single());
+        string manifest = ExtensionManifest ?? throw new Exception("Missing CLI option");
+        string marker = Path.Combine(Path.GetDirectoryName(manifest)!, "queried");
+        for (int i = 0; i < 180 && !File.Exists(marker) && reader != null; i++) await Task.Delay(50);
+        if (!File.Exists(marker)) throw new Exception($"Extension query failed {status.Text}");
+        Close();
+        if (!File.Exists(marker + ".stopped")) throw new Exception("Missing shutdown");
+        Console.WriteLine("EXTENSION_OK");
+    }
+
     internal async Task VerifyExchange()
     {
         Console.WriteLine($"UI_LANG={System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName}");
