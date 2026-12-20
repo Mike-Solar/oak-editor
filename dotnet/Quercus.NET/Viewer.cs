@@ -82,7 +82,9 @@ public sealed unsafe partial class EditorSession
                     if (!linear && !actual.AsSpan(0, length).SequenceEqual("srgb_legacy"u8))
                         throw new InvalidDataException("Unsupported working space");
                     bool pq = false;
-                    var pixels = new float[checked(width * height * 4)];
+                    // The native success contract initializes all RGBA components. Failed or
+                    // cancelled frames never leave this method. Skip a full-frame zero fill.
+                    var pixels = GC.AllocateUninitializedArray<float>(checked(width * height * 4));
                     fixed (float* data = pixels)
                     {
                         var render = new OpenFxRender.Scope(OpenFxEnabled);

@@ -25,6 +25,13 @@ internal sealed partial class Workspace
             {
                 if (!remote) LibraryTarget.VerifyExpected(path, expected);
             }
+            if (action == "history")
+            {
+                Verify();
+                ReadHistory(path, value, input.ReadString());
+                Verify();
+                return 0;
+            }
             if (remote && action is "list" or "read" or "head" or "details" or "export")
             {
                 WriteRemoteResult(path, action, value, input.ReadString());
@@ -89,7 +96,7 @@ internal sealed partial class Workspace
         using var process = System.Diagnostics.Process.Start(start) ?? throw new IOException(Labels.NoData);
         var result = process.StandardOutput.ReadToEndAsync();
         var error = process.StandardError.ReadToEndAsync();
-        bool reading = action is "list" or "read" or "head" or "details" or "export";
+        bool reading = action is "history" or "list" or "read" or "head" or "details" or "export";
         bool managing = action is "acquire" or "renew" or "release";
         using var deadline = new CancellationTokenSource(managing ? TimeSpan.FromSeconds(8) : TimeSpan.FromMinutes(2));
         // Cancellation of a blocked OS pipe write is not guaranteed. A
@@ -172,15 +179,35 @@ internal sealed partial class Workspace
     {
         var name = Local("在此库中新建项目", "New project in this library");
         var create = ActionButton(name, () => AskValue(name, "", title =>
-            opening = WriteLibrary(path, "new", title)));
+            opening = NewProject(title, path)));
         var import = ActionButton(Local("导入 OVE 副本", "Import OVE copy"), () => opening = ImportLibrary(path));
         contention = new();
         return new StackPanel { Spacing = 6, Children = {
             new TextBlock { Text = path, TextWrapping = Avalonia.Media.TextWrapping.Wrap },
-            new TextBlock { Text = Local("新建、导入、复制、重命名和删除会写入此数据库，可能升级其格式。打开项目仍使用独立副本。",
-                "Creating, importing, duplicating, renaming or deleting writes to this database and may upgrade its format. Projects open as independent copies."),
+            new TextBlock { Text = Local("新建、导入、复制、重命名和删除会写入此数据库，可能升级其格式。项目默认以自动保存方式打开；可从行菜单打开独立副本。",
+                "Creating, importing, duplicating, renaming or deleting writes to this database and may upgrade its format. Projects open with autosave; use the row menu for an independent copy."),
                 TextWrapping = Avalonia.Media.TextWrapping.Wrap },
             Row(create, import), contention } };
+    }
+
+    private async Task NewProject(string? name = null, string? libraryPath = null)
+    {
+        if (picking || document != null || libraryPath != null && targetLibrary?.Path != libraryPath) return;
+        if (targetLibrary == null) await RestoreNewProjectLibrary();
+        if (targetLibrary is not { } target) return;
+        string path = target.Path;
+        string title = name ?? Labels.NewProject;
+        string? id = await WriteLibrary(path, "new", title);
+        if (id == null || document != null || targetLibrary is not { } selected || selected.Path != path) return;
+        target = selected;
+        if (target.Remote)
+        {
+            await OpenRemote(target, new(id, title), true);
+            return;
+        }
+        if (library is not { } snapshot) return;
+        int index = snapshot.Projects.ToList().FindIndex(project => project.Uuid == id);
+        if (index >= 0) await OpenLive(snapshot, target, index);
     }
 
     private async Task ImportLibrary(string path)
@@ -199,9 +226,9 @@ internal sealed partial class Workspace
 
     // A write cannot be retried or cancelled once handed to Quercus. Report
     // an already-committed UUID even when refreshing the SQLite snapshot fails.
-    private async Task WriteLibrary(string path, string action, string value, byte[]? snapshot = null, string? name = null, string? expected = null, LibraryRevision? confirmed = null)
+    private async Task<string?> WriteLibrary(string path, string action, string value, byte[]? snapshot = null, string? name = null, string? expected = null, LibraryRevision? confirmed = null)
     {
-        if (picking || windowClosed || targetLibrary is not { } target || path != target.Path) return;
+        if (picking || windowClosed || targetLibrary is not { } target || path != target.Path) return null;
         picking = true;
         menu.IsEnabled = shellBody.IsEnabled = false;
         string? id = null;
@@ -232,10 +259,12 @@ internal sealed partial class Workspace
                 }
             }
             status.Text = $"{Labels.Saved}   {path}   {id}   ·   {backup}";
+            return id;
         }
         catch (Exception error)
         {
             status.Text = id == null ? error.Message : $"{Labels.Saved}   {id}   {error.Message}";
+            return null;
         }
         finally { picking = false; menu.IsEnabled = shellBody.IsEnabled = true; }
     }

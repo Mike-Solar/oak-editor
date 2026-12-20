@@ -6,8 +6,9 @@ namespace Oak.Application;
 /// Takes ownership of the supplied session, including on initialization failure.</summary>
 public sealed partial class ProjectDocument : IDisposable
 {
-    private readonly EditorSession session;
-    private readonly RecoveryJournal journal;
+    private EditorSession session;
+    private RecoveryJournal journal;
+    private readonly string recoveryDirectory;
     private bool dirty, disposed;
     private static int active;
 
@@ -21,6 +22,7 @@ public sealed partial class ProjectDocument : IDisposable
         try
         {
             EditHistory.Clear();
+            recoveryDirectory = recovery;
             this.session = session;
             journal = new(session, recovery, TimeSpan.FromSeconds(20));
         }
@@ -110,6 +112,7 @@ public sealed partial class ProjectDocument : IDisposable
         Revision++;
         dirty = true;
         journal.Invalidate();
+        Edited?.Invoke();
     }
 
     public double PublishOpenFxProject(ulong? sequence) => session.PublishOpenFxProject(sequence);
@@ -190,6 +193,11 @@ public sealed partial class ProjectDocument : IDisposable
             Change(() => session.PlaceVideo(source.Id, 0, start, end, sourceStart));
     }
 
+    /// <summary>Raised on the owning thread at a completed edit boundary.
+    /// A library writer must capture this revision before the next edit,
+    /// even if an older revision is still being committed remotely.</summary>
+    public event Action? Edited;
+
     private void Change(Action edit)
     {
         ObjectDisposedException.ThrowIf(disposed, this);
@@ -199,6 +207,7 @@ public sealed partial class ProjectDocument : IDisposable
         dirty = true;
         journal.Invalidate();
         edit();
+        Edited?.Invoke();
     }
 
     public ulong Create(Sequence format)
@@ -225,11 +234,12 @@ public sealed partial class ProjectDocument : IDisposable
     // Invalidate on the document thread even if a save happened during encoding.
     public void ObserveProxy()
     {
-        if (disposed || generating is not { IsCompleted: true }) return;
+        if (disposed || extensionGroup || generating is not { IsCompleted: true }) return;
         generating = null;
         Revision++;
         dirty = true;
         journal.Invalidate();
+        Edited?.Invoke();
     }
 
     public AudioChain AudioEffects(ulong sequence, ulong clip) => session.AudioEffects(sequence, clip);
@@ -255,7 +265,28 @@ public sealed partial class ProjectDocument : IDisposable
     public IReadOnlyList<EffectParameter> Parameters(EffectGraph graph, ulong node) => session.Parameters(graph, node);
     public void SetParameter(EffectGraph graph, ulong node, EffectParameter field, string text,
         Rational? time = null, CurveMode mode = CurveMode.Linear) =>
-        Change(() => session.SetParameter(graph, node, field.Id, field.Element, text, time, mode));
+        ChangeParameter(() => session.SetParameter(graph, node, field.Id, field.Element, text, time, mode));
+
+    // Managed validation errors occur before RunEdit. Do not turn them
+    // into journal entries that discard a redo branch. A native EditException
+    // can still mean that the edit committed before a later failure.
+    private void ChangeParameter(Action action)
+    {
+        ObjectDisposedException.ThrowIf(disposed, this);
+        if (extensionGroup) throw new InvalidOperationException("Extension transaction in progress");
+        try { action(); }
+        catch (EditException)
+        {
+            Revision++;
+            dirty = true;
+            journal.Invalidate();
+            throw;
+        }
+        Revision++;
+        dirty = true;
+        journal.Invalidate();
+        Edited?.Invoke();
+    }
     public void RemoveKey(EffectGraph graph, ulong node, EffectParameter field, Rational time) =>
         Change(() => session.RemoveKey(graph, node, field.Id, field.Element, time));
 
@@ -269,6 +300,36 @@ public sealed partial class ProjectDocument : IDisposable
     public void Disconnect(EffectGraph graph, GraphEdge edge) => Change(() => session.Disconnect(graph, edge));
 
     public void Import(string path) => Change(() => session.Import(path));
+    /// <summary>Replace a clean, quiescent document from an already verified
+    /// history image. Native commands reference the old graph and must go.</summary>
+    public void RestoreRevision(byte[] data)
+    {
+        if (disposed || dirty || extensionGroup || SavedPath != null || workers.Any(t => !t.IsCompleted))
+            throw new InvalidOperationException("Project is busy");
+        var next = EditorSession.RestoreOve(data);
+        RecoveryJournal replacement;
+        try
+        {
+            replacement = new(next, recoveryDirectory, TimeSpan.FromSeconds(20));
+        }
+        catch { next.Dispose(); throw; }
+        var old = session;
+        var previous = journal;
+        EditHistory.Clear();
+        session = next;
+        journal = replacement;
+        workers.Clear();
+        Revision++;
+        dirty = true;
+        try { previous.Close(discard: true); }
+        finally
+        {
+            previous.Dispose();
+            old.Dispose();
+            Edited?.Invoke();
+        }
+    }
+
     public void Undo() => Change(EditHistory.Undo);
     public void Redo() => Change(EditHistory.Redo);
     public bool Tick() => !extensionGroup && dirty && journal.Tick();
@@ -279,13 +340,12 @@ public sealed partial class ProjectDocument : IDisposable
         return dirty && journal.Flush();
     }
 
-    // Reuse the exact local recovery image for the external writer. An
-    // automatic tick must never wait on the preview renderer's lock.
-    public byte[]? LibraryCheckpoint(bool force)
+    // Each edit has a distinct image, even when another write is in flight.
+    // Keep the newest local recovery point until the writer acknowledges it.
+    public byte[] LibraryCheckpoint()
     {
         if (extensionGroup) throw new InvalidOperationException("Uncommitted extension edits");
-        ObserveProxy();
-        return journal.Checkpoint(force) ?? (force ? session.CaptureOve() : null);
+        return journal.Checkpoint(true) ?? session.CaptureOve();
     }
 
     public byte[] LibraryCopy()
@@ -323,6 +383,7 @@ public sealed partial class ProjectDocument : IDisposable
     public void Dispose()
     {
         if (disposed) return;
+        EndParameterGesture(false);
         if (extensionGroup) FinishExtensionGroup(false);
         // Each caller observes its own result. During shutdown we only need
         // the native handles released before tearing down the process.

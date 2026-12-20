@@ -7,7 +7,7 @@ using Quercus;
 internal sealed partial class Workspace
 {
     // Never persist or echo a connection string. PostgreSQL credentials live
-    // in the current process and the worker's private stdin for this session.
+    // only in this process and private stdin channels to its child workers.
     private void ConnectPostgres()
     {
         if (picking || document != null) return;
@@ -159,11 +159,11 @@ internal sealed partial class Workspace
         projects.Children.Add(ActionButton(Local("刷新项目库", "Refresh library"), () => opening = ConnectRemote(target)));
         foreach (var entry in list)
         {
-            var button = ActionButton($"{entry.Name}    {entry.Uuid}", () => opening = OpenRemote(target, entry, false));
+            var button = ActionButton($"{entry.Name}    {entry.Uuid}", () => opening = OpenRemote(target, entry, true));
             button.ContextMenu = LibraryMenu(button, target, entry);
             projects.Children.Add(button);
         }
-        status.Text = list.Count == 0 ? Labels.Empty : Labels.WorkingCopy;
+        status.Text = list.Count == 0 ? Labels.Empty : Local("单击项目打开并自动保存", "Click a project to open with autosave");
     }
 
     private async Task OpenRemote(LibraryTarget target, LibraryEntry entry, bool live, long? row = null)

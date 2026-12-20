@@ -42,8 +42,8 @@ internal sealed partial class Workspace
         catch (Exception error) { Console.Error.WriteLine(error.Message); }
     }
 
-    // Normal entry clicks open detached working copies. Only this explicit
-    // command opts into writing an existing row, after taking a backup.
+    // Live opens retain the selected row identity and take a backup before
+    // enabling autosave. The context action remains an independent copy.
     private async Task OpenLive(LibrarySnapshot snapshot, LibraryTarget target, int index)
     {
         if (picking || document != null || snapshot != library || target != targetLibrary) return;
@@ -106,8 +106,16 @@ internal sealed partial class Workspace
     private void StartWriter(LibraryEntry entry, LibraryRevision token, Guid session)
     {
         writerSession = session;
+        queuedRevision = -1;
+        pendingCommit = null;
+        document.Edited += QueueEdit;
         nextHeartbeat = Environment.TickCount64 + 20_000;
         liveRevision = token;
+        historyRows.Clear();
+        previousNativeSteps = NativeSteps;
+        historyCursor = historyLimit = token.Sequence;
+        undoItem.IsEnabled = undo.IsEnabled = CanUndo;
+        redoItem.IsEnabled = redo.IsEnabled = CanRedo;
         Title = Labels.WindowTitle + Local(" · 项目库自动保存 · ", " · Library autosave · ") + entry.Name;
         status.Text = Local("已开启项目库自动保存", "Library autosave enabled") + $" · {entry.Name}";
     }
@@ -116,6 +124,7 @@ internal sealed partial class Workspace
     {
         if (writerSession != Guid.Empty)
         {
+            document.Edited -= QueueEdit;
             var session = writerSession;
             writerSession = Guid.Empty;
             var revision = liveRevision;
@@ -127,28 +136,64 @@ internal sealed partial class Workspace
         if (!windowClosed) Title = Labels.WindowTitle;
     }
 
-    // Coalesce saves while allowing edits to continue. Ctrl+S and Close wait
-    // for any older commit, then send the latest checkpoint if still dirty.
-    private async Task<bool> SaveLive(bool automatic = false)
+    // Capture on the document thread, before the next command can change
+    // the graph. Only the head of the queue talks to the database. Every
+    // successor uses its predecessor's acknowledged revision and lease.
+    private long queuedRevision = -1;
+    private void QueueEdit()
     {
-        if (pendingCommit is { IsCompleted: false } previous && !await previous) return false;
-        if (!HasWriterLease) return false;
-        if (!document.Dirty) return true;
-        pendingCommit = CommitLive(automatic);
-        return await pendingCommit;
-    }
-
-    private async Task<bool> CommitLive(bool automatic)
-    {
+        if (!HasWriterLease || queuedRevision == document.Revision) return;
+        queuedRevision = document.Revision;
+        long? branch = null;
+        if (!navigatingHistory)
+        {
+            // Some SDK operations (e.g. creating a sequence) do not push a
+            // native command. Crossing one must restore the database version
+            // before it, not execute a stale command from an earlier graph.
+            if (NativeSteps != previousNativeSteps + 1)
+            {
+                historyCursor += previousNativeSteps + 1;
+                EditHistory.Clear();
+            }
+            branch = historyCursor + NativeSteps;
+            historyLimit = branch.Value;
+        }
+        previousNativeSteps = NativeSteps;
         try
         {
-            var snapshot = document.LibraryCheckpoint(!automatic);
-            if (snapshot == null) return true;
-            long revision = document.Revision;
+            var bytes = document.LibraryCheckpoint();
+            pendingCommit = CommitLive(pendingCommit, writerSession, queuedRevision, bytes, null, branch);
+        }
+        catch (Exception error)
+        {
+            // Detach only after any older in-flight write has concluded.
+            pendingCommit = CommitLive(pendingCommit, writerSession, queuedRevision, null, error);
+        }
+    }
+
+    private Task<bool> SaveLive(bool automatic = false)
+    {
+        if (!HasWriterLease) return Task.FromResult(false);
+        document.ObserveProxy();
+        if (document.Dirty && (!automatic || queuedRevision != document.Revision)) QueueEdit();
+        return pendingCommit ?? Task.FromResult(!document.Dirty);
+    }
+
+    private async Task<bool> CommitLive(Task<bool>? previous, Guid session, long revision,
+        byte[]? snapshot, Exception? captureError, long? branch = null)
+    {
+        // Publish the tail task before any callback can enqueue a later edit.
+        await Task.Yield();
+        if (previous != null && !await previous) return false;
+        if (writerSession != session) return false;
+        try
+        {
+            if (captureError != null) throw captureError;
             var target = targetLibrary!;
             var next = await ApplyRow(target, "commit", liveRevision.Uuid, snapshot, null, null, liveRevision);
             target.Verify();
             liveRevision = liveRevision with { Sequence = long.Parse(next, System.Globalization.CultureInfo.InvariantCulture) };
+            if (branch is long index) historyRows[index] = liveRevision.Sequence;
             document.AcknowledgeLibrarySave(revision);
             status.Text = $"{Labels.Saved} · {target.Path} · {liveRevision.Sequence}";
             return true;

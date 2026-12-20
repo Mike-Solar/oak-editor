@@ -13,7 +13,7 @@
 
 | Rust 动作 | Avalonia 入口与限制 |
 | --- | --- |
-| NewProject、OpenProject、OpenFromLibrary、ProjectManager、NewSequence、NewFolder | 文件菜单和启动页。项目使用独立进程，库以 SQLite 快照打开。支持在已打开的 SQLite 库中新建、复制、导入 OVE 和将当前编辑另存为新项目。启动页可切回默认库，缺失时显式初始化，遇到残留恢复文件会停止。项目库右键可按需显示修改时间、时长、轨道、剪辑和素材数量，也可导出当前快照到新 OVE 文件、重命名库内名称或确认删除。本地库在重命名和删除前备份数据库，删除时同时检查 UUID、原名称、行 ID 和修订号。单击打开独立副本。右键可选择“打开并自动保存到此库”。按项目取得 90 秒数据库写锁并备份，每 20 秒续租，按约 20 秒的恢复周期、Ctrl+S 和关闭时写回。数据库校验 UUID、行 ID 和日志修订号，冲突时停止写回并保留本地修改。另存为 OVE 后解除关联。占用时可重试或打开独立副本。PostgreSQL 需 Quercus `06f7150` 或更新版本。远程库支持带锁编辑、导入、复制、详情、导出、重命名和删除，跨机验收待完成。详见[协作锁设计](collaboration-locks-v0.6.md)。 |
+| NewProject、OpenProject、OpenFromLibrary、ProjectManager、NewSequence、NewFolder | 文件菜单和启动页。项目使用独立进程，项目库支持 SQLite 和 PostgreSQL。单击 SQLite 或 PostgreSQL 项目默认取得写锁并自动保存，右键可打开独立副本。新建项目默认放入当前或默认项目库，支持复制、显式导入 OVE 和将当前编辑另存为新项目。启动页可切回默认库，缺失时显式初始化，遇到残留恢复文件会停止。项目库右键可按需显示修改时间、时长、轨道、剪辑和素材数量，也可导出当前快照到新 OVE 文件、重命名库内名称或确认删除。本地库在重命名和删除前备份数据库，删除时同时检查 UUID、原名称、行 ID 和修订号。按项目取得 90 秒数据库写锁并备份，每 20 秒续租，按约 20 秒的恢复周期、Ctrl+S 和关闭时写回。数据库校验 UUID、行 ID 和日志修订号，冲突时停止写回并保留本地修改。保留显式导出与另存 OVE；另存为 OVE 后解除关联。锁冲突时可重试或打开独立副本。PostgreSQL 需 Quercus `06f7150` 或更新版本。远程库支持带锁编辑、导入、复制、详情、导出、重命名和删除，跨机验收待完成。详见[协作锁设计](collaboration-locks-v0.6.md)。 |
 | SaveProject、SaveProjectAs、ClearOpenRecent、CloseProject、Exit、Revert | 可保存新副本、继续保存该副本、清空最近项目、关闭窗口。F12 还原已打开的 OVE 或最近保存的副本。关闭项目后在同一进程重建工作区，返回管理器；退出则关闭进程。 |
 | Import、ImportSubtitles、ExportSubtitles、Export、ProjectProperties | 可导入素材和字幕、导出视频、音频、字幕、OTIO 和 FCPXML。时间线交换仅覆盖基础剪辑。 |
 | CaptionTracks、ConvertText、SubtitleProperties | 有字幕面板和轨道样式。可将选中的无特效静态文字批量转到新建或已有字幕轨，原片段停用，可撤销。字幕导入支持选择已有轨或新建轨、按播放头偏移、预览目标轨和重叠分轨。 |
@@ -30,7 +30,7 @@
 | FocusProject、FocusSourceViewer、FocusProgramViewer、FocusNodeEditor、FocusInspector、FocusHistory、FocusCaptions、FocusTimeline、FocusEffectLibrary、FocusMulticam、FocusAiAssistant、MulticamWizard、MaximizePanel、ResetDefaultLayout | 窗口菜单、面板拖动、拆窗、反引号最大化。关闭工程后在状态目录保存标签顺序、停靠分组、活动页和浮窗尺寸。再次打开工程时恢复，浮窗居中以适应显示器变更。无效布局回退默认值。 |
 | PointerTool、TrackSelectTool、RippleTool、RollingTool、RazorTool、SlipTool、SlideTool、ZoomTool、HandTool、TransitionTool、Snapping | 时间轴工具选择器和快捷键。拖动、切割、框选、锁轨和撤销有回归测试。 |
 | EditTool、AddTool、RecordTool、AddEmpty、AddBars、AddShape、AddSolid、AddTone、AddTitle、AddSubtitle | 已有标题和字幕入口。空片段（透明纯色）、彩条、形状、纯色可从工具菜单或视频效果库添加，也可拖到未锁定的视频轨，默认五秒。测试音约五秒，按序列帧率取整，至少一帧，要求帧率不低于 0.1 fps。将 1 kHz、−20 dBFS 立体声 WAV 保存到用户选择的新文件，并在播放头位置新建音轨放置。撤销保留源文件。X 选择关联片段并打开检查器，标题可直接编辑。A 在点击位置打开视频轨标题对话框。R 在音轨上请求录音，默认禁用输入。须在偏好设置选择输入设备并明确选择新文件后才启动输入。以设备采样率保存单声道 PCM16 WAV，最多 1 GiB，只插入完整帧，目标区间冲突时保留文件。 |
-| UseProxyMedia、ProxySettings | 全局预览开关与逐素材代理状态独立。已用不同颜色的原片和代理验证两个查看器，支持批量开关和设置生成参数。代理和序列缓存优先使用项目路径，其次为全局缓存目录。 |
+| UseProxyMedia、ProxySettings | 全局预览开关与逐素材代理状态独立。回放菜单和序列查看器右键菜单共用显示分辨率，按时间线尺寸选择完整、1/2 或 1/4。素材查看器独立设置。已用不同颜色的原片和代理验证两个查看器，支持批量开关和设置生成参数。代理和序列缓存优先使用项目路径，其次为全局缓存目录。 |
 | SyncBySourceTime、SyncByWaveform、SyncByWaveformSpeed | 片段右键菜单。波形步长 50 毫秒，普通搜索最多分析开头 12 分钟，变速搜索最多分析开头 60 秒。低置信度、超出片源和会导致重叠的匹配不应用。 |
 | MulticamSwitch1 至 MulticamSwitch9、MulticamSwitchNoSplit1 至 MulticamSwitchNoSplit9 | 多机位面板或时间轴选中多机位片段后使用数字键。Ctrl 加数字键只切换机位。 |
 | Preferences、ActionSearch、Feedback、BugReport、About | 有设置、命令搜索、反馈、报告问题和关于。可重绑定 99 个有默认键的动作和 65 个 Rust 无默认键动作，使用 Rust 的 shortcuts 格式，支持导入导出。可枚举、刷新、选择和保存输入输出设备，输出设备缺失时回退到系统默认。启动更新检查使用 Rust 版的版本比较规则，可在常规设置关闭。Wayland 预览可选择 10 位自动输出或 8 位 SDR，重启生效。桌面后端仅有 8 位 SDR。X11 和未开启 ACM 的 Windows 支持按屏幕读取 ICC 或手动选取配置文件。Wayland、XWayland、macOS 和开启 ACM 的 Windows 交给系统管理显示色彩，macOS 暂不支持手动接管。可选择启动时恢复 SQLite 库或打开 PostgreSQL 连接框，仅允许保存无密码地址。 |

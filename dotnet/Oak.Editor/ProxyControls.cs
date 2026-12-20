@@ -49,8 +49,9 @@ internal sealed partial class Workspace
         timeline.Thumbnails.ClearImages();
         timeline.Thumbnails.Refresh();
         ClearCache();
-        if (sourceViewer.Id == id) sourceViewer.Redraw();
-        if (sequenceViewer.Id != null) sequenceViewer.Redraw();
+        if (sourceViewer.Id == id) sourceViewer.ChangeProxy(SourceProxy(id));
+        if (sequenceViewer.Id != null && selected is Sequence seq)
+            sequenceViewer.ChangeProxy(SequenceProxy(seq, document.Tracks(seq.Id)));
         ResetCameras();
         if (camerasVisible) ScheduleCameras();
     }

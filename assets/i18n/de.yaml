@@ -1080,7 +1080,8 @@
 "viewer.context.zoom": "Zoomen"
 "viewer.context.zoom_fit": "Anpassen"
 "viewer.context.full_screen": "Vollbild"
-"viewer.context.playback_resolution": "Wiedergabeauflösung"
+"viewer.context.playback_resolution": "Anzeigeauflösung"
+"viewer.context.proxy_resolution": "Proxy-Auflösung"
 "viewer.context.res_full": "Voll"
 "viewer.context.res_half": "1/2"
 "viewer.context.res_quarter": "1/4"
@@ -1251,6 +1252,8 @@
 "captions.fallback": "Ersatzschrift"
 
 "captions.motion": "Animation"
+
+"captions.still": "Statisch"
 
 "captions.fade": "Einblenden"
 

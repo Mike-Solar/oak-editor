@@ -89,7 +89,11 @@ internal sealed partial class Viewer
         plane.RequestFrame();
     }
 
-    private Point Local(PointerEventArgs e) => e.GetPosition(plane) * ((double)rasterWidth / W) - new Vector((rasterWidth - width) / 2, (rasterHeight - height) / 2);
+    private Point Local(PointerEventArgs e)
+    {
+        var p = e.GetPosition(plane);
+        return new(p.X * width / plane.Width, p.Y * height / plane.Height);
+    }
 
     private void AttachOverlayInput(Border screen)
     {

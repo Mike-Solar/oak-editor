@@ -2,26 +2,41 @@ using Quercus;
 
 namespace Oak.Application;
 
-/// <summary>16:9 presentation raster. Logical coordinates stay fixed for multicam and overlays.</summary>
+/// <summary>Exact preview dimensions and the fixed 16:9 multicam raster.</summary>
 public static class PreviewSurface
 {
-    public const int Width = 640, Height = 360;
+    public const int Width = 640, Height = 360, MaxDimension = 7680;
 
-    // Use physical pixels, including fractional desktop scaling. Round up to
-    // stable 16:9 buckets so splitter drags do not recreate a swapchain per pixel.
-    public static (int Width, int Height) Raster(int sourceWidth, int sourceHeight,
-        double viewportWidth, double viewportHeight, double scaling)
+    // The FHD envelope rotates with portrait footage. No window, playback
+    // state or timing signal participates in choosing the render dimensions.
+    public static int DefaultDivisor(int width, int height, bool proxy) =>
+        !proxy && (Math.Max(width, height) > 1920 || Math.Min(width, height) > 1080) ? 2 : 1;
+
+    public static (int Width, int Height) Size(int sourceWidth, int sourceHeight, int divisor = 1)
     {
-        double physical = Math.Min(viewportWidth / 16, viewportHeight / 9) * scaling;
-        double native = Math.Max(sourceWidth / 16d, sourceHeight / 9d);
-        int units = double.IsFinite(physical) ? (int)Math.Clamp(Math.Ceiling(Math.Min(native, physical) / 10), 4, 24) : 4;
-        return (units * 160, units * 90);
+        Dimensions(sourceWidth, sourceHeight, nameof(sourceWidth));
+        if (divisor is not (1 or 2 or 4)) throw new ArgumentOutOfRangeException(nameof(divisor));
+        return ((sourceWidth + divisor - 1) / divisor, (sourceHeight + divisor - 1) / divisor);
+    }
+
+    public static (double Width, double Height) LogicalSize(int sourceWidth, int sourceHeight, double scaling)
+    {
+        Dimensions(sourceWidth, sourceHeight, nameof(sourceWidth));
+        if (!double.IsFinite(scaling) || scaling <= 0) throw new ArgumentOutOfRangeException(nameof(scaling));
+        return (sourceWidth / scaling, sourceHeight / scaling);
+    }
+
+    public static DisplayFrame Exact(DisplayFrame frame, int width, int height)
+    {
+        Dimensions(width, height, nameof(width));
+        if (frame.Width != width || frame.Height != height || frame.Pixels.Length != width * height * 4)
+            throw new ArgumentException("Invalid preview frame layout", nameof(frame));
+        return frame;
     }
 
     public static DisplayFrame Center(DisplayFrame frame, int canvasWidth = Width, int canvasHeight = Height)
     {
-        if (canvasWidth is < 1 or > 3840 || canvasHeight is < 1 or > 2160)
-            throw new ArgumentOutOfRangeException(nameof(canvasWidth));
+        Dimensions(canvasWidth, canvasHeight, nameof(canvasWidth));
         int w = frame.Width, h = frame.Height;
         if (w < 1 || w > canvasWidth || h < 1 || h > canvasHeight || frame.Pixels.Length != w * h * 4)
             throw new ArgumentException("Invalid preview frame layout", nameof(frame));
@@ -32,5 +47,11 @@ public static class PreviewSurface
         for (int y = 0; y < h; y++)
             frame.Pixels.Span.Slice(y * w * 4, w * 4).CopyTo(padded.AsSpan(start + y * canvasWidth * 4));
         return new(canvasWidth, canvasHeight, frame.IsPq, padded);
+    }
+
+    private static void Dimensions(int width, int height, string parameter)
+    {
+        if (width is < 1 || height is < 1 || width > MaxDimension || height > MaxDimension)
+            throw new ArgumentOutOfRangeException(parameter);
     }
 }

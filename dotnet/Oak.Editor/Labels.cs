@@ -6,6 +6,10 @@ internal static class Labels
     internal static bool Chinese => Packs?.Active.StartsWith("zh", StringComparison.OrdinalIgnoreCase) ??
         CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "zh";
     internal static string Translate(string key, string fallback) => Packs?.Get(key, fallback) ?? fallback;
+    internal static string EffectName(string typeId, string fallback) =>
+        Oak.Application.EffectLabels.Name(Packs, typeId, fallback);
+    internal static string ParameterName(string typeId, string parameterId, string fallback) =>
+        Oak.Application.EffectLabels.Parameter(Packs, typeId, parameterId, fallback);
 
     public static string AiEdits => Translate("avalonia.AiEdits", Chinese ? "允许建议一次剪辑（需共享工程概览）" : "Suggest one edit (requires project overview)");
     public static string AiApply => Translate("avalonia.AiApply", Chinese ? "确认并执行" : "Apply this edit");
@@ -82,27 +86,28 @@ internal static class Labels
         string name = id.Split('.').Last();
         return name switch
         {
-            "volume" or "volume_in" => Chinese ? "音量" : "Volume",
-            "pan" or "panning_in" => Chinese ? "声像" : "Pan",
-            "eq" => Chinese ? "均衡器" : "EQ",
-            "compressor" => Chinese ? "压缩器" : "Compressor",
-            "limiter" => Chinese ? "限幅器" : "Limiter",
-            "gate" => Chinese ? "噪声门" : "Gate",
-            "ducking" => Chinese ? "自动闪避" : "Ducking",
-            "low_gain_db" => Chinese ? "低频增益 (dB)" : "Low (dB)",
-            "mid_gain_db" => Chinese ? "中频增益 (dB)" : "Mid (dB)",
-            "high_gain_db" => Chinese ? "高频增益 (dB)" : "High (dB)",
-            "attack_ms" => Chinese ? "启动 (ms)" : "Attack (ms)",
-            "release_ms" => Chinese ? "释放 (ms)" : "Release (ms)",
-            "hold_ms" => Chinese ? "保持 (ms)" : "Hold (ms)",
-            "threshold_db" => Chinese ? "阈值 (dB)" : "Threshold (dB)",
-            "ratio" => Chinese ? "压缩比" : "Ratio",
-            "amount_db" => Chinese ? "衰减 (dB)" : "Amount (dB)",
-            "makeup_db" => Chinese ? "补偿增益 (dB)" : "Makeup (dB)",
-            "ceiling_db" => Chinese ? "上限 (dB)" : "Ceiling (dB)",
+            "volume" or "volume_in" => Translate("effect_library.volume", Chinese ? "音量" : "Volume"),
+            "pan" or "panning_in" => Translate("effect_library.pan", Chinese ? "声像" : "Pan"),
+            "eq" => Translate("effect_library.eq", Chinese ? "均衡器" : "EQ"),
+            "compressor" => Translate("effect_library.compressor", Chinese ? "压缩器" : "Compressor"),
+            "limiter" => Translate("effect_library.limiter", Chinese ? "限幅器" : "Limiter"),
+            "gate" => Translate("effect_library.gate", Chinese ? "噪声门" : "Gate"),
+            "ducking" => Translate("effect_library.ducking", Chinese ? "自动闪避" : "Ducking"),
+            "low_gain_db" => Translate("audio.props.eq_low", Chinese ? "低频增益 (dB)" : "Low (dB)"),
+            "mid_gain_db" => Translate("audio.props.eq_mid", Chinese ? "中频增益 (dB)" : "Mid (dB)"),
+            "high_gain_db" => Translate("audio.props.eq_high", Chinese ? "高频增益 (dB)" : "High (dB)"),
+            "attack_ms" => Translate("audio.props.comp_attack", Chinese ? "启动 (ms)" : "Attack (ms)"),
+            "release_ms" => Translate("audio.props.comp_release", Chinese ? "释放 (ms)" : "Release (ms)"),
+            "hold_ms" => Translate("audio.props.gate_hold", Chinese ? "保持 (ms)" : "Hold (ms)"),
+            "threshold_db" => Translate("audio.props.comp_threshold", Chinese ? "阈值 (dB)" : "Threshold (dB)"),
+            "ratio" => Translate("audio.props.comp_ratio", Chinese ? "压缩比" : "Ratio"),
+            "amount_db" => Translate("audio.props.duck_amount", Chinese ? "衰减 (dB)" : "Amount (dB)"),
+            "makeup_db" => Translate("audio.props.comp_makeup", Chinese ? "补偿增益 (dB)" : "Makeup (dB)"),
+            "ceiling_db" => Translate("audio.props.limiter_ceiling", Chinese ? "上限 (dB)" : "Ceiling (dB)"),
             _ => id
         };
     }
+    public static string AudioParameter(string type, string id) => ParameterName(type, id, AudioName(id));
     public static string Effects => Translate("panel.effect_library", Chinese ? "效果库" : "Effects");
     public static string Nodes => Translate("panel.node_editor", Chinese ? "节点编辑器" : "Node editor");
     public static string ChooseClip => Translate("avalonia.ChooseClip", Chinese ? "请在时间轴选择视频或音频片段" : "Select a video or audio clip in the timeline");
@@ -116,7 +121,7 @@ internal static class Labels
     public static string OutputPort => Translate("avalonia.OutputPort", Chinese ? "选择输出端口" : "Select output port");
     public static string InputPort => Translate("avalonia.InputPort", Chinese ? "连接到此输入" : "Connect to input");
     public static string Dissolve => Translate("node.dissolve.name", Chinese ? "溶解" : "Dissolve");
-    public static string KeyMix => Translate("avalonia.KeyMix", Chinese ? "遮罩混合" : "Key Mix");
+    public static string KeyMix => Translate("node.keymix.name", Chinese ? "遮罩混合" : "Key Mix");
     public static string DisconnectFirst => Translate("avalonia.DisconnectFirst", Chinese ? "请先断开所有连线" : "Disconnect all ports first");
     public static string ConnectHint => Translate("avalonia.ConnectHint", Chinese ? "从输出拖到输入，点 × 断开。" : "Drag output to input. Click × to disconnect.");
     public static string Captions => Translate("captions.panel", Chinese ? "字幕" : "Captions");
@@ -146,7 +151,14 @@ internal static class Labels
     public static string[] StyleFields => Chinese ?
         ["字体", "字号（画高比例）", "字重", "斜体", "下划线", "文字 RRGGBBAA", "背景 RRGGBBAA", "描边", "描边 RRGGBBAA", "发光", "动画", "单位", "持续帧数", "反向"] :
         ["Font", "Size (frame fraction)", "Weight", "Italic", "Underline", "Text RRGGBBAA", "Fill RRGGBBAA", "Stroke", "Stroke RRGGBBAA", "Glow", "Motion", "Unit", "Duration (frames)", "Reverse"];
-    public static string[] Motions => Chinese ? ["静止", "淡入", "滑入", "逐步显示", "高亮"] : ["Still", "Fade", "Slide", "Reveal", "Highlight"];
+    public static string[] Motions =>
+    [
+        Translate("captions.still", Chinese ? "静止" : "Still"),
+        Translate("captions.fade", Chinese ? "淡入" : "Fade"),
+        Translate("captions.slide", Chinese ? "滑入" : "Slide"),
+        Translate("captions.reveal", Chinese ? "逐步显示" : "Reveal"),
+        Translate("captions.highlight", Chinese ? "高亮" : "Highlight")
+    ];
     public static string[] Units => Chinese ? ["逐字", "逐词", "逐行"] : ["Character", "Word", "Line"];
     public static string UpdateCaption => Translate("avalonia.UpdateCaption", Chinese ? "更新字幕" : "Update caption");
     public static string DeleteCaption => Translate("avalonia.DeleteCaption", Chinese ? "删除字幕" : "Delete caption");
@@ -205,14 +217,14 @@ internal static class Labels
     public static string SelectNone => Translate("menu.edit.deselect_all", Chinese ? "取消选择" : "Deselect all");
     public static string EffectGroup(Quercus.EffectCategory category) => category switch
     {
-        Quercus.EffectCategory.Color => Chinese ? "色彩" : "Color",
-        Quercus.EffectCategory.Filter => Chinese ? "滤镜" : "Filters",
-        Quercus.EffectCategory.Distort => Chinese ? "扭曲" : "Distort",
-        Quercus.EffectCategory.Keying => Chinese ? "抠像" : "Keying",
-        Quercus.EffectCategory.Generator => Chinese ? "生成器" : "Generators",
-        Quercus.EffectCategory.Math => Chinese ? "数学" : "Math",
+        Quercus.EffectCategory.Color => Translate("effect_library.group.color", Chinese ? "色彩" : "Color"),
+        Quercus.EffectCategory.Filter => Translate("effect_library.group.filter", Chinese ? "滤镜" : "Filters"),
+        Quercus.EffectCategory.Distort => Translate("effect_library.group.distort", Chinese ? "扭曲" : "Distort"),
+        Quercus.EffectCategory.Keying => Translate("effect_library.group.keying", Chinese ? "抠像" : "Keying"),
+        Quercus.EffectCategory.Generator => Translate("effect_library.group.generator", Chinese ? "生成器" : "Generators"),
+        Quercus.EffectCategory.Math => Translate("effect_library.group.math", Chinese ? "数学" : "Math"),
         Quercus.EffectCategory.OpenFx => "OpenFX",
-        _ => Chinese ? "通用" : "General"
+        _ => Translate("effect_library.group.general", Chinese ? "通用" : "General")
     };
 
     public static string ToggleEnabled => Translate("menu.edit.enable_disable", Chinese ? "启用或禁用片段" : "Enable / disable clips");

@@ -41,7 +41,7 @@ internal sealed partial class Workspace
         if (App.SdrPreview) start.ArgumentList.Add("--sdr-preview");
         start.ArgumentList.Add("--open-ove");
         start.ArgumentList.Add(path);
-        launchProject(start);
+        launchProject(start, null);
     }
 
     private MenuItem? proxyPreview;
@@ -84,8 +84,8 @@ internal sealed partial class Workspace
         // UseProxies already records a grouped edit. Rebuilding the entire
         // workspace would unload the active viewer and stop its audio.
         document.UseProxies(enable);
-        undoItem.IsEnabled = undo.IsEnabled = EditHistory.CanUndo;
-        redoItem.IsEnabled = redo.IsEnabled = EditHistory.CanRedo;
+        undoItem.IsEnabled = undo.IsEnabled = CanUndo;
+        redoItem.IsEnabled = redo.IsEnabled = CanRedo;
         UpdateHistory();
         UpdateProxyButtons();
         ReloadProxy(sourceViewer.Id ?? ready[0].Id);

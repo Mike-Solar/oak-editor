@@ -70,9 +70,9 @@ internal sealed partial class Workspace
                 if (Current()) opening = ExportLibraryRow(snapshot, index, target, entry);
             }),
             Item(Label("delete", "Delete"), () => opening = ConfirmDelete()),
-            Item(Local("打开并自动保存到此库", "Open with autosave to this library"), () =>
+            Item(Label("lease.copy", Local("打开独立副本", "Open independent copy")), () =>
             {
-                if (Current()) opening = snapshot == null ? OpenRemote(target, entry, true) : OpenLive(snapshot, target, index);
+                if (Current()) opening = snapshot == null ? OpenRemote(target, entry, false) : OpenEntry(snapshot, index);
             }),
             Item(Local("显示项目详情", "Show project details"), () =>
             {

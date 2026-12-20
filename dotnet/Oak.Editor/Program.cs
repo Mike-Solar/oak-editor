@@ -230,11 +230,11 @@ internal sealed partial class Workspace : Window
         Height = 900;
         MinWidth = 880;
         MinHeight = 480;
-        undo = ActionButton(Labels.Undo, () => Change(() => document.Undo()), "Ctrl+Z");
-        redo = ActionButton(Labels.Redo, () => Change(() => document.Redo()), "Ctrl+Shift+Z");
+        undo = ActionButton(Labels.Undo, () => HistoryStep(false), "Ctrl+Z");
+        redo = ActionButton(Labels.Redo, () => HistoryStep(true), "Ctrl+Shift+Z");
         apply = ActionButton(Labels.Apply, Apply);
-        undoItem = Item(Labels.Undo, () => Change(() => document.Undo()), "Ctrl+Z");
-        redoItem = Item(Labels.Redo, () => Change(() => document.Redo()), "Ctrl+Shift+Z");
+        undoItem = Item(Labels.Undo, () => HistoryStep(false), "Ctrl+Z");
+        redoItem = Item(Labels.Redo, () => HistoryStep(true), "Ctrl+Shift+Z");
         var shell = new DockPanel { Margin = new Thickness(4) };
         DockPanel.SetDock(menu, Dock.Top);
         shell.Children.Add(menu);
@@ -262,7 +262,7 @@ internal sealed partial class Workspace : Window
         shell.Children.Add(shellBody);
         Content = shell;
         body.Children.Add(new TextBlock { Text = "Oak", FontSize = 32 });
-        body.Children.Add(Row(ActionButton(Labels.NewProject, () => Begin(EditorSession.Create()), "Ctrl+N"),
+        body.Children.Add(Row(ActionButton(Labels.NewProject, () => opening = NewProject(), "Ctrl+N"),
             ActionButton(Labels.Open, () => Pick(Operation.Open), "Ctrl+O"),
             ActionButton(Labels.Library, () => Pick(Operation.Library), "Ctrl+L"),
             ActionButton(Labels.Translate("manager.default_database", Local("使用默认库", "Use default")),
@@ -486,6 +486,7 @@ internal sealed partial class Workspace : Window
             var playback = new MenuItem { Header = Labels.PlaybackMenu };
             foreach (var (name, button) in sequenceViewer.TransportCommands())
                 playback.Items.Add(Linked(name, button));
+            playback.Items.Add(sequenceViewer.ResolutionOptions());
             menu.Items.Add(playback);
             var windowMenu = Group(Labels.WindowMenu);
             void Panel(string id, string label, Action select) =>
@@ -579,8 +580,8 @@ internal sealed partial class Workspace : Window
 
     private void Refresh(bool keepSequenceFields = false)
     {
-        undoItem.IsEnabled = undo.IsEnabled = EditHistory.CanUndo;
-        redoItem.IsEnabled = redo.IsEnabled = EditHistory.CanRedo;
+        undoItem.IsEnabled = undo.IsEnabled = CanUndo;
+        redoItem.IsEnabled = redo.IsEnabled = CanRedo;
         var sequences = document.Sequences;
         selection ??= sequences.FirstOrDefault().Name != null ? sequences[0].Id : null;
         Fill(sequences.FirstOrDefault(seq => seq.Id == selection) is { Name: not null } found ? found : null, keepSequenceFields);
@@ -595,7 +596,7 @@ internal sealed partial class Workspace : Window
         ChooseMedia(item);
         left.Select(0);
         sourceViewer.Load(document, item.Id, item.Width, item.Height, item.Width > 0 ? item.Rate : new Rational(30, 1),
-            item.Width > 0 ? FrameTime.SourceLength(item.Length, item.Rate) : item.Length, item.HasAudio);
+            item.Width > 0 ? FrameTime.SourceLength(item.Length, item.Rate) : item.Length, item.HasAudio, item.Width > 0 ? SourceProxy(item.Id) : null);
     }
 
     private void AppendMedia(Footage item)
@@ -631,9 +632,10 @@ internal sealed partial class Workspace : Window
         addTitle.IsEnabled = addVideo.IsEnabled = addAudio.IsEnabled = split.IsEnabled = value.HasValue;
         RefreshGraph();
         FillCaptions(value, captions);
-        timeline.Load(value, value.HasValue ? document.Tracks(seq.Id) : [], length, captions);
+        var tracks = value.HasValue ? document.Tracks(seq.Id) : [];
+        timeline.Load(value, tracks, length, captions);
         if (value.HasValue)
-            sequenceViewer.Load(document, seq.Id, seq.Width, seq.Height, seq.FrameRate, length, true);
+            sequenceViewer.Load(document, seq.Id, seq.Width, seq.Height, seq.FrameRate, length, true, SequenceProxy(seq, tracks));
         else sequenceViewer.Clear();
     }
 
@@ -764,12 +766,12 @@ internal sealed partial class Workspace : Window
             {
                 int index = i;
                 var entry = result.Projects[i];
-                var button = ActionButton($"{entry.Name}    {entry.Uuid}", () => opening = OpenEntry(result, index));
+                var button = ActionButton($"{entry.Name}    {entry.Uuid}", () => opening = OpenLive(result, target, index));
 
                 button.ContextMenu = LibraryMenu(button, target, entry, result, index);
                 projects.Children.Add(button);
             }
-            status.Text = result.Projects.Count == 0 ? Labels.Empty : Labels.WorkingCopy;
+            status.Text = result.Projects.Count == 0 ? Labels.Empty : Local("单击项目打开并自动保存", "Click a project to open with autosave");
             if (remember)
             {
                 try { RememberLibrary(path); }
@@ -996,7 +998,7 @@ internal sealed partial class Workspace : Window
         if (document == null)
         {
             if (e.KeyModifiers != ctrl) return;
-            if (e.Key == Key.N) Try(() => Begin(EditorSession.Create()));
+            if (e.Key == Key.N) Try(() => opening = NewProject());
             else if (e.Key == Key.L && shortcutFile["openlibrary"] == null) Pick(Operation.Library);
             else if (e.Key == Key.O) Pick(Operation.Open);
             else return;
@@ -1074,9 +1076,9 @@ internal sealed partial class Workspace : Window
             case (ctrl, Key.I): Pick(Operation.Import); break;
             case (ctrl, Key.S): Pick(Operation.Save, current: true); break;
             case (ctrl | KeyModifiers.Shift, Key.S): Pick(Operation.Save); break;
-            case (ctrl, Key.Z) when undo.IsEnabled: Try(() => Change(() => document.Undo())); break;
+            case (ctrl, Key.Z) when undo.IsEnabled: Try(() => HistoryStep(false)); break;
             case (ctrl, Key.Y) when redo.IsEnabled:
-            case (ctrl | KeyModifiers.Shift, Key.Z) when redo.IsEnabled: Try(() => Change(() => document.Redo())); break;
+            case (ctrl | KeyModifiers.Shift, Key.Z) when redo.IsEnabled: Try(() => HistoryStep(true)); break;
             default: return;
         }
         e.Handled = true;

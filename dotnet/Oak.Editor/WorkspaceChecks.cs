@@ -278,11 +278,11 @@ internal sealed partial class Workspace
         SendKey(this, Key.Q, KeyModifiers.Alt);
         if (document != null || picking || !requested.SequenceEqual([Operation.Open, Operation.Library]))
             throw new Exception("Cancelled picker or shortcut interception");
-        SendKey(this, Key.N);
+        Begin(EditorSession.Create());
         var originalProject = document;
         var launch = launchProject;
         var commands = new List<string>();
-        launchProject = start => commands.Add(start.ArgumentList.Last());
+        launchProject = (start, _) => commands.Add(start.ArgumentList.Last());
         SendKey(this, Key.N);
         SendKey(this, Key.O);
         SendKey(this, Key.L, KeyModifiers.Control | KeyModifiers.Shift);
@@ -558,7 +558,7 @@ internal sealed partial class Workspace
                 throw new Exception("Ctrl+S did not save the active copy");
             var priorLaunch = launchProject;
             string? reopened = null;
-            launchProject = start => reopened = start.ArgumentList.Last();
+            launchProject = (start, _) => reopened = start.ArgumentList.Last();
             OpenRecent(path);
             launchProject = priorLaunch;
             if (reopened != path) throw new Exception("Recent project launch");
@@ -942,19 +942,50 @@ internal sealed partial class Workspace
         Button ParameterButton(string hint) => effectStack.GetVisualDescendants().OfType<Button>()
             .Last(b => Equals(ToolTip.GetTip(b), hint));
         void Click(Button button) => button.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
-        ((TextBox)parameterTargets[edited]).Text = "NaN";
-        Click(ParameterButton(Labels.Apply));
-        if (Opacity().Value != "1") throw new Exception("Accepted NaN");
-        ((TextBox)parameterTargets[edited]).Text = "0.4";
-        Click(ParameterButton(Labels.Apply));
+        if (effectStack.GetVisualDescendants().OfType<Button>().Any(b => Equals(ToolTip.GetTip(b), Labels.Apply)))
+            throw new Exception("Video parameter Apply remains");
+        var opacityBox = (TextBox)parameterTargets[edited];
+        long parameterHistory = EditHistory.Position, beforeInvalid = document.Revision;
+        opacityBox.Text = "NaN";
+        SendKey(opacityBox, Key.Enter, KeyModifiers.None);
+        if (Opacity().Value != "1" || EditHistory.Position != parameterHistory || document.Revision != beforeInvalid) throw new Exception("Accepted NaN");
+        opacityBox.Text = "0.4";
+        SendKey(opacityBox, Key.Enter, KeyModifiers.None);
         UpdateLayout();
-        if (Opacity().Value != "0.4") throw new Exception($"Apply opacity {status.Text}");
+        if (Opacity().Value != "0.4" || EditHistory.Position != parameterHistory + 1)
+            throw new Exception($"Commit opacity {status.Text}");
         Click(ParameterButton(Labels.SetKey));
         UpdateLayout();
         if (Opacity().Keys.Single().Value != "0.4") throw new Exception("Write key");
+        long keyedRevision = document.Revision;
+        var keyedBox = (TextBox)parameterTargets[edited];
+        keyedBox.Text = "0.5";
+        SendKey(keyedBox, Key.Enter, KeyModifiers.None);
+        if (Opacity().Value != "0.4" || document.Revision != keyedRevision)
+            throw new Exception("Static write on keyed parameter");
         Click(ParameterButton(Labels.DeleteKey));
         UpdateLayout();
         if (Opacity().Keys.Count != 0) throw new Exception("Delete key");
+        var opacitySlider = ((StackPanel)parameterTargets[edited].Parent!).Children.OfType<Slider>().Single();
+        long beforeDrag = EditHistory.Position, beforeGesture = document.Revision;
+        using (var drag = new Pointer(98, PointerType.Mouse, true))
+        {
+            var origin = opacitySlider.TranslatePoint(new Point(80, 10), this)!.Value;
+            opacitySlider.RaiseEvent(new PointerPressedEventArgs(opacitySlider, drag, this, origin, 0,
+                new(RawInputModifiers.LeftMouseButton, PointerUpdateKind.LeftButtonPressed), KeyModifiers.None, 1));
+            opacitySlider.Value = .5;
+            opacitySlider.Value = .625;
+            if (document.Revision != beforeGesture) throw new Exception("Parameter drag saved intermediate steps");
+            opacitySlider.RaiseEvent(new PointerReleasedEventArgs(opacitySlider, drag, this, origin, 2,
+                new(RawInputModifiers.None, PointerUpdateKind.LeftButtonReleased), KeyModifiers.None, MouseButton.Left));
+        }
+        UpdateLayout();
+        if (Opacity().Value != "0.625" || EditHistory.Position != beforeDrag + 1 || document.Revision != beforeGesture + 1)
+            throw new Exception($"Parameter drag did not commit one edit: {status.Text}");
+        Click(undo);
+        UpdateLayout();
+        if (Opacity().Value != "0.4") throw new Exception("Parameter drag undo");
+        Console.WriteLine("PARAMETER_GESTURE_OK");
         var wire = graph!.Edges.Single(e => e.To == graph.Clip);
         var ids = graph.Nodes.Select(n => n.Id).Order().ToArray();
         Button Port(object tag) => nodeCanvas.Children.OfType<Button>().Single(b => Equals(b.Tag, tag));
@@ -977,7 +1008,7 @@ internal sealed partial class Workspace
         if (parameterTargets[edited] is not TextBox box || !box.IsFocused || !box.IsEffectivelyVisible)
             throw new Exception("Detached parameter jump");
         box.Text = "0.65";
-        Click(((StackPanel)box.Parent!).Children.OfType<Button>().Single());
+        SendKey(box, Key.Enter, KeyModifiers.None);
         UpdateLayout();
         if (Opacity().Value != "0.65" || graph.Edges.Contains(wire))
             throw new Exception("Detached inspector edit");
@@ -1047,6 +1078,64 @@ internal sealed partial class Workspace
         finally { File.Delete(copy); }
     }
 
+    private async Task VerifyColorEditors()
+    {
+        var initial = new RgbaColor(.12345, .25, .75, .625);
+        var wheel = new ColorWheelControl(initial);
+        var picker = new ParameterColorPicker(initial);
+        var host = new Window { Width = 380, Height = 240, Content = new StackPanel { Children = { wheel, picker } } };
+        host.Show(this);
+        try
+        {
+            host.UpdateLayout();
+            var popup = picker.Children.OfType<Avalonia.Controls.Primitives.Popup>().Single();
+            void Open()
+            {
+                picker.SwatchButton.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+                if (!popup.IsOpen) throw new Exception("Color popup missing");
+            }
+            int changes = 0;
+            picker.ColorCommitted += color => { changes++; wheel.Value = color; };
+            Open();
+            var hex = popup.Child!.GetVisualDescendants().OfType<TextBox>().Single();
+            hex.Text = "#oops";
+            SendKey(hex, Key.Enter, KeyModifiers.None);
+            if (!popup.IsOpen || changes != 0) throw new Exception("Invalid hex accepted");
+            hex.Text = "#00FF0080";
+            await Task.Delay(35);
+            SendKey(hex, Key.Enter, KeyModifiers.None);
+            if (changes != 1 || popup.IsOpen || wheel.Value != picker.Value || wheel.Value.G != 1)
+                throw new Exception("Color picker did not update wheel");
+            picker.Value = initial;
+            Open();
+            var channels = popup.Child!.GetVisualDescendants().OfType<Slider>().ToArray();
+            for (int i = 0; i < 4; i++) channels[i].Value = .11111 * (i + 1);
+            await Task.Delay(35);
+            channels[3].RaiseEvent(new KeyEventArgs { RoutedEvent = KeyUpEvent, Key = Key.Left });
+            if (changes != 2 || popup.IsOpen || picker.Value.R != .11111 || picker.Value.A != .44444)
+                throw new Exception("Color channel precision");
+            Open();
+            hex.Text = "#FF0000";
+            SendKey(hex, Key.Escape, KeyModifiers.None);
+            if (changes != 2 || popup.IsOpen) throw new Exception("Color escape");
+            int begins = 0, ends = 0;
+            wheel.GestureStarted += () => begins++;
+            wheel.GestureEnded += ok => ends += ok ? 1 : -1;
+            using var pointer = new Pointer(97, PointerType.Mouse, true);
+            Point point = wheel.TranslatePoint(new Point(72, 42), host)!.Value;
+            wheel.RaiseEvent(new PointerPressedEventArgs(wheel, pointer, host, point, 0,
+                new(RawInputModifiers.LeftMouseButton, PointerUpdateKind.LeftButtonPressed), KeyModifiers.None, 1));
+            wheel.RaiseEvent(new PointerEventArgs(PointerMovedEvent, wheel, pointer, host, point, 1,
+                new(RawInputModifiers.LeftMouseButton, PointerUpdateKind.Other), KeyModifiers.None));
+            wheel.RaiseEvent(new PointerReleasedEventArgs(wheel, pointer, host, point, 2,
+                new(RawInputModifiers.None, PointerUpdateKind.LeftButtonReleased), KeyModifiers.None, MouseButton.Left));
+            if (begins != 1 || ends != 1 || wheel.Value == picker.Value || wheel.Value.A != picker.Value.A)
+                throw new Exception("Color wheel gesture");
+            Console.WriteLine("COLOR_CONTROLS_OK");
+        }
+        finally { host.Close(); }
+    }
+
     internal async Task VerifyTracks()
     {
         string original = Environment.GetEnvironmentVariable("OAK_LINKED_MEDIA")!;
@@ -1114,8 +1203,13 @@ internal sealed partial class Workspace
         if (!restored.windowClosed || manager.document != null || manager.windowClosed) throw new Exception("Close project");
         if (manager.recoveries.Children.OfType<Button>().Any(b => b.Content?.ToString()?.Contains(checkpoint) == true))
             throw new Exception("Stale recovery entry");
-        manager.ProjectCommand("--new-project");
-        if (manager.document == null || EditHistory.CanUndo || manager.RevertPath != null) throw new Exception("History leaked");
+        var fresh = Path.Combine(Path.GetDirectoryName(path)!, "startup.db");
+        EditorSession.CreateEmptyLibrary(fresh);
+        RememberLibrary(fresh);
+        await manager.StartProject(["--new-project"]);
+        if (manager.targetLibrary?.Path != fresh) throw new Exception("Wrong startup library");
+        if (manager.document == null || !manager.HasWriterLease || EditHistory.CanUndo || manager.RevertPath != null)
+            throw new Exception("History leaked or new project is not live");
         SendKey(manager, Key.F12, KeyModifiers.None);
         if (manager.switching || manager.OwnedWindows.Count != 0) throw new Exception("Reverted unsaved document");
         manager.right.Select(4);
@@ -1143,12 +1237,14 @@ internal sealed partial class Workspace
     private async Task VerifyTracks(string copy, string original)
     {
         Console.WriteLine($"UI_LANG={System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName}");
-        SendKey(this, Key.N);
+        Begin(EditorSession.Create());
         width.Text = "64";
         height.Text = "32";
         Create();
         var seq = selected!.Value;
         void Click(Button button) => button.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        timeline.VerifyTrackAlignmentAfterRemoval();
+        await VerifyColorEditors();
         TimelineTrack First(TrackMedia kind) => document.Tracks(seq.Id).Single(t => t.Media == kind && t.Index == 0);
         var video = TrackMedia.Video;
         var audio = TrackMedia.Audio;
@@ -1252,23 +1348,65 @@ internal sealed partial class Workspace
             throw new Exception("Undo clip mix");
         Click(volume);
         UpdateLayout();
+        if (effectStack.GetVisualDescendants().OfType<Button>().Any(b => ToolTip.GetTip(b) as string == Labels.Apply))
+            throw new Exception("Redundant audio apply");
         Click(Find(nodeCanvas, Labels.EditParameters));
         await Dispatcher.UIThread.InvokeAsync(() => {}, DispatcherPriority.Background);
         var gain = (TextBox)parameterTargets[0];
+        Slider GainSlider() => effectStack.GetVisualDescendants().OfType<Slider>()
+            .Single(s => AutomationProperties.GetName(s) == Labels.AudioName("volume_in"));
         if (!gain.IsFocused) throw new Exception("No audio focus");
         gain.Text = "NaN";
-        Click(Find(effectStack, Labels.Apply));
+        SendKey(gain, Key.Enter, KeyModifiers.None);
         if (audioChain!.Effects.Single().Values["volume_in"] != 1) throw new Exception("Invalid gain");
         gain.Text = "0.25";
-        Click(Find(effectStack, Labels.Apply));
-        if (audioChain!.Effects.Single().Values["volume_in"] != .25) throw new Exception("Audio gain");
+        long audioPosition = EditHistory.Position;
+        SendKey(gain, Key.Enter, KeyModifiers.None);
+        UpdateLayout();
+        if (audioChain!.Effects.Single().Values["volume_in"] != .25 || EditHistory.Position != audioPosition + 1)
+            throw new Exception("Audio gain");
+        effectSearch.Focus();
+        if (EditHistory.Position != audioPosition + 1) throw new Exception("Duplicate audio commit");
+        gain = (TextBox)parameterTargets[0];
+        if (!gain.Focus()) throw new Exception("Audio refocus");
+        gain.Text = "0.30000000000000004";
+        if (!effectSearch.Focus()) throw new Exception("Audio focus loss");
+        UpdateLayout();
+        if (audioChain!.Effects.Single().Values["volume_in"] != .30000000000000004 ||
+            ((TextBox)parameterTargets[0]).Text != "0.30000000000000004") throw new Exception("Audio focus commit");
+        Click(undo);
+        UpdateLayout();
+        if (audioChain!.Effects.Single().Values["volume_in"] != .25) throw new Exception("Audio text undo");
+        var gainSlider = GainSlider();
+        audioPosition = EditHistory.Position;
+        gainSlider.Value = .75;
+        if (audioChain!.Effects.Single().Values["volume_in"] != .25 || EditHistory.Position != audioPosition)
+            throw new Exception("Audio slider committed before release");
+        using var audioPointer = new Pointer(7, PointerType.Mouse, true);
+        void ReleaseAudioSlider(Slider slider) => slider.RaiseEvent(new PointerReleasedEventArgs(slider, audioPointer,
+            this, default, 0, new(RawInputModifiers.None, PointerUpdateKind.LeftButtonReleased), KeyModifiers.None, MouseButton.Left));
+        ReleaseAudioSlider(gainSlider);
+        UpdateLayout();
+        if (audioChain!.Effects.Single().Values["volume_in"] != .75 || EditHistory.Position != audioPosition + 1)
+            throw new Exception("Audio slider release");
+        ReleaseAudioSlider(gainSlider);
+        if (EditHistory.Position != audioPosition + 1) throw new Exception("Duplicate audio slider commit");
+        Click(undo);
+        UpdateLayout();
+        if (audioChain!.Effects.Single().Values["volume_in"] != .25) throw new Exception("Audio slider undo");
+        var keyboardSlider = GainSlider();
+        keyboardSlider.Value = .625;
+        keyboardSlider.RaiseEvent(new KeyEventArgs { RoutedEvent = KeyUpEvent, Key = Key.Right });
+        UpdateLayout();
+        if (audioChain!.Effects.Single().Values["volume_in"] != .625) throw new Exception("Audio keyboard slider");
+        Click(undo);
         UpdateLayout();
         ((TextBox)parameterTargets[0]).Text = "0.5";
         Click(effectStack.GetVisualDescendants().OfType<Button>().Single(b =>
             ToolTip.GetTip(b) as string == Labels.SetKey &&
             !b.GetVisualAncestors().Contains(effectStack.Children[0])));
         UpdateLayout();
-        if (audioChain!.Effects.Single().Keys.Single().Value != "0.5" || Find(effectStack, Labels.Apply).IsEnabled)
+        if (audioChain!.Effects.Single().Keys.Single().Value != "0.5" || GainSlider().IsEnabled)
             throw new Exception("Audio automation unavailable");
         Click(effectStack.GetVisualDescendants().OfType<Button>().Single(b => b.Content as string == "0/1   0.5"));
         if (((TextBox)parameterTargets[0]).Text != "0.5") throw new Exception("Audio key selection");
@@ -1282,7 +1420,7 @@ internal sealed partial class Workspace
         UpdateLayout();
         Click(Find(effectStack, Labels.DeleteKey));
         UpdateLayout();
-        if (!Find(effectStack, Labels.Apply).IsEnabled) throw new Exception("Static audio unavailable");
+        if (!GainSlider().IsEnabled) throw new Exception("Static audio unavailable");
         Click(Find(nodeCanvas, Labels.Bypass));
         if (audioChain!.Effects.Single().Enabled) throw new Exception("Audio bypass");
         UpdateLayout();
@@ -1726,7 +1864,7 @@ internal sealed partial class Workspace
     internal async Task VerifyOpenFx()
     {
         Console.WriteLine($"UI_LANG={System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName}");
-        SendKey(this, Key.N);
+        Begin(EditorSession.Create());
         width.Text = "64";
         height.Text = "32";
         Create();
@@ -1741,9 +1879,9 @@ internal sealed partial class Workspace
         UpdateLayout();
         if (graph?.Effects.Count != 1) throw new Exception($"OFX insertion {status.Text}");
         var field = effectStack.GetVisualDescendants().OfType<TextBox>().Single(b => Equals(b.Tag, "gain"));
+        if (!field.Focus()) throw new Exception("OFX parameter focus");
         field.Text = "0.25";
-        var submit = ((StackPanel)field.Parent!).Children.OfType<Button>().Single(b => Equals(ToolTip.GetTip(b), Labels.Apply));
-        submit.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        if (!effectSearch.Focus()) throw new Exception("OFX focus-loss commit");
         if (document.Parameters(graph, graph.Effects.Single()).Single(p => p.Id == "gain").Value != "0.25")
             throw new Exception($"OFX parameter {status.Text}");
         await sequenceViewer.Pending;
@@ -1845,8 +1983,7 @@ internal sealed partial class Workspace
         chooseFile = ChooseFile;
         if (document != null || !opened.SequenceEqual([Operation.Open, Operation.Library]))
             throw new Exception("Startup file picker routing");
-        await StartProject(["--new-project"]);
-        if (document == null) throw new Exception("New project startup failed");
+        Begin(EditorSession.Create());
         if (addCaptionTrack.IsEnabled) throw new Exception("Caption button without a sequence");
         width.Text = "640";
         height.Text = "360";
@@ -1873,7 +2010,7 @@ internal sealed partial class Workspace
             .Single(b => Equals(b.Content, label));
         static TextBox Body(Window dialog) => dialog.GetVisualDescendants().OfType<TextBox>()
             .Single(b => Equals(b.Tag, "title"));
-        int initial = document.Tracks(id).Count;
+        int initial = document!.Tracks(id).Count;
         foreach (var kind in Enum.GetValues<VideoGenerator>())
         {
             var preset = videoGroups.SelectMany(g => g.Items).Single(b => Equals(b.Tag, kind));
@@ -2222,7 +2359,7 @@ internal sealed partial class Workspace
     internal async Task VerifyCameras()
     {
         Console.WriteLine($"UI_LANG={System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName}");
-        SendKey(this, Key.N);
+        Begin(EditorSession.Create());
         width.Text = "64";
         height.Text = "32";
         Create();
@@ -2446,15 +2583,7 @@ internal sealed partial class Workspace
                 throw new Exception("Default library did not replace previous choice");
             string destination = targetLibrary!.Path;
             var stored = library.Projects.Single();
-            var create = projects.Children[0].GetVisualDescendants().OfType<Button>().FirstOrDefault();
-            if (create == null) { UpdateLayout(); create = projects.Children[0].GetVisualDescendants().OfType<Button>().First(); }
-            create.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
-            var newProject = OwnedWindows.Single();
-            newProject.UpdateLayout();
-            newProject.GetVisualDescendants().OfType<TextBox>().Single().Text = "项目库测试";
-            newProject.GetVisualDescendants().OfType<Button>().Single(b => b.IsDefault)
-                .RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
-            await (opening ?? throw new Exception("Library create did not start"));
+            await WriteLibrary(destination, "new", "项目库测试");
             if (library?.Projects.Count != 2 || !library.Projects.Any(p => p.Name == "项目库测试"))
                 throw new Exception($"Project creation failed {status.Text}");
             await WriteLibrary(destination, "duplicate", stored.Uuid);
@@ -2540,10 +2669,10 @@ internal sealed partial class Workspace
         if (projects.Children.Count != 2 || projects.Children[1] is not Button button ||
             button.Content is not string label || !label.StartsWith("项目 🎬", StringComparison.Ordinal))
             throw new Exception("Library entry missing");
-        button.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
-        await (opening ?? throw new Exception("Project button did not start loading"));
-        if (document == null || library != null || !before.AsSpan().SequenceEqual(File.ReadAllBytes(path)))
-            throw new Exception("Library selection failed");
+        ((MenuItem)button.ContextMenu!.Items[4]!).RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(MenuItem.ClickEvent));
+        await (opening ?? throw new Exception("Independent copy did not start loading"));
+        if (document == null || HasWriterLease || library != null || !before.AsSpan().SequenceEqual(File.ReadAllBytes(path)))
+            throw new Exception("Explicit independent copy failed");
         Create();
         if (document.Sequences.Count != 1) throw new Exception("Library copy is not editable");
     }
@@ -2630,7 +2759,7 @@ internal sealed partial class Workspace
         var fixture = new ChatFixture();
         assistantSetting = k => k == "OAK_AI_BASE_URL" ? "https://example.invalid/v1" : "fixture";
         assistantTransport = () => fixture;
-        SendKey(this, Key.N);
+        Begin(EditorSession.Create());
         width.Text = "640";
         height.Text = "360";
         Create();
@@ -2724,7 +2853,7 @@ internal sealed partial class Workspace
             try { await write; throw new Exception("Unexpected write success"); }
             catch (Exception ex) when (ex is OperationCanceledException or IOException or ObjectDisposedException) { }
         }
-        SendKey(this, Key.N);
+        Begin(EditorSession.Create());
         width.Text = "640";
         height.Text = "360";
         Create();
@@ -2825,7 +2954,7 @@ internal sealed partial class Workspace
     internal async Task VerifyExport()
     {
         Console.WriteLine($"UI_LANG={System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName}");
-        SendKey(this, Key.N);
+        Begin(EditorSession.Create());
         SendKey(this, Key.M);
         if (status.Text != Labels.Select) throw new Exception("Export without sequence");
         width.Text = "640";
@@ -2982,7 +3111,8 @@ internal sealed partial class Workspace
         var token = await RemoteRead(target, "head", uuid, r => new LibraryRevision(uuid, r.ReadInt64(), r.ReadInt64()));
         var competitor = Guid.NewGuid();
         await LeaseRequest(target, token, competitor, "acquire");
-        await InvokeRow(4);
+        button.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        await opening!;
         if (contention.Content is not StackPanel choices || document != null) throw new Exception("Missing remote retry");
         await LeaseRequest(target, token, competitor, "release");
         ((Button)choices.Children[0]).RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
@@ -3054,9 +3184,26 @@ internal sealed partial class Workspace
         var button = (Button)projects.Children[1];
         var competitor = Guid.NewGuid();
         var original = library!.Revision(0);
-        if (!testClose) await ApplyRow(targetLibrary!, "acquire", original.Uuid, null, "亿", null, original, competitor);
-        ((MenuItem)button.ContextMenu!.Items[4]!).RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(MenuItem.ClickEvent));
-        await opening!;
+        if (testClose)
+        {
+            var create = projects.Children[0].GetVisualDescendants().OfType<Button>().FirstOrDefault();
+            if (create == null) { UpdateLayout(); create = projects.Children[0].GetVisualDescendants().OfType<Button>().First(); }
+            create.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+            var prompt = OwnedWindows.Single();
+            prompt.UpdateLayout();
+            prompt.GetVisualDescendants().OfType<TextBox>().Single().Text = "Library header live";
+            prompt.GetVisualDescendants().OfType<Button>().Single(b => b.IsDefault)
+                .RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+            await (opening ?? throw new Exception("Library header create did not start"));
+            if (document == null || !Title!.EndsWith("Library header live", StringComparison.Ordinal) || liveRevision.Uuid == original.Uuid)
+                throw new Exception("Library header did not create and open a new row " + status.Text);
+        }
+        else
+        {
+            await ApplyRow(targetLibrary!, "acquire", original.Uuid, null, "亿", null, original, competitor);
+            button.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+            await opening!;
+        }
         if (!testClose)
         {
             if (contention.Content is not StackPanel choices || choices.Children.Count != 2 ||
@@ -3076,6 +3223,28 @@ internal sealed partial class Workspace
             await opening!;
             if (document?.Sequences.Single().Name != "Saved during contention" || liveRevision.Sequence <= original.Sequence)
                 throw new Exception("Retry opened an obsolete version " + status.Text);
+            if (!CanUndo || EditHistory.CanUndo) throw new Exception($"Missing database history {historyCursor}");
+            SendKey(this, Key.Z);
+            await opening!;
+            if (document.Sequences.Count != 0 || !CanRedo || document.Dirty)
+                throw new Exception($"Journal undo failed count={document.Sequences.Count} redo={CanRedo} dirty={document.Dirty} cursor={historyCursor}/{historyLimit} " + status.Text);
+            SendKey(this, Key.Y);
+            await opening!;
+            if (document.Sequences.Single().Name != "Saved during contention" || CanRedo || document.Dirty)
+                throw new Exception("Journal redo failed " + status.Text);
+            Create();
+            if (!await SaveLive() || document.Sequences.Count != 2) throw new Exception("Local edit after replay");
+            SendKey(this, Key.Z);
+            await opening!;
+            if (!await SaveLive() || document.Sequences.Count != 1) throw new Exception($"Local undo after replay {status.Text} {document.Sequences.Count} {EditHistory.Position} {HasWriterLease} {picking}");
+            foreach (var (key, count) in new[] { (Key.Z, 0), (Key.Y, 1), (Key.Y, 2), (Key.Z, 1) })
+            {
+                SendKey(this, key);
+                await opening!;
+                if (document.Sequences.Count != count || document.Dirty)
+                    throw new Exception($"Replay boundary {key} expected={count} got={document.Sequences.Count} {status.Text}");
+            }
+            Console.WriteLine("JOURNAL_UNDO_OK");
         }
         if (!HasWriterLease || document == null) throw new Exception("Missing live project " + status.Text);
         try
@@ -3087,30 +3256,35 @@ internal sealed partial class Workspace
         Create();
         if (testClose)
         {
-            // Exercise the unmodified 20-second checkpoint interval rather
-            // than calling the save handler directly.
-            for (int i = 0; i < 350 && document.Dirty; i++) await Task.Delay(100);
+            // The edit itself must start the writer without Ctrl+S or a timer tick.
+            if (pendingCommit == null) throw new Exception("Edit was not queued");
+            await pendingCommit.WaitAsync(TimeSpan.FromSeconds(15));
+            var opened = liveRevision;
             if (document.Dirty || !HasWriterLease) throw new Exception("Timed checkpoint " + status.Text);
             Create();
             Close();
             for (int i = 0; i < 250 && !windowClosed; i++) await Task.Delay(40);
             if (!windowClosed || HasWriterLease) throw new Exception("Pending close " + status.Text);
             using var saved = await LibrarySnapshot.CreateAsync(path);
-            using var session = EditorSession.RestoreOve(saved.ReadProject(0));
+            int index = saved.Projects.ToList().FindIndex(project => project.Uuid == opened.Uuid);
+            if (index < 0) throw new Exception("Header project missing after close");
+            using var session = EditorSession.RestoreOve(saved.ReadProject(index));
             if (session.VideoSequences().Count != 2) throw new Exception("Last edit on close missing");
             using var pin = new LibraryTarget(path);
-            await LeaseRequest(pin, saved.Revision(0), competitor, "acquire");
-            await LeaseRequest(pin, saved.Revision(0), competitor, "release");
+            await LeaseRequest(pin, saved.Revision(index), competitor, "acquire");
+            await LeaseRequest(pin, saved.Revision(index), competitor, "release");
             Console.WriteLine("LIBRARY_CLOSE_OK");
             return;
         }
-        var first = SaveLive();
+        var beforeEdits = liveRevision.Sequence;
+        var first = pendingCommit ?? throw new Exception("Missing initial commit");
         Create();
         if (!await first || !document.Dirty) throw new Exception("Lost intervening edit " + status.Text);
         SendKey(this, Key.S);
         for (int i = 0; i < 250 && picking; i++) await Task.Delay(20);
         if (document.Dirty || picking) throw new Exception("Ctrl+S failed " + status.Text);
         using var stored = await LibrarySnapshot.CreateAsync(path);
+        if (liveRevision.Sequence != beforeEdits + 2) throw new Exception("Rapid edits coalesced");
         if (stored.Revision(0) != liveRevision) throw new Exception("Library revision mismatch");
         using (var reopened = EditorSession.RestoreOve(stored.ReadProject(0)))
             if (reopened.VideoSequences().Count != 3) throw new Exception("Lost library changes");
@@ -3119,8 +3293,11 @@ internal sealed partial class Workspace
         Heartbeat();
         await renewing!;
         if (writerSession == Guid.Empty) throw new Exception("Heartbeat failed " + status.Text);
+        // Simulate a remote commit whose acknowledgement never reached this editor.
+        document.Edited -= QueueEdit;
         Create();
         await ApplyRow(targetLibrary!, "commit", liveRevision.Uuid, document.LibraryCopy(), null, null, liveRevision);
+        document.Edited += QueueEdit;
         Create();
         if (await SaveLive() || HasWriterLease || !document.Dirty)
             throw new Exception("Conflict lost local edits");
@@ -3144,10 +3321,13 @@ internal sealed partial class Workspace
         FileAction(Operation.Import, Environment.GetEnvironmentVariable("OAK_UHD")!);
         AppendMedia(document.Sources.Single());
         await Task.WhenAll(sourceViewer.Pending, sequenceViewer.Pending);
-        await sourceViewer.VerifyRaster(3840, 2160);
-        await sourceViewer.VerifyRaster(960, 540);
+        await sourceViewer.VerifyRaster(1920, 1080);
+        await sourceViewer.VerifyRaster(3840, 2160, 0);
+        await sourceViewer.VerifyNativeZoom();
+        await sourceViewer.VerifyRaster(960, 540, 2);
         editBoundary = 30;
-        await sequenceViewer.VerifyRaster(1280, 720);
+        await sequenceViewer.VerifyRaster(1920, 1080);
+        await sequenceViewer.VerifyRaster(960, 540, 2);
         if (editBoundary != 30) throw new Exception("Resize changed insertion boundary");
         var id = document.Sources.Single().Id;
         async Task<ReadOnlyMemory<float>> Read() =>
@@ -3158,6 +3338,11 @@ internal sealed partial class Workspace
             throw new Exception("Missing test proxy " + status.Text);
         ApplyPreviewDefaults(preferences with { UseProxyMedia = true });
         await sequenceViewer.Pending;
+        await sourceViewer.VerifyRaster(640, 360);
+        await sourceViewer.VerifyRaster(320, 180, 1);
+        await sourceViewer.VerifyRaster(160, 90, 2);
+        await sequenceViewer.VerifyRaster(3840, 2160);
+        await sequenceViewer.VerifyRaster(1920, 1080, 1);
         var proxy = await Read();
         if (original.Span.SequenceEqual(proxy.Span)) throw new Exception("Generated proxy was not used");
         await sequenceViewer.CacheFrames(0, 1, _ => { }, default);
@@ -3176,6 +3361,7 @@ internal sealed partial class Workspace
         await sequenceViewer.Pending;
         if (transport.Underruns <= before || sequenceViewer.Position != 29 || transport.Queued != 0)
             throw new Exception($"Underrun recovery {transport.Underruns - before} {sequenceViewer.Position} {status.Text}");
+        await sequenceViewer.VerifyRaster(960, 540);
         var restored = await Read();
         if (!original.Span.SequenceEqual(restored.Span)) throw new Exception("Original footage not restored");
         Console.WriteLine($"UHD_RECOVERY_OK underrun={transport.Underruns - before} frame={sequenceViewer.Position}");
@@ -3184,10 +3370,25 @@ internal sealed partial class Workspace
 
 internal sealed partial class Viewer
 {
-    internal async Task VerifyRaster(int w, int h)
+    internal async Task VerifyNativeZoom()
     {
-        viewport.Width = w;
-        viewport.Height = h;
+        zoom.SelectedIndex = 1;
+        UpdateLayout();
+        if (Math.Abs(plane.Width * RenderScale() - width) > .01 ||
+            Math.Abs(plane.Height * RenderScale() - height) > .01 || native.Content != plane)
+            throw new Exception("Native zoom does not match physical pixels");
+        native.Offset = new(100, 50);
+        await VerifyRaster(width, height);
+        zoom.SelectedIndex = 0;
+        UpdateLayout();
+        if (fit.Child != plane) throw new Exception("Fit did not restore presentation");
+        await VerifyRaster(width, height);
+    }
+
+    internal async Task VerifyRaster(int w, int h, int choice = -1)
+    {
+        if (choice >= 0)
+            ((MenuItem)ResolutionOptions().Items[choice]!).RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(MenuItem.ClickEvent));
         for (int i = 0; i < 600; i++)
         {
             if (Displayed && image?.Frame.Width == w && image.Frame.Height == h)
@@ -3197,6 +3398,6 @@ internal sealed partial class Viewer
             }
             await Task.Delay(30);
         }
-        throw new Exception($"Expected {w}x{h}, saw {image?.Frame.Width}x{image?.Frame.Height}");
+        throw new Exception($"Expected {w}x{h}, saw {image?.Frame.Width}x{image?.Frame.Height} tag={tag} shown={shown?.Tag} visible={plane.IsEffectivelyVisible} {plane.Bounds}");
     }
 }

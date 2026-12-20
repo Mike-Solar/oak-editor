@@ -1,0 +1,96 @@
+using Avalonia;
+using Avalonia.Automation;
+using Avalonia.Controls;
+using Avalonia.VisualTree;
+using Quercus;
+
+internal sealed partial class TimelineView
+{
+    internal void VerifyTrackAlignmentAfterRemoval()
+    {
+        var view = new TimelineView(project, _ => { }, new(), new(), new(), new(), new());
+        var host = new Window
+        {
+            Width = 900, Height = 600, SizeToContent = SizeToContent.Manual, Content = view
+        };
+        if (TopLevel.GetTopLevel(this) is Window owner) host.Show(owner);
+        else host.Show();
+        try
+        {
+            var tracks = Enumerable.Range(0, 12).Select(i =>
+            {
+                ulong id = (ulong)(i + 1);
+                var block = new TimelineBlock(id, $"layout-{id}", new(0, 1), new(10, 1), true);
+                return new TimelineTrack(id, i % 2 == 0 ? TrackMedia.Video : TrackMedia.Audio,
+                    i / 2, [block], false, false, false);
+            }).ToArray();
+            var remaining = tracks.Take(3).ToArray();
+
+            static double Y(Control control, Visual relative) => control.TranslatePoint(default, relative)?.Y
+                ?? throw new Exception("Timeline layout coordinate unavailable");
+            double bodyTop = 0;
+            void Check(string stage, IReadOnlyList<TimelineTrack> rows)
+            {
+                host.UpdateLayout();
+                host.UpdateLayout(); // Extent coercion can trigger a second arrangement.
+                double offset = view.scroll.Offset.Y;
+                double lanesTop = Y(view.lanes, host) + offset;
+                double namesTop = Y(view.names, host) + offset;
+                double rulerTop = Y(view.ruler, host);
+                if (Math.Abs(lanesTop - bodyTop) > .01 || Math.Abs(namesTop - bodyTop) > .01)
+                    throw new Exception($"Timeline body alignment {stage}: body={lanesTop}, headers={namesTop}, expected={bodyTop}");
+                if (Math.Abs(rulerTop - bodyTop) > .01)
+                    throw new Exception($"Timeline ruler alignment {stage}: ruler={rulerTop}, expected={bodyTop}");
+                if (Math.Abs(Canvas.GetTop(view.names) + offset) > .01 ||
+                    Math.Abs(Canvas.GetTop(view.ruler) - offset) > .01)
+                    throw new Exception($"Timeline vertical offsets {stage}: offset={offset}");
+                foreach (var track in rows)
+                {
+                    var header = view.GetVisualDescendants().OfType<StackPanel>().Single(p => Equals(p.Tag, track.Id));
+                    var clip = view.GetVisualDescendants().OfType<Button>()
+                        .Single(b => AutomationProperties.GetName(b) == $"layout-{track.Id}");
+                    double headerTop = Y(header, host), clipTop = Y(clip, host);
+                    if (Math.Abs(clipTop - headerTop - 1) > .01)
+                        throw new Exception($"Timeline row alignment {stage}, track={track.Id}: header={headerTop}, clip={clipTop}");
+                }
+            }
+            void Scroll(double requested, string stage, IReadOnlyList<TimelineTrack> rows)
+            {
+                double maximum = Math.Max(0, view.scroll.Extent.Height - view.scroll.Viewport.Height);
+                double offset = Math.Min(requested, maximum);
+                if (offset <= 0) throw new Exception($"Timeline layout fixture has no vertical overflow at {stage}");
+                view.scroll.Offset = new Vector(0, offset);
+                Check(stage, rows);
+            }
+
+            view.Load(null, tracks, new(60, 1));
+            host.UpdateLayout();
+            bodyTop = Y(view.lanes, host);
+            Check("initial", tracks);
+            Scroll(108, "scrolled", tracks);
+
+            view.Load(null, remaining, new(60, 1));
+            host.UpdateLayout();
+            if (view.scroll.Extent.Height > view.scroll.Viewport.Height)
+                throw new Exception("Timeline layout fixture still overflows after removal");
+            Check("after removal", remaining);
+
+            // Window-manager configure events are asynchronous on X11.
+            // Constrain the actual view so the layout pass is deterministic.
+            view.VerticalAlignment = Avalonia.Layout.VerticalAlignment.Top;
+            view.Height = 180;
+            host.UpdateLayout();
+            Scroll(54, "scrolled after resize", remaining);
+            view.Height = double.NaN;
+            view.VerticalAlignment = Avalonia.Layout.VerticalAlignment.Stretch;
+            host.UpdateLayout();
+            if (view.scroll.Offset.Y != 0) throw new Exception("Timeline retained vertical offset without overflow");
+            Check("after resize", remaining);
+            Console.WriteLine("TIMELINE_LAYOUT_OK");
+        }
+        finally
+        {
+            host.Close();
+        }
+    }
+}

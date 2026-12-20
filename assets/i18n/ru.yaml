@@ -1080,7 +1080,8 @@
 "viewer.context.zoom": "Масштаб"
 "viewer.context.zoom_fit": "Вписать"
 "viewer.context.full_screen": "Во весь экран"
-"viewer.context.playback_resolution": "Разрешение воспроизведения"
+"viewer.context.playback_resolution": "Разрешение отображения"
+"viewer.context.proxy_resolution": "Разрешение прокси"
 "viewer.context.res_full": "Полное"
 "viewer.context.res_half": "1/2"
 "viewer.context.res_quarter": "1/4"
@@ -1251,6 +1252,8 @@
 "captions.fallback": "Замена шрифта"
 
 "captions.motion": "Анимация"
+
+"captions.still": "Статично"
 
 "captions.fade": "Появление"
 

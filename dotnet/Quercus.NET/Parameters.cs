@@ -17,8 +17,8 @@ public sealed record EffectKey(Rational Time, string Value, CurveMode Mode, doub
 public sealed record EffectParameter(string Id, string Label, int Element, ParameterKind Kind, string Value,
     bool Animatable, IReadOnlyList<EffectKey> Keys, IReadOnlyList<string> Options)
 {
-    internal double[]? Minimum { get; init; }
-    internal double[]? Maximum { get; init; }
+    public IReadOnlyList<double>? Minimum { get; init; }
+    public IReadOnlyList<double>? Maximum { get; init; }
 }
 
 public sealed unsafe partial class EditorSession
@@ -132,7 +132,7 @@ public sealed unsafe partial class EditorSession
                 return;
             }
             args.node_value = ParameterValue.Parse(field.Kind, text);
-            ParameterValue.Validate(args.node_value, field.Minimum, field.Maximum);
+            ParameterValue.Validate(args.node_value, field.Minimum?.ToArray(), field.Maximum?.ToArray());
             if (time is { } keyTime)
             {
                 args.rate = keyTime = KeyTime(keyTime);

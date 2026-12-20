@@ -1080,7 +1080,8 @@
 "viewer.context.zoom": "Zoom"
 "viewer.context.zoom_fit": "Ajustar"
 "viewer.context.full_screen": "Pantalla completa"
-"viewer.context.playback_resolution": "Resolución de reproducción"
+"viewer.context.playback_resolution": "Resolución de visualización"
+"viewer.context.proxy_resolution": "Resolución del proxy"
 "viewer.context.res_full": "Completa"
 "viewer.context.res_half": "1/2"
 "viewer.context.res_quarter": "1/4"
@@ -1251,6 +1252,8 @@
 "captions.fallback": "Fuente alternativa"
 
 "captions.motion": "Animación"
+
+"captions.still": "Estática"
 
 "captions.fade": "Fundido"
 

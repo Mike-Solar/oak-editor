@@ -5,28 +5,74 @@ using Xunit;
 public class PreviewSurfaceTests
 {
     [Theory]
-    [InlineData(3840, 2160, 3840, 2160, 1, 3840, 2160)]
-    [InlineData(3840, 2160, 1920, 1080, 2, 3840, 2160)]
-    [InlineData(3840, 2160, 1280, 720, 1.5, 1920, 1080)]
-    [InlineData(3840, 2160, 925, 752, 1, 960, 540)]
-    [InlineData(7680, 4320, 7680, 4320, 1, 3840, 2160)]
-    [InlineData(1920, 1080, 3840, 2160, 1, 1920, 1080)]
-    [InlineData(3840, 2160, 0, 0, 1, 640, 360)]
-    [InlineData(640, 360, 640, 360, double.NaN, 640, 360)]
-    public void PhysicalRaster(int w, int h, int vw, int vh, double scale, int rw, int rh) =>
-        Assert.Equal((rw, rh), PreviewSurface.Raster(w, h, vw, vh, scale));
+    [InlineData(1920, 1080, false, 1)]
+    [InlineData(1080, 1920, false, 1)]
+    [InlineData(1280, 720, false, 1)]
+    [InlineData(1921, 1080, false, 2)]
+    [InlineData(1081, 1920, false, 2)]
+    [InlineData(3840, 2160, false, 2)]
+    [InlineData(3840, 2160, true, 1)]
+    public void DefaultResolution(int width, int height, bool proxy, int expected) =>
+        Assert.Equal(expected, PreviewSurface.DefaultDivisor(width, height, proxy));
+
+    [Theory]
+    [InlineData(1920, 1080, 1, 1920, 1080)]
+    [InlineData(1920, 1080, 2, 960, 540)]
+    [InlineData(1920, 1080, 4, 480, 270)]
+    [InlineData(1921, 1081, 2, 961, 541)]
+    [InlineData(1921, 1081, 4, 481, 271)]
+    [InlineData(1081, 1921, 2, 541, 961)]
+    [InlineData(1, 1, 4, 1, 1)]
+    [InlineData(7680, 4320, 1, 7680, 4320)]
+    [InlineData(4320, 7680, 1, 4320, 7680)]
+    public void ResolutionUsesExactSourceDimensions(int w, int h, int divisor, int rw, int rh) =>
+        Assert.Equal((rw, rh), PreviewSurface.Size(w, h, divisor));
+
+    [Theory]
+    [InlineData(0, 1080, 1)]
+    [InlineData(1920, 0, 1)]
+    [InlineData(7681, 4320, 1)]
+    [InlineData(4320, 7681, 1)]
+    [InlineData(1920, 1080, 3)]
+    public void RejectsInvalidRenderSizes(int w, int h, int divisor) =>
+        Assert.Throws<ArgumentOutOfRangeException>(() => PreviewSurface.Size(w, h, divisor));
 
     [Fact]
-    public void UhdPassesThroughWithoutDownsampling()
+    public void NativeSizeUsesPhysicalPixelsAtEveryDpi()
     {
-        var frame = new DisplayFrame(3840, 2160, false, new float[3840 * 2160 * 4]);
-        Assert.Same(frame, PreviewSurface.Center(frame, 3840, 2160));
-        Assert.Throws<ArgumentOutOfRangeException>(() => PreviewSurface.Center(frame, 3841, 2160));
-        Assert.Throws<ArgumentOutOfRangeException>(() => PreviewSurface.Center(frame, 3840, 0));
+        Assert.Equal((1920d, 1080d), PreviewSurface.LogicalSize(1920, 1080, 1));
+        Assert.Equal((960d, 540d), PreviewSurface.LogicalSize(1920, 1080, 2));
+        Assert.Equal((1280d, 720d), PreviewSurface.LogicalSize(1920, 1080, 1.5));
+        Assert.Equal((320.5, 480.5), PreviewSurface.LogicalSize(641, 961, 2));
     }
 
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-1)]
+    [InlineData(double.NaN)]
+    [InlineData(double.PositiveInfinity)]
+    public void RejectsInvalidDesktopScaling(double scaling) =>
+        Assert.Throws<ArgumentOutOfRangeException>(() => PreviewSurface.LogicalSize(1920, 1080, scaling));
+
+    [Theory]
+    [InlineData(1, 2, false)]
+    [InlineData(641, 357, true)]
+    [InlineData(357, 641, false)]
+    public void ExactPreviewKeepsOriginalPixelsWithoutPadding(int w, int h, bool pq)
+    {
+        var frame = new DisplayFrame(w, h, pq, new float[w * h * 4]);
+        Assert.Same(frame, PreviewSurface.Exact(frame, w, h));
+    }
+
+    [Theory]
+    [InlineData(2, 1, 1, 1, 8)]
+    [InlineData(1, 2, 1, 1, 8)]
+    [InlineData(1, 1, 1, 1, 5)]
+    public void ExactPreviewRejectsPaddedOrMalformedFrames(int w, int h, int ew, int eh, int length) =>
+        Assert.Throws<ArgumentException>(() => PreviewSurface.Exact(new(w, h, false, new float[length]), ew, eh));
+
     [Fact]
-    public void FullPreviewKeepsOriginalPixels()
+    public void CompleteGridKeepsOriginalPixels()
     {
         var frame = new DisplayFrame(640, 360, true, new float[640 * 360 * 4]);
         Assert.Same(frame, PreviewSurface.Center(frame));
@@ -36,7 +82,7 @@ public class PreviewSurfaceTests
     [InlineData(1, 2, false)]
     [InlineData(640, 357, true)]
     [InlineData(639, 360, false)]
-    public void CenterPreservesEveryChannelAndLeavesUnusedRowsAndColumnsBlack(int w, int h, bool pq)
+    public void GridPreservesEveryChannelAndLeavesUnusedRowsAndColumnsBlack(int w, int h, bool pq)
     {
         var pixels = new float[w * h * 4];
         for (int i = 0; i < pixels.Length; i++) pixels[i] = i + 1;
@@ -63,6 +109,6 @@ public class PreviewSurfaceTests
     [InlineData(1, 361, 1444)]
     [InlineData(640, 360, 1)]
     [InlineData(1, 1, 5)]
-    public void RejectsMalformedFramesBeforeNativeUpload(int w, int h, int length) =>
+    public void GridRejectsMalformedFramesBeforeNativeUpload(int w, int h, int length) =>
         Assert.Throws<ArgumentException>(() => PreviewSurface.Center(new(w, h, false, new float[length])));
 }

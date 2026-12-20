@@ -2,6 +2,7 @@ using System.Globalization;
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Input;
 using Avalonia.Media;
 using Oak.Application;
 using Quercus;
@@ -133,9 +134,17 @@ internal sealed partial class Workspace
             foreach (var control in AudioChain.Controls(effect.Type))
             {
                 var box = new TextBox { Width = 120, Text = effect.Values[control.Id].ToString("R", CultureInfo.InvariantCulture) };
-                string label = Labels.AudioName(control.Id);
-                ToolTip.SetTip(box, FormattableString.Invariant($"{label} [{control.Minimum}, {control.Maximum}]"));
+                string label = Labels.AudioParameter(effect.Type, control.Id);
+                string range = FormattableString.Invariant($"{label} [{control.Minimum}, {control.Maximum}]");
+                ToolTip.SetTip(box, range);
                 AutomationProperties.SetName(box, label);
+                var slider = new Slider
+                {
+                    Width = 120, Minimum = control.Minimum, Maximum = control.Maximum,
+                    Value = effect.Values[control.Id], IsEnabled = effect.Keys.Count == 0
+                };
+                ToolTip.SetTip(slider, range);
+                AutomationProperties.SetName(slider, label);
                 parameterTargets.TryAdd((ulong)i, box);
                 double Value()
                 {
@@ -143,17 +152,46 @@ internal sealed partial class Workspace
                     control.Validate(value);
                     return value;
                 }
-                var apply = ActionButton("✓", () =>
+                bool committing = false;
+                void Commit(double value)
                 {
-                    var value = Value();
-                    Change(() => document.SetAudioValue(chain, index, control.Id, value));
-                }, Labels.Apply);
-                apply.IsEnabled = effect.Keys.Count == 0;
-                var field = Field(label, Row(box, apply));
+                    if (committing || audioChain != chain || chain.Locked || effect.Keys.Count > 0 ||
+                        value == effect.Values[control.Id]) return;
+                    committing = true;
+                    try { Change(() => document.SetAudioValue(chain, index, control.Id, value)); }
+                    finally { committing = false; }
+                }
+                void CommitText()
+                {
+                    if (audioChain == chain && !chain.Locked && effect.Keys.Count == 0) Commit(Value());
+                }
+                box.KeyDown += (_, e) =>
+                {
+                    if (e.Key != Key.Enter) return;
+                    e.Handled = true;
+                    Try(CommitText);
+                };
+                box.LostFocus += (_, _) => Try(CommitText);
+                slider.ValueChanged += (_, _) => box.Text = slider.Value.ToString("R", CultureInfo.InvariantCulture);
+                slider.AddHandler(PointerReleasedEvent, (_, e) =>
+                {
+                    if (e.InitialPressMouseButton == MouseButton.Left) Try(() => Commit(slider.Value));
+                }, Avalonia.Interactivity.RoutingStrategies.Bubble, true);
+                slider.AddHandler(KeyUpEvent, (_, e) =>
+                {
+                    if (e.Key is Key.Left or Key.Right or Key.Up or Key.Down or Key.Home or Key.End or Key.PageUp or Key.PageDown)
+                        Try(() => Commit(slider.Value));
+                }, Avalonia.Interactivity.RoutingStrategies.Bubble, true);
+                slider.LostFocus += (_, _) => Try(() => Commit(slider.Value));
+                var field = Field(label, Row(box, slider));
                 field.IsEnabled = !chain.Locked;
                 effectStack.Children.Add(field);
                 if (control.Id is "volume_in" or "panning_in")
-                    AddKeys(effect.Keys, chain.Locked, Labels.SequenceTime, key => box.Text = key.Value,
+                    AddKeys(effect.Keys, chain.Locked, Labels.SequenceTime, key =>
+                    {
+                        box.Text = key.Value;
+                        slider.Value = double.Parse(key.Value, NumberStyles.Float, CultureInfo.InvariantCulture);
+                    },
                         (time, mode) =>
                         {
                             var value = Value();

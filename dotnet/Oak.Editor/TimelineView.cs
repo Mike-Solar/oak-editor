@@ -60,20 +60,27 @@ internal sealed partial class TimelineView : DockPanel
         };
         SetDock(headers, Dock.Left);
         Children.Add(headers);
+        lanes.VerticalAlignment = VerticalAlignment.Top;
+        lanes.HorizontalAlignment = HorizontalAlignment.Left;
         scroll = new ScrollViewer
         {
             HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
-            VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = lanes
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            VerticalContentAlignment = VerticalAlignment.Top, Content = lanes
         };
         InitializeTools();
         Waves = new(scroll) { IsHitTestVisible = false };
         Thumbnails = new(document, scroll) { IsHitTestVisible = false };
         scroll.ScrollChanged += (_, _) =>
         {
-            Canvas.SetTop(names, -scroll.Offset.Y);
-            Canvas.SetTop(ruler, scroll.Offset.Y);
+            UpdateVerticalOffsets();
             Waves.Refresh();
             Thumbnails.Refresh();
+        };
+        scroll.SizeChanged += (_, _) => UpdateVerticalOffsets();
+        scroll.PropertyChanged += (_, e) =>
+        {
+            if (e.Property == ScrollViewer.OffsetProperty) UpdateVerticalOffsets();
         };
         scroll.AddHandler(PointerWheelChangedEvent, Scroll, Avalonia.Interactivity.RoutingStrategies.Tunnel);
         BoxSelection.Attach(lanes, preview, () => current != null && drag == null, (area, modifiers, start) =>
@@ -100,6 +107,12 @@ internal sealed partial class TimelineView : DockPanel
             }
         });
         Children.Add(scroll);
+    }
+
+    private void UpdateVerticalOffsets()
+    {
+        Canvas.SetTop(names, -scroll.Offset.Y);
+        Canvas.SetTop(ruler, scroll.Offset.Y);
     }
 
     private Button ZoomButton(string text, string hint, double factor)
@@ -190,7 +203,7 @@ internal sealed partial class TimelineView : DockPanel
         names.Children.Clear();
         ruler.Children.Clear();
         lanes.Children.Add(ruler);
-        Canvas.SetTop(ruler, scroll.Offset.Y);
+        UpdateVerticalOffsets();
         names.Children.Add(new TextBlock { Text = sequence?.Name, Height = RulerHeight, Padding = new Thickness(8, 5),
             TextTrimming = TextTrimming.CharacterEllipsis, Width = 168 });
         double y = RulerHeight, end = X(length);

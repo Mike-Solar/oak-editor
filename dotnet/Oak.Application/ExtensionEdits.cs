@@ -18,7 +18,7 @@ public sealed partial class ProjectDocument
 
     public JsonObject ExecuteExtensionEdit(EditProposal plan)
     {
-        if (!extensionGroup) throw new InvalidOperationException("No active transaction");
+        if (!extensionGroup || parameterGesture) throw new InvalidOperationException("No active transaction");
         ulong id = plan.Sequence.Id;
         session.SelectSequence(id);
         if (plan.Track is not ulong track)
@@ -49,6 +49,8 @@ public sealed partial class ProjectDocument
             Revision++;
             dirty = true;
             journal.Invalidate();
+            Edited?.Invoke();
         }
+        ObserveProxy();
     }
 }

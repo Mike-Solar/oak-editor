@@ -1,10 +1,10 @@
 using Avalonia;
+using Avalonia.Controls.Primitives;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
 
-using Avalonia.Threading;
 using Oak.Application;
 using Quercus;
 
@@ -31,6 +31,7 @@ internal sealed partial class Viewer : DockPanel
     private bool hasAudio, hasVideo;
     private readonly ScopeView scope = new();
     private readonly ComboBox views = new() { ItemsSource = Labels.Views, SelectedIndex = 0 };
+    private readonly ComboBox zoom = new() { ItemsSource = new[] { Labels.Translate("viewer.context.zoom_fit", "Fit"), "1:1" }, SelectedIndex = 0 };
     internal int ScopeSamples => scope.Samples;
     internal void SelectView(int mode) => views.SelectedIndex = mode;
     private long totalSamples;
@@ -43,21 +44,42 @@ internal sealed partial class Viewer : DockPanel
     private Rational rate;
     private long position, last;
     private int width, height, inputWidth, inputHeight;
-    private int rasterWidth = W, rasterHeight = H;
-    private readonly DispatcherTimer resize = new() { Interval = TimeSpan.FromMilliseconds(160) };
-    private readonly Border viewport;
+    private readonly bool fixedGrid;
+    private readonly Viewbox fit;
+    private readonly ScrollViewer native;
+    private double displayScale = 1;
     internal int PreviewSamples => width * height;
 
-    private (int Width, int Height) DesiredRaster() =>
-        PreviewSurface.Raster(inputWidth, inputHeight, viewport.Bounds.Width, viewport.Bounds.Height,
-            TopLevel.GetTopLevel(this)?.RenderScaling ?? 1);
-
-    private void ConfigureRaster()
+    private double RenderScale()
     {
-        (rasterWidth, rasterHeight) = DesiredRaster();
-        double scale = Math.Min((double)rasterWidth / inputWidth, (double)rasterHeight / inputHeight);
-        width = Math.Clamp((int)Math.Round(inputWidth * scale), 1, rasterWidth);
-        height = Math.Clamp((int)Math.Round(inputHeight * scale), 1, rasterHeight);
+        double scaling = TopLevel.GetTopLevel(this)?.RenderScaling ?? 1;
+        return double.IsFinite(scaling) && scaling > 0 ? scaling : 1;
+    }
+
+    private void UpdatePlaneGeometry()
+    {
+        displayScale = RenderScale();
+        if (fixedGrid) (plane.Width, plane.Height) = (W, H);
+        else if (zoom.SelectedIndex == 0 && inputWidth > 0 && inputHeight > 0)
+            (plane.Width, plane.Height) = (inputWidth, inputHeight);
+        else (plane.Width, plane.Height) = PreviewSurface.LogicalSize(
+            width > 0 ? width : W, height > 0 ? height : H, displayScale);
+    }
+
+    private void SetZoom()
+    {
+        fit.Child = null;
+        native.Content = null;
+        if (zoom.SelectedIndex == 1)
+        {
+            native.Content = plane;
+            native.Offset = default;
+        }
+        else fit.Child = plane;
+        fit.IsVisible = zoom.SelectedIndex != 1;
+        native.IsVisible = zoom.SelectedIndex == 1;
+        UpdatePlaneGeometry();
+        plane.RequestFrame();
     }
     public ulong? Id { get; private set; }
     public Task Pending { get; private set; } = Task.CompletedTask;
@@ -77,13 +99,13 @@ internal sealed partial class Viewer : DockPanel
         Background = Brush.Parse("#242424");
         this.transport = transport;
         this.report = report;
+        fixedGrid = gridClick != null;
         play = TransportButton("▶", Labels.Play, TogglePlay);
         play.Background = Brush.Parse("#3570AD");
         Avalonia.Automation.AutomationProperties.SetName(this, label);
         plane = CreatePlane();
         if (WindowBackend.SdrOnly) output.Text = "SDR";
-        plane.Width = W;
-        plane.Height = H;
+        UpdatePlaneGeometry();
         plane.IsVisible = false;
         plane.Failed += error =>
         {
@@ -106,6 +128,11 @@ internal sealed partial class Viewer : DockPanel
         var times = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Children = { counter, output } };
         var left = new Viewbox { Child = times, StretchDirection = StretchDirection.DownOnly, HorizontalAlignment = HorizontalAlignment.Left };
         var right = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Children = { duration } };
+        string zoomHint = Labels.Translate("avalonia.PreviewZoom", Labels.Chinese ? "预览缩放" : "Preview zoom");
+        ToolTip.SetTip(zoom, zoomHint);
+        Avalonia.Automation.AutomationProperties.SetName(zoom, zoomHint);
+        right.Children.Add(zoom);
+        zoom.SelectionChanged += (_, _) => SetZoom();
         var end = new Viewbox { Child = right, StretchDirection = StretchDirection.DownOnly, HorizontalAlignment = HorizontalAlignment.Right };
         Grid.SetColumn(end, 2);
         controls.Children.Add(left);
@@ -126,27 +153,24 @@ internal sealed partial class Viewer : DockPanel
         }
         SetDock(controls, Dock.Bottom);
         if (gridClick == null) Children.Add(controls);
+        fit = new Viewbox { Stretch = Stretch.Uniform, Child = plane };
+        native = new ScrollViewer
+        {
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            IsVisible = false
+        };
         var screen = new Border
         {
             Background = Brushes.Black,
-            Child = new Grid { Children = { new Viewbox { Stretch = Stretch.Uniform, Child = plane }, scope } }
+            Child = new Grid { Children = { fit, native, scope } }
         };
-        viewport = screen;
-        if (gridClick == null)
+        if (!fixedGrid)
         {
+            screen.ContextMenu = ResolutionMenu();
             screen.LayoutUpdated += (_, _) =>
             {
-                if (document != null && hasVideo && !resize.IsEnabled && DesiredRaster() != (rasterWidth, rasterHeight))
-                    resize.Start();
-            };
-            resize.Tick += (_, _) =>
-            {
-                resize.Stop();
-                if (document == null || !hasVideo || EditingOverlay || !IsEffectivelyVisible ||
-                    DesiredRaster() == (rasterWidth, rasterHeight)) return;
-                DropRegion();
-                ConfigureRaster();
-                Redraw();
+                if (zoom.SelectedIndex == 1 && RenderScale() != displayScale) UpdatePlaneGeometry();
             };
         }
         if (gridClick != null)
@@ -194,7 +218,6 @@ internal sealed partial class Viewer : DockPanel
 
     public void Clear()
     {
-        resize.Stop();
         EndOverlay();
         transport.Stop(this);
         scope.Reset();
@@ -206,12 +229,13 @@ internal sealed partial class Viewer : DockPanel
         sourceRange = null;
         Id = null;
         document = null;
+        proxySize = null;
         first.IsEnabled = previous.IsEnabled = next.IsEnabled = final.IsEnabled = plane.IsVisible = false;
         duration.Text = counter.Text = "";
         Volatile.Write(ref image, null);
     }
 
-    public void Load(ProjectDocument project, ulong id, int w, int h, Rational fps, Rational length, bool audio)
+    public void Load(ProjectDocument project, ulong id, int w, int h, Rational fps, Rational length, bool audio, (int, int)? proxy = null)
     {
         long initial = id == Id ? position : 0;
         Clear();
@@ -222,6 +246,7 @@ internal sealed partial class Viewer : DockPanel
         play.IsEnabled = totalSamples > 0;
         if (!hasVideo) w = h = 1;
         (inputWidth, inputHeight) = (w, h);
+        proxySize = proxy;
         ConfigureRaster();
         rate = fps;
         document = project;
@@ -375,7 +400,7 @@ internal sealed partial class Viewer : DockPanel
                 scope.Show(data, views.SelectedIndex);
                 return;
             }
-            Volatile.Write(ref image, new Picture(tag, PreviewSurface.Center(frame, rasterWidth, rasterHeight)));
+            Volatile.Write(ref image, new Picture(tag, PreviewSurface.Exact(frame, width, height)));
             plane.IsVisible = true;
             plane.RequestFrame();
         }

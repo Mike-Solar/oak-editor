@@ -145,7 +145,6 @@ static int draw(struct gpu_plane *p, int index, const float *data, int stride, i
         if (!p->frames[index]) return -3;
     }
     if (upload) {
-        if (p->half && width % 2) return -3;
         size_t pitch = p->half ? (size_t)width * 8 : (size_t)stride;
         size_t bytes = pitch * height;
         // Tick jumps and repeated layout draws must not reuse an in-flight DMA buffer.
@@ -230,7 +229,7 @@ int gpu_draw(struct gpu_plane *p, int index, const float *data, int stride, int 
 // The editor supplies one complete, bounded 16:9 RGBA raster.
 // Change the surface hint before acquiring a frame at an SDR/HDR cut.
 int gpu_preview(struct gpu_plane *p, const float *data, int width, int height, int pq, uint64_t tag) {
-    if (!p || !data || width < 640 || width > 3840 || width % 160 || height != width / 16 * 9) return -1;
+    if (!p || !data || width < 1 || height < 1 || width > 7680 || height > 7680) return -1;
     // Never start a frame that cannot be tracked. A slow compositor can
     // tie up every feedback slot while the parent is still being mapped.
     struct feedback *f = &p->feedback;

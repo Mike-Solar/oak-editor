@@ -1080,7 +1080,8 @@
 "viewer.context.zoom": "缩放"
 "viewer.context.zoom_fit": "适合"
 "viewer.context.full_screen": "全屏"
-"viewer.context.playback_resolution": "播放分辨率"
+"viewer.context.playback_resolution": "显示分辨率"
+"viewer.context.proxy_resolution": "代理分辨率"
 "viewer.context.res_full": "完整"
 "viewer.context.res_half": "1/2"
 "viewer.context.res_quarter": "1/4"
@@ -1251,6 +1252,8 @@
 "captions.fallback": "字体回退"
 
 "captions.motion": "动画"
+
+"captions.still": "静止"
 
 "captions.fade": "淡入"
 

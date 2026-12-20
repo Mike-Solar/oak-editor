@@ -59,7 +59,7 @@ internal sealed partial class Workspace
         void Line(string text) => rows.Children.Add(new SelectableTextBlock
             { Text = text, TextWrapping = Avalonia.Media.TextWrapping.Wrap });
         Line(document.ProjectName);
-        Line(document.SavedPath ?? Labels.WorkingCopy);
+        Line(HasWriterLease ? targetLibrary!.Path : document.SavedPath ?? Labels.WorkingCopy);
         Line($"{Local("素材", "Media")}  {document.Sources.Count}");
         Line($"{Labels.SequenceMenu}  {document.Sequences.Count}");
         foreach (var seq in document.Sequences)

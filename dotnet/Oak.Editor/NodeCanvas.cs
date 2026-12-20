@@ -140,11 +140,12 @@ internal sealed partial class Workspace
             var tint = node.Id == view.Clip ? "#305673" : view.OffStack.Contains(node.Id) ? "#514853" : "#34564D";
             Place(new Border { Background = Brush.Parse(tint), Width = width - 2, Height = 30,
                 CornerRadius = new CornerRadius(4, 4, 0, 0), IsHitTestVisible = false }, x + 1, top + 1);
-            var name = new TextBlock { Text = node.Label, Width = width - 28, TextTrimming = TextTrimming.CharacterEllipsis };
+            string label = node.Role == GraphRole.Effect ? Labels.EffectName(node.Type, node.Label) : node.Label;
+            var name = new TextBlock { Text = label, Width = width - 28, TextTrimming = TextTrimming.CharacterEllipsis };
             ToolTip.SetTip(name, node.Type);
             if (parameterTargets.ContainsKey(node.Id))
             {
-                var jump = ActionButton(node.Label + "  ↗", () => JumpToParameters(node.Id), Labels.EditParameters);
+                var jump = ActionButton(label + "  ↗", () => JumpToParameters(node.Id), Labels.EditParameters);
                 jump.Background = Brushes.Transparent;
                 jump.Tag = ("parameters", node.Id);
                 jump.MaxWidth = width - 16;
@@ -180,7 +181,7 @@ internal sealed partial class Workspace
             {
                 var socket = ports[j];
                 double y = top + 34 + j * 32;
-                var port = ActionButton("◀ " + socket.Label, () =>
+                var port = ActionButton("◀ " + Labels.ParameterName(node.Type, socket.Id, socket.Label), () =>
                 {
                     if (outputNode is not ulong from) throw new InvalidOperationException(Labels.ConnectHint);
                     Change(() => document.Connect(view, from, node.Id, socket.Id));

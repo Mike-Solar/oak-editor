@@ -1080,7 +1080,8 @@
 "viewer.context.zoom": "ズーム"
 "viewer.context.zoom_fit": "フィット"
 "viewer.context.full_screen": "フルスクリーン"
-"viewer.context.playback_resolution": "再生解像度"
+"viewer.context.playback_resolution": "表示解像度"
+"viewer.context.proxy_resolution": "プロキシ解像度"
 "viewer.context.res_full": "フル"
 "viewer.context.res_half": "1/2"
 "viewer.context.res_quarter": "1/4"
@@ -1251,6 +1252,8 @@
 "captions.fallback": "代替フォント"
 
 "captions.motion": "アニメ"
+
+"captions.still": "静止"
 
 "captions.fade": "フェード"
 

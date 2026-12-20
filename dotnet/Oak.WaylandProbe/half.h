@@ -1,4 +1,4 @@
-// The uploader accepts even-width RGBA rows, always a multiple of 8 values.
+// RGBA rows can end in a single four-component pixel.
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -8,7 +8,8 @@
 
 __attribute__((target("avx,f16c")))
 static void pack_half(const float *src, void *dst, size_t n) {
-    for (size_t i = 0; i < n; i += 8) {
+    size_t i = 0;
+    for (; i + 8 <= n; i += 8) {
         __m128i values = _mm256_cvtps_ph(_mm256_loadu_ps(src + i), _MM_FROUND_TO_NEAREST_INT);
         // Staging memory is written once and consumed by the GPU. Avoid
         // reading each destination cache line into the CPU before writing.
@@ -17,6 +18,9 @@ static void pack_half(const float *src, void *dst, size_t n) {
         else
             _mm_storeu_si128((__m128i_u *)dst + i / 8, values);
     }
+    if (i < n)
+        _mm_storel_epi64((__m128i_u *)((uint16_t *)dst + i),
+                         _mm_cvtps_ph(_mm_loadu_ps(src + i), _MM_FROUND_TO_NEAREST_INT));
 }
 
 static bool can_pack_half(void) {
@@ -63,7 +67,8 @@ static bool verify_half(void) {
     float ramp[1024];
     _Alignas(16) uint16_t half[1024];
     for (int i = 0; i < 1024; i++) ramp[i] = i / 1023.0f;
-    pack_half_frame(ramp, 1024, half, 1024, 1);
+    pack_half_frame(ramp, 508, half, 508, 2);
+    pack_half_frame(ramp + 1016, 8, half + 1016, 8, 1);
     for (int i = 0; i < 1024; i++)
         if ((int)(unpack_half(half[i]) * 1023 + .5f) != i) return false;
     return true;

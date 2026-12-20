@@ -38,6 +38,7 @@ done
 test -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY"
 LC_ALL=en_US.UTF-8 timeout -k 3 60 "$1" --smoke input 2>"$XDG_RUNTIME_DIR/input-errors.log" | tee "$XDG_RUNTIME_DIR/input.log" | \
     timeout -k 3 65 "$XDG_RUNTIME_DIR/input" "$kwin"
+grep -x PARAMETER_GESTURE_OK "$XDG_RUNTIME_DIR/input.log"
 grep -x WAYLAND_INPUT_OK "$XDG_RUNTIME_DIR/input.log"
 grep -qx OAK_EDITOR_OK "$XDG_RUNTIME_DIR/input.log"
 SESSION

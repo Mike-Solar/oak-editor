@@ -119,7 +119,7 @@ internal sealed partial class Workspace
             void ExpandEffect(ulong key)
             {
                 fields.IsVisible = !collapsedEffects.Contains(key);
-                heading.Content = (fields.IsVisible ? "▾  " : "▸  ") + node.Label;
+                heading.Content = (fields.IsVisible ? "▾  " : "▸  ") + Labels.EffectName(node.Type, node.Label);
             }
         }
         var add = ActionButton("+ " + Labels.AddEffect, () => left.Select(3));
@@ -132,7 +132,7 @@ internal sealed partial class Workspace
             foreach (ulong id in view.OffStack)
             {
                 var node = nodes[id];
-                effectStack.Children.Add(new TextBlock { Text = $"{node.Label}  #{id}" });
+                effectStack.Children.Add(new TextBlock { Text = $"{Labels.EffectName(node.Type, node.Label)}  #{id}" });
                 if (node.CanStack) effectStack.Children.Add(EffectActions(view, node));
                 else if (node.Type is EditorSession.Dissolve or EditorSession.KeyMix)
                     effectStack.Children.Add(RemoveMixer(view, node));
@@ -180,8 +180,8 @@ internal sealed partial class Workspace
                 sequenceViewer.BeginOverlay(overlay, sequence, () => Refresh(), () => Try(() =>
                 {
                     RefreshGraph(keepOverlay: true);
-                    undoItem.IsEnabled = undo.IsEnabled = EditHistory.CanUndo;
-                    redoItem.IsEnabled = redo.IsEnabled = EditHistory.CanRedo;
+                    undoItem.IsEnabled = undo.IsEnabled = CanUndo;
+                    redoItem.IsEnabled = redo.IsEnabled = CanRedo;
                     UpdateHistory();
                 }));
             }, Labels.OverlayHelp);
@@ -308,7 +308,7 @@ internal sealed partial class Workspace
         foreach (var id in AudioChain.Types) audioButtons.Add(Add(new(id, Labels.AudioName(id)), true));
         effectLibrary.Children.Add(videoTitle);
         var generators = new List<Button>();
-        AddGroup(Local("生成器", "Generators"), generators);
+        AddGroup(Labels.EffectGroup(EffectCategory.Generator), generators);
         foreach (var kind in Enum.GetValues<VideoGenerator>())
         {
             var button = ActionButton(GeneratorLabel(kind), () => TextDialog(null, "", kind));
@@ -351,7 +351,7 @@ internal sealed partial class Workspace
                 if (graph is not { Locked: false } view) throw new InvalidOperationException(Labels.ChooseClip);
                 Change(() => document.InsertEffect(view, type.Id));
             }
-            var button = ActionButton(type.Name, Insert, Labels.AddEffect);
+            var button = ActionButton(Labels.EffectName(type.Id, type.Name), Insert, Labels.AddEffect);
             button.Tag = type.Id;
             button.HorizontalAlignment = HorizontalAlignment.Stretch;
             WireEffectDrag(button, Insert);
