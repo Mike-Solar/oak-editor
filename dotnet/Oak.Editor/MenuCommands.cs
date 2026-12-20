@@ -277,7 +277,7 @@ internal sealed partial class Workspace
     {
         void Add(MenuItem group, string key, string zh, string en, Action action, string? shortcut = null) =>
             group.Items.Add(Item(Labels.Translate(key, Local(zh, en)), action, shortcut));
-        file.Items.Insert(file.Items.Count - 2, Item(Local("项目属性", "Project properties"), EditProjectSettings));
+        file.Items.Insert(file.Items.Count - 2, Item(Local("项目属性", "Project properties"), EditProjectSettings, "Shift+F10"));
         string folder = Local("新建文件夹", "New folder");
         file.Items.Insert(2, Item(folder, () => AskValue(folder, "", value => Change(() => document.NewFolder(value)))));
         edit.Items.Add(new Separator());
@@ -288,7 +288,7 @@ internal sealed partial class Workspace
         Add(edit, "menu.edit.duplicate", "创建副本", "Duplicate", () => RunClip(EditOperation.DuplicateClips), "Ctrl+D");
         Add(edit, "menu.edit.rename", "重命名", "Rename", RenameClip, "F2");
         Add(edit, "menu.edit.ripple_delete", "波纹删除", "Ripple delete", () => timeline.DeleteSelection(true), "Shift+Delete");
-        Add(edit, "menu.edit.select_after_playhead", "选择播放头后的片段", "Select after playhead", timeline.SelectAfter);
+        Add(edit, "menu.edit.select_after_playhead", "选择播放头后的片段", "Select after playhead", timeline.SelectAfter, "Shift+A");
         Add(edit, "menu.edit.split", "在播放头处切割", "Split at playhead", SplitTargets, "Ctrl+K");
         Add(edit, "menu.edit.speed_duration", "速度", "Speed", EditSpeed, "Ctrl+R");
         Add(edit, "menu.edit.default_transition", "默认转场", "Default transition", () => RunClip(EditOperation.AddDefaultTransition), "Ctrl+Shift+D");

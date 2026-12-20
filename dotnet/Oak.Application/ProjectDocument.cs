@@ -71,6 +71,7 @@ public sealed partial class ProjectDocument : IDisposable
     public Guid Id => journal.Id;
     public string ProjectName => session.ProjectName;
     public string? RetainedBackup => journal.RetainedBackup;
+    public bool Dirty => dirty;
     public string? SavedPath => journal.SavedPath;
     public IReadOnlyList<Sequence> Sequences => session.VideoSequences();
     public IReadOnlyList<string> Media => session.FootagePaths();

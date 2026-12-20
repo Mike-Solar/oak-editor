@@ -156,7 +156,10 @@ internal sealed partial class Workspace
                     (e.KeyModifiers is KeyModifiers.None or KeyModifiers.Shift ||
                      e.Key is Key.X or Key.C or Key.V or Key.A or Key.Z or Key.Y or Key.Left or Key.Right
                         or Key.Home or Key.End or Key.Back or Key.Delete)) return;
-                if (target != null && !(target.KeyModifiers.HasFlag(KeyModifiers.Control) &&
+                if (target != null && !(target.Key == Key.F12 && target.KeyModifiers == KeyModifiers.None ||
+                    target.Key == Key.F10 && target.KeyModifiers == KeyModifiers.Shift ||
+                    target.Key == Key.Q && target.KeyModifiers == KeyModifiers.Control ||
+                    target.KeyModifiers.HasFlag(KeyModifiers.Control) &&
                     target.Key is Key.S or Key.N or Key.O or Key.M or Key.OemComma)) return;
             }
             e.Handled = true;

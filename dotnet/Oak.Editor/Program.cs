@@ -74,6 +74,12 @@ internal sealed class App : Avalonia.Application
         return result == 0 ? 1 : result;
     }
 
+    internal static void Adopt(Workspace next, IClassicDesktopStyleApplicationLifetime desktop)
+    {
+        workspace = next;
+        desktop.MainWindow = next;
+    }
+
     public override void Initialize()
     {
         RequestedThemeVariant = ThemeVariant.Dark;
@@ -177,6 +183,7 @@ internal sealed partial class Workspace : Window
             try { SetShortcuts(Shortcuts.Load(ShortcutPath)); }
             catch (Exception error) { status.Text = error.Message; }
         }
+        revertItem = Item(Labels.Translate("menu.file.revert", "Revert"), () => SwitchProject(true), "F12");
         chooseFile = ChooseFile;
         FontSize = 12;
         Title = Labels.WindowTitle;
@@ -220,11 +227,8 @@ internal sealed partial class Workspace : Window
             ActionButton(Labels.Library, () => Pick(Operation.Library), "Ctrl+L")));
         if (!EditorSession.OpenFxEnabled) body.Children.Add(launchPlugins = PluginButton());
         body.Children.Add(projects);
-        Try(() =>
-        {
-            foreach (var id in RecoveryJournal.Find(recovery))
-                body.Children.Add(ActionButton($"{Labels.Recover}   {id:N}", () => Begin(RecoveryJournal.Recover(recovery, id))));
-        });
+        body.Children.Add(recoveries);
+        RefreshRecoveries();
         timer.Tick += (_, _) => Try(() =>
         {
             if (document?.Tick() == true) status.Text = $"{Labels.AutoSave}   {DateTime.Now:HH:mm:ss}";
@@ -346,12 +350,16 @@ internal sealed partial class Workspace : Window
             file.Items.Add(Item(Labels.TimelineExport + " OTIO", () => Pick(Operation.Otio)));
             file.Items.Add(Item(Labels.TimelineExport + " FCPXML", () => Pick(Operation.Fcpxml)));
             file.Items.Add(Item(Local("保存", "Save"), () => Pick(Operation.Save, current: true), "Ctrl+S"));
+            revertItem.IsEnabled = RevertPath != null;
+            file.Items.Add(revertItem);
             file.Items.Add(Item(Labels.SaveCopy, () => Pick(Operation.Save), "Ctrl+Shift+S"));
         }
         if (document != null) file.Items.Add(Item(Local("项目信息", "Project information"), ProjectProperties));
         file.Items.Add(new Separator());
         if (document == null) file.Items.Add(Item(Labels.Translate("menu.view.preferences", "Preferences"), () => Preferences(false)));
-        file.Items.Add(Item(Labels.Close, Close));
+        if (document != null)
+            file.Items.Add(Item(Labels.Translate("menu.file.close", "Close project"), () => SwitchProject(false)));
+        file.Items.Add(Item(Labels.Translate("menu.file.quit", "Quit"), Close, "Ctrl+Q"));
         menu.Items.Add(file);
         if (document != null)
         {
@@ -780,7 +788,12 @@ internal sealed partial class Workspace : Window
     {
         switch (op)
         {
-            case Operation.Open: Begin(EditorSession.RestoreOve(File.ReadAllBytes(path))); RememberProject(path); break;
+            case Operation.Open:
+                Begin(EditorSession.RestoreOve(File.ReadAllBytes(path)));
+                openedOve = Path.GetFullPath(path);
+                revertItem.IsEnabled = true;
+                RememberProject(path);
+                break;
             case Operation.Import:
                 Change(() => document.Import(path));
                 if (document.Sources.LastOrDefault(item => item.Path == path) is { Id: not 0 } source)
@@ -791,6 +804,7 @@ internal sealed partial class Workspace : Window
                 EnsureApplied();
                 if (current) document.Save();
                 else document.SaveCopy(path);
+                revertItem.IsEnabled = true;
                 RememberProject(path);
                 status.Text = document.RetainedBackup is { } backup
                     ? $"{Labels.Saved}   {path}   ·   {Local("保留备份", "Backup retained")}   {backup}"
@@ -817,6 +831,12 @@ internal sealed partial class Workspace : Window
         if (e != redirected && redirects.Count != 0 && redirects.ContainsKey(new(e.Key, e.KeyModifiers)) &&
             (e.Source is TextBox || FocusManager?.GetFocusedElement() is TextBox)) return;
         const KeyModifiers ctrl = KeyModifiers.Control;
+        if (e.Key == Key.Q && e.KeyModifiers == ctrl)
+        {
+            e.Handled = true;
+            Close();
+            return;
+        }
         if (e.Key == Key.OemComma && e.KeyModifiers == ctrl)
         {
             Preferences(false);
@@ -864,6 +884,9 @@ internal sealed partial class Workspace : Window
         {
             case (KeyModifiers.None, Key.OemQuestion) when e.Source is not TextBox && FocusManager?.GetFocusedElement() is not TextBox:
                 ShowCommands(); break;
+            case (KeyModifiers.None, Key.F12): SwitchProject(true); break;
+            case (KeyModifiers.Shift, Key.F10): Try(EditProjectSettings); break;
+            case (KeyModifiers.Shift, Key.A) when timeline.IsKeyboardFocusWithin: Try(timeline.SelectAfter); break;
             case (KeyModifiers.None, Key.F11): ToggleFullScreen(); break;
             case (ctrl | KeyModifiers.Shift, Key.N): right.Select(4); title.Focus(); title.SelectAll(); break;
             case (ctrl, Key.N): Try(() => ProjectCommand("--new-project")); break;

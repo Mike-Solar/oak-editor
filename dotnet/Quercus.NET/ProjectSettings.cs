@@ -19,6 +19,14 @@ public sealed record ProjectSettings(string Working, string Gamut, string Transf
 
 public sealed unsafe partial class EditorSession
 {
+    /// <summary>Drop any process-wide external OCIO configuration before opening a different project.</summary>
+    public static void ResetColorConfig()
+    {
+        lock (renderLock)
+            if (Native.core_color_set_up_default_config_from(null, 0) == 0)
+                throw new InvalidOperationException("Cannot restore the default OCIO configuration");
+    }
+
     public ProjectSettings ReadSettings()
     {
         CheckAccess();

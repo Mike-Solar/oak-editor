@@ -214,7 +214,7 @@ internal sealed partial class Workspace
         SendKey(this, Key.O);
         SendKey(this, Key.L);
         SendKey(this, Key.N, KeyModifiers.None);
-        SendKey(this, Key.Q);
+        SendKey(this, Key.Q, KeyModifiers.Alt);
         if (document != null || picking || !requested.SequenceEqual([Operation.Open, Operation.Library]))
             throw new Exception("Cancelled picker or shortcut interception");
         SendKey(this, Key.N);
@@ -476,7 +476,9 @@ internal sealed partial class Workspace
             timeline.Zoom(8, 0);
             for (int i = 0; i < 120 && timeline.Thumbnails.Drawn == 0; i++) await Task.Delay(25);
             if (timeline.Thumbnails.Drawn == 0) throw new Exception("No thumbnail before color change");
-            EditProjectSettings();
+            SetShortcuts(ShortcutFile.Parse("projectproperties\talt-f8"));
+            SendKey(title, Key.F8, KeyModifiers.Alt);
+            SetShortcuts(new());
             var settingsDialog = OwnedWindows.Single(w => w.Title == Local("项目属性", "Project properties"));
             settingsDialog.UpdateLayout();
             var boxes = settingsDialog.GetVisualDescendants().OfType<ComboBox>().ToArray();
@@ -960,6 +962,8 @@ internal sealed partial class Workspace
             string copy = Path.Combine(folder.FullName, "替换.mkv");
             File.Copy(original, copy);
             await VerifyTracks(copy, original);
+            await ReleaseMedia();
+            await VerifyProjectSwitch(Path.Combine(folder.FullName, "还原.ove"));
         }
         catch
         {
@@ -967,8 +971,52 @@ internal sealed partial class Workspace
             catch (Exception cleanup) { Console.Error.WriteLine($"Track cleanup: {cleanup.Message}"); }
             throw;
         }
-        await ReleaseMedia();
         folder.Delete(true);
+    }
+
+    private async Task VerifyProjectSwitch(string path)
+    {
+        FileAction(Operation.Save, path);
+        string saved = title.Text!;
+        title.Text = "Unsaved";
+        Apply();
+        if (!document.Dirty || !revertItem.IsEnabled) throw new Exception("Missing revert target");
+        async Task Revert(bool accept)
+        {
+            SendKey(this, Key.F12, KeyModifiers.None);
+            var prompt = OwnedWindows.Single(w => w.Title == Local("还原项目", "Revert project"));
+            prompt.Close(accept);
+            for (int i = 0; switching && i < 100; i++) await Task.Delay(20);
+            if (switching) throw new Exception("Revert did not finish");
+        }
+        await Revert(false);
+        if (windowClosed || title.Text != "Unsaved") throw new Exception("Cancelled revert changed project");
+        byte[] original = File.ReadAllBytes(path);
+        File.WriteAllBytes(path, []);
+        await Revert(true);
+        if (windowClosed || title.Text != "Unsaved" || !document.Dirty) throw new Exception("Lost project on failed revert");
+        File.WriteAllBytes(path, original);
+        await Revert(true);
+        if (Application.Current?.ApplicationLifetime is not Avalonia.Controls.ApplicationLifetimes.IClassicDesktopStyleApplicationLifetime desktop)
+            throw new Exception("Missing desktop lifetime");
+        var restored = (Workspace)desktop.MainWindow!;
+        if (!windowClosed || restored.document == null || !restored.document.Sequences.Any(s => s.Name == saved) ||
+            restored.document.Sequences.Any(s => s.Name == "Unsaved") || restored.document.SavedPath != null ||
+            restored.RevertPath != path || EditHistory.CanUndo) throw new Exception("Revert failed: " + status.Text);
+        await restored.ReleaseMedia();
+        restored.title.Text = "Checkpoint";
+        restored.Apply();
+        restored.document.Flush();
+        string checkpoint = restored.document.Id.ToString("N");
+        restored.FileAction(Operation.Save, path + ".ove");
+        restored.SwitchProject(false);
+        var manager = (Workspace)desktop.MainWindow!;
+        if (!restored.windowClosed || manager.document != null || manager.windowClosed) throw new Exception("Close project");
+        if (manager.recoveries.Children.OfType<Button>().Any(b => b.Content?.ToString()?.Contains(checkpoint) == true))
+            throw new Exception("Stale recovery entry");
+        manager.ProjectCommand("--new-project");
+        if (manager.document == null || EditHistory.CanUndo || manager.RevertPath != null) throw new Exception("History leaked");
+        Console.WriteLine("PROJECT_SWITCH_OK");
     }
 
     private async Task ReleaseMedia()

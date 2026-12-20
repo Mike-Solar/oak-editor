@@ -9,7 +9,7 @@
 | Rust 动作 | Avalonia 入口与限制 |
 | --- | --- |
 | NewProject、OpenProject、OpenFromLibrary、ProjectManager、NewSequence、NewFolder | 文件菜单和启动页。项目使用独立进程，库以 SQLite 快照打开。新工程直接写库、项目锁和多用户协作尚未对等。 |
-| SaveProject、SaveProjectAs、ClearOpenRecent、CloseProject、Exit、Revert | 可保存新副本、继续保存该副本、清空最近项目、关闭窗口。尚缺从磁盘还原当前项目，以及关闭后在原窗口返回项目管理器。 |
+| SaveProject、SaveProjectAs、ClearOpenRecent、CloseProject、Exit、Revert | 可保存新副本、继续保存该副本、清空最近项目、关闭窗口。F12 还原已打开的 OVE 或最近保存的副本。关闭项目后在同一进程重建工作区，返回管理器；退出则关闭进程。 |
 | Import、ImportSubtitles、ExportSubtitles、Export、ProjectProperties | 可导入素材和字幕、导出视频、音频、字幕、OTIO 和 FCPXML。时间线交换仅覆盖基础剪辑。 |
 | CaptionTracks、ConvertText、SubtitleProperties | 有字幕面板和轨道样式。可将选中的无特效静态文字批量转到新建或已有字幕轨，原片段停用，可撤销。字幕导入支持选择已有轨或新建轨、按播放头偏移、预览目标轨和重叠分轨。 |
 | Undo、Redo、Cut、Copy、Paste、PasteInsert、Duplicate、Rename、Delete、RippleDelete | 编辑菜单和键盘操作。联动音视频剪辑作为一次历史操作。 |
@@ -28,7 +28,7 @@
 | UseProxyMedia、ProxySettings | 可批量开关就绪的代理并设置生成参数。全局预览偏好与逐素材开关需分别验收。 |
 | SyncBySourceTime、SyncByWaveform、SyncByWaveformSpeed | 片段右键菜单。波形步长 50 毫秒，普通搜索最多分析开头 12 分钟，变速搜索最多分析开头 60 秒。低置信度、超出片源和会导致重叠的匹配不应用。 |
 | MulticamSwitch1 至 MulticamSwitch9、MulticamSwitchNoSplit1 至 MulticamSwitchNoSplit9 | 多机位面板或时间轴选中多机位片段后使用数字键。Ctrl 加数字键只切换机位。 |
-| Preferences、ActionSearch、Feedback、BugReport、About | 有设置、命令搜索、反馈、报告问题和关于。可重绑定 92 个有默认键的动作，使用 Rust 的 shortcuts 格式，支持导入导出。无默认键的动作尚无法在此分配。音频设备、显示色彩、存储后端和更新设置仍需补齐。 |
+| Preferences、ActionSearch、Feedback、BugReport、About | 有设置、命令搜索、反馈、报告问题和关于。可重绑定 96 个有默认键的动作，使用 Rust 的 shortcuts 格式，支持导入导出。无默认键的动作尚无法在此分配。音频设备、显示色彩、存储后端和更新设置仍需补齐。 |
 
 ## 命令之外的验收
 
