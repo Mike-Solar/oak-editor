@@ -5,6 +5,7 @@ using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.VisualTree;
 using Quercus;
 
 internal sealed partial class Panels : DockPanel
@@ -15,14 +16,17 @@ internal sealed partial class Panels : DockPanel
     private readonly StackPanel strip = new() { Orientation = Orientation.Horizontal, Spacing = 1 };
     private readonly Grid host = new();
     private readonly ScrollViewer scroll;
-    private sealed class Tab(Panels home, int id, Button button, Control content)
+    private sealed class Tab(Panels home, int id, string title, Button button, Button closeButton, Control content)
     {
         internal readonly Panels Home = home;
         internal readonly int Id = id;
+        internal readonly string Title = title;
         internal readonly Button Button = button;
+        internal readonly Button CloseButton = closeButton;
         internal readonly Control Content = content;
         internal Panels Group = home;
         internal Window? Floating;
+        internal bool Closed;
     }
 
     private readonly List<Tab> original = [], items = [];
@@ -49,23 +53,38 @@ internal sealed partial class Panels : DockPanel
         Children.Add(host);
         foreach (var (title, panel) in tabs)
         {
+            var close = NewCloseButton(title);
+            var caption = new StackPanel
+            {
+                Orientation = Orientation.Horizontal, Spacing = 5,
+                Children = { new TextBlock { Text = title, VerticalAlignment = VerticalAlignment.Center }, close }
+            };
             var button = new Button
             {
-                Content = title, Foreground = Brushes.White, CornerRadius = new(0),
+                Content = caption, Foreground = Brushes.White, CornerRadius = new(0),
                 Padding = new Thickness(9, 4), FontSize = 12, BorderThickness = new(0)
             };
             AutomationProperties.SetName(button, title);
             ToolTip.SetTip(button, title + " · " + Labels.DockHint);
-            var tab = new Tab(this, original.Count, button, panel);
+            var tab = new Tab(this, original.Count, title, button, close, panel);
             original.Add(tab);
             order.Add(tab);
             items.Add(tab);
-            button.Click += (_, _) => tab.Group.Activate(tab);
+            button.Click += (_, e) =>
+            {
+                if (e.Source == button) tab.Group.Activate(tab);
+            };
+            close.Click += (_, e) =>
+            {
+                e.Handled = true;
+                Close(tab);
+            };
             button.KeyDown += (_, e) =>
             {
                 if (e.Key is not (Key.Right or Key.Left)) return;
                 var group = tab.Group;
                 int n = group.items.Count;
+                if (n == 0) return;
                 var next = group.items[(group.items.IndexOf(tab) + (e.Key == Key.Right ? 1 : -1) + n) % n];
                 group.Activate(next);
                 next.Button.Focus();
@@ -76,6 +95,20 @@ internal sealed partial class Panels : DockPanel
             WireTab(tab);
         }
         Select(0);
+    }
+
+    private static Button NewCloseButton(string title)
+    {
+        string label = Labels.Translate("avalonia.ClosePanel", Labels.Chinese ? "关闭面板" : "Close panel") + " · " + title;
+        var button = new Button
+        {
+            Content = "×", Width = 18, Height = 18, MinWidth = 0, MinHeight = 0,
+            Padding = new Thickness(0), BorderThickness = new(0), Background = Brushes.Transparent,
+            CornerRadius = new(0), FontSize = 12, VerticalAlignment = VerticalAlignment.Center
+        };
+        AutomationProperties.SetName(button, label);
+        ToolTip.SetTip(button, label);
+        return button;
     }
 
     internal void Configure(Workspace window, Panels[] groups, Action changed)
@@ -102,6 +135,11 @@ internal sealed partial class Panels : DockPanel
     internal void Select(int i)
     {
         var tab = original[i];
+        if (tab.Closed)
+        {
+            if (tab.Floating != null) Float(tab);
+            else RestoreClosed(tab);
+        }
         if (tab.Floating is { } floating) floating.Activate();
         else
         {
@@ -112,6 +150,20 @@ internal sealed partial class Panels : DockPanel
             }
             tab.Group.Activate(tab);
         }
+    }
+
+    private static int DockIndex(Panels group, Tab tab) =>
+        group.order.TakeWhile(item => item != tab).Count(group.items.Contains);
+
+    private static void RestoreClosed(Tab tab)
+    {
+        var group = tab.Group;
+        int at = DockIndex(group, tab);
+        group.items.Insert(at, tab);
+        group.strip.Children.Insert(at, tab.Button);
+        if (!group.host.Children.Contains(tab.Content))
+            group.host.Children.Insert(Math.Min(at, group.host.Children.Count), tab.Content);
+        tab.Closed = false;
     }
 
     private void Activate(Tab? tab)
@@ -131,10 +183,14 @@ internal sealed partial class Panels : DockPanel
         {
             item.Button.Background = item == active ? Accent : Surface;
             item.Button.Foreground = item != active && App.Defaults.Light ? Brushes.Black : Brushes.White;
+            item.CloseButton.Foreground = item.Button.Foreground;
         }
         foreach (var tab in original)
             if (tab.Floating is { } window) window.Background = Surface;
     }
+
+    private static bool IsCloseButton(Tab tab, object? source) => source is Visual visual &&
+        (visual == tab.CloseButton || visual.GetVisualAncestors().Contains(tab.CloseButton));
 
     private void WireTab(Tab tab)
     {
@@ -142,7 +198,7 @@ internal sealed partial class Panels : DockPanel
         Point? start = null;
         button.AddHandler(PointerPressedEvent, (_, e) =>
         {
-            if (!e.GetCurrentPoint(button).Properties.IsLeftButtonPressed) return;
+            if (IsCloseButton(tab, e.Source) || !e.GetCurrentPoint(button).Properties.IsLeftButtonPressed) return;
             if (e.ClickCount == 2)
             {
                 e.Handled = true;
@@ -156,7 +212,7 @@ internal sealed partial class Panels : DockPanel
         {
             var origin = start;
             start = null;
-            if (origin == null || e.InitialPressMouseButton != MouseButton.Left) return;
+            if (IsCloseButton(tab, e.Source) || origin == null || e.InitialPressMouseButton != MouseButton.Left) return;
             var point = e.GetPosition(owner);
             if (((Vector)(point - origin.Value)).Length < 8) return;
             foreach (var target in targets)
@@ -194,19 +250,49 @@ internal sealed partial class Panels : DockPanel
 
     internal void MovePanel(int id, Panels target, int position) => Move(original[id], target, position);
     internal Window FloatPanel(int id) => Float(original[id]);
+    internal void ClosePanel(int id) => Close(original[id]);
+
+    private void Close(Tab tab)
+    {
+        if (tab.Closed) return;
+        if (tab.Content is Viewer viewer) viewer.Pause();
+        tab.Closed = true;
+        if (tab.Floating is { } floating)
+        {
+            floating.Hide();
+            tab.Group.notify();
+            return;
+        }
+        var source = tab.Group;
+        int previous = source.items.IndexOf(tab);
+        bool wasActive = source.active == tab;
+        source.items.Remove(tab);
+        source.strip.Children.Remove(tab.Button);
+        tab.Content.IsVisible = false;
+        Tab? next = source.active;
+        if (wasActive)
+        {
+            source.active = null;
+            next = source.items.Count == 0 ? null : source.items[Math.Clamp(previous, 0, source.items.Count - 1)];
+        }
+        if (source.items.Count == 0 && owner.enlarged == source) owner.TogglePanel();
+        source.Activate(next);
+    }
 
     private void Move(Tab tab, Panels target, int at)
     {
+        if (tab.Floating is { } floating) floating.Close();
         var source = tab.Group;
         int previous = source.items.IndexOf(tab);
-        if (source == target && previous < at) at--;
-        if (source == target && previous == at) { target.Activate(tab); return; }
+        if (source == target && previous >= 0 && previous < at) at--;
+        if (!tab.Closed && source == target && previous == at) { target.Activate(tab); return; }
         source.order.Remove(tab);
         source.items.Remove(tab);
         source.strip.Children.Remove(tab.Button);
         source.host.Children.Remove(tab.Content);
         if (source.active == tab) source.active = null;
         tab.Group = target;
+        tab.Closed = false;
         at = Math.Clamp(at, 0, target.items.Count);
         target.order.Insert(at == target.items.Count ? target.order.Count : target.order.IndexOf(target.items[at]), tab);
         target.items.Insert(at, tab);
@@ -219,10 +305,18 @@ internal sealed partial class Panels : DockPanel
     private Window Float(Tab tab)
     {
         if (owner.enlarged != null) owner.TogglePanel();
-        if (tab.Floating is { } existing) { existing.Activate(); return existing; }
+        if (tab.Floating is { } existing)
+        {
+            tab.Closed = false;
+            tab.Content.IsVisible = true;
+            if (!existing.IsVisible) existing.Show(owner);
+            existing.Activate();
+            tab.Group.notify();
+            return existing;
+        }
         var window = new Window
         {
-            Tag = this, Title = (string)tab.Button.Content!, Width = 780, Height = 490, MinWidth = 240, MinHeight = 160,
+            Tag = this, Title = tab.Title, Width = 780, Height = 490, MinWidth = 240, MinHeight = 160,
             WindowStartupLocation = WindowStartupLocation.CenterOwner, Background = Surface
         };
         var source = tab.Group;
@@ -231,8 +325,26 @@ internal sealed partial class Panels : DockPanel
         source.host.Children.Remove(tab.Content);
         if (source.active == tab) source.active = null;
         tab.Floating = window;
+        tab.Closed = false;
         tab.Content.IsVisible = true;
-        window.Content = tab.Content;
+        var close = NewCloseButton(tab.Title);
+        close.Click += (_, e) =>
+        {
+            e.Handled = true;
+            Close(tab);
+        };
+        DockPanel.SetDock(close, Dock.Right);
+        var chrome = new DockPanel { MinHeight = 28 };
+        chrome.Children.Add(close);
+        chrome.Children.Add(new TextBlock
+        {
+            Text = tab.Title, Margin = new Thickness(9, 4), VerticalAlignment = VerticalAlignment.Center
+        });
+        DockPanel.SetDock(chrome, Dock.Top);
+        var body = new DockPanel();
+        body.Children.Add(chrome);
+        body.Children.Add(tab.Content);
+        window.Content = body;
         var enabled = window.Bind(IsEnabledProperty, owner.PanelAvailability);
         owner.AttachShortcuts(window);
         window.KeyDown += owner.HandleShortcut;
@@ -240,9 +352,11 @@ internal sealed partial class Panels : DockPanel
         {
             if (tab.Floating != window) return;
             enabled.Dispose();
+            body.Children.Remove(tab.Content);
             window.Content = null;
             tab.Floating = null;
-            int at = source.order.TakeWhile(t => t != tab).Count(t => t.Floating == null);
+            tab.Closed = false;
+            int at = DockIndex(source, tab);
             source.items.Insert(at, tab);
             source.strip.Children.Insert(at, tab.Button);
             source.host.Children.Insert(at, tab.Content);

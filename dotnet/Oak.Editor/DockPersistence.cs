@@ -12,10 +12,10 @@ internal sealed partial class Panels
             return group.order.Select(tab =>
             {
                 int home = Array.IndexOf(targets, tab.Home);
-                if (tab.Floating is not { } window) return new DockTab(home, tab.Id, tab == group.active);
+                if (tab.Floating is not { } window) return new DockTab(home, tab.Id, tab == group.active, Closed: tab.Closed);
                 return new DockTab(home, tab.Id, false,
                     Math.Clamp((int)window.ClientSize.Width, 240, 16384),
-                    Math.Clamp((int)window.ClientSize.Height, 160, 16384));
+                    Math.Clamp((int)window.ClientSize.Height, 160, 16384), tab.Closed);
             }).ToArray();
         }
         new DockLayout(1, targets.Select(Snapshot).ToArray()).Save(file, Counts);
@@ -39,6 +39,11 @@ internal sealed partial class Panels
                 var window = tab.Home.Float(tab);
                 window.Width = entry.Width;
                 window.Height = entry.Height;
+            }
+            foreach (var entry in layout.Groups.SelectMany(g => g).Where(e => e.Closed))
+            {
+                var tab = Resolve(entry);
+                tab.Home.Close(tab);
             }
             foreach (var entry in layout.Groups.SelectMany(g => g).Where(e => e.Active))
             {

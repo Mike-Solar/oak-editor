@@ -58,8 +58,11 @@ internal sealed partial class Workspace
         scroll.Offset = default;
         var tabs = left.Children.OfType<ScrollViewer>().Single();
         var buttons = ((StackPanel)tabs.Content!).Children.OfType<Button>().ToArray();
+        tabs.Offset = default;
+        var limit = Math.Max(0, tabs.Extent.Width - tabs.Viewport.Width);
         Wheel(tabs, new(0, -1));
-        if (tabs.Offset.X != 0) throw new Exception($"Scrolled without overflow {tabs.Offset} {tabs.Viewport} {tabs.Extent} {left.Bounds}");
+        if (tabs.Offset.X != Math.Min(48, limit)) throw new Exception($"Unexpected tab scroll {tabs.Offset} {tabs.Viewport} {tabs.Extent} {left.Bounds}");
+        tabs.Offset = default;
         tabs.MaxWidth = 100;
         tabs.UpdateLayout();
         Wheel(tabs, new(0, -1));
@@ -359,6 +362,19 @@ internal sealed partial class Workspace
         WindowPanel(Labels.Translate("menu.window.reset_layout", Local("重置默认布局", "Reset default layout")));
         if (!effectLibrary.GetVisualAncestors().Contains(left) || left.SelectedIndex != 0)
             throw new Exception("Default layout was not restored");
+        lower.ClosePanel(0);
+        if (timeline.IsEffectivelyVisible) throw new Exception("Close last tab");
+        WindowPanel(Labels.Tracks);
+        if (!timeline.IsEffectivelyVisible) throw new Exception("Reopen timeline");
+        var hiddenHistory = right.FloatPanel(1);
+        right.ClosePanel(1);
+        if (hiddenHistory.IsVisible) throw new Exception("Close floating panel");
+        WindowPanel(Labels.History);
+        if (!hiddenHistory.IsVisible) throw new Exception("Reopen floating panel");
+        hiddenHistory.Close();
+        sequenceViewer.VerifyFpsMenu(true);
+        sourceViewer.VerifyFpsMenu(false);
+        Console.WriteLine("PANEL_CLOSE_FPS_OK");
         left.Select(0);
         SetLightTheme(true);
         if (left.Background != Panels.Surface || !preferences.Light) throw new Exception("Light theme");
@@ -588,8 +604,9 @@ internal sealed partial class Workspace
             SetShortcuts(new());
             var settingsDialog = OwnedWindows.Single(w => w.Title == Local("项目属性", "Project properties"));
             settingsDialog.UpdateLayout();
-            var boxes = settingsDialog.GetVisualDescendants().OfType<ComboBox>().ToArray();
-            if (boxes.Length != 3 || !settingsDialog.GetVisualDescendants().OfType<TextBlock>().Any(t => t.Text == "ACEScg")) throw new Exception("Project settings controls");
+            var boxes = new[] { "gamut", "transfer", "cache" }.Select(name =>
+                settingsDialog.GetVisualDescendants().OfType<ComboBox>().Single(box => box.Name == name)).ToArray();
+            if (!settingsDialog.GetVisualDescendants().OfType<TextBlock>().Any(t => t.Text == "ACEScg")) throw new Exception("Project settings controls");
             var before = document.Settings;
             boxes[0].SelectedIndex = 1;
             boxes[2].SelectedIndex = 2;
@@ -1944,6 +1961,28 @@ internal sealed partial class Workspace
         left.Select(3);
         UpdateLayout();
         var button = effectLibrary.Children.OfType<Button>().Single(b => Equals(b.Tag, "org.quercus.test-plugin"));
+        var root = openFxRoot ?? throw new Exception("Missing OpenFX group");
+        var category = root.Children["Quercus"].Children["测试"];
+        static void Toggle(Button header) => header.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        if (!category.Items.Contains(button)) throw new Exception("Missing plugin category");
+        Toggle(category.Header);
+        if (button.IsVisible) throw new Exception("Fold plugin category");
+        effectSearch.Text = "测试";
+        FilterEffects();
+        if (!button.IsVisible) throw new Exception("Search folded plugin group");
+        effectSearch.Text = "";
+        FilterEffects();
+        if (button.IsVisible) throw new Exception("Lost plugin fold state");
+        Toggle(category.Header);
+        Toggle(root.Header);
+        if (category.Header.IsVisible || button.IsVisible) throw new Exception("Fold parent");
+        Toggle(root.Header);
+        foreach (var kind in new[] { 2, 3, 4, 1, 0 })
+        {
+            effectKind.SelectedIndex = kind;
+            if (button.IsVisible != (kind is 0 or 1 or 4)) throw new Exception("Plugin filter");
+        }
+        Console.WriteLine("OFX_GROUPS_OK");
         button.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
         UpdateLayout();
         if (graph?.Effects.Count != 1) throw new Exception($"OFX insertion {status.Text}");
@@ -3477,6 +3516,19 @@ internal sealed partial class Workspace
 
 internal sealed partial class Viewer
 {
+    internal void VerifyFpsMenu(bool sequence)
+    {
+        var items = Children.OfType<Border>().Single(b => b.ContextMenu != null).ContextMenu!.Items.OfType<MenuItem>().Where(i => i.ToggleType == MenuItemToggleType.CheckBox).ToArray();
+        if (!sequence && items.Length == 0) return;
+        if (!sequence || items.Length != 1 || fpsDisplay.IsVisible) throw new Exception("Unexpected FPS menu");
+        foreach (bool enabled in new[] { true, false })
+        {
+            items[0].IsChecked = enabled;
+            items[0].RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(MenuItem.ClickEvent));
+            if (fpsDisplay.IsVisible != enabled) throw new Exception("FPS visibility");
+        }
+    }
+
     internal async Task VerifyNativeZoom()
     {
         zoom.SelectedIndex = 1;

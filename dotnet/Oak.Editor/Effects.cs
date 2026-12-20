@@ -191,6 +191,27 @@ internal sealed partial class Workspace
     private readonly List<(Button Header, string Label, List<Button> Items)> videoGroups = [];
     private readonly HashSet<Button> foldedGroups = [];
     private readonly List<Button> audioButtons = [];
+    private OpenFxGroup? openFxRoot;
+
+    private sealed class OpenFxGroup
+    {
+        internal OpenFxGroup(string label, OpenFxGroup? parent)
+        {
+            Label = label;
+            Depth = parent == null ? 0 : parent.Depth + 1;
+            Header = new Button
+            {
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                Margin = new Thickness(Depth * 16, 0, 0, 0)
+            };
+        }
+
+        internal string Label { get; }
+        internal int Depth { get; }
+        internal Button Header { get; }
+        internal Dictionary<string, OpenFxGroup> Children { get; } = new(StringComparer.Ordinal);
+        internal List<Button> Items { get; } = [];
+    }
 
     private void FilterEffects()
     {
@@ -224,7 +245,29 @@ internal sealed partial class Workspace
                 button.IsEnabled = button.Tag is VideoGenerator ? selected != null : graph is { Locked: false };
             }
         }
-        videoTitle.IsVisible = videoGroups.Any(group => group.Header.IsVisible);
+        if (openFxRoot is { } root) FilterOpenFx(root, false, kind is 0 or 1 or 4);
+        videoTitle.IsVisible = videoGroups.Any(group => group.Header.IsVisible) || openFxRoot?.Header.IsVisible == true;
+
+        bool FilterOpenFx(OpenFxGroup group, bool parentMatch, bool parentVisible)
+        {
+            bool match = parentMatch || Match(group.Label);
+            bool folded = foldedGroups.Contains(group.Header) && query.Length == 0;
+            bool childrenVisible = parentVisible && !folded;
+            bool any = match;
+            foreach (var button in group.Items)
+            {
+                bool show = match || Match((string)button.Content!);
+                button.IsVisible = childrenVisible && show;
+                button.IsEnabled = graph is { Locked: false };
+                any |= show;
+            }
+            foreach (var child in group.Children.Values)
+                any |= FilterOpenFx(child, match, childrenVisible);
+            group.Header.Content = (folded ? "▸  " : "▾  ") + group.Label;
+            group.Header.IsEnabled = query.Length == 0;
+            group.Header.IsVisible = parentVisible && any;
+            return any;
+        }
     }
 
     private void ApplyMotion(CaptionMotion motion)
@@ -258,12 +301,6 @@ internal sealed partial class Workspace
                     if (document == null) { launchPlugins.IsEnabled = false; return; }
                     StartPluginTimer();
                     pluginDuration = document.PublishOpenFxProject(selected?.Id);
-                    effectLibrary.Children.Clear();
-                    audioButtons.Clear();
-                    captionButtons.Clear();
-                    videoGroups.Clear();
-                    foldedGroups.Clear();
-                    pluginPrompt = null;
                     BuildEffectItems();
                 })
             } };
@@ -284,6 +321,13 @@ internal sealed partial class Workspace
 
     private void BuildEffectItems()
     {
+        effectLibrary.Children.Clear();
+        audioButtons.Clear();
+        captionButtons.Clear();
+        videoGroups.Clear();
+        foldedGroups.Clear();
+        openFxRoot = null;
+        pluginPrompt = null;
         effectLibrary.Children.Add(effectKind);
         effectLibrary.Children.Add(effectSearch);
         if (!EditorSession.OpenFxEnabled) pluginPrompt = PluginButton();
@@ -316,6 +360,11 @@ internal sealed partial class Workspace
         }
         foreach (var group in EditorSession.VideoEffects().GroupBy(t => t.Category).OrderBy(g => g.Key))
         {
+            if (group.Key == EffectCategory.OpenFx)
+            {
+                AddOpenFxGroups(group);
+                continue;
+            }
             var buttons = new List<Button>();
             AddGroup(Labels.EffectGroup(group.Key), buttons);
             buttons.AddRange(group.OrderBy(t => t.Name).Select(t => Add(t, false)));
@@ -334,7 +383,54 @@ internal sealed partial class Workspace
             videoGroups.Add((header, name, buttons));
         }
 
-        Button Add(EffectType type, bool audio)
+        void AddOpenFxGroups(IEnumerable<EffectType> types)
+        {
+            var root = new OpenFxGroup("OpenFX", null);
+            openFxRoot = root;
+            WireOpenFxGroup(root);
+            foreach (var type in types.OrderBy(t => Labels.EffectName(t.Id, t.Name), StringComparer.OrdinalIgnoreCase)
+                .ThenBy(t => t.Id, StringComparer.Ordinal))
+            {
+                string[] path = (type.OpenFxGroup ?? "").Split('/', 16,
+                    StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+                if (path.Length == 0) path = [Labels.Translate("effect_library.group.ungrouped",
+                    Labels.Chinese ? "未分组" : "Ungrouped")];
+                var parent = root;
+                foreach (var label in path)
+                {
+                    if (!parent.Children.TryGetValue(label, out var child))
+                    {
+                        child = new OpenFxGroup(label, parent);
+                        parent.Children.Add(label, child);
+                        WireOpenFxGroup(child);
+                    }
+                    parent = child;
+                }
+                var button = Add(type, false, attach: false);
+                button.Margin = new Thickness((parent.Depth + 1) * 16, 0, 0, 0);
+                parent.Items.Add(button);
+            }
+            AddOpenFxNode(root);
+        }
+
+        void AddOpenFxNode(OpenFxGroup group)
+        {
+            effectLibrary.Children.Add(group.Header);
+            foreach (var button in group.Items) effectLibrary.Children.Add(button);
+            foreach (var child in group.Children.Values.OrderBy(g => g.Label, StringComparer.OrdinalIgnoreCase)
+                .ThenBy(g => g.Label, StringComparer.Ordinal)) AddOpenFxNode(child);
+        }
+
+        void WireOpenFxGroup(OpenFxGroup group)
+        {
+            group.Header.Click += (_, _) =>
+            {
+                if (!foldedGroups.Add(group.Header)) foldedGroups.Remove(group.Header);
+                FilterEffects();
+            };
+        }
+
+        Button Add(EffectType type, bool audio, bool attach = true)
         {
             void Insert()
             {
@@ -351,7 +447,7 @@ internal sealed partial class Workspace
             button.Tag = type.Id;
             button.HorizontalAlignment = HorizontalAlignment.Stretch;
             WireEffectDrag(button, Insert);
-            effectLibrary.Children.Add(button);
+            if (attach) effectLibrary.Children.Add(button);
             return button;
         }
     }

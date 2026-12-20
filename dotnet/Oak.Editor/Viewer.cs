@@ -126,6 +126,7 @@ internal sealed partial class Viewer : DockPanel
         controls.Children.Add(buttons);
         ToolTip.SetTip(output, Labels.PreviewSignal);
         var times = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Children = { counter, output } };
+        if (scopes) times.Children.Add(fpsDisplay);
         var left = new Viewbox { Child = times, StretchDirection = StretchDirection.DownOnly, HorizontalAlignment = HorizontalAlignment.Left };
         var right = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Children = { duration } };
         string zoomHint = Labels.Translate("avalonia.PreviewZoom", Labels.Chinese ? "预览缩放" : "Preview zoom");
@@ -167,7 +168,7 @@ internal sealed partial class Viewer : DockPanel
         };
         if (!fixedGrid)
         {
-            screen.ContextMenu = ResolutionMenu();
+            screen.ContextMenu = ResolutionMenu(scopes);
             screen.LayoutUpdated += (_, _) =>
             {
                 if (zoom.SelectedIndex == 1 && RenderScale() != displayScale) UpdatePlaneGeometry();
@@ -221,6 +222,7 @@ internal sealed partial class Viewer : DockPanel
         EndOverlay();
         transport.Stop(this);
         scope.Reset();
+        ResetPresentationFps();
         play.IsEnabled = false;
         request?.Cancel();
         DropRegion();
@@ -261,12 +263,14 @@ internal sealed partial class Viewer : DockPanel
 
     public void Seek(long frame)
     {
+        ResetPresentationFps();
         transport.Stop();
         Request(frame);
     }
 
     internal void Playing(bool active)
     {
+        ResetPresentationFps();
         if (active) EndOverlay();
         play.Content = active ? "Ⅱ" : "▶";
         string hint = active ? Labels.Pause : Labels.Play;
@@ -360,6 +364,7 @@ internal sealed partial class Viewer : DockPanel
 
     internal void Tick(long frame)
     {
+        SamplePresentationFps();
         if (Math.Clamp(frame, 0, last) != position && Pending.IsCompleted) Request(frame);
     }
 

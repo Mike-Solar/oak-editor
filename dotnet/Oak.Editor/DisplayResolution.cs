@@ -59,7 +59,12 @@ internal sealed partial class Viewer
         return menu;
     }
 
-    private ContextMenu ResolutionMenu() => new() { Items = { ResolutionOptions() } };
+    private ContextMenu ResolutionMenu(bool presentationFps)
+    {
+        var menu = new ContextMenu { Items = { ResolutionOptions() } };
+        if (presentationFps) AddPresentationFpsItems(menu);
+        return menu;
+    }
 }
 
 internal sealed partial class Workspace

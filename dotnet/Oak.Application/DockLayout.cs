@@ -5,7 +5,7 @@ namespace Oak.Application;
 
 /// <summary>Home and panel are stable indices in the versioned workspace schema.
 /// Never persist translated captions or compositor-specific screen coordinates.</summary>
-public sealed record DockTab(int Home, int Panel, bool Active, int Width = 0, int Height = 0)
+public sealed record DockTab(int Home, int Panel, bool Active, int Width = 0, int Height = 0, bool Closed = false)
 {
     [JsonIgnore] public bool Floating => Width != 0;
 }
@@ -26,6 +26,7 @@ public sealed record DockLayout(int Version, DockTab[][] Groups)
             {
                 if (tab == null || (uint)tab.Home >= counts.Length || (uint)tab.Panel >= counts[tab.Home] ||
                     !seen.Add((tab.Home, tab.Panel))) throw new InvalidDataException();
+                if (tab.Closed && tab.Active) throw new InvalidDataException();
                 if (tab.Floating)
                 {
                     if (tab.Active || tab.Width is < 240 or > 16384 || tab.Height is < 160 or > 16384)
@@ -34,7 +35,7 @@ public sealed record DockLayout(int Version, DockTab[][] Groups)
                 else
                 {
                     if (tab.Height != 0) throw new InvalidDataException();
-                    visible++;
+                    if (!tab.Closed) visible++;
                     if (tab.Active) active++;
                 }
             }

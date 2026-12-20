@@ -32,6 +32,8 @@ public sealed class DockLayoutTests
     public void RejectIncompatibleOrIncompleteLayoutsBeforeReparenting()
     {
         void Reject(DockLayout layout) => Assert.Throws<InvalidDataException>(() => layout.Validate([1, 1]));
+        new DockLayout(1, [[A with { Active = false, Closed = true }], [B with { Closed = true }]]).Validate([1, 1]);
+        Reject(new(1, [[A with { Closed = true }], [B]]));
         Reject(new(2, [[A], [B]]));
         Reject(new(1, null!));
         Reject(new(1, [[A]]));

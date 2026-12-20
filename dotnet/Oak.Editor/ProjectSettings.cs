@@ -18,9 +18,9 @@ internal sealed partial class Workspace
         var settings = new PropertyDetails { Margin = new Thickness(14) };
         var error = new TextBlock { TextWrapping = TextWrapping.Wrap, Foreground = Brushes.Orange };
         void Add(string label, Control control) => settings.Children.Add(Field(label, control));
-        ComboBox Choice(string label, string[] values, string value)
+        ComboBox Choice(string name, string label, string[] values, string value)
         {
-            var box = new ComboBox { ItemsSource = values, SelectedIndex = Array.IndexOf(values, value),
+            var box = new ComboBox { Name = name, ItemsSource = values, SelectedIndex = Array.IndexOf(values, value),
                 HorizontalAlignment = HorizontalAlignment.Stretch };
             Add(label, box);
             return box;
@@ -114,14 +114,14 @@ internal sealed partial class Workspace
 
         settings.Section(PropertyDetails.Text("色彩与输出", "Colour and output"));
         Add(Local("工作色彩空间", "Working space"), new TextBlock { Text = "ACEScg" });
-        var gamut = Choice(Local("输出色域", "Output gamut"), ["srgb", "displayp3", "bt2020"], current.Gamut);
-        var transfer = Choice(Local("输出传递函数", "Output transfer"), ["srgb", "gamma22", "pq", "hlg"], current.Transfer);
+        var gamut = Choice("gamut", Local("输出色域", "Output gamut"), ["srgb", "displayp3", "bt2020"], current.Gamut);
+        var transfer = Choice("transfer", Local("输出传递函数", "Output transfer"), ["srgb", "gamma22", "pq", "hlg"], current.Transfer);
         var config = new TextBox { Text = current.Config, PlaceholderText = Local("留空使用内置配置", "Empty for bundled config") };
         Add(Local("OCIO 配置文件", "OCIO configuration file"), config);
 
         settings.Section(PropertyDetails.Text("缓存", "Cache"));
         string[] modes = [Local("默认", "Default"), Local("保存的副本旁", "Beside saved copy"), Local("自定义目录", "Custom directory")];
-        var cache = Choice(Local("缓存位置", "Cache location"), modes, modes[Math.Clamp(current.CacheMode, 0, 2)]);
+        var cache = Choice("cache", Local("缓存位置", "Cache location"), modes, modes[Math.Clamp(current.CacheMode, 0, 2)]);
         var path = new TextBox { Text = current.CachePath, IsEnabled = cache.SelectedIndex == 2 };
         Add(Local("缓存目录", "Cache directory"), path);
         cache.SelectionChanged += (_, _) => path.IsEnabled = cache.SelectedIndex == 2;
