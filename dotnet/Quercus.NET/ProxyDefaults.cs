@@ -2,6 +2,16 @@ namespace Quercus;
 
 public sealed unsafe partial class EditorSession
 {
+    /// <summary>Process-wide preview switch. Per-footage enable flags and
+    /// the original media used for export remain unchanged.</summary>
+    public static void UseProxyMedia(bool enable)
+    {
+        var key = "UseProxyMedia"u8;
+        fixed (byte* name = key)
+            if (Native.core_config_set_bool(null, 0, name, (nuint)key.Length, enable ? 1 : 0) == 0)
+                throw new InvalidOperationException("Cannot apply proxy preference");
+    }
+
     /// <summary>
     /// Set process defaults immediately before the native proxy task snapshots
     /// its parameters. Per-footage overrides remain authoritative in Quercus.

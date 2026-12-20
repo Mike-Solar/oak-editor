@@ -16,7 +16,9 @@ public sealed partial class ProjectDocument
         approvedSettings = settings;
     }
 
-    public string CacheDirectory(string fallback)
+    public string CacheDirectory(string fallback) => CacheDirectory(() => fallback);
+
+    public string CacheDirectory(Func<string> fallback)
     {
         string? root = approvedSettings switch
         {
@@ -24,6 +26,6 @@ public sealed partial class ProjectDocument
             { CacheMode: 2 } custom => custom.CachePath,
             _ => null
         };
-        return root == null ? fallback : Path.Combine(root, "oak");
+        return root == null ? fallback() : Path.Combine(root, "oak");
     }
 }

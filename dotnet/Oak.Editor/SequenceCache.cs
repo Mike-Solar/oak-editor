@@ -100,7 +100,7 @@ internal sealed partial class Viewer
     {
         if (document is not { } project || Id is not ulong id || !hasVideo ||
             start < 0 || start >= end || end > last + 1) throw new InvalidOperationException(Labels.NoData);
-        var directory = project.CacheDirectory(Path.Combine(OakPaths.Current.Cache, "sequence"));
+        var directory = project.CacheDirectory(() => Path.Combine(App.Defaults.CacheDirectory, "sequence"));
         Directory.CreateDirectory(directory);
         long bytes = SequenceStorage.Bytes(end - start, width, height);
         long free = SequenceStorage.Available(directory);

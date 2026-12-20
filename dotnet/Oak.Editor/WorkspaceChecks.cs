@@ -1544,6 +1544,13 @@ internal sealed partial class Workspace
         Click(proxy);
         if (!document.Proxy(item.Id).Enabled || sequenceViewer.Position != current) throw new Exception("Proxy enable");
         await sequenceViewer.Pending;
+        long proxyHistory = EditHistory.Position;
+        ToggleProxyPreview();
+        if (preferences.UseProxyMedia || proxyPreview?.IsChecked != false || !document.Proxy(item.Id).Enabled)
+            throw new Exception("Global proxy switch modified individual flags");
+        ToggleProxyPreview();
+        if (!preferences.UseProxyMedia || proxyPreview?.IsChecked != true || EditHistory.Position != proxyHistory ||
+            sequenceViewer.Position != current) throw new Exception("Preview toggle moved playhead or changed history");
         ToggleProxies();
         if (document.Proxy(item.Id).Enabled) throw new Exception("Disable proxies");
         ToggleProxies();

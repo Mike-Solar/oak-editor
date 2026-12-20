@@ -44,6 +44,34 @@ internal sealed partial class Workspace
         launchProject(start);
     }
 
+    private MenuItem? proxyPreview;
+
+    private void ToggleProxyPreview()
+    {
+        var next = preferences with { UseProxyMedia = !preferences.UseProxyMedia };
+        try
+        {
+            if (!App.Smoke) next.Save(SettingsFile);
+            ApplyPreviewDefaults(next);
+        }
+        finally { if (proxyPreview != null) proxyPreview.IsChecked = preferences.UseProxyMedia; }
+    }
+
+    private void ApplyPreviewDefaults(EditorPreferences next)
+    {
+        bool changed = next.UseProxyMedia != preferences.UseProxyMedia;
+        bool cacheChanged = next.CacheRoot != preferences.CacheRoot;
+        if (changed) EditorSession.UseProxyMedia(next.UseProxyMedia);
+        preferences = App.Defaults = next;
+        if (proxyPreview != null) proxyPreview.IsChecked = next.UseProxyMedia;
+        if (document == null) return;
+        if (changed || cacheChanged) ClearCache();
+        if (!changed) return;
+        transport.Stop();
+        timeline.Thumbnails.ClearImages();
+        ReloadProxy(sourceViewer.Id ?? 0);
+    }
+
     private void ToggleProxies()
     {
         if (proxyCancel != null) throw new InvalidOperationException(Labels.CancelProxy);

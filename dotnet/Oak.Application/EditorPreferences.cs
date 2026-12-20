@@ -9,7 +9,8 @@ namespace Oak.Application;
 /// </summary>
 public sealed record EditorPreferences(string Language = "", int Width = 1280, int Height = 720,
     int Divider = 1, int Crf = 23, bool Audio = true, bool EnableGenerated = true, bool Grid = false, bool Light = false,
-    string OutputDevice = "", string InputDevice = "", bool CheckUpdates = true, int DisplayBits = 10)
+    string OutputDevice = "", string InputDevice = "", bool CheckUpdates = true, int DisplayBits = 10,
+    bool UseProxyMedia = true, string CacheRoot = "")
 {
     public static EditorPreferences Read(string file)
     {
@@ -21,7 +22,8 @@ public sealed record EditorPreferences(string Language = "", int Width = 1280, i
             var settings = new EditorPreferences((string)json["language"]!, (int)json["width"]!, (int)json["height"]!,
                 (int)json["divider"]!, (int)json["crf"]!, (bool)json["audio"]!, (bool)json["enabled"]!, (bool)json["grid"]!,
                 (bool?)json["light"] ?? false, (string?)json["outputDevice"] ?? "", (string?)json["inputDevice"] ?? "",
-                updates, (int?)json["displayBits"] ?? 10);
+                updates, (int?)json["displayBits"] ?? 10, (bool?)json["useProxyMedia"] ?? true,
+                (string?)json["cacheRoot"] ?? "");
             settings.Validate();
             return settings;
         }
@@ -32,6 +34,8 @@ public sealed record EditorPreferences(string Language = "", int Width = 1280, i
 
     public void Validate()
     {
+        if (CacheRoot == null || CacheRoot.Contains('\0') || CacheRoot != "" && !Path.IsPathFullyQualified(CacheRoot))
+            throw new ArgumentException("Select an absolute cache directory");
         if (DisplayBits is not (8 or 10)) throw new ArgumentException("Expected 8 or 10 display bits");
         if (OutputDevice == null || InputDevice == null || OutputDevice.Contains('\0') || InputDevice.Contains('\0'))
             throw new ArgumentException("Invalid audio device name");
@@ -41,6 +45,9 @@ public sealed record EditorPreferences(string Language = "", int Width = 1280, i
             throw new ArgumentException("Invalid language or proxy parameters");
     }
 
+    public string CacheDirectory => CacheRoot == "" ? OakPaths.Current.Cache :
+        Directory.Exists(CacheRoot) ? CacheRoot : throw new DirectoryNotFoundException(CacheRoot);
+
     public void Save(string file)
     {
         Validate();
@@ -49,7 +56,7 @@ public sealed record EditorPreferences(string Language = "", int Width = 1280, i
             ["language"] = Language, ["width"] = Width, ["height"] = Height, ["divider"] = Divider,
             ["crf"] = Crf, ["audio"] = Audio, ["enabled"] = EnableGenerated, ["grid"] = Grid, ["light"] = Light,
             ["outputDevice"] = OutputDevice, ["inputDevice"] = InputDevice, ["checkUpdates"] = CheckUpdates,
-            ["displayBits"] = DisplayBits
+            ["displayBits"] = DisplayBits, ["useProxyMedia"] = UseProxyMedia, ["cacheRoot"] = CacheRoot
         };
         Directory.CreateDirectory(Path.GetDirectoryName(file)!);
         string temp = file + "." + Guid.NewGuid().ToString("N");

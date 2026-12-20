@@ -1,3 +1,4 @@
+using Avalonia.Platform.Storage;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
@@ -44,7 +45,10 @@ internal sealed partial class Workspace
         size.SelectionChanged += (_, _) => w.IsEnabled = h.IsEnabled = size.SelectedIndex == 0;
         var audio = new CheckBox { Content = Local("包含音频", "Include audio"), IsChecked = preferences.Audio };
         var use = new CheckBox { Content = Local("生成后自动启用代理", "Enable newly generated proxies"), IsChecked = preferences.EnableGenerated };
+        var previewProxy = new CheckBox { Content = T("preferences.proxy.enable", "使用代理媒体", "Use proxy media"),
+            IsChecked = preferences.UseProxyMedia };
         var proxy = new StackPanel { Spacing = 8, Margin = new Thickness(12), Children = {
+            previewProxy,
             Field(T("proxydialog.resolution", "代理分辨率", "Proxy resolution"), size),
             Row(Field(T("proxydialog.width", "宽度", "Width"), w), Field(T("proxydialog.height", "高度", "Height"), h)),
             Field(T("proxydialog.crf", "质量 CRF", "CRF"), crf), audio, use,
@@ -64,9 +68,18 @@ internal sealed partial class Workspace
                     : Local("10 位模式根据画面和设备选择 HDR 或 SDR。8 位兼容模式将 HDR 映射到 SDR。设置在重启后生效。",
                         "10-bit mode follows the frame and display. 8-bit compatibility mode maps HDR to SDR. Restart to apply.") }
             } } };
+        var cacheRoot = new TextBox { Text = preferences.CacheRoot, PlaceholderText = OakPaths.Current.Cache };
+        var browse = new Button { Content = T("preferences.cache.browse", "浏览", "Browse") };
+        var cache = new TabItem { Header = T("preferences.section.cache", "缓存", "Cache"),
+            Content = new StackPanel { Margin = new Thickness(12), Spacing = 10, Children = {
+                Field(T("preferences.cache.dir", "磁盘缓存目录", "Disk cache directory"), cacheRoot), browse,
+                new TextBlock { TextWrapping = Avalonia.Media.TextWrapping.Wrap, Text = Local(
+                    "用于新代理和序列预览缓存。留空使用默认目录。项目指定的缓存目录优先。",
+                    "For new proxies and sequence previews. Clear to restore the default. Project cache settings take precedence.") }
+            } } };
         var tabs = new TabControl { Items = {
             new TabItem { Header = T("preferences.section.general", "常规", "General"), Content = general },
-            new TabItem { Header = T("preferences.section.proxy", "代理", "Proxy"), Content = proxy }, keyboard.Tab, devices.Tab, render },
+            new TabItem { Header = T("preferences.section.proxy", "代理", "Proxy"), Content = proxy }, keyboard.Tab, devices.Tab, render, cache },
             SelectedIndex = proxies ? 1 : 0 };
         var save = new Button { Content = Labels.Apply };
         var cancel = new Button { Content = Local("取消", "Cancel"), IsCancel = true };
@@ -76,6 +89,15 @@ internal sealed partial class Workspace
         var dialog = new Window { Width = 550, Height = 500, Title = T("preferences.title", "偏好设置", "Preferences"),
             WindowStartupLocation = WindowStartupLocation.CenterOwner, Content = new DockPanel { Margin = new Thickness(12),
                 Children = { footer, new ScrollViewer { Content = tabs } } } };
+        browse.Click += async (_, _) =>
+        {
+            try
+            {
+                using var folder = (await dialog.StorageProvider.OpenFolderPickerAsync(new())).FirstOrDefault();
+                if (folder != null) cacheRoot.Text = folder.TryGetLocalPath() ?? throw new IOException(Labels.LocalOnly);
+            }
+            catch (Exception ex) { error.Text = ex.Message; }
+        };
         cancel.Click += (_, _) => dialog.Close();
         save.Click += (_, _) =>
         {
@@ -86,13 +108,15 @@ internal sealed partial class Workspace
                 var next = new EditorPreferences(codes[language.SelectedIndex], Read(w), Read(h), 1 << size.SelectedIndex,
                     Read(crf), audio.IsChecked == true, use.IsChecked == true, grid.IsChecked == true, preferences.Light,
                     devices.Output(), devices.Input(), checkUpdates.IsChecked == true,
-                    WindowBackend.SdrOnly ? preferences.DisplayBits : depth.SelectedIndex == 1 ? 8 : 10);
+                    WindowBackend.SdrOnly ? preferences.DisplayBits : depth.SelectedIndex == 1 ? 8 : 10,
+                    previewProxy.IsChecked == true, cacheRoot.Text ?? "");
+                if (next.CacheRoot != preferences.CacheRoot) _ = next.CacheDirectory;
                 if (App.Smoke) next.Validate();
                 else next.Save(SettingsFile);
                 keyboard.Apply();
                 if (next.OutputDevice != preferences.OutputDevice || next.InputDevice != preferences.InputDevice)
                     transport.ResetDevices();
-                preferences = App.Defaults = next;
+                ApplyPreviewDefaults(next);
                 if (document != null) SetBrowser(next.Grid);
                 dialog.Close();
             }

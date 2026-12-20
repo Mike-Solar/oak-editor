@@ -62,8 +62,7 @@ internal sealed partial class Workspace
         {
             var defaults = preferences;
             EditorSession.ConfigureProxies(defaults.Width, defaults.Height, defaults.Divider, defaults.Crf, defaults.Audio);
-            string root = Oak.Application.OakPaths.Current.Cache;
-            var job = document.GenerateProxyAsync(id, document.CacheDirectory(root), cancel.Token);
+            var job = document.GenerateProxyAsync(id, document.CacheDirectory(() => defaults.CacheDirectory), cancel.Token);
             UpdateProxyButtons();
             await job;
             if (!windowClosed)

@@ -371,7 +371,11 @@ internal sealed partial class Workspace
         Add(edit, "menu.edit.ripple_to_out", "波纹修剪出点", "Ripple to out", () => PrecisionAtPlayhead(false, false), "W");
         Add(edit, "menu.edit.edit_to_in", "滚动入点", "Roll to in", () => PrecisionAtPlayhead(true, true), "Ctrl+Alt+Q");
         Add(edit, "menu.edit.edit_to_out", "滚动出点", "Roll to out", () => PrecisionAtPlayhead(false, true), "Ctrl+Alt+W");
-        Add(tools, "menu.tools.use_proxy", "使用代理媒体", "Use proxy media", ToggleProxies);
+        proxyPreview = Item(Labels.Translate("menu.tools.use_proxy", "Use proxy media"), ToggleProxyPreview);
+        proxyPreview.ToggleType = MenuItemToggleType.CheckBox;
+        proxyPreview.IsChecked = preferences.UseProxyMedia;
+        tools.Items.Add(proxyPreview);
+        tools.Items.Add(Item(Local("批量切换已就绪素材的代理", "Toggle ready proxies on footage"), ToggleProxies));
         Add(tools, "menu.tools.addable.subtitle", "添加字幕", "Add subtitle", StartCaption);
         Add(tools, "menu.tools.addable.title", "添加标题", "Add title", () => TextDialog(null, ""));
         tools.Items.Add(Item(Labels.Snap, timeline.ToggleSnap));

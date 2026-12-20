@@ -462,6 +462,9 @@ try
         doc.ApplySettings(delivery);
         if (doc.Settings != delivery || doc.CacheDirectory("unused") != Path.Combine(root, "oak"))
             throw new Exception($"Unexpected color or cache settings {doc.Settings}");
+        var disconnected = new EditorPreferences(CacheRoot: Path.Combine(root, "offline"));
+        if (doc.CacheDirectory(() => disconnected.CacheDirectory) != Path.Combine(root, "oak"))
+            throw new Exception("Project cache did not override offline global path");
         string settingsFile = Path.Combine(root, "项目属性.ove");
         doc.SaveCopy(settingsFile);
         using (var check = EditorSession.RestoreOve(File.ReadAllBytes(settingsFile)))

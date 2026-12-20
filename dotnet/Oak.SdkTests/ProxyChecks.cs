@@ -59,6 +59,16 @@ internal static class ProxyChecks
                 }
             }
             CheckFrames(true, 1);
+            long history = EditHistory.Position;
+            EditorSession.UseProxyMedia(false);
+            try
+            {
+                CheckFrames(false, 1);
+                if (!session.Proxy(source).Enabled || EditHistory.Position != history)
+                    throw new Exception("Global preference modified footage");
+            }
+            finally { EditorSession.UseProxyMedia(true); }
+            CheckFrames(true, 1);
             session.EnableProxy(source, false);
             CheckFrames(false, 1);
             if (session.Proxy(source).Enabled) throw new Exception("Disable");

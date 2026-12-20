@@ -113,6 +113,7 @@ internal sealed class App : Avalonia.Application
             // Swapchain format is fixed at surface creation. Keep all panels
             // on one startup policy even after a preference change.
             SdrPreview |= Defaults.DisplayBits == 8;
+            EditorSession.UseProxyMedia(Defaults.UseProxyMedia);
             RequestedThemeVariant = Defaults.Light ? ThemeVariant.Light : ThemeVariant.Dark;
         }
         Labels.Packs = new LanguagePacks(smoke ? [] : LanguagePacks.Directories(), Defaults.Language);
