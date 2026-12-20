@@ -15,6 +15,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 	let path =
 		PathBuf::from(std::env::args_os().nth(1).ok_or("expected plugin.toml")?).canonicalize()?;
 	let mut manifest = Manifest::load(&path)?;
+	let edits = std::env::args_os()
+		.nth(2)
+		.is_some_and(|s| s == "--allow-timeline");
+	// A write session cannot survive a plugin restart. EOF aborts its open group.
+	if edits {
+		manifest.restart.max = 0;
+	}
+	let timeout = if edits { 65 } else { 4 };
 	manifest
 		.process
 		.env_passthrough
@@ -49,7 +57,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 			{
 				break;
 			}
-			let Ok(response) = answers.recv_timeout(Duration::from_secs(4)) else {
+			let Ok(response) = answers.recv_timeout(Duration::from_secs(timeout)) else {
 				break;
 			};
 			if response.id != request.id || reply.send(response).is_err() {
@@ -63,16 +71,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 		calls
 			.try_send((request.clone(), tx))
 			.ok()
-			.and_then(|_| rx.recv_timeout(Duration::from_secs(5)).ok())
+			.and_then(|_| rx.recv_timeout(Duration::from_secs(timeout + 1)).ok())
 			.unwrap_or_else(|| {
 				Response::failure(request.id.clone(), INVALID_STATE, "editor unavailable")
 			})
 	});
-	let host = PluginHost::start_with_reader(
+	let host = PluginHost::start_with_editor(
 		manifest,
 		path.parent().ok_or("manifest directory")?,
 		LifecycleConfig::default(),
 		Some(read),
+		edits,
 	)?;
 	while !host.state().is_terminal() {
 		if closed.recv_timeout(Duration::from_millis(100)).is_ok() {

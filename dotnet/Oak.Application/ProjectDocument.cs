@@ -167,6 +167,7 @@ public sealed partial class ProjectDocument : IDisposable
     private void Change(Action edit)
     {
         ObjectDisposedException.ThrowIf(disposed, this);
+        if (extensionGroup) throw new InvalidOperationException("Extension transaction in progress");
         // A native command can fail after committing. Never retry implicitly.
         Revision++;
         dirty = true;
@@ -234,15 +235,17 @@ public sealed partial class ProjectDocument : IDisposable
     public void Import(string path) => Change(() => session.Import(path));
     public void Undo() => Change(EditHistory.Undo);
     public void Redo() => Change(EditHistory.Redo);
-    public bool Tick() => dirty && journal.Tick();
+    public bool Tick() => !extensionGroup && dirty && journal.Tick();
     public bool Flush()
     {
+        if (extensionGroup) throw new InvalidOperationException("Uncommitted extension edits");
         ObserveProxy();
         return dirty && journal.Flush();
     }
 
     public void SaveCopy(string path)
     {
+        if (extensionGroup) throw new InvalidOperationException("Uncommitted extension edits");
         ObserveProxy();
         journal.SaveCopy(path);
         dirty = false;
@@ -251,6 +254,7 @@ public sealed partial class ProjectDocument : IDisposable
     public void Dispose()
     {
         if (disposed) return;
+        if (extensionGroup) FinishExtensionGroup(false);
         // Each caller observes its own result. During shutdown we only need
         // the native handles released before tearing down the process.
         Task.WhenAll(workers).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing).GetAwaiter().GetResult();

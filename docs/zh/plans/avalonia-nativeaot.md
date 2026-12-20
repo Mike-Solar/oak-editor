@@ -322,7 +322,7 @@ SDK 测试在目标序列前移除一个效果，创建空槽，再导出带字�
 
 在 Wayland 下运行 `Oak.Editor --opp-read /absolute/path/plugin.toml`，创建或打开工程后才启动指定插件。默认不启动。仅对信任的本地程序使用，插件拥有当前用户的系统权限。扩展进程复用 Rust 宿主的清单验证、握手、心跳和重启机制。C# 按 OPP/1 返回当前工程、素材和时间线快照。工作副本的工程路径为空，授予 media.read 会暴露素材路径。
 
-已接入 project.get_info、media.list_footage 和 timeline.get_structure。每次握手重新协商只读权限。未接入扩展写操作、主动事件推送、面板或共享内存。回归用独立 Python 插件校验跨进程查询、媒体引用、错误响应、重启后权限缩减、心跳和正常退出。插件测试和安装包验证需要 /usr/bin/python3。
+已接入 project.get_info、media.list_footage 和 timeline.get_structure。每次握手重新协商只读权限。只读模式不接入扩展写操作。主动事件推送、面板和共享内存尚未接入。回归用独立 Python 插件校验跨进程查询、媒体引用、错误响应、重启后权限缩减、心跳和正常退出。插件测试和安装包验证需要 /usr/bin/python3。
 
 ### M6 AI 助手的只读工具
 
@@ -339,3 +339,9 @@ SDK 测试在目标序列前移除一个效果，创建空槽，再导出带字�
 准备上述编译、KWin、Vulkan、PipeWire 和测试依赖。设置 `QUERCUS_INCLUDE`、`QUERCUS_LIB`，可用 `Src` 指向应用两份补丁后的 Avalonia src 目录。运行 `./dotnet/verify-linux.sh` 依次执行工具恢复、单元测试、SDK 与 C 布局对照、NativeAOT 发布、窗口与输入、私有音频回放和双语托管覆盖率。启用 OFX、交互、Shadertoy 或 OPP 仍需按对应章节设置变量。这四个测试开关仅用 1 开启，0 或留空关闭。插件目录使用绝对路径。默认不测试第三方插件或扩展。跑完会打印 `OAK_LINUX_OK`，不能替代独立安装包验证、真机 HDR 或长播测试。
 
 入口用 util-linux 的 flock 避免多份工作副本同时运行测试抢占显卡。锁文件在 XDG_RUNTIME_DIR 下，没有会话目录时使用用户缓存目录。相同锁目录的第二次调用以 75 退出。单独调用底层测试脚本不会获取锁。仅向入口发送 TERM 时会等待当前阶段退出，再释放锁。可用 `./dotnet/test-linux-runner.sh` 在不启动桌面的情况下检查开关、锁和退出码。覆盖率仍基于 Release 托管代码，由 NativeAOT 单独验证运行行为。
+
+### M6 OPP/1 时间线事务
+
+`--opp-edit /absolute/path/plugin.toml` 只用于信任的本地扩展。插件仍拥有当前用户的系统权限。此选项和 `--opp-read` 互斥。插件需在清单和握手中同时申请 timeline.edit。写入连接关闭自动重启，避免跨进程继承未决事务和会话授权。
+
+目前支持 edit.begin、edit.commit、edit.abort、timeline.add_track 和 timeline.split_clip。仅可在当前序列末尾追加音频或视频轨，或在指定剪辑内部按有理秒对齐到最近帧切割一次。每次写入均需确认，用户可选择仅本次会话允许。事务期间暂停工程编辑和自动保存。提交后整组可一次撤销。参数错误、范围错误和拒绝授权不会丢弃此前成功的命令。与 OPP/1 第 6 节的普通失败不同，若进入原生命令执行后无法确认最终状态，宿主将中止整个事务并回滚，插件需要重新拉取状态。超时 60 秒、扩展崩溃、手动停止或退出时回滚未提交的操作。测试插件覆盖拒绝、允许、回滚、过期令牌、两项编辑一并提交、崩溃回滚和单次撤销。

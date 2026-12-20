@@ -192,19 +192,25 @@ struct StateCell {
 	failure: Option<FailureReason>,
 }
 
-/// Optional editor-side reader. Only negotiated read calls are forwarded.
+/// Optional editor-side reader. Only explicitly negotiated calls are forwarded.
 pub type EditorReader = Arc<dyn Fn(&Request) -> Response + Send + Sync>;
 
-fn read_capability(method: &str) -> Option<&'static str> {
+fn editor_capability(method: &str) -> Option<&'static str> {
 	match method {
 		"project.get_info" => Some("project.read"),
 		"timeline.get_structure" => Some("timeline.read"),
 		"media.list_footage" => Some("media.read"),
+		"edit.begin"
+		| "edit.commit"
+		| "edit.abort"
+		| "timeline.add_track"
+		| "timeline.split_clip" => Some("timeline.edit"),
 		_ => None,
 	}
 }
 
 struct Inner {
+	allow_edits: bool,
 	reader: Option<EditorReader>,
 	manifest: Manifest,
 	plugin_dir: PathBuf,
@@ -273,10 +279,22 @@ impl PluginHost {
 		config: LifecycleConfig,
 		reader: Option<EditorReader>,
 	) -> Result<PluginHost, StartError> {
+		Self::start_with_editor(manifest, plugin_dir, config, reader, false)
+	}
+
+	/// Only the trusted editor launcher can opt into transactional timeline calls.
+	pub fn start_with_editor(
+		manifest: Manifest,
+		plugin_dir: impl Into<PathBuf>,
+		config: LifecycleConfig,
+		reader: Option<EditorReader>,
+		allow_edits: bool,
+	) -> Result<PluginHost, StartError> {
 		manifest
 			.validate()
 			.map_err(|e| StartError::Manifest(e.to_string()))?;
 		let inner = Arc::new(Inner {
+			allow_edits,
 			reader,
 			manifest,
 			plugin_dir: plugin_dir.into(),
@@ -755,9 +773,10 @@ fn validate_hello(
 		));
 	}
 	if inner.reader.is_some() {
-		params
-			.capabilities
-			.retain(|c| matches!(c.as_str(), "project.read" | "timeline.read" | "media.read"));
+		params.capabilities.retain(|c| {
+			matches!(c.as_str(), "project.read" | "timeline.read" | "media.read")
+				|| (inner.allow_edits && c == "timeline.edit")
+		});
 		params.subscribe.clear();
 	}
 	let result = HelloResult {
@@ -814,12 +833,12 @@ fn ready_loop(
 					.dispatch_gate
 					.lock()
 					.unwrap_or_else(|p| p.into_inner());
-				let resp = match (&inner.reader, read_capability(&req.method)) {
+				let resp = match (&inner.reader, editor_capability(&req.method)) {
 					(Some(read), Some(cap)) if granted.iter().any(|c| c == cap) => read(&req),
 					(Some(_), Some(_)) => Response::failure(
 						req.id.clone(),
 						crate::protocol::CAPABILITY_DENIED,
-						"read capability not granted",
+						"capability not granted",
 					),
 					(Some(_), None) if req.method == "events.subscribe" => {
 						match req.params.get("events").and_then(Value::as_array) {

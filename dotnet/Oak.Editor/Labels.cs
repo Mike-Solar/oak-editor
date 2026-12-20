@@ -20,6 +20,10 @@ internal static class Labels
     public static string AiMedia => Chinese ? "本次允许发送素材清单和完整路径" : "Share media list and full paths for this question";
     public static string AiConfig => Chinese ? "请配置 OAK_AI_API_KEY，并检查 OAK_AI_BASE_URL。" : "Configure OAK_AI_API_KEY and check OAK_AI_BASE_URL.";
     public static string AiFailed => Chinese ? "请求失败，请检查网络、模型和服务配置。" : "Request failed. Check the network, model and service settings.";
+    public static string StopExtension => Chinese ? "回滚并停止扩展" : "Roll back and stop extension";
+    public static string ExtensionEdit => Chinese ? "扩展请求编辑时间轴" : "Extension timeline edit";
+    public static string SessionAllow => Chinese ? "本次会话允许" : "Allow for this session";
+    public static string Deny => Chinese ? "拒绝" : "Deny";
     public static string ExtensionStopped => Chinese ? "扩展宿主已停止" : "Extension host stopped";
     public static string TimelineExport => Chinese ? "导出剪辑时间线（不含效果和字幕）" : "Export cuts (no effects or captions)";
     public static string ExchangeNotice => Chinese ? "仅交换基础剪辑。请另存 OVE 保留完整工程。" : "Basic cuts only. Save an OVE copy to keep the full project.";

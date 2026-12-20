@@ -15,6 +15,7 @@ internal sealed class App : Avalonia.Application
 {
     private static Workspace? workspace;
     private static string? readManifest;
+    private static bool editExtension;
 
     public static int Main(string[] args)
     {
@@ -22,6 +23,7 @@ internal sealed class App : Avalonia.Application
         {
             var options = EditorOptions.Parse(args);
             readManifest = options.ReadManifest;
+            editExtension = options.AllowEdits;
             args = options.Remaining;
         }
         catch (ArgumentException ex) { Console.Error.WriteLine(ex.Message); return 64; }
@@ -68,7 +70,7 @@ internal sealed class App : Avalonia.Application
             base.OnFrameworkInitializationCompleted();
             return;
         }
-        var window = new Workspace { ExtensionManifest = readManifest };
+        var window = new Workspace { ExtensionManifest = readManifest, AllowEdits = editExtension };
         workspace = window;
         desktop.MainWindow = window;
         if (desktop.Args is ["--smoke", var media])
@@ -169,6 +171,10 @@ internal sealed partial class Workspace : Window
         cancelPlugin.IsVisible = false;
         DockPanel.SetDock(cancelPlugin, Dock.Bottom);
         shell.Children.Add(cancelPlugin);
+        stopExtensionButton = ActionButton(Labels.StopExtension, StopExtension);
+        stopExtensionButton.IsVisible = false;
+        DockPanel.SetDock(stopExtensionButton, Dock.Bottom);
+        shell.Children.Add(stopExtensionButton);
         exportPanel.Content = exportRows;
         DockPanel.SetDock(exportPanel, Dock.Bottom);
         shell.Children.Add(exportPanel);
@@ -192,6 +198,7 @@ internal sealed partial class Workspace : Window
         Closing += (_, e) =>
         {
             if (exports.Count > 0) { status.Text = Labels.ExportBusy; e.Cancel = true; return; }
+            if (extensionToken != null) EndExtensionEdit(false);
             if (picking) { copying?.Cancel(); e.Cancel = true; return; }
             if (document == null) return;
             try

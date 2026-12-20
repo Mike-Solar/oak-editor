@@ -21,6 +21,7 @@ internal sealed partial class Workspace
             StandardOutputEncoding = new UTF8Encoding(false, true),
             ArgumentList = { Path.GetFullPath(manifest) }
         };
+        if (AllowEdits) start.ArgumentList.Add("--allow-timeline");
         start.Environment.Clear();
         foreach (var key in new[] { "HOME", "PATH" })
             if (Environment.GetEnvironmentVariable(key) is string value) start.Environment[key] = value;
@@ -38,7 +39,7 @@ internal sealed partial class Workspace
                 // Yield to playback/input even when the pipe already contains another call.
                 await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background, token);
                 token.ThrowIfCancellationRequested();
-                string answer = document.AnswerExtension(request);
+                string answer = AllowEdits ? await DispatchExtension(request) : document.AnswerExtension(request);
                 await process.StandardInput.BaseStream.WriteAsync(Encoding.UTF8.GetBytes(answer + "\n"), token);
             }
             if (!windowClosed) status.Text = Labels.ExtensionStopped;
@@ -54,8 +55,12 @@ internal sealed partial class Workspace
     {
         if (reader is not { } process) return;
         reader = null;
-        stopReader.Cancel();
-        Reap(process);
+        try
+        {
+            stopReader.Cancel();
+            if (extensionToken != null) EndExtensionEdit(false);
+        }
+        finally { Reap(process); }
     }
 
     private static void Reap(Process process)

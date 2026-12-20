@@ -1412,10 +1412,53 @@ internal sealed partial class Workspace
         AppendMedia(document.Sources.Single());
         string manifest = ExtensionManifest ?? throw new Exception("Missing CLI option");
         string marker = Path.Combine(Path.GetDirectoryName(manifest)!, "queried");
-        for (int i = 0; i < 180 && !File.Exists(marker) && reader != null; i++) await Task.Delay(50);
+        long before = EditHistory.Position;
+        var seq = selected!.Value.Id;
+        var initial = document.Tracks(seq);
+        int decisions = 0;
+        for (int i = 0; i < 200 && !File.Exists(marker) && reader != null; i++)
+        {
+            await Task.Delay(50);
+            if (editPrompt is not { IsVisible: true } prompt) continue;
+            var choice = decisions++ switch
+            {
+                0 => Labels.Deny, 1 => Labels.AiApply, 2 => Labels.SessionAllow,
+                _ => throw new Exception("Unexpected confirmation")
+            };
+            prompt.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content, choice))
+                .RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        }
+        if (AllowEdits)
+        {
+            for (int i = 0; i < 100 && reader != null; i++) await Task.Delay(50);
+            if (reader != null || extensionToken != null || picking || !shellBody.IsEnabled)
+                throw new Exception("Extension crash left an open group");
+            if (decisions != 3 || EditHistory.Position != before + 1 || document.Tracks(seq).Count != initial.Count + 1)
+                throw new Exception($"Extension transaction {decisions} {status.Text}");
+            Change(document.Undo);
+            if (document.Tracks(seq).Count != initial.Count ||
+                document.Tracks(seq).SelectMany(t => t.Blocks).Count(b => b.IsClip) != 2)
+                throw new Exception("Extension undo");
+            var open = await DispatchExtension("""{"id":1,"method":"edit.begin","params":{"label":"Expiry"}}""");
+            if (extensionToken == null) throw new Exception(open);
+            string saved = extensionToken;
+            string add = """{"id":3,"method":"timeline.add_track","params":{"txn":"TOKEN","sequence":"SEQ","type":"video"}}"""
+                .Replace("TOKEN", saved).Replace("SEQ", seq.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            string created = await DispatchExtension(add);
+            if (document.Tracks(seq).Count != initial.Count + 1) throw new Exception(created);
+            if (document.Tick()) throw new Exception("Autosave in open transaction");
+            try { document.Undo(); throw new Exception("Undo escaped during transaction"); }
+            catch (InvalidOperationException) { }
+            extensionStarted -= 61 * System.Diagnostics.Stopwatch.Frequency;
+            string expired = await DispatchExtension("""{"id":2,"method":"edit.commit","params":{"txn":"TOKEN"}}""".Replace("TOKEN", saved));
+            if (!expired.Contains("-32001") || extensionToken != null || picking || EditHistory.Position != before ||
+                document.Tracks(seq).Count != initial.Count)
+                throw new Exception("Expired transaction committed");
+            Console.WriteLine("EXTENSION_EDIT_OK");
+        }
         if (!File.Exists(marker)) throw new Exception($"Extension query failed {status.Text}");
         Close();
-        if (!File.Exists(marker + ".stopped")) throw new Exception("Missing shutdown");
+        if (!AllowEdits && !File.Exists(marker + ".stopped")) throw new Exception("Missing shutdown");
         Console.WriteLine("EXTENSION_OK");
     }
 

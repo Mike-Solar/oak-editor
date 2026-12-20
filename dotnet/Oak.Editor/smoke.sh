@@ -48,7 +48,7 @@ export OAK_CAMERA_LEFT="$1" OAK_CAMERA_RIGHT="$(dirname "$1")/other.mkv"
 export OAK_LINKED_MEDIA="$(dirname "$1")/tone.mkv"
 cases=(welcome "$1" recover library cameras captions captions-zh tracks export exchange assistant)
 if [[ ${OAK_TEST_OPP:-} == 1 ]]; then
-    cases+=(extension)
+    cases+=(extension extension-edit)
     export OAK_TEST_MANIFEST="$runtime/plugin.toml"
     cp read-plugin.py "$runtime/"
     cat >"$OAK_TEST_MANIFEST" <<MANIFEST
@@ -87,6 +87,12 @@ for input in "${cases[@]}"; do
     if [[ $input == tracks ]]; then toolpath="$runtime/proxy-tools"; fi
     extra=()
     if [[ $input == extension ]]; then extra=(--opp-read "$OAK_TEST_MANIFEST"); fi
+    if [[ $input == extension-edit ]]; then
+        mkdir "$runtime/edit-test"
+        cp "$runtime"/{plugin.toml,read-plugin.py} "$runtime/edit-test/"
+        extra=(--opp-edit "$runtime/edit-test/plugin.toml")
+        input=extension
+    fi
     timeout 25 env LC_ALL="$language" PATH="$toolpath" DOTNET_ROOT=/nonexistent "$editor" --smoke "$input" "${extra[@]}" >artifacts/editor.log 2>&1 || { tail -30 artifacts/editor.log; exit 1; }
     grep -x "UI_LANG=${language:0:2}" artifacts/editor.log
     if [[ "$input" == "$1" ]]; then

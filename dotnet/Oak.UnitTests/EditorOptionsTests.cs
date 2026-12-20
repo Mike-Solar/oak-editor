@@ -22,6 +22,16 @@ public class EditorOptionsTests
     }
 
     [Fact]
+    public void EditingRequiresOneExplicitSwitch()
+    {
+        Assert.False(EditorOptions.Parse(["--opp-read", "p"]).AllowEdits);
+        Assert.True(EditorOptions.Parse(["--opp-edit", "p"]).AllowEdits);
+        Assert.Throws<ArgumentException>(() => EditorOptions.Parse(["--opp-read", "a", "--opp-edit", "b"]));
+        Assert.Throws<ArgumentException>(() => EditorOptions.Parse(["--opp-edit", "a", "--opp-read", "b"]));
+        Assert.Throws<ArgumentException>(() => EditorOptions.Parse(["--opp-edit"]));
+    }
+
+    [Fact]
     public void MissingAmbiguousOrRepeatedOptionsFailClosed()
     {
         Assert.Throws<ArgumentException>(() => EditorOptions.Parse(["--opp-read"]));
