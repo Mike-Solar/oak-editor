@@ -181,19 +181,25 @@ public sealed unsafe partial class EditorSession
 
 public sealed partial class EditorSession
 {
-    /// <summary>Lift selected clips and linked partners without moving later clips.</summary>
-    public void DeleteClips(ulong sequence, IEnumerable<ulong> selected)
+    /// <summary>Lift or ripple selected clips and their linked partners on unlocked tracks.</summary>
+    public void DeleteClips(ulong sequence, IEnumerable<ulong> selected, bool ripple = false)
     {
-        CommitDelete(LinkedSelection(sequence, selected));
+        var tracks = Tracks(sequence);
+        var ids = ResolveSelection(tracks, selected, LinkedBlocks);
+        if (!ripple) { CommitDelete(ids); return; }
+        // Remove the last selected clips first. Deleting an entire track
+        // should not repeatedly move and record every remaining clip.
+        var removing = ids.ToHashSet();
+        CommitDelete(tracks.SelectMany(t => t.Blocks.Reverse()).Select(b => b.Id).Where(removing.Contains), true);
     }
 
-    internal void CommitDelete(IEnumerable<ulong> ids)
+    internal void CommitDelete(IEnumerable<ulong> ids, bool ripple = false)
     {
-        BeginEditGroup("Delete linked clips");
+        BeginEditGroup(ripple ? "Ripple delete linked clips" : "Delete linked clips");
         try
         {
             foreach (ulong id in ids)
-                RunEdit(EditOperation.DeleteClip, new() { a = id }, "");
+                RunEdit(ripple ? EditOperation.RippleDeleteClip : EditOperation.DeleteClip, new() { a = id }, "");
         }
         catch
         {

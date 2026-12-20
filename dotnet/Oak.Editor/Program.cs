@@ -821,6 +821,12 @@ internal sealed partial class Workspace : Window
             case (ctrl, Key.L) when timeline.IsKeyboardFocusWithin: Try(() => EditSelection(ClipAction.ToggleLinks)); break;
             case (ctrl, Key.A) when timeline.IsEffectivelyVisible: timeline.SelectClips(true); break;
             case (ctrl | KeyModifiers.Shift, Key.A) when timeline.IsEffectivelyVisible: timeline.SelectClips(false); break;
+            case (KeyModifiers.None or KeyModifiers.Shift, Key.Delete or Key.Back)
+                when timeline.IsKeyboardFocusWithin && e.Source is not TextBox && timeline.Selection().Length != 0:
+                timeline.DeleteSelection(e.KeyModifiers == KeyModifiers.Shift);
+                break;
+            case (KeyModifiers.None, Key.F2) when timeline.IsKeyboardFocusWithin: RenameClip(); break;
+            case (ctrl, Key.R) when timeline.IsKeyboardFocusWithin: EditSpeed(); break;
             case (ctrl, Key.D) when timeline.IsKeyboardFocusWithin: Try(() => RunClip(EditOperation.DuplicateClips)); break;
             case (ctrl | KeyModifiers.Shift, Key.D) when timeline.IsKeyboardFocusWithin: Try(() => RunClip(EditOperation.AddDefaultTransition)); break;
             case (KeyModifiers.None, Key.OemOpenBrackets) when timeline.IsKeyboardFocusWithin: Try(() => TrimAtPlayhead(true)); break;

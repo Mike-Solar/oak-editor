@@ -55,6 +55,9 @@ int main(int argc, char **argv) {
         usleep(60000);
         if (!strcmp(step, "effect-drag") || !strcmp(step, "graph-drag")) {
             org_kde_kwin_fake_input_button(input, BTN_LEFT, WL_POINTER_BUTTON_STATE_PRESSED);
+            if (wl_display_roundtrip(display) < 0) return 11;
+            usleep(60000);
+            org_kde_kwin_fake_input_pointer_motion(input, wl_fixed_from_int(14), 0);
         } else if (!strcmp(step, "drag") || !strcmp(step, "cancel-drag") || !strcmp(step, "overlap") ||
             !strcmp(step, "trim-head") || !strcmp(step, "trim-tail")) {
             org_kde_kwin_fake_input_button(input, BTN_LEFT, WL_POINTER_BUTTON_STATE_PRESSED);

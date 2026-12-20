@@ -179,8 +179,12 @@ internal sealed partial class TimelineView : DockPanel
             if (clipId is ulong id) WireMove(project, clip, id);
             clip.Click += (_, _) =>
             {
-                Inspect?.Invoke(clipId);
-                if (cueId.HasValue) OpenCue?.Invoke(cueId.Value);
+                if (cueId.HasValue)
+                {
+                    SelectClips(false);
+                    OpenCue?.Invoke(cueId.Value);
+                }
+                else Inspect?.Invoke(clipId);
             };
             Canvas.SetLeft(clip, x);
             Canvas.SetTop(clip, y + 1);

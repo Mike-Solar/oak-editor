@@ -297,6 +297,7 @@ internal sealed partial class Workspace
         {
             var preset = ActionButton(Labels.Motions[(int)motion], () => ApplyMotion(motion), Labels.CaptionStyle);
             preset.HorizontalAlignment = HorizontalAlignment.Stretch;
+            WireEffectDrag(preset, () => ApplyMotion(motion), caption: true);
             preset.Tag = motion;
             captionButtons.Add(preset);
             effectLibrary.Children.Add(preset);
@@ -334,27 +335,63 @@ internal sealed partial class Workspace
             var button = ActionButton(type.Name, Insert, Labels.AddEffect);
             button.Tag = type.Id;
             button.HorizontalAlignment = HorizontalAlignment.Stretch;
-            Point? origin = null;
-            button.AddHandler(PointerPressedEvent, (_, e) =>
-            {
-                if (e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) origin = e.GetPosition(this);
-            }, RoutingStrategies.Tunnel);
-            button.AddHandler(PointerReleasedEvent, (_, e) =>
-            {
-                var start = origin;
-                origin = null;
-                if (start == null || e.InitialPressMouseButton != MouseButton.Left ||
-                    ((Vector)(e.GetPosition(this) - start.Value)).Length < 5) return;
-                var hit = this.InputHitTest(e.GetPosition(this)) as Visual;
-                if (hit == null) return;
-                if (InPanel(hit, inspectorScroll) || InPanel(hit, graphScroll)) Try(Insert);
-            }, RoutingStrategies.Tunnel);
+            WireEffectDrag(button, Insert);
             effectLibrary.Children.Add(button);
             return button;
         }
     }
 
     private ScrollViewer inspectorScroll = null!, graphScroll = null!;
-    private static bool InPanel(Visual hit, Visual parent) =>
-        hit == parent || Avalonia.VisualTree.VisualExtensions.GetVisualAncestors(hit).Contains(parent);
+    private sealed record EffectDrag(Workspace Owner, Action Apply, bool Caption);
+    private static readonly DataFormat<EffectDrag> EffectFormat =
+        DataFormat.CreateInProcessFormat<EffectDrag>("oak-effect");
+
+    private void WireEffectDrag(Button button, Action apply, bool caption = false)
+    {
+        (PointerPressedEventArgs Event, Point Position)? press = null;
+        button.AddHandler(PointerPressedEvent, (_, e) =>
+        {
+            if (e.GetCurrentPoint(button).Properties.IsLeftButtonPressed)
+                press = (e, e.GetPosition(button));
+        }, RoutingStrategies.Tunnel);
+        button.PointerCaptureLost += (_, _) => press = null;
+        button.AddHandler(PointerReleasedEvent, (_, _) => press = null, RoutingStrategies.Tunnel);
+        button.AddHandler(PointerMovedEvent, async (_, e) =>
+        {
+            if (press is not { } start || start.Event.Pointer != e.Pointer ||
+                !e.GetCurrentPoint(button).Properties.IsLeftButtonPressed ||
+                ((Vector)(e.GetPosition(button) - start.Position)).Length < 5) return;
+            press = null;
+            e.Handled = true;
+            try
+            {
+                var data = new DataTransfer();
+                data.Add(DataTransferItem.Create(EffectFormat, new EffectDrag(this, apply, caption)));
+                await DragDrop.DoDragDropAsync(start.Event, data, DragDropEffects.Copy);
+            }
+            catch (Exception ex) { status.Text = ex.Message; }
+        }, RoutingStrategies.Tunnel);
+    }
+
+    private bool HandleEffect(IDataTransfer data, bool captionsOnly, bool drop)
+    {
+        var effect = data.TryGetValue(EffectFormat);
+        if (effect?.Owner != this || (captionsOnly && !effect.Caption)) return false;
+        if (drop) Try(effect.Apply);
+        return true;
+    }
+
+    private void AcceptEffects(Control panel, bool captionsOnly = false)
+    {
+        DragDrop.SetAllowDrop(panel, true);
+        void Handle(DragEventArgs e, bool drop)
+        {
+            bool valid = (e.DragEffects & DragDropEffects.Copy) != 0 &&
+                HandleEffect(e.DataTransfer, captionsOnly, drop);
+            e.DragEffects = valid ? DragDropEffects.Copy : DragDropEffects.None;
+            e.Handled = true;
+        }
+        DragDrop.AddDragOverHandler(panel, (_, e) => Handle(e, false));
+        DragDrop.AddDropHandler(panel, (_, e) => Handle(e, true));
+    }
 }

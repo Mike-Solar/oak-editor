@@ -293,6 +293,8 @@ internal static class TrackChecks
         if (session.LinkedBlocks(ids[0]).Count != 2 || session.LinkedBlocks(sounds[0].Id).Count != 1)
             throw new Exception("External link changed");
         EditHistory.Undo();
+        try { session.DeleteClips(seq, ids, ripple: true); throw new Exception("Locked follower rippled"); }
+        catch (InvalidOperationException) { }
         try { session.DeleteClips(seq, ids); throw new Exception("Locked follower deleted"); }
         catch (InvalidOperationException) { }
         EditHistory.Undo();
@@ -319,10 +321,25 @@ internal static class TrackChecks
         catch (EditException) { }
         Validate(0);
         if (EditHistory.Position != position) throw new Exception("Delete rollback history");
+        session.DeleteClips(seq, [ids[0], sounds[0].Id, ids[0]], ripple: true);
+        var shiftedVideo = Track(TrackMedia.Video).Blocks.Single(b => b.IsClip);
+        var shiftedAudio = Track(TrackMedia.Audio).Blocks.Single(b => b.IsClip);
+        if (shiftedVideo.Start.Numerator != 0 || shiftedAudio.Start.Numerator != 0 ||
+            shiftedVideo.Id != ids[1] || shiftedAudio.Id != sounds[1].Id ||
+            shiftedVideo.Video != initial[1].Video || shiftedAudio.Audio?.MediaIn != sounds[1].Audio?.MediaIn ||
+            session.LinkedBlocks(shiftedVideo.Id).Single() != shiftedAudio.Id || EditHistory.Position != position + 1)
+            throw new Exception("Ripple delete must close both gaps in one step");
+        EditHistory.Undo();
+        Validate(0);
         session.DeleteClips(seq, [ids[0], sounds[0].Id, ids[0]]);
         if (Track(TrackMedia.Video).Blocks.Single(b => b.IsClip) != initial[1] ||
             Track(TrackMedia.Audio).Blocks.Single(b => b.IsClip) != sounds[1])
             throw new Exception("Delete rippled following clips");
+        EditHistory.Undo();
+        Validate(0);
+        session.DeleteClips(seq, ids, ripple: true);
+        if (Track(TrackMedia.Video).Blocks.Count != 0 || Track(TrackMedia.Audio).Blocks.Count != 0)
+            throw new Exception("Multi-clip ripple left blocks behind");
         EditHistory.Undo();
         Validate(0);
         session.DeleteClips(seq, ids);

@@ -102,6 +102,11 @@ internal sealed partial class Workspace
         _ = dialog.ShowDialog(this);
     }
 
+    private void RenameClip() => AskValue(Local("重命名", "Rename"), "", s => RunClip(EditOperation.RenameBlocks, s));
+
+    private void EditSpeed() => AskValue(Local("速度倍数", "Speed multiplier"), "1",
+        s => RunClip(EditOperation.SetClipsSpeed, speed: double.Parse(s, NumberStyles.Float, CultureInfo.CurrentCulture)));
+
     private void CopySelection(bool cut)
     {
         var seq = ActiveSequence;
@@ -281,11 +286,11 @@ internal sealed partial class Workspace
         Add(edit, "粘贴", "Paste", () => PasteSelection(false), "Ctrl+V");
         Add(edit, "插入粘贴", "Paste insert", () => PasteSelection(true), "Ctrl+Shift+V");
         Add(edit, "创建副本", "Duplicate", () => RunClip(EditOperation.DuplicateClips), "Ctrl+D");
-        Add(edit, "重命名", "Rename", () => AskValue(Local("重命名", "Rename"), "", s => RunClip(EditOperation.RenameBlocks, s)));
+        Add(edit, "重命名", "Rename", RenameClip, "F2");
+        Add(edit, "波纹删除", "Ripple delete", () => timeline.DeleteSelection(true), "Shift+Delete");
         Add(edit, "选择播放头后的片段", "Select after playhead", timeline.SelectAfter);
         Add(edit, "在播放头处切割", "Split at playhead", SplitTargets, "Ctrl+K");
-        Add(edit, "速度", "Speed", () => AskValue(Local("速度倍数", "Speed multiplier"), "1",
-            s => RunClip(EditOperation.SetClipsSpeed, speed: double.Parse(s, NumberStyles.Float, CultureInfo.CurrentCulture))));
+        Add(edit, "速度", "Speed", EditSpeed, "Ctrl+R");
         Add(edit, "默认转场", "Default transition", () => RunClip(EditOperation.AddDefaultTransition), "Ctrl+Shift+D");
         Add(edit, "左移一帧", "Nudge left", () => Nudge(-1), "Alt+Left");
         Add(edit, "右移一帧", "Nudge right", () => Nudge(1), "Alt+Right");

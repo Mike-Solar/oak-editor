@@ -135,8 +135,8 @@ public sealed partial class ProjectDocument : IDisposable
     public void EditClips(ulong sequence, ulong[] clips, ClipAction action) =>
         Change(() => session.EditClips(sequence, clips, action));
 
-    public void DeleteClips(ulong sequence, ulong[] clips) =>
-        Change(() => session.DeleteClips(sequence, clips));
+    public void DeleteClips(ulong sequence, ulong[] clips, bool ripple = false) =>
+        Change(() => session.DeleteClips(sequence, clips, ripple));
 
     public void Split(ulong sequence, IReadOnlySet<ulong> targets, long frame) =>
         Change(() => session.SplitTargets(sequence, targets, frame));

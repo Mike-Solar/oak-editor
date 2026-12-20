@@ -263,8 +263,10 @@ internal sealed partial class Workspace
         monitors.Children.Add(meter);
         monitors.Children.Add(center);
         inspectorScroll = ListPanel(effectStack);
+        var captions = BuildCaptions();
+        AcceptEffects(captions, captionsOnly: true);
         right = new Panels((Labels.Inspector, inspectorScroll), (Labels.History, ListPanel(historyPanel)),
-            (Labels.Captions, BuildCaptions()), (Labels.Ai, BuildAssistant()), (Labels.Properties, ListPanel(properties)));
+            (Labels.Captions, captions), (Labels.Ai, BuildAssistant()), (Labels.Properties, ListPanel(properties)));
         var top = new Grid { ColumnDefinitions = new("22*,51*,27*"), ColumnSpacing = 4 };
         Grid.SetColumn(monitors, 1);
         Grid.SetColumn(right, 2);
@@ -283,7 +285,7 @@ internal sealed partial class Workspace
         timeline.OpenCue += id => Try(() => OpenCaption(id));
         timeline.Inspect += id => Try(() => Inspect(id));
         timeline.CommitTrim += (plan, frame) => Try(() => Change(() => document.Trim(plan, frame)));
-        timeline.DeleteClips += (seq, ids) => Try(() => Change(() => document.DeleteClips(seq, ids)));
+        timeline.DeleteClips += (seq, ids, ripple) => Try(() => Change(() => document.DeleteClips(seq, ids, ripple)));
         timeline.CommitMove += (plan, delta, transfer) => Try(() => Change(() => document.Move(plan, delta, transfer)));
         timeline.MoveError += message => status.Text = message;
         timeline.SwitchTrack += (track, control, value) =>
@@ -297,6 +299,8 @@ internal sealed partial class Workspace
         };
         sequenceViewer.PositionChanged += _ => ScheduleCameras();
         graphScroll = ListPanel(graphTransform);
+        AcceptEffects(inspectorScroll);
+        AcceptEffects(graphScroll);
         graphTransform.Child = nodeCanvas;
         lower = new Panels((Labels.Tracks, timeline), (Labels.Nodes, GraphPanel()));
         Panels[] groups = [left, center, right, lower];

@@ -23,7 +23,7 @@ internal sealed partial class TimelineView
     private readonly List<ulong> trackRows = [];
     internal event Action<ulong?>? Inspect;
     internal event Func<ulong, bool>? EditTitle;
-    internal event Action<ulong, ulong[]>? DeleteClips;
+    internal event Action<ulong, ulong[], bool>? DeleteClips;
     internal event Action<ClipMove, long, ClipMove.Transfer?>? CommitMove;
     internal event Action<ClipTrim, long>? CommitTrim;
     internal event Action<string>? MoveError;
@@ -81,10 +81,10 @@ internal sealed partial class TimelineView
 
     internal ulong[] Selection() => drag == null ? selectedClips.ToArray() : [];
 
-    internal void DeleteSelection()
+    internal void DeleteSelection(bool ripple = false)
     {
         if (current is ulong seq && drag == null && selectedClips.Count != 0)
-            DeleteClips?.Invoke(seq, selectedClips.ToArray());
+            DeleteClips?.Invoke(seq, selectedClips.ToArray(), ripple);
     }
 
     private void PaintSelection()
@@ -96,13 +96,6 @@ internal sealed partial class TimelineView
     private void WireMove(ProjectDocument project, Button button, ulong id)
     {
         clipButtons[id] = button;
-        button.KeyDown += (_, e) =>
-        {
-            if (e.Handled || e.Key != Key.Delete || e.KeyModifiers != KeyModifiers.None ||
-                current is not ulong sequence || drag != null || !selectedClips.Contains(id)) return;
-            e.Handled = true;
-            DeleteClips?.Invoke(sequence, selectedClips.ToArray());
-        };
         bool? Edge(double x)
         {
             double zone = Math.Min(9, button.Bounds.Width * .3);

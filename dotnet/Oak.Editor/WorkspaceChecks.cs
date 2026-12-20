@@ -559,7 +559,7 @@ internal sealed partial class Workspace
         {
             UpdateLayout();
             var p = control.TranslatePoint(offset, this) ?? throw new Exception("Detached control");
-            if (command is "effect-drop" or "graph-drop" ||
+            if (command == "graph-drop" ||
                 control is Button && command is not ("drop" or "escape" or "reject" or "trim-drop" or "trim-end"))
             {
                 // Layout can already reflect the new clip positions while the compositor's
@@ -687,11 +687,33 @@ internal sealed partial class Workspace
         UpdateLayout();
         opacity.BringIntoView();
         await Task.Delay(220);
-        await Step("effect-drag", opacity, new(12, 12), () => opacity.IsPressed);
-        await Step("effect-drop", inspectorScroll, new(40, 42), () => graph?.Effects.Count == 1);
+        // Starting a native drag releases the button capture before the next
+        // layout pass, so IsPressed alone can miss a successful press.
+        int releases = 0;
+        void Released(object? sender, PointerCaptureLostEventArgs e) => releases++;
+        opacity.PointerCaptureLost += Released;
+        await Step("effect-drag", opacity, new(12, 12), () => releases == 1);
+        // Give the destination its own Wayland surface. Fullscreen makes the
+        // virtual output coordinates deterministic without global window positions.
+        var detached = this.right.FloatPanel(0);
+        detached.WindowState = WindowState.FullScreen;
+        for (int i = 0; i < 100 && (detached.Bounds.Size != Bounds.Size || !detached.IsActive); i++)
+            await Task.Delay(20);
+        if (detached.Bounds.Size != Bounds.Size || TopLevel.GetTopLevel(inspectorScroll) != detached)
+            throw new Exception("Detached inspector did not cover the virtual output");
+        await Task.Delay(180);
+        Console.WriteLine("INPUT effect-drop 800 500");
+        for (int i = 0; i < 150 && graph?.Effects.Count != 1; i++) await Task.Delay(20);
+        if (graph?.Effects.Count != 1) throw new Exception($"Detached effect drop failed {status.Text}");
+        await Task.Delay(250);
+        detached.Close();
+        Activate();
+        for (int i = 0; i < 100 && !IsActive; i++) await Task.Delay(20);
+        await Task.Delay(180);
         lower.Select(1);
         await Task.Delay(180);
-        await Step("graph-drag", opacity, new(12, 12), () => opacity.IsPressed);
+        await Step("graph-drag", opacity, new(12, 12), () => releases >= 2);
+        opacity.PointerCaptureLost -= Released;
         await Step("graph-drop", graphScroll, new(120, 120), () => graph?.Effects.Count == 2);
         var edited = graph!.Effects[1];
         var collapse = effectStack.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Tag, edited));
@@ -1028,6 +1050,46 @@ internal sealed partial class Workspace
         if (FrameTime.Count(First(video).Blocks.Single(b => b.IsClip).Start, seq.FrameRate) != 5)
             throw new Exception($"Trim to playhead {status.Text}");
         Click(undo);
+        foreach (var (key, modifiers, caption) in new[]
+            {
+                (Key.F2, KeyModifiers.None, Local("重命名", "Rename")),
+                (Key.R, KeyModifiers.Control, Local("速度倍数", "Speed multiplier"))
+            })
+        {
+            if (!split.Focus()) throw new Exception("Missing shortcut focus");
+            SendKey(split, Key.A);
+            SendKey(split, key, modifiers);
+            var dialog = OwnedWindows.Single(w => w.Title == caption);
+            if (!dialog.IsVisible || dialog.Content is not StackPanel) throw new Exception($"Shortcut {key}");
+            dialog.Close();
+            await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+        }
+        var noCaptions = document.ReadCaptions(seq.Id);
+        var locked = noCaptions.AddTrack("Locked").Insert(0, 0, 10, "Locked cue").Configure(0, true, true, 7);
+        Change(() => document.ReplaceCaptions(seq.Id, noCaptions, locked));
+        split.Focus();
+        SendKey(split, Key.A);
+        if (timeline.SelectedClipCount != 2) throw new Exception("Missing prior clip selection");
+        var cue = timeline.GetVisualDescendants().OfType<Button>()
+            .Single(b => b.Content is TextBlock { Text: "Locked cue" });
+        cue.Focus();
+        Click(cue);
+        SendKey(cue, Key.Delete, KeyModifiers.Shift);
+        if (timeline.SelectedClipCount != 0 || First(video).Blocks.Count != 1 || First(audio).Blocks.Count != 1)
+            throw new Exception("Cue selection retained a destructive clip target");
+        Click(undo);
+        foreach (var (key, modifiers) in new[] { (Key.Back, KeyModifiers.None), (Key.Delete, KeyModifiers.Shift),
+            (Key.Back, KeyModifiers.Shift) })
+        {
+            split.Focus();
+            SendKey(split, Key.A);
+            SendKey(split, key, modifiers);
+            if (First(video).Blocks.Any(b => b.IsClip) || First(audio).Blocks.Any(b => b.IsClip))
+                throw new Exception($"Linked delete shortcut {key} {modifiers} {status.Text}");
+            Click(undo);
+            if (First(video).Blocks.Count != 1 || First(audio).Blocks.Count != 1)
+                throw new Exception("Linked delete undo");
+        }
         split.Focus();
         SendKey(split, Key.A);
         SendKey(split, Key.C);
@@ -1420,6 +1482,18 @@ internal sealed partial class Workspace
         FilterEffects();
         if (!captionButtons.All(b => b.IsEnabled && b.IsVisible) || audioTitle.IsVisible || videoTitle.IsVisible)
             throw new Exception("Caption effects filter");
+        var external = new DataTransfer();
+        external.Add(DataTransferItem.CreateText("slide"));
+        var video = new DataTransfer();
+        video.Add(DataTransferItem.Create(EffectFormat, new EffectDrag(this, () => { }, false)));
+        var slide = new DataTransfer();
+        slide.Add(DataTransferItem.Create(EffectFormat, new EffectDrag(this, () => ApplyMotion(CaptionMotion.Slide), true)));
+        if (HandleEffect(external, true, true) || HandleEffect(video, true, true) ||
+            !HandleEffect(slide, true, false) || document.ReadCaptions(id).Style(0, original.Id).Motion == CaptionMotion.Slide ||
+            !HandleEffect(slide, true, true) || document.ReadCaptions(id).Style(0, original.Id).Motion != CaptionMotion.Slide)
+            throw new Exception("Caption preset drop");
+        Click(undo);
+        OpenCaption(original.Id);
         Click(captionButtons.Single(b => Equals(b.Tag, CaptionMotion.Slide)));
         if (document.ReadCaptions(id).Style(0, original.Id).Motion != CaptionMotion.Slide)
             throw new Exception("Caption motion not applied");
