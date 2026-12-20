@@ -162,16 +162,16 @@ public sealed partial class ProjectDocument : IDisposable
         Change(() => session.SwitchAngle(sequence, time, index, cut));
     }
 
-    public void Append(ulong sequence, Footage source, long start, long end)
+    public void Append(ulong sequence, Footage source, long start, long end, long sourceStart = 0)
     {
         CheckDestinations(sequence, source.Width > 0, source.HasAudio);
         session.SelectSequence(sequence);
         if (source.Width > 0 && source.HasAudio)
-            Change(() => session.PlaceLinked(source.Id, start, end));
+            Change(() => session.PlaceLinked(source.Id, start, end, sourceStart));
         else if (source.HasAudio)
-            Change(() => session.PlaceAudio(source.Id, 0, start, end));
+            Change(() => session.PlaceAudio(source.Id, 0, start, end, sourceStart));
         else
-            Change(() => session.PlaceVideo(source.Id, 0, start, end));
+            Change(() => session.PlaceVideo(source.Id, 0, start, end, sourceStart));
     }
 
     private void Change(Action edit)

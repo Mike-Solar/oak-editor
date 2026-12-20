@@ -23,6 +23,19 @@ public static class FrameTime
         return checked((long)((n + d - 1) / d));
     }
 
+    // PlaceFootage uses the sequence grid for both media offset and duration.
+    // Round the two boundaries independently, keeping the out point exclusive.
+    public static (long Offset, long Length) SourceRange(long first, long end, Rational source, Rational target, long sourceLength = long.MaxValue)
+    {
+        if (first < 0 || end <= first || sourceLength <= 0 || !Positive(source) || !Positive(target))
+            throw new ArgumentException("Invalid source range");
+        long Map(long frame) => Count(new(checked(frame * source.Denominator), source.Numerator), target);
+        long offset = Map(first);
+        long length = Math.Min(Map(end), sourceLength) - offset;
+        if (length <= 0) throw new InvalidOperationException("No sequence frame in the marked range");
+        return (offset, length);
+    }
+
     // The sample just before a fractional frame boundary still belongs to
     // the previous frame. Resume at the first sample inside the target frame.
     public static long FirstSample(long frame, Rational rate) =>

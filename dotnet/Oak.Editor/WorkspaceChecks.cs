@@ -238,6 +238,21 @@ internal sealed partial class Workspace
         Console.WriteLine("BOTH_VIEWERS_PRESENTED");
         if (!withAudio)
         {
+            if (!sourceViewer.Focus()) throw new Exception("Source focus");
+            SendKey(sourceViewer, Key.I, KeyModifiers.None);
+            SendKey(sourceViewer, Key.Right, KeyModifiers.None);
+            SendKey(sourceViewer, Key.O, KeyModifiers.None);
+            SendKey(sourceViewer, Key.I, KeyModifiers.Shift);
+            if (sourceViewer.Position != 1) throw new Exception("Source in");
+            SendKey(sourceViewer, Key.O, KeyModifiers.Shift);
+            if (sourceViewer.Position != 2 || sequenceViewer.Position != 1) throw new Exception("Source out");
+            SendKey(sourceViewer, Key.Space, KeyModifiers.Shift);
+            if (transport.Active != sourceViewer || sourceViewer.Position != 1) throw new Exception("Source range");
+            SendKey(sourceViewer, Key.K, KeyModifiers.None);
+            SendKey(sourceViewer, Key.G, KeyModifiers.None);
+            if (sourceViewer.SourceSelection(sourceViewer.Id!.Value, new(30, 1), 30) != null)
+                throw new Exception("Source marks not cleared");
+            await sourceViewer.Pending;
             var floating = left.FloatPanel(0);
             await Task.Delay(180);
             if (TopLevel.GetTopLevel(sourceViewer) != floating) throw new Exception("Viewer did not float");
@@ -774,6 +789,21 @@ internal sealed partial class Workspace
         try { AppendMedia(item); throw new Exception("Append on locked audio"); }
         catch (InvalidOperationException) { }
         Click(undo);
+        sourceViewer.Seek(3);
+        sourceViewer.MarkSource(true);
+        sourceViewer.Seek(8);
+        sourceViewer.MarkSource(false);
+        var expected = sourceViewer.SourceSelection(item.Id, seq.FrameRate, long.MaxValue)!.Value;
+        AppendMedia(item);
+        foreach (var track in new[] { First(video), First(audio) })
+        {
+            var placed = track.Blocks.Single(b => b.IsClip);
+            if (FrameTime.Count(placed.MediaIn, seq.FrameRate) != expected.Offset ||
+                FrameTime.Count(placed.End, seq.FrameRate) != expected.Length)
+                throw new Exception("Linked source offset or length");
+        }
+        Click(undo);
+        sourceViewer.MarkSource(null);
         AppendMedia(item);
         for (int i = 0; i < 120 && (timeline.Waves.Columns < 80 || timeline.Thumbnails.Drawn != 1); i++) await Task.Delay(25);
         if (timeline.Waves.Columns < 80) throw new Exception($"Missing waveform {timeline.Waves.Columns}");
@@ -905,6 +935,22 @@ internal sealed partial class Workspace
         var clipButton = timeline.GetVisualDescendants().OfType<Button>()
             .First(b => b.Content is TextBlock text && text.Text == First(video).Blocks.Single().Name);
         if (!clipButton.Focus()) throw new Exception("Clip focus");
+        long beforeKeys = sequenceViewer.Position;
+        SendKey(clipButton, Key.Home, KeyModifiers.None);
+        SendKey(clipButton, Key.Right, KeyModifiers.None);
+        if (sequenceViewer.Position != 1) throw new Exception("Clip focus step");
+        SendKey(clipButton, Key.J, KeyModifiers.None);
+        if (sequenceViewer.Position != 0) throw new Exception("Shuttle back");
+        SendKey(clipButton, Key.L, KeyModifiers.None);
+        SendKey(clipButton, Key.L, KeyModifiers.None);
+        if (transport.Active != sequenceViewer) throw new Exception("Repeated L paused playback");
+        SendKey(clipButton, Key.K, KeyModifiers.None);
+        if (transport.Active != null) throw new Exception("K did not pause");
+        SendKey(clipButton, Key.Space, KeyModifiers.None);
+        if (transport.Active != sequenceViewer) throw new Exception("Space activated the clip");
+        SendKey(clipButton, Key.Space, KeyModifiers.None);
+        if (transport.Active != null || timeline.SelectedClipCount != 2) throw new Exception("Space changed selection");
+        sequenceViewer.Seek(beforeKeys);
         SendKey(clipButton, Key.Right, KeyModifiers.Alt);
         if (!timeline.IsKeyboardFocusWithin) throw new Exception("Lost keyboard after nudge");
         SendKey(timeline, Key.Right, KeyModifiers.Alt);

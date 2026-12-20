@@ -7,6 +7,7 @@ using Quercus;
 
 internal sealed partial class TimelineView
 {
+    internal bool IsClipButton(Button button) => clipButtons.ContainsValue(button);
     internal void ToggleSnap() => magnet.IsChecked = magnet.IsChecked != true;
     internal void ResizeTracks(int delta)
     {
@@ -112,6 +113,7 @@ internal sealed partial class Workspace
     private void UseRange(bool first, bool delete)
     {
         var seq = ActiveSequence;
+        if (!delete && document.WorkArea(seq.Id) == null) return;
         var area = document.WorkArea(seq.Id) ?? throw new InvalidOperationException(Local("请先设置入出点", "Mark a range first"));
         long start = FrameTime.Count(area.Start, seq.FrameRate);
         long end = FrameTime.Count(area.End, seq.FrameRate);
@@ -122,7 +124,11 @@ internal sealed partial class Workspace
     private void PlayMarked()
     {
         var seq = ActiveSequence;
-        var range = document.WorkArea(seq.Id) ?? throw new InvalidOperationException(Local("请先设置入出点", "Mark a range first"));
+        if (document.WorkArea(seq.Id) is not { } range)
+        {
+            sequenceViewer.TransportKey(Key.L);
+            return;
+        }
         sequenceViewer.PlayRange(FrameTime.Count(range.Start, seq.FrameRate), FrameTime.Count(range.End, seq.FrameRate));
     }
 
@@ -174,6 +180,70 @@ internal sealed partial class Workspace
             : cuts.Where(t => t < position).DefaultIfEmpty(0).Max());
     }
 
+    private Viewer? lastViewer;
+    private Viewer PlaybackViewer => lastViewer == sourceViewer && sourceViewer.IsEffectivelyVisible
+        ? sourceViewer : sequenceViewer;
+
+    private void SetRange(Viewer viewer, bool? first, bool reset = false)
+    {
+        if (viewer == sourceViewer) viewer.MarkSource(first, reset);
+        else if (selected != null)
+        {
+            if (reset && first.HasValue) ResetMark(first.Value);
+            else MarkRange(first);
+        }
+    }
+
+    private void NavigateRange(Viewer viewer, Key key)
+    {
+        if (viewer == sourceViewer) viewer.SourceRangeCommand(key);
+        else if (selected != null)
+        {
+            if (key == Key.Space) PlayMarked();
+            else UseRange(key == Key.I, false);
+        }
+    }
+
+    private void BindTransport(Control panel, Viewer viewer)
+    {
+        panel.GotFocus += (_, _) => lastViewer = viewer;
+        // Handle transport keys before focused buttons and scroll viewers consume them.
+        panel.AddHandler(KeyDownEvent, (_, e) =>
+        {
+            if (picking || e.Handled || e.Source is TextBox or ComboBox or Slider ||
+                (panel == viewer && viewer.EditingOverlay)) return;
+            if (e.Key == Key.Space && e.KeyModifiers == KeyModifiers.None &&
+                e.Source is Button button && !timeline.IsClipButton(button)) return;
+            if (e.KeyModifiers == KeyModifiers.None && e.Key is Key.I or Key.O or Key.G)
+            {
+                e.Handled = true;
+                Try(() => SetRange(viewer, e.Key == Key.G ? null : e.Key == Key.I));
+                return;
+            }
+            if (e.KeyModifiers == KeyModifiers.Shift && e.Key is Key.I or Key.O or Key.Space)
+            {
+                e.Handled = true;
+                Try(() => NavigateRange(viewer, e.Key));
+                return;
+            }
+            if (e.KeyModifiers == KeyModifiers.None && viewer.TransportKey(e.Key))
+            {
+                e.Handled = true;
+                return;
+            }
+            if (viewer != sequenceViewer || selected == null) return;
+            Action? run = (e.KeyModifiers, e.Key) switch
+            {
+                (KeyModifiers.None, Key.Up) => () => JumpCut(false),
+                (KeyModifiers.None, Key.Down) => () => JumpCut(true),
+                _ => null
+            };
+            if (run == null) return;
+            e.Handled = true;
+            Try(run);
+        }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
+    }
+
     private void ExtendMenu(MenuItem file, MenuItem edit, MenuItem sequence, MenuItem playback)
     {
         MenuItem Find(string header) => menu.Items.OfType<MenuItem>().Single(m => Equals(m.Header, header));
@@ -199,23 +269,26 @@ internal sealed partial class Workspace
         edit.Items.Add(new Separator());
         Add(edit, "将片段起点修剪到播放头", "Trim in to playhead", () => TrimAtPlayhead(true), "OemOpenBrackets");
         Add(edit, "将片段终点修剪到播放头", "Trim out to playhead", () => TrimAtPlayhead(false), "OemCloseBrackets");
-        Add(edit, "设置入点", "Mark in", () => MarkRange(true), "I");
-        Add(edit, "设置出点", "Mark out", () => MarkRange(false), "O");
-        Add(edit, "重置入点", "Reset in", () => ResetMark(true));
-        Add(edit, "重置出点", "Reset out", () => ResetMark(false));
-        Add(edit, "清除入出点", "Clear in and out", () => MarkRange(null));
+        Add(edit, "设置入点", "Mark in", () => SetRange(PlaybackViewer, true), "I");
+        Add(edit, "设置出点", "Mark out", () => SetRange(PlaybackViewer, false), "O");
+        Add(edit, "重置入点", "Reset in", () => SetRange(PlaybackViewer, true, true));
+        Add(edit, "重置出点", "Reset out", () => SetRange(PlaybackViewer, false, true));
+        Add(edit, "清除入出点", "Clear in and out", () => SetRange(PlaybackViewer, null), "G");
         Add(edit, "删除入出点之间的内容", "Lift range", () => UseRange(true, true));
         Add(edit, "波纹删除入出点之间的内容", "Extract range", () => UseRange(false, true));
         Add(edit, "添加标记", "Add marker", () => SetMarker(true), "M");
-        Add(playback, "播放入点至出点", "Play in to out", PlayMarked, "Shift+Space");
+        Add(playback, "后退一帧", "Shuttle back one frame", () => PlaybackViewer.TransportKey(Key.J), "J");
+        Add(playback, "暂停", "Pause", () => PlaybackViewer.Pause(), "K");
+        Add(playback, "向前播放", "Play forward", () => PlaybackViewer.TransportKey(Key.L), "L");
+        Add(playback, "播放入点至出点", "Play in to out", () => NavigateRange(PlaybackViewer, Key.Space), "Shift+Space");
         var loop = Item(Local("循环播放", "Loop playback"), () => sequenceViewer.LoopPlayback = !sequenceViewer.LoopPlayback);
         loop.ToggleType = MenuItemToggleType.CheckBox;
         loop.IsChecked = sequenceViewer.LoopPlayback;
         playback.Items.Add(loop);
-        Add(playback, "上一个剪辑点", "Previous cut", () => JumpCut(false));
-        Add(playback, "下一个剪辑点", "Next cut", () => JumpCut(true));
-        Add(playback, "转到入点", "Go to in", () => UseRange(true, false));
-        Add(playback, "转到出点", "Go to out", () => UseRange(false, false));
+        Add(playback, "上一个剪辑点", "Previous cut", () => JumpCut(false), "Up");
+        Add(playback, "下一个剪辑点", "Next cut", () => JumpCut(true), "Down");
+        Add(playback, "转到入点", "Go to in", () => NavigateRange(PlaybackViewer, Key.I), "Shift+I");
+        Add(playback, "转到出点", "Go to out", () => NavigateRange(PlaybackViewer, Key.O), "Shift+O");
         Add(sequence, "删除标记", "Remove marker", () => SetMarker(false));
         Add(sequence, "移除目标空轨", "Remove empty target track", () =>
         {

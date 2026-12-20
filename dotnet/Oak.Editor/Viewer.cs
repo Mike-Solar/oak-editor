@@ -1,5 +1,6 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
 
@@ -122,6 +123,14 @@ internal sealed partial class Viewer : DockPanel
                 e.Handled = true;
             };
         }
+        else
+        {
+            Focusable = true;
+            screen.PointerPressed += (_, e) =>
+            {
+                if (!EditingOverlay && e.GetCurrentPoint(screen).Properties.IsLeftButtonPressed) Focus();
+            };
+        }
         if (scopes) AttachOverlayInput(screen);
         Children.Add(screen);
     }
@@ -156,6 +165,7 @@ internal sealed partial class Viewer : DockPanel
         request?.Cancel();
         Volatile.Write(ref presented, 0);
         request = null;
+        sourceRange = null;
         Id = null;
         document = null;
         first.IsEnabled = previous.IsEnabled = next.IsEnabled = final.IsEnabled = plane.IsVisible = false;
@@ -207,6 +217,56 @@ internal sealed partial class Viewer : DockPanel
             (Labels.Next, next), (Labels.Last, final)];
 
     internal void ClickPlay() => play.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+
+    private (long First, long End)? sourceRange;
+
+    internal (long Offset, long Length)? SourceSelection(ulong source, Rational target, long sourceLength) =>
+        source == Id && sourceRange is { } r ? FrameTime.SourceRange(r.First, r.End, rate, target, sourceLength) : null;
+
+    internal void MarkSource(bool? first, bool reset = false)
+    {
+        if (!play.IsEnabled) return;
+        var (start, end) = sourceRange ?? (0, last + 1);
+        sourceRange = first switch
+        {
+            true when reset => (0, end),
+            false when reset => (start, last + 1),
+            true => (position, Math.Max(position + 1, end)),
+            false => (start > position ? 0 : start, position + 1),
+            null => null
+        };
+        duration.Text = sourceRange is { } r
+            ? $"{Timecode.Format(r.First, rate)} – {Timecode.Format(r.End - 1, rate)}"
+            : Timecode.Format(last + 1, rate);
+    }
+
+    internal void SourceRangeCommand(Key key)
+    {
+        if (sourceRange is { } range)
+        {
+            if (key == Key.Space) PlayRange(range.First, range.End);
+            else Seek(key == Key.I ? range.First : range.End - 1);
+        }
+        else if (key == Key.Space) TransportKey(Key.L);
+    }
+
+    internal bool TransportKey(Key key)
+    {
+        if (!play.IsEnabled) return false;
+        switch (key)
+        {
+            case Key.J:
+            case Key.Left: Seek(position - 1); break;
+            case Key.K: Pause(); break;
+            case Key.L: if (transport.Active != this) TogglePlay(); break;
+            case Key.Space: TogglePlay(); break;
+            case Key.Right: Seek(position + 1); break;
+            case Key.Home: Seek(0); break;
+            case Key.End: Seek(last); break;
+            default: return false;
+        }
+        return true;
+    }
 
     private void TogglePlay()
     {

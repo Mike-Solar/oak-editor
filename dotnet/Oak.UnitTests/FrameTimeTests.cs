@@ -4,6 +4,24 @@ using Xunit;
 
 public class FrameTimeTests
 {
+    [Fact]
+    public void SourceMarksMapBothBoundariesToSequenceTicks()
+    {
+        Rational film = new(24, 1), video = new(30000, 1001);
+        long length = FrameTime.Count(new(101, 100), new(60, 1));
+        Assert.Equal((10L, 51L), FrameTime.SourceRange(5, 31, new(30, 1), new(60, 1), length));
+        Assert.Throws<InvalidOperationException>(() => FrameTime.SourceRange(31, 32, new(30, 1), new(60, 1), length));
+        Assert.Equal((0L, 30L), FrameTime.SourceRange(0, 24, film, video));
+        Assert.Equal((2L, 1L), FrameTime.SourceRange(1, 2, film, video));
+        Assert.Equal((30L, 30L), FrameTime.SourceRange(30, 60, video, video));
+        Assert.Throws<InvalidOperationException>(() => FrameTime.SourceRange(1, 2, new(60, 1), film));
+        Assert.Throws<ArgumentException>(() => FrameTime.SourceRange(-1, 1, film, video));
+        Assert.Throws<ArgumentException>(() => FrameTime.SourceRange(2, 2, film, video));
+        Assert.Throws<ArgumentException>(() => FrameTime.SourceRange(0, 1, default, video));
+        Assert.Throws<ArgumentException>(() => FrameTime.SourceRange(0, 1, film, default));
+        Assert.Throws<OverflowException>(() => FrameTime.SourceRange(1, long.MaxValue, video, film));
+    }
+
     [Theory]
     [InlineData(24, 1)]
     [InlineData(25, 1)]

@@ -480,7 +480,8 @@ internal sealed partial class Workspace : Window
         long start = FrameTime.Count(document.Length(seq.Id), seq.FrameRate);
         long count = FrameTime.Count(item.Width > 0 ? FrameTime.SourceLength(item.Length, item.Rate) : item.Length, seq.FrameRate);
         if (count == 0) throw new InvalidDataException("Unknown media duration");
-        Change(() => document.Append(seq.Id, item, start, checked(start + count)));
+        var (offset, length) = sourceViewer.SourceSelection(item.Id, seq.FrameRate, count) ?? (0, count);
+        Change(() => document.Append(seq.Id, item, start, checked(start + length), offset));
         sequenceViewer.Seek(start);
     }
 

@@ -276,6 +276,9 @@ internal sealed partial class Workspace
         addAudio = ActionButton(Labels.NewAudio, () => AddTrack(TrackMedia.Audio));
         split = ActionButton(Labels.Split, SplitTargets, "Ctrl+K");
         timeline = new(document, frame => sequenceViewer.Seek(frame), addVideo, addAudio, addCaptionTrack, split, addTitle);
+        BindTransport(timeline, sequenceViewer);
+        BindTransport(sequenceViewer, sequenceViewer);
+        BindTransport(sourceViewer, sourceViewer);
         timeline.EditTitle += OpenTitle;
         timeline.OpenCue += id => Try(() => OpenCaption(id));
         timeline.Inspect += id => Try(() => Inspect(id));
