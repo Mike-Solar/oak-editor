@@ -361,6 +361,8 @@ internal sealed partial class Workspace
         BindTransport(sequenceViewer, sequenceViewer);
         BindTransport(sourceViewer, sourceViewer);
         timeline.EditTitle += OpenTitle;
+        timeline.AddAt = (track, at) => Try(() => TextDialog(null, "", target: track, at: at));
+        timeline.RecordAt = (track, at) => Try(() => RecordDialog(track, at));
         timeline.OpenCue += id => Try(() => OpenCaption(id));
         timeline.Inspect += id => Try(() => Inspect(id));
         timeline.Razor = (targets, at) => Try(() => Change(() => document.Split(ActiveSequence.Id, targets, at)));

@@ -34,7 +34,7 @@ internal sealed partial class Workspace
     };
 
     // Titles and video generators share track selection and frame validation.
-    private void TextDialog(EffectGraph? view, string original, VideoGenerator? generator = null)
+    private void TextDialog(EffectGraph? view, string original, VideoGenerator? generator = null, ulong? target = null, long? at = null)
     {
         if (selected is not { } seq) return;
         EnsureApplied();
@@ -47,11 +47,13 @@ internal sealed partial class Workspace
         };
         var body = new TextBox { Tag = "title", Text = original, AcceptsReturn = true, MinHeight = 140,
             TextWrapping = TextWrapping.Wrap };
-        var first = new TextBox { Width = 120, Text = sequenceViewer.Position.ToString() };
+        var first = new TextBox { Width = 120, Text = (at ?? sequenceViewer.Position).ToString() };
         var duration = new TextBox { Width = 120, Text = generator == null ? "90" : EditorSession.GeneratorFrames(seq.FrameRate).ToString() };
         var lanes = document.Tracks(seq.Id).Where(t => t.Media == TrackMedia.Video && !t.Locked).ToArray();
+        int index = target.HasValue ? Array.FindIndex(lanes, t => t.Id == target) + 1 : 0;
+        if (target.HasValue && index == 0) throw new InvalidOperationException(Labels.Select);
         var lane = new ComboBox { ItemsSource = lanes.Select(t => $"V{t.Index + 1}").Prepend(Labels.NewVideo).ToArray(),
-            SelectedIndex = 0 };
+            SelectedIndex = index };
         var error = new TextBlock { Foreground = Brushes.OrangeRed, TextWrapping = TextWrapping.Wrap };
         var apply = new Button { Content = Labels.Apply };
         var cancel = new Button { Content = Labels.Discard };

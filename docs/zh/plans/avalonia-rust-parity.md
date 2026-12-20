@@ -4,6 +4,8 @@
 
 表中“已接入”表示存在可调用的编辑路径。它仍需工程对照、平台测试和异常路径验收。覆盖率衡量代码执行情况，不能换算成功能完成率。
 
+录音需要 Quercus 迁移分支的 `8cf1b47` 或后续版本。`Oak.SdkTests/audio-test.sh` 在独立 PipeWire 服务中检查合成信号、插入区间及撤销重做。
+
 生成器放置需要 Quercus 迁移分支的 `1e607134` 或包含该修复的后续版本。旧库虽有操作码 17，但无法将节点创建加入片段的撤销组。使用 `Oak.SdkTests --graph <含音视频的测试素材>` 验证四类视频生成器及测试音的撤销、重做、修剪、重开、视频像素和测试音混音结果。
 
 ## 命令核对
@@ -26,11 +28,11 @@
 | SeqCache、SeqCacheInOut、SeqCacheClear | 支持全序列或入出点范围的浮点画面缓存、Esc 取消和手动清除。超过 4 GiB 会先确认。当前仅保存一个区间，切换序列、重新载入或关闭查看器时删除。 |
 | FocusProject、FocusSourceViewer、FocusProgramViewer、FocusNodeEditor、FocusInspector、FocusHistory、FocusCaptions、FocusTimeline、FocusEffectLibrary、FocusMulticam、FocusAiAssistant、MulticamWizard、MaximizePanel、ResetDefaultLayout | 窗口菜单、面板拖动、拆窗、反引号最大化。重启后的布局还原待验收。 |
 | PointerTool、TrackSelectTool、RippleTool、RollingTool、RazorTool、SlipTool、SlideTool、ZoomTool、HandTool、TransitionTool、Snapping | 时间轴工具选择器和快捷键。拖动、切割、框选、锁轨和撤销有回归测试。 |
-| EditTool、AddTool、RecordTool、AddEmpty、AddBars、AddShape、AddSolid、AddTone、AddTitle、AddSubtitle | 已有标题和字幕入口。空片段（透明纯色）、彩条、形状、纯色可从工具菜单或视频效果库添加，也可拖到未锁定的视频轨，默认五秒。测试音约五秒，按序列帧率取整，至少一帧，要求帧率不低于 0.1 fps。将 1 kHz、−20 dBFS 立体声 WAV 保存到用户选择的新文件，并在播放头位置新建音轨放置。撤销保留源文件。其余三种工具未完成。Rust 的工具枚举中只有八种映射到时间轴。 |
+| EditTool、AddTool、RecordTool、AddEmpty、AddBars、AddShape、AddSolid、AddTone、AddTitle、AddSubtitle | 已有标题和字幕入口。空片段（透明纯色）、彩条、形状、纯色可从工具菜单或视频效果库添加，也可拖到未锁定的视频轨，默认五秒。测试音约五秒，按序列帧率取整，至少一帧，要求帧率不低于 0.1 fps。将 1 kHz、−20 dBFS 立体声 WAV 保存到用户选择的新文件，并在播放头位置新建音轨放置。撤销保留源文件。X 选择关联片段并打开检查器，标题可直接编辑。A 在点击位置打开视频轨标题对话框。R 在音轨上请求录音，默认禁用输入。须在偏好设置选择输入设备并明确选择新文件后才启动输入。以设备采样率保存单声道 PCM16 WAV，最多 1 GiB，只插入完整帧，目标区间冲突时保留文件。 |
 | UseProxyMedia、ProxySettings | 全局预览开关与逐素材代理状态独立。已用不同颜色的原片和代理验证两个查看器，支持批量开关和设置生成参数。代理和序列缓存优先使用项目路径，其次为全局缓存目录。 |
 | SyncBySourceTime、SyncByWaveform、SyncByWaveformSpeed | 片段右键菜单。波形步长 50 毫秒，普通搜索最多分析开头 12 分钟，变速搜索最多分析开头 60 秒。低置信度、超出片源和会导致重叠的匹配不应用。 |
 | MulticamSwitch1 至 MulticamSwitch9、MulticamSwitchNoSplit1 至 MulticamSwitchNoSplit9 | 多机位面板或时间轴选中多机位片段后使用数字键。Ctrl 加数字键只切换机位。 |
-| Preferences、ActionSearch、Feedback、BugReport、About | 有设置、命令搜索、反馈、报告问题和关于。可重绑定 96 个有默认键的动作和 65 个 Rust 无默认键动作，使用 Rust 的 shortcuts 格式，支持导入导出。可枚举、刷新、选择和保存输入输出设备，输出设备缺失时回退到系统默认。启动更新检查使用 Rust 版的版本比较规则，可在常规设置关闭。Wayland 预览可选择 10 位自动输出或 8 位 SDR，重启生效。桌面后端仅有 8 位 SDR。录音、显示 ICC 和存储后端仍需补齐。 |
+| Preferences、ActionSearch、Feedback、BugReport、About | 有设置、命令搜索、反馈、报告问题和关于。可重绑定 99 个有默认键的动作和 65 个 Rust 无默认键动作，使用 Rust 的 shortcuts 格式，支持导入导出。可枚举、刷新、选择和保存输入输出设备，输出设备缺失时回退到系统默认。启动更新检查使用 Rust 版的版本比较规则，可在常规设置关闭。Wayland 预览可选择 10 位自动输出或 8 位 SDR，重启生效。桌面后端仅有 8 位 SDR。显示 ICC 和存储后端仍需补齐。 |
 
 ## 命令之外的验收
 

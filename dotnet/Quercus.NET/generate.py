@@ -57,7 +57,7 @@ footage_audio_stream_count footage_duration task_audio_render task_cancel task_e
 audio_buffer_info audio_buffer_copy_samples audio_buffer_release audio_manager_create_instance audio_manager_destroy_instance
 audio_manager_push_to_output audio_manager_seconds audio_manager_clear_buffered_output audio_manager_reset_output_clock
 audio_manager_stop_output audio_manager_output_queued_frames audio_manager_take_output_underrun_frames
-audio_manager_input_device_names audio_manager_output_device_names audio_manager_set_input_device audio_manager_set_output_device audio_manager_device_index_by_name
+capture_open capture_read capture_stop capture_release audio_manager_input_device_names audio_manager_output_device_names audio_manager_set_input_device audio_manager_set_output_device audio_manager_device_index_by_name
 audio_levelmeter_analyze
 undo_group_begin undo_group_end undo_group_abort
 undo_can_undo undo_can_redo undo_undo undo_redo undo_clear undo_index undo_count undo_command_name
@@ -143,7 +143,7 @@ for name in functions:
         kind, arg = param.removeprefix("const ").rsplit(" ", 1)
         cs = types[kind]
         # editor_from_project_handle consumes its argument, not a borrowed SafeHandle.
-        if cs == "nint" and not name.endswith("_release") and name not in ("thumbnail_info", "thumbnail_copy_pixels", "waveform_info", "waveform_point_at", "editor_from_project_handle", "audio_buffer_info", "audio_buffer_copy_samples", "video_buffer_info", "video_buffer_copy_bytes"):
+        if cs == "nint" and not name.endswith("_release") and name not in ("capture_read", "capture_stop", "thumbnail_info", "thumbnail_copy_pixels", "waveform_info", "waveform_point_at", "editor_from_project_handle", "audio_buffer_info", "audio_buffer_copy_samples", "video_buffer_info", "video_buffer_copy_bytes"):
             cs = {"params": "ParamHandle" if name.startswith("editor_params_") else "OptionsHandle", "graph": "GraphHandle", "session": "DecoderHandle" if name.startswith("codec_") else "SessionHandle",
                   "project": "ProjectHandle", "this_": "FrameHandle",
                   "p": "OptionsHandle"}[arg]

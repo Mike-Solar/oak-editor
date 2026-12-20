@@ -10,7 +10,7 @@ internal sealed partial class Workspace
     private EditorPreferences preferences = App.Defaults;
 
     /// <summary>The selected language is applied before constructing controls at the next launch.</summary>
-    private void Preferences(bool proxies)
+    private void Preferences(bool proxies, bool audioTab = false)
     {
         string T(string key, string zh, string en) => Labels.Translate(key, Local(zh, en));
         var packs = new LanguagePacks(App.Smoke ? [] : LanguagePacks.Directories(), preferences.Language);
@@ -80,7 +80,7 @@ internal sealed partial class Workspace
         var tabs = new TabControl { Items = {
             new TabItem { Header = T("preferences.section.general", "常规", "General"), Content = general },
             new TabItem { Header = T("preferences.section.proxy", "代理", "Proxy"), Content = proxy }, keyboard.Tab, devices.Tab, render, cache },
-            SelectedIndex = proxies ? 1 : 0 };
+            SelectedIndex = audioTab ? 3 : proxies ? 1 : 0 };
         var save = new Button { Content = Labels.Apply };
         var cancel = new Button { Content = Local("取消", "Cancel"), IsCancel = true };
         var error = new TextBlock { TextWrapping = Avalonia.Media.TextWrapping.Wrap };

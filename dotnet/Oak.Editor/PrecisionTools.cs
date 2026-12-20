@@ -9,6 +9,9 @@ internal sealed partial class TimelineView
     internal static readonly (Key Key, string Label, PrecisionTool? Tool)[] Tools =
     [
         (Key.V, Labels.Translate("menu.tools.pointer", "Pointer"), null),
+        (Key.X, Labels.Translate("menu.tools.edit", "Edit"), null),
+        (Key.A, Labels.Translate("menu.tools.add", "Add"), null),
+        (Key.R, Labels.Translate("menu.tools.record", "Record"), null),
         (Key.D, Labels.Translate("menu.tools.track_select", "Track select"), null),
         (Key.C, Labels.Translate("menu.tools.razor_tool", "Razor"), null),
         (Key.Z, Labels.Translate("menu.tools.zoom_tool", "Zoom"), null),
@@ -29,6 +32,7 @@ internal sealed partial class TimelineView
     internal Key ToolKey => Tools[Math.Max(0, toolPicker.SelectedIndex)].Key;
     internal Action<IReadOnlySet<ulong>, long>? Razor;
     internal Action<ulong>? Transition;
+    internal Action<ulong, long>? AddAt, RecordAt;
 
     // Hit-test the lanes before the individual clip captures a move gesture.
     private void InitializeTools()
@@ -75,10 +79,16 @@ internal sealed partial class TimelineView
             Zoom(secondary ? .8 : 1.25, point.X - scroll.Offset.X);
             return true;
         }
-        if (ToolKey is not (Key.D or Key.C or Key.T) || current == null) return false;
+        if (ToolKey is not (Key.D or Key.C or Key.T or Key.X or Key.A or Key.R) || current == null) return false;
         var track = TrackAt(point);
         if (track == null || track.Locked || track.Media == TrackMedia.Subtitle) return true;
         long at = FrameAt(point.X);
+        if (ToolKey is Key.A or Key.R)
+        {
+            if (ToolKey == Key.A && track.Media == TrackMedia.Video) AddAt?.Invoke(track.Id, at);
+            if (ToolKey == Key.R && track.Media == TrackMedia.Audio) RecordAt?.Invoke(track.Id, at);
+            return true;
+        }
         var hits = track.Blocks.Where(b => b.IsClip && (secondary && ToolKey == Key.D ||
             FrameTime.Count(b.End, rate) > at)).ToArray();
         if (ToolKey == Key.D)
@@ -90,6 +100,17 @@ internal sealed partial class TimelineView
         }
         var clip = hits.FirstOrDefault(b => FrameTime.Count(b.Start, rate) <= at);
         if (clip == null) return true;
+        if (ToolKey == Key.X)
+        {
+            SelectClips(false);
+            try { selectedClips.UnionWith(project.LinkedSelection(current.Value, [clip.Id])); }
+            catch (InvalidOperationException ex) { MoveError?.Invoke(ex.Message); return true; }
+            PrimaryClip = clip.Id;
+            PaintSelection();
+            Inspect?.Invoke(clip.Id);
+            EditTitle?.Invoke(clip.Id);
+            return true;
+        }
         if (ToolKey == Key.T) Transition?.Invoke(clip.Id);
         else if (FrameTime.Count(clip.Start, rate) < at) Razor?.Invoke(new HashSet<ulong> { track.Id }, at);
         return true;

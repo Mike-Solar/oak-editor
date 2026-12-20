@@ -952,6 +952,14 @@ internal static unsafe partial class Native
     internal static partial long audio_manager_output_queued_frames();
     [LibraryImport("quercus_engine", EntryPoint = "quercus_audio_manager_take_output_underrun_frames")]
     internal static partial long audio_manager_take_output_underrun_frames();
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_capture_open")]
+    internal static partial nint capture_open(byte* name, nuint len, int* rate);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_capture_read")]
+    internal static partial int capture_read(nint handle, float* samples, nuint capacity);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_capture_stop")]
+    internal static partial void capture_stop(nint handle);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_capture_release")]
+    internal static partial void capture_release(nint handle);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_audio_manager_input_device_names")]
     internal static partial nint audio_manager_input_device_names();
     [LibraryImport("quercus_engine", EntryPoint = "quercus_audio_manager_output_device_names")]

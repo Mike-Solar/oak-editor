@@ -18,4 +18,7 @@
     <PackageReference Include="Avalonia.Desktop" Version="12.2.2" />
     <Compile Include="../Oak.Editor/*.cs" Exclude="../Oak.Editor/Wayland.cs" />
   </ItemGroup>
+  <ItemGroup Condition="'$(RuntimeIdentifier)' == 'osx-arm64' Or '$(RuntimeIdentifier)' == 'osx-x64'">
+    <LinkerArg Include="-Wl,-sectcreate,__TEXT,__info_plist,$(MSBuildProjectDirectory)/Info.plist" />
+  </ItemGroup>
 </Project>

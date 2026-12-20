@@ -14,6 +14,7 @@ if (args is ["--legacy-gain", var legacyFile]) { AudioEffectChecks.Legacy(legacy
 if (args is ["--graph", var graphFile]) { GraphChecks.Run(graphFile); return; }
 if (args is ["--proxy", var inputFile, var blueFile]) { ProxyChecks.Run(inputFile, blueFile); return; }
 if (args is ["--peaks", var waveFile]) { TrackChecks.Peaks(waveFile); return; }
+if (args is ["--capture", var captureFile]) { RecordingChecks.Run(captureFile); return; }
 if (args is ["--audio", var audioFile]) { AudioChecks.Run(Path.GetFullPath(audioFile)); return; }
 if (args is ["--afv", var leftAudio, var rightAudio]) { GraphChecks.Run(leftAudio); TrackChecks.Run(leftAudio); ProxyChecks.Run(leftAudio, rightAudio); CameraChecks.AudioFollow(leftAudio, rightAudio); return; }
 if (args is ["--sdr", var sdr, var pq, var whitePq, var whiteHlg]) { TrackChecks.Color(sdr, pq, whitePq, whiteHlg); return; }

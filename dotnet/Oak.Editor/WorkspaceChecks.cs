@@ -1509,6 +1509,35 @@ internal sealed partial class Workspace
         var canvas = timeline.DropSurface;
         var picture = canvas.Children.OfType<Button>().First(b => b.Content is TextBlock);
         var inside = new Point(Canvas.GetLeft(picture) + 15, Canvas.GetTop(picture) + 16);
+        Point InLane(TrackMedia kind) => canvas.Children.OfType<Button>()
+            .Where(b => b.Content is TextBlock)
+            .Select(b => new Point(Canvas.GetLeft(b) + 15, Canvas.GetTop(b) + 16))
+            .First(p => timeline.TrackAt(p)?.Media == kind);
+        var videoPoint = InLane(TrackMedia.Video);
+        var audioPoint = InLane(TrackMedia.Audio);
+        timeline.SelectTool(Key.X);
+        if (!timeline.ApplyTool(videoPoint, false) || timeline.SelectedClipCount != 2 ||
+            timeline.PrimaryClip != First(video).Blocks.Single().Id || sequenceViewer.Position != 10)
+            throw new Exception("Edit tool selection");
+        timeline.SelectTool(Key.A);
+        timeline.ApplyTool(audioPoint, false);
+        timeline.ApplyTool(videoPoint, false);
+        var titlePrompt = OwnedWindows.Single(w => w.Title == Labels.AddTextClip);
+        UpdateLayout();
+        titlePrompt.UpdateLayout();
+        if (titlePrompt.GetVisualDescendants().OfType<ComboBox>().Single().SelectedIndex != 1 ||
+            !titlePrompt.GetVisualDescendants().OfType<TextBox>().Any(t => t.Text == timeline.FrameAt(videoPoint.X).ToString()))
+            throw new Exception("Add tool placement");
+        titlePrompt.Close();
+        timeline.SelectTool(Key.R);
+        timeline.ApplyTool(videoPoint, false);
+        timeline.ApplyTool(audioPoint, false);
+        var microphone = OwnedWindows.Single(w => w.Title == Labels.Translate("menu.tools.record", "Record"));
+        microphone.UpdateLayout();
+        if (microphone.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Tag, "record-start")).IsEnabled
+            != (preferences.InputDevice.Length != 0)) throw new Exception("Input permission");
+        microphone.Close();
+        if (EditHistory.Position != before || sequenceViewer.Position != 10) throw new Exception("Tool cancel");
         timeline.SelectTool(Key.D);
         if (!timeline.ApplyTool(inside, false) || timeline.SelectedClipCount != 1)
             throw new Exception("Track selection");

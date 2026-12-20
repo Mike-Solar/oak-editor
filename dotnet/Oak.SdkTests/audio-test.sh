@@ -134,4 +134,21 @@ if int(sys.argv[2]) > 8000:
             raise SystemExit(f"Missing sustained {frequency} Hz playback: {cycles}")
 print("PASS: private output captured on PipeWire monitor")
 PY
+if [[ $threshold == 8000 ]]; then
+    (sleep .35; pw-play --target oak-test artifacts/tone.wav) &
+    player=$!
+    OAK_TEST_OUTPUT=private PIPEWIRE_PROPS='{ stream.capture.sink = true target.object = oak-test }' \
+        timeout 10 "${1:-artifacts/aot/Oak.SdkTests}" --capture "$XDG_RUNTIME_DIR/take.wav"
+    wait "$player"
+    python3 - "$XDG_RUNTIME_DIR/take.wav" <<'PY'
+import array, sys, wave
+with wave.open(sys.argv[1]) as w:
+    assert w.getnchannels() == 1 and w.getsampwidth() == 2
+    data = array.array("h", w.readframes(w.getnframes()))
+    size = w.getframerate() // 10
+    tones = [sum(a <= 0 < b for a, b in zip(data[i:i+size], data[i+1:i+size+1]))
+             for i in range(0, len(data), size)]
+    assert sum(87 <= n <= 89 for n in tones) >= 7, tones
+PY
+fi
 SESSION

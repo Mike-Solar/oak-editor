@@ -31,7 +31,7 @@ public sealed unsafe partial class EditorSession
         {
             if (block.End <= start) left = Math.Max(left, block.End);
             else if (block.Start >= end) right = Math.Min(right, block.Start);
-            else throw new InvalidOperationException("Occupied video track");
+            else throw new InvalidOperationException("Occupied track");
         }
         if (start > left) CheckTitleRange(rate, 0, start - left);
         if (right != long.MaxValue && end < right) CheckTitleRange(rate, 0, right - end);
