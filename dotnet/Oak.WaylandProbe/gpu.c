@@ -160,8 +160,7 @@ static int draw(struct gpu_plane *p, int index, const float *data, int stride, i
         pl_buf buf = p->staging[slot];
         if (!buf || buf->params.size != bytes) return -3;
         if (p->half) {
-            for (int y = 0; y < height; ++y)
-                pack_half(data + y * (stride / 4), (uint8_t *)buf->data + y * pitch, width * 4);
+            pack_half_frame(data, stride / sizeof(float), buf->data, (size_t)width * 4, height);
         } else {
             pl_buf_write(gpu, buf, 0, data, bytes);
         }

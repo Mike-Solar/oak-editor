@@ -10,7 +10,12 @@ __attribute__((target("avx,f16c")))
 static void pack_half(const float *src, void *dst, size_t n) {
     for (size_t i = 0; i < n; i += 8) {
         __m128i values = _mm256_cvtps_ph(_mm256_loadu_ps(src + i), _MM_FROUND_TO_NEAREST_INT);
-        _mm_storeu_si128((__m128i *)dst + i / 8, values);
+        // Staging memory is written once and consumed by the GPU. Avoid
+        // reading each destination cache line into the CPU before writing.
+        if (((uintptr_t)dst & 15) == 0)
+            _mm_stream_si128((__m128i *)dst + i / 8, values);
+        else
+            _mm_storeu_si128((__m128i_u *)dst + i / 8, values);
     }
 }
 
@@ -40,14 +45,25 @@ static float unpack_half(uint16_t bits) {
 #error "Unsupported preview architecture"
 #endif
 
+// Finish all rows before handing the mapped buffer to the GPU. A single
+// fence per frame orders the non-temporal stores from every row.
+static inline void pack_half_frame(const float *src, size_t stride, void *dst,
+                                   size_t values, size_t rows) {
+    for (size_t y = 0; y < rows; ++y)
+        pack_half(src + y * stride, (uint8_t *)dst + y * values * sizeof(uint16_t), values);
+#if defined(__x86_64__)
+    _mm_sfence();
+#endif
+}
+
 #if defined(__x86_64__)
 __attribute__((target("avx,f16c")))
 #endif
 static bool verify_half(void) {
     float ramp[1024];
-    uint16_t half[1024];
+    _Alignas(16) uint16_t half[1024];
     for (int i = 0; i < 1024; i++) ramp[i] = i / 1023.0f;
-    pack_half(ramp, half, 1024);
+    pack_half_frame(ramp, 1024, half, 1024, 1);
     for (int i = 0; i < 1024; i++)
         if ((int)(unpack_half(half[i]) * 1023 + .5f) != i) return false;
     return true;

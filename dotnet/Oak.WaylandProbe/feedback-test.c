@@ -15,7 +15,26 @@ static int pending(struct wl_display *display, struct wl_event_queue *queue) {
 #include "gpu.c"
 
 int main(void) {
-    if (can_pack_half()) assert(verify_half());
+    if (can_pack_half()) {
+        assert(verify_half());
+        // Strided input and both aligned and unaligned host mappings.
+        float rows[24] = {0};
+        for (int i = 0; i < 8; i++) {
+            rows[i] = 1.0f;
+            rows[12 + i] = -0.5f;
+        }
+        for (int offset = 8; offset <= 9; ++offset) {
+            _Alignas(16) uint16_t out[26] = {0};
+            out[offset - 1] = 0xa55a;
+            out[offset + 16] = 0x5aa5;
+            pack_half_frame(rows, 12, out + offset, 8, 2);
+            assert(out[offset - 1] == 0xa55a && out[offset + 16] == 0x5aa5);
+            for (int i = 0; i < 8; ++i) {
+                assert(out[offset + i] == 0x3c00);
+                assert(out[offset + 8 + i] == 0xb800);
+            }
+        }
+    }
     assert(output_mode(false, false, 10, pl_color_space_hdr10) == 10);
     assert(output_mode(true, false, 10, pl_color_space_hdr10) == 10);
     struct pl_color_space mismatch = pl_color_space_hdr10;
