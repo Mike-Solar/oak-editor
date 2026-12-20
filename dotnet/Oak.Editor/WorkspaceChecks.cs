@@ -954,6 +954,14 @@ internal sealed partial class Workspace
         UpdateLayout();
         if (Opacity().Value != "0.4" || EditHistory.Position != parameterHistory + 1)
             throw new Exception($"Commit opacity {status.Text}");
+        var keyEditor = (Grid)ParameterButton(Labels.SetKey).Parent!;
+        if (keyEditor.IsVisible) throw new Exception("Empty key editor expanded");
+        var reveal = ((StackPanel)keyEditor.Parent!).Children.OfType<Avalonia.Controls.Primitives.ToggleButton>().Last();
+        reveal.IsChecked = true;
+        UpdateLayout();
+        if (!keyEditor.IsVisible || keyEditor.Children.OfType<TextBlock>().Count(t => !string.IsNullOrEmpty(t.Text)) != 2 ||
+            keyEditor.Children.OfType<TextBox>().Single().Text != "0")
+            throw new Exception("Missing keyframe labels or incorrect default time");
         Click(ParameterButton(Labels.SetKey));
         UpdateLayout();
         if (Opacity().Keys.Single().Value != "0.4") throw new Exception("Write key");
@@ -966,7 +974,7 @@ internal sealed partial class Workspace
         Click(ParameterButton(Labels.DeleteKey));
         UpdateLayout();
         if (Opacity().Keys.Count != 0) throw new Exception("Delete key");
-        var opacitySlider = ((StackPanel)parameterTargets[edited].Parent!).Children.OfType<Slider>().Single();
+        var opacitySlider = ((Grid)parameterTargets[edited].Parent!).Children.OfType<Slider>().Single();
         long beforeDrag = EditHistory.Position, beforeGesture = document.Revision;
         using (var drag = new Pointer(98, PointerType.Mouse, true))
         {
@@ -991,6 +999,9 @@ internal sealed partial class Workspace
         Button Port(object tag) => nodeCanvas.Children.OfType<Button>().Single(b => Equals(b.Tag, tag));
         ZoomGraph(0);
         await Task.Delay(160);
+        if (wire.Input == "texin" && !Equals(Port((wire.To, wire.Input)).Content,
+            "◀ " + Labels.Translate("node.category.output", Local("输出", "Output"))))
+            throw new Exception("Graph output label");
         await Step("node-start", Port(("parameters", edited)), new(14, 10), () => graphMoved && gesture != null);
         await Step("node-end", graphScroll, new(415, 399), () => gesture == null);
         if (!nodePositions.ContainsKey((graph.Clip, edited)) || !graph.Edges.Contains(wire))
@@ -1452,7 +1463,7 @@ internal sealed partial class Workspace
         UpdateLayout();
         if (audioChain!.Effects.Single().Keys.Single().Value != "0.5" || GainSlider().IsEnabled)
             throw new Exception("Audio automation unavailable");
-        Click(effectStack.GetVisualDescendants().OfType<Button>().Single(b => b.Content as string == "0/1   0.5"));
+        Click(effectStack.GetVisualDescendants().OfType<Button>().Single(b => b.Content as string == "0   0.5"));
         if (((TextBox)parameterTargets[0]).Text != "0.5") throw new Exception("Audio key selection");
         Click(effectLibrary.Children.OfType<Button>().Single(b => Equals(b.Tag, "org.olivevideoeditor.Olive.pan")));
         UpdateLayout();
