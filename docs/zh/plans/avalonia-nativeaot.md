@@ -31,6 +31,8 @@
 
 ## CI 和发布门槛
 
+`.github/workflows/managed.yml` 在 Linux、Windows 和 macOS 上还原锁定依赖并运行 C# 单元测试，Linux 另测动态库符号检查器。此任务跟随 .NET 10 的 SDK 补丁更新检查兼容性，发行构建另行固定 SDK 版本。此任务不加载 Quercus，不覆盖桌面、原生 SDK 或 GPU。Linux 完整回归仍通过下文的 `dotnet/verify-linux.sh` 运行。
+
 * Linux x64/arm64、Windows x64、macOS arm64 分别在原生环境构建。保留现有发行架构，检查 Arch、Debian、openKylin、Fedora、Windows 和 macOS 安装包。锁定依赖与 SDK 版本并校验来源。只允许构建机下载依赖。
 * 不带 Rust 工具链或 Quercus 源码的消费者 CI 使用预构建库。C ABI 测试和托管集成测试共享同一份样例数据。每个动作标注覆盖、替代或不适用原因。用真实动态库执行，禁止 mock 掩盖缺口。
 * 在无 dotnet 的干净系统离线安装和启动，验证动态库搜索路径、插件目录、字体、编解码器、更新和卸载。记录 NativeAOT 警告及例外理由。发布前以签名制品重复验证。
