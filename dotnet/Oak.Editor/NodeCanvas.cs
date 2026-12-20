@@ -181,7 +181,9 @@ internal sealed partial class Workspace
             {
                 var socket = ports[j];
                 double y = top + 34 + j * 32;
-                var port = ActionButton("◀ " + Labels.ParameterName(node.Type, socket.Id, socket.Label), () =>
+                var port = ActionButton("◀ " + (node.Id == view.Clip && socket.Id == "texin"
+                    ? Labels.Translate("node.category.output", Local("输出", "Output"))
+                    : Labels.ParameterName(node.Type, socket.Id, socket.Label)), () =>
                 {
                     if (outputNode is not ulong from) throw new InvalidOperationException(Labels.ConnectHint);
                     Change(() => document.Connect(view, from, node.Id, socket.Id));

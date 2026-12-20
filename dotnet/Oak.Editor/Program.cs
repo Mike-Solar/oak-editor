@@ -16,10 +16,12 @@ internal sealed class App : Avalonia.Application
 {
     private static Workspace? workspace;
     private static string? readManifest;
+    private static string? openFxWarning;
     private static bool editExtension;
     internal static bool Smoke { get; private set; }
     internal static EditorPreferences Defaults = new();
     internal static bool SdrPreview { get; private set; }
+    internal static bool NoOpenFx { get; private set; }
 
     [STAThread]
     public static int Main(string[] args)
@@ -28,6 +30,7 @@ internal sealed class App : Avalonia.Application
         if (args is ["--smoke", "surface"])
             return new WindowBackend().Configure(AppBuilder.Configure<SurfaceSmoke>()).StartWithClassicDesktopLifetime(args);
 #endif
+        var openFx = OpenFxStartup.Disabled;
         try
         {
             if (args is ["--library-add"] or ["--library-add", "--ofx"] && Console.IsInputRedirected)
@@ -49,8 +52,10 @@ internal sealed class App : Avalonia.Application
             }
             var options = EditorOptions.Parse(args);
             SdrPreview = options.SdrPreview;
+            NoOpenFx = options.OpenFx == OpenFxStartup.Disabled && options.Remaining is not ["--smoke", _];
             readManifest = options.ReadManifest;
             editExtension = options.AllowEdits;
+            openFx = options.OpenFx;
             args = options.Remaining;
         }
         catch (IOException) when (args is ["--sqlite-location"]) { return 1; }
@@ -60,11 +65,19 @@ internal sealed class App : Avalonia.Application
         bool stopped;
         try
         {
-            if (args.Contains("--ofx") || args is ["--smoke", "ofx"])
+            if (openFx != OpenFxStartup.Disabled)
             {
-                var worker = Path.Combine(AppContext.BaseDirectory, OperatingSystem.IsWindows() ? "quercus-worker.exe" : "quercus-worker");
-                int count = EditorSession.EnableOpenFx(worker);
-                Console.WriteLine($"OpenFX registered {count} plugin types");
+                try
+                {
+                    var worker = Path.Combine(AppContext.BaseDirectory, OperatingSystem.IsWindows() ? "quercus-worker.exe" : "quercus-worker");
+                    int count = EditorSession.EnableOpenFx(worker);
+                    Console.WriteLine($"OpenFX registered {count} plugin types");
+                }
+                catch (Exception error) when (openFx == OpenFxStartup.Automatic)
+                {
+                    openFxWarning = $"OpenFX startup failed: {error.Message}";
+                    Console.Error.WriteLine(openFxWarning);
+                }
             }
             result = backend.Configure(AppBuilder.Configure<App>())
                 .StartWithClassicDesktopLifetime(args);
@@ -133,6 +146,7 @@ internal sealed class App : Avalonia.Application
             window.Opened += async (_, _) =>
             {
                 await window.StartProject(desktop.Args);
+                if (openFxWarning is { } warning) window.ShowOpenFxWarning(warning);
                 await window.CheckAtStartup();
             };
         if (desktop.Args is ["--smoke", var media])
@@ -313,6 +327,12 @@ internal sealed partial class Workspace : Window
             catch (Exception error) { status.Text = error.Message; e.Cancel = true; }
         };
         Closed += (_, _) => StopClients();
+    }
+
+    internal void ShowOpenFxWarning(string warning)
+    {
+        string message = $"{warning} Use \"{Labels.TrustPlugins}\" to retry.";
+        status.Text = string.IsNullOrWhiteSpace(status.Text) ? message : $"{status.Text} · {message}";
     }
 
     private async Task DrainPreview()

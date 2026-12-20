@@ -24,8 +24,7 @@ internal sealed partial class Workspace
     {
         var tools = Row(ActionButton("−", () => ZoomGraph(.8), Labels.GraphOut),
             ActionButton("+", () => ZoomGraph(1.25), Labels.GraphIn),
-            ActionButton(Labels.FitGraph, () => ZoomGraph(0)), ActionButton(Labels.Inspector, () => right.Select(0)),
-            ActionButton(Labels.Effects, () => left.Select(3)));
+            ActionButton(Labels.FitGraph, () => ZoomGraph(0)));
         DockPanel.SetDock(tools, Dock.Top);
         return new DockPanel { Children = { tools, graphScroll } };
     }

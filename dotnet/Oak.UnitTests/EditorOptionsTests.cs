@@ -50,4 +50,35 @@ public class EditorOptionsTests
         Assert.Throws<ArgumentException>(() => EditorOptions.Parse(["--opp-read", "--ofx"]));
         Assert.Throws<ArgumentException>(() => EditorOptions.Parse(["--opp-read", "a", "--opp-read", "b"]));
     }
+
+    [Fact]
+    public void NormalGuiDiscoversOpenFxUnlessDisabled()
+    {
+        Assert.Equal(OpenFxStartup.Automatic, EditorOptions.Parse([]).OpenFx);
+        Assert.Equal(OpenFxStartup.Automatic, EditorOptions.Parse(["--new-project"]).OpenFx);
+        var options = EditorOptions.Parse(["--no-ofx", "--new-project"]);
+        Assert.Equal(OpenFxStartup.Disabled, options.OpenFx);
+        Assert.Equal(["--new-project"], options.Remaining);
+    }
+
+    [Fact]
+    public void ExplicitOpenFxAndSmokeKeepTheirStartupPolicy()
+    {
+        Assert.Equal(OpenFxStartup.Required, EditorOptions.Parse(["--ofx"]).OpenFx);
+        Assert.Equal(OpenFxStartup.Required, EditorOptions.Parse(["--smoke", "ofx"]).OpenFx);
+        Assert.Equal(OpenFxStartup.Disabled, EditorOptions.Parse(["--smoke", "welcome"]).OpenFx);
+        var smoke = EditorOptions.Parse(["--smoke", "ofx", "--sdr-preview"]);
+        Assert.Equal(OpenFxStartup.Required, smoke.OpenFx);
+        Assert.Equal(["--smoke", "ofx"], smoke.Remaining);
+        var disabledSmoke = EditorOptions.Parse(["--smoke", "welcome", "--no-ofx"]);
+        Assert.Equal(OpenFxStartup.Disabled, disabledSmoke.OpenFx);
+        Assert.Equal(["--smoke", "welcome"], disabledSmoke.Remaining);
+    }
+
+    [Fact]
+    public void ConflictingOpenFxOptionsFailClosed()
+    {
+        Assert.Throws<ArgumentException>(() => EditorOptions.Parse(["--ofx", "--no-ofx"]));
+        Assert.Throws<ArgumentException>(() => EditorOptions.Parse(["--smoke", "ofx", "--no-ofx"]));
+    }
 }

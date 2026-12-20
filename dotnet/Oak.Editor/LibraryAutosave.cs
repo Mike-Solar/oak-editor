@@ -116,8 +116,8 @@ internal sealed partial class Workspace
         historyCursor = historyLimit = token.Sequence;
         undoItem.IsEnabled = undo.IsEnabled = CanUndo;
         redoItem.IsEnabled = redo.IsEnabled = CanRedo;
-        Title = Labels.WindowTitle + Local(" · 项目库自动保存 · ", " · Library autosave · ") + entry.Name;
-        status.Text = Local("已开启项目库自动保存", "Library autosave enabled") + $" · {entry.Name}";
+        Title = $"{entry.Name} — Oak";
+        status.Text = string.Empty;
     }
 
     private void DetachLibrary()

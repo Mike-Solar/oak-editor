@@ -80,7 +80,6 @@ internal sealed partial class Workspace
         if (graph is not { } view)
         {
             effectStack.Children.Add(new TextBlock { Text = Labels.ChooseClip, TextWrapping = TextWrapping.Wrap });
-            effectStack.Children.Add(ActionButton(Labels.Properties, () => right.Select(4)));
             nodeCanvas.Children.Add(new TextBlock { Text = Labels.ChooseClip, Margin = new Thickness(20) });
             return;
         }
@@ -122,9 +121,6 @@ internal sealed partial class Workspace
                 heading.Content = (fields.IsVisible ? "▾  " : "▸  ") + Labels.EffectName(node.Type, node.Label);
             }
         }
-        var add = ActionButton("+ " + Labels.AddEffect, () => left.Select(3));
-        add.IsEnabled = !view.Locked;
-        effectStack.Children.Add(add);
         if (view.OffStack.Count > 0)
         {
             effectStack.Children.Add(new Separator());

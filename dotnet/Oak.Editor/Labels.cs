@@ -246,10 +246,10 @@ internal static class Labels
     public static string NoData => Translate("avalonia.NoData", Chinese ? "无法确定应用数据目录" : "Application data folder unavailable");
     public static string SequenceName => Translate("seqprops.default_name", Chinese ? "序列 1" : "Sequence 1");
     public static string Interlaced => Translate("seqprops.interlaced", Chinese ? "隔行扫描" : "Interlaced");
-    public static string WindowTitle => Translate("avalonia.WindowTitle", Chinese ? "Oak   /   工程" : "Oak   /   Project");
+    public static string WindowTitle => "Oak";
     public static string Undo => Translate("menu.edit.undo", Chinese ? "撤销" : "Undo");
     public static string Redo => Translate("menu.edit.redo", Chinese ? "重做" : "Redo");
-    public static string Apply => Translate("avalonia.Apply", Chinese ? "应用属性" : "Apply properties");
+    public static string Apply => Translate("dialog.ok", Chinese ? "确定" : "OK");
     public static string NewProject => Translate("menu.file.new_project", Chinese ? "新建工程" : "New project");
     public static string Open => Translate("avalonia.Open", Chinese ? "打开 OVE / OTIO / FCPXML 副本" : "Open OVE / OTIO / FCPXML copy");
     public static string Recover => Translate("avalonia.Recover", Chinese ? "恢复工程" : "Recover project");
@@ -263,11 +263,11 @@ internal static class Labels
     public static string Numerator => Translate("avalonia.Numerator", Chinese ? "帧率分子" : "FPS numerator");
     public static string Denominator => Translate("avalonia.Denominator", Chinese ? "帧率分母" : "FPS denominator");
     public static string Create => Translate("menu.file.new_sequence", Chinese ? "新建序列" : "New sequence");
-    public static string Discard => Translate("avalonia.Discard", Chinese ? "放弃输入" : "Discard input");
+    public static string Discard => Translate("dialog.cancel", Chinese ? "取消" : "Cancel");
     public static string WorkingCopy => Translate("avalonia.WorkingCopy", Chinese ? "工作副本   ·   原工程保持不变" : "Working copy   ·   Original unchanged");
     public static string Editing => Translate("avalonia.Editing", Chinese ? "编辑序列" : "Editing");
     public static string History => Translate("panel.history", Chinese ? "历史" : "History");
-    public static string Pending => Translate("avalonia.Pending", Chinese ? "请先应用属性、新建序列或放弃输入" : "Apply the properties, create a sequence or discard your input first");
+    public static string Pending => Translate("avalonia.Pending", Chinese ? "请先确定、新建序列或取消" : "OK, create a sequence or cancel first");
     public static string Changed => Translate("avalonia.Changed", Chinese ? "更改已应用" : "Changes applied");
     public static string ChooseNew => Translate("avalonia.ChooseNew", Chinese ? "另存副本（请选择新文件）" : "Save a copy to a new file");
     public static string LocalOnly => Translate("avalonia.LocalOnly", Chinese ? "需要本地路径" : "Choose a local path");

@@ -62,6 +62,7 @@ internal sealed partial class Workspace
         // Undo and GPU lifetime are process-wide. Keep each project isolated.
         var start = EditorProcess();
         if (App.SdrPreview) start.ArgumentList.Add("--sdr-preview");
+        if (App.NoOpenFx) start.ArgumentList.Add("--no-ofx");
         if (command == "--new-project" && targetLibrary != null)
         {
             start.RedirectStandardInput = true;

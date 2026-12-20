@@ -3163,6 +3163,7 @@ internal sealed partial class Workspace
         ((Button)choices.Children[0]).RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
         await opening!;
         if (!HasWriterLease || document == null) throw new Exception("Remote open failed " + status.Text);
+        if (Title != $"{title} — Oak") throw new Exception("Unexpected project title " + Title);
         var revision = liveRevision;
         var other = Guid.NewGuid();
         try
