@@ -88,6 +88,9 @@ public sealed partial class ProjectDocument : IDisposable
     public Task<float[]> MixAsync(ulong id, long start, int frames, CancellationToken cancel) =>
         Track(session.MixAsync(id, start, frames, cancel));
 
+    public void PlaceTestTone(ulong sequence, long start, string path) =>
+        Change(() => session.PlaceTestTone(sequence, start, path));
+
     public void PlaceGenerator(ulong sequence, ulong? track, long start, long end, VideoGenerator generator) =>
         Change(() => session.PlaceGenerator(sequence, track, start, end, generator));
 

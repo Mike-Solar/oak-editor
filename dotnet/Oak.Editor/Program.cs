@@ -631,7 +631,7 @@ internal sealed partial class Workspace : Window
 
     private void Apply() => Change(() => document.Apply(Format()), true);
 
-    private enum Operation { Open, Otio, Fcpxml, Save, Video, CleanVideo, ProRes, Wave, Import, Library, LibraryImport, ImportCaptions, ExportCaptions }
+    private enum Operation { Open, Otio, Fcpxml, Save, Video, CleanVideo, ProRes, Wave, TestTone, Import, Library, LibraryImport, ImportCaptions, ExportCaptions }
 
     private void ReleaseLibrary()
     {
@@ -723,6 +723,17 @@ internal sealed partial class Workspace : Window
     private async Task<string?> ChooseFile(Operation op)
     {
         if (IsExport(op)) return await ChooseExport(op);
+        if (op == Operation.TestTone)
+        {
+            using var tone = await StorageProvider.SaveFilePickerAsync(new()
+            {
+                Title = Local("新建测试音文件（1 kHz，−20 dBFS）", "New test tone file (1 kHz, −20 dBFS)"),
+                SuggestedFileName = "tone-1kHz.wav", DefaultExtension = "wav",
+                FileTypeChoices = [new FilePickerFileType("WAV") { Patterns = ["*.wav"] }]
+            });
+            if (tone == null) return null;
+            return tone.TryGetLocalPath() ?? throw new IOException(Labels.LocalOnly);
+        }
         if (op is Operation.ImportCaptions or Operation.ExportCaptions)
         {
             var formats = new[] { "srt", "vtt", "ass" }.Select(ext =>
@@ -763,6 +774,17 @@ internal sealed partial class Workspace : Window
         menu.IsEnabled = shellBody.IsEnabled = false;
         try
         {
+            if (op == Operation.TestTone)
+            {
+                if (selected is not { } seq) { status.Text = Labels.Select; return; }
+                if (!EditorSession.SupportsTestTone(seq.FrameRate))
+                {
+                    status.Text = Local("测试音要求序列帧率至少为 0.1 fps。", "A test tone requires at least 0.1 fps.");
+                    return;
+                }
+                EnsureApplied();
+                transport.Stop();
+            }
             if (IsExport(op) || op is Operation.Otio or Operation.Fcpxml)
             {
                 if (exports.Count > 0 && op is (Operation.Otio or Operation.Fcpxml)) { status.Text = Labels.ExportBusy; return; }
@@ -834,6 +856,10 @@ internal sealed partial class Workspace : Window
                 openedOve = Path.GetFullPath(path);
                 revertItem.IsEnabled = true;
                 RememberProject(path);
+                break;
+            case Operation.TestTone:
+                if (selected is not { } seq) throw new InvalidOperationException(Labels.Select);
+                Change(() => document.PlaceTestTone(seq.Id, sequenceViewer.Position, path));
                 break;
             case Operation.Import:
                 Change(() => document.Import(path));

@@ -380,6 +380,7 @@ internal sealed partial class Workspace
         Add(tools, "menu.tools.addable.title", "添加标题", "Add title", () => TextDialog(null, ""));
         foreach (var kind in Enum.GetValues<VideoGenerator>())
             tools.Items.Add(Item(GeneratorLabel(kind), () => TextDialog(null, "", kind)));
+        Add(tools, "menu.tools.addable.tone", "测试音", "Test Tone", () => Pick(Operation.TestTone));
         tools.Items.Add(Item(Labels.Snap, timeline.ToggleSnap));
         Add(tools, "menu.tools.proxy_settings", "代理设置", "Proxy settings", () => Preferences(true));
         Add(view, "menu.view.theme.dark", "深色主题", "Dark theme", () => SetLightTheme(false));

@@ -312,7 +312,7 @@ internal sealed partial class Workspace
         if (selected is not { } seq) throw new InvalidOperationException(Labels.Select);
         EnsureApplied();
         transport.Stop();
-        var end = checked(start + GeneratorFrames(seq.FrameRate));
+        var end = checked(start + EditorSession.GeneratorFrames(seq.FrameRate));
         Change(() => document.PlaceGenerator(seq.Id, track, start, end, kind));
     }
 

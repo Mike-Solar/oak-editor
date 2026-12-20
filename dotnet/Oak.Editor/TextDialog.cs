@@ -24,12 +24,9 @@ internal sealed partial class Workspace
         return opened;
     }
 
-    // Rust drops five seconds rounded to the nearest sequence frame.
-    private static long GeneratorFrames(Rational rate) =>
-        Math.Max(1, checked((long)Math.Round(5.0 * rate.Numerator / rate.Denominator, MidpointRounding.AwayFromZero)));
-
     private string GeneratorLabel(VideoGenerator kind) => kind switch
     {
+        VideoGenerator.Empty => Labels.Translate("menu.tools.addable.empty", Local("空片段", "Empty Clip")),
         VideoGenerator.ColorBars => Labels.Translate("menu.tools.addable.bars", Local("彩条", "Color Bars")),
         VideoGenerator.Shape => Labels.Translate("menu.tools.addable.shape", Local("形状", "Shape")),
         VideoGenerator.Solid => Labels.Translate("menu.tools.addable.solid", Local("纯色", "Solid")),
@@ -51,7 +48,7 @@ internal sealed partial class Workspace
         var body = new TextBox { Tag = "title", Text = original, AcceptsReturn = true, MinHeight = 140,
             TextWrapping = TextWrapping.Wrap };
         var first = new TextBox { Width = 120, Text = sequenceViewer.Position.ToString() };
-        var duration = new TextBox { Width = 120, Text = generator == null ? "90" : GeneratorFrames(seq.FrameRate).ToString() };
+        var duration = new TextBox { Width = 120, Text = generator == null ? "90" : EditorSession.GeneratorFrames(seq.FrameRate).ToString() };
         var lanes = document.Tracks(seq.Id).Where(t => t.Media == TrackMedia.Video && !t.Locked).ToArray();
         var lane = new ComboBox { ItemsSource = lanes.Select(t => $"V{t.Index + 1}").Prepend(Labels.NewVideo).ToArray(),
             SelectedIndex = 0 };

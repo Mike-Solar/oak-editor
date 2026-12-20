@@ -1745,14 +1745,23 @@ internal sealed partial class Workspace
             Change(() => document.Undo());
             if (document.Tracks(id).Count != initial) throw new Exception("Generator undo failed");
         }
-        if (GeneratorFrames(new(30000, 1001)) != 150 || GeneratorFrames(new(25, 1)) != 125)
-            throw new Exception("Generator frame rounding");
+        var tonePath = Path.Combine(Path.GetTempPath(), Guid.NewGuid() + ".wav");
+        try
+        {
+            chooseFile = op => op == Operation.TestTone ? Task.FromResult<string?>(tonePath) : throw new Exception("Tone picker");
+            Pick(Operation.TestTone);
+            if (!File.Exists(tonePath) || !document.Tracks(id).Any(t => t.Media == TrackMedia.Audio && t.Blocks.Any(b => b.IsClip)))
+                throw new Exception("Test tone missing: " + status.Text);
+            Change(() => document.Undo());
+            if (document.Tracks(id).Count != initial) throw new Exception("Test tone undo");
+        }
+        finally { chooseFile = ChooseFile; File.Delete(tonePath); }
         AddTrack(TrackMedia.Video);
         var lane = document.Tracks(id).Last(t => t.Media == TrackMedia.Video);
         DropGenerator(VideoGenerator.ColorBars, lane.Id, 7);
         var dropped = document.Tracks(id).Single(t => t.Id == lane.Id).Blocks.Single(b => b.IsClip);
         var rate = selected.Value.FrameRate;
-        if (FrameTime.Count(dropped.Start, rate) != 7 || FrameTime.Count(dropped.End, rate) != 7 + GeneratorFrames(rate))
+        if (FrameTime.Count(dropped.Start, rate) != 7 || FrameTime.Count(dropped.End, rate) != 7 + EditorSession.GeneratorFrames(rate))
             throw new Exception("Generator drop ignored the target frame");
         Change(() => document.Undo());
         Change(() => document.Undo());

@@ -1,6 +1,6 @@
 namespace Quercus;
 
-public enum VideoGenerator { ColorBars, Shape, Solid }
+public enum VideoGenerator { ColorBars, Shape, Solid, Empty }
 
 public sealed unsafe partial class EditorSession
 {
@@ -46,7 +46,7 @@ public sealed unsafe partial class EditorSession
 
     internal static string GeneratorType(VideoGenerator generator) => "org.olivevideoeditor.Olive." + (generator switch
     {
-        VideoGenerator.Solid => "solidgenerator",
+        VideoGenerator.Solid or VideoGenerator.Empty => "solidgenerator",
         VideoGenerator.Shape => "shape",
         VideoGenerator.ColorBars => "colorbars",
         _ => throw new ArgumentOutOfRangeException(nameof(generator))
@@ -82,7 +82,19 @@ public sealed unsafe partial class EditorSession
             // source node as well as its edge, clip and optional new track.
             ulong node;
             if (generator != null)
+            {
                 node = RunEdit(EditOperation.CreateNode, new() { a = sequence }, value).primary;
+                // Use a transparent solid as an editable placeholder. Unlike a
+                // timeline gap it can be trimmed, moved and given effects.
+                if (generator == VideoGenerator.Empty)
+                {
+                    var input = "color_in"u8;
+                    fixed (byte* p = input)
+                        RunEdit(EditOperation.SetNodeStandardValue, new() { a = node, element = -1,
+                            input_id = (nint)p, input_id_len = (nuint)input.Length,
+                            node_value = ParameterValue.Parse(ParameterKind.Color, "0 0 0 0") }, "");
+                }
+            }
             else
             {
                 node = RunEdit(EditOperation.CreateTextFootage, new(), "").primary;
