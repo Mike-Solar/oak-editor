@@ -60,8 +60,19 @@ internal sealed partial class Workspace
                 T("preferences.bit_depth.8bit", "8 位", "8-bit") },
             SelectedIndex = WindowBackend.SdrOnly || preferences.DisplayBits == 8 ? 1 : 0,
             IsEnabled = !WindowBackend.SdrOnly };
+        bool canMap = WindowBackend.SdrOnly && DisplayPolicy.UseProfile(DisplayPolicy.Host, Quercus.DisplayProfile.WindowsAcm, true);
+        var useIcc = new CheckBox { IsChecked = preferences.UseDisplayProfile, IsEnabled = canMap,
+            Content = canMap ? T("preferences.color.enable", "使用显示器 ICC 配置", "Use display ICC profile")
+                : Local("显示器色彩由系统管理", "The system manages display color") };
+        var iccPath = new TextBox { Text = preferences.DisplayProfilePath,
+            PlaceholderText = Local("留空自动选择当前显示器的配置", "Leave blank for the current monitor profile"),
+            IsEnabled = canMap && preferences.UseDisplayProfile };
+        var browseIcc = new Button { Content = T("preferences.color.browse", "浏览…", "Browse…"),
+            IsEnabled = iccPath.IsEnabled };
+        useIcc.IsCheckedChanged += (_, _) => browseIcc.IsEnabled = iccPath.IsEnabled = canMap && useIcc.IsChecked == true;
         var render = new TabItem { Header = T("preferences.section.render", "渲染", "Rendering"),
             Content = new StackPanel { Spacing = 10, Margin = new Thickness(12), Children = {
+                useIcc, Field(T("preferences.color.custom", "自定义 ICC 配置", "Custom ICC profile"), iccPath), browseIcc,
                 Field(T("preferences.bit_depth.label", "显示位深", "Display bit depth"), depth),
                 new TextBlock { TextWrapping = Avalonia.Media.TextWrapping.Wrap, Text = WindowBackend.SdrOnly
                     ? Local("当前桌面后端仅支持 8 位 SDR。", "This desktop backend only supports 8-bit SDR.")
@@ -100,6 +111,18 @@ internal sealed partial class Workspace
         var dialog = new Window { Width = 550, Height = 500, Title = T("preferences.title", "偏好设置", "Preferences"),
             WindowStartupLocation = WindowStartupLocation.CenterOwner, Content = new DockPanel { Margin = new Thickness(12),
                 Children = { footer, new ScrollViewer { Content = tabs } } } };
+        browseIcc.Click += async (_, _) =>
+        {
+            try
+            {
+                using var file = (await dialog.StorageProvider.OpenFilePickerAsync(new()
+                {
+                    FileTypeFilter = [new FilePickerFileType("ICC") { Patterns = ["*.icc", "*.icm", "*.ICC", "*.ICM"] }]
+                })).FirstOrDefault();
+                if (file != null) iccPath.Text = file.TryGetLocalPath() ?? throw new IOException(Labels.LocalOnly);
+            }
+            catch (Exception ex) { error.Text = ex.Message; }
+        };
         browse.Click += async (_, _) =>
         {
             try
@@ -121,7 +144,11 @@ internal sealed partial class Workspace
                     devices.Output(), devices.Input(), checkUpdates.IsChecked == true,
                     WindowBackend.SdrOnly ? preferences.DisplayBits : depth.SelectedIndex == 1 ? 8 : 10,
                     previewProxy.IsChecked == true, cacheRoot.Text ?? "", Read(snapshot),
-                    transition.Value ?? throw new ArgumentException(Labels.NoData));
+                    transition.Value ?? throw new ArgumentException(Labels.NoData),
+                    useIcc.IsChecked == true, iccPath.Text ?? "");
+                if (canMap && next.UseDisplayProfile && next.DisplayProfilePath.Length != 0 &&
+                    (next.DisplayProfilePath != preferences.DisplayProfilePath || !preferences.UseDisplayProfile))
+                    Quercus.DisplayProfile.Open(next.DisplayProfilePath).Dispose();
                 if (next.CacheRoot != preferences.CacheRoot) _ = next.CacheDirectory;
                 if (App.Smoke) next.Validate();
                 else next.Save(SettingsFile);

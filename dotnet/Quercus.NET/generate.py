@@ -5,6 +5,8 @@ import re
 import sys
 
 functions = """
+core_colorproc_convert_bgra8 core_colorproc_create_display_icc_bgra8 core_colorproc_is_valid core_colorproc_release
+core_displayicc_system_display_icc core_displayicc_system_display_icc_for_monitor core_displayicc_x11_monitor_fingerprint_at core_displayicc_windows_monitor_fingerprint core_displayicc_windows_acm_active
 footage_source_start_time audio_estimate_envelope_offset audio_estimate_stretch_offset
 audio_place_by_source_time audio_place_by_waveform_offset
 editor_set_clip_gain editor_set_clip_pan editor_set_clip_fade
@@ -145,7 +147,7 @@ for name in functions:
         # editor_from_project_handle consumes its argument, not a borrowed SafeHandle.
         if cs == "nint" and not name.endswith("_release") and name not in ("capture_read", "capture_stop", "thumbnail_info", "thumbnail_copy_pixels", "waveform_info", "waveform_point_at", "editor_from_project_handle", "audio_buffer_info", "audio_buffer_copy_samples", "video_buffer_info", "video_buffer_copy_bytes"):
             cs = {"params": "ParamHandle" if name.startswith("editor_params_") else "OptionsHandle", "graph": "GraphHandle", "session": "DecoderHandle" if name.startswith("codec_") else "SessionHandle",
-                  "project": "ProjectHandle", "this_": "FrameHandle",
+                  "project": "ProjectHandle", "this_": "DisplayHandle" if name.startswith("core_colorproc_") else "FrameHandle",
                   "p": "OptionsHandle"}[arg]
         if arg in ("params", "out", "in", "error"):
             arg = "@" + arg

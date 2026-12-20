@@ -16,6 +16,7 @@ internal sealed class WindowBackend
             NativeLibrary.SetDllImportResolver(typeof(LibrarySnapshot).Assembly,
                 (name, assembly, _) => name == "sqlite3"
                     ? NativeLibrary.Load("winsqlite3.dll", assembly, DllImportSearchPath.System32) : 0);
+        EditorSession.ResetColorConfig();
         return builder.UsePlatformDetect().UseHarfBuzz();
     }
     public void Stop() { }
@@ -37,9 +38,106 @@ internal sealed partial class Viewer
     private DesktopPlane CreatePlane() => new(this);
 
     // SDR compositor path. A rendered tag marks submission to Avalonia, not hardware scanout.
-    private sealed class DesktopPlane(Viewer owner) : Control
+    private sealed partial class DesktopPlane(Viewer owner) : Control
     {
         private WriteableBitmap? bitmap;
+        private DisplayProfile? transform;
+        private (string? Path, DateTime Stamp, long Generation) profileKey;
+        private Avalonia.Threading.DispatcherTimer? monitorTimer;
+
+        // MonitorFromPoint takes POINT by value (two signed 32-bit coordinates).
+        [LibraryImport("user32.dll")]
+        private static partial nint MonitorFromPoint(long point, uint flags);
+
+        protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
+        {
+            base.OnAttachedToVisualTree(e);
+            if (!DisplayPolicy.UseProfile(DisplayPolicy.Host, false, true)) return;
+            monitorTimer = new() { Interval = TimeSpan.FromSeconds(1) };
+            monitorTimer.Tick += RefreshProfile;
+            monitorTimer.Start();
+            LayoutUpdated += FirstLayout;
+        }
+
+        private void FirstLayout(object? sender, EventArgs args)
+        {
+            if (!IsEffectivelyVisible || Bounds.Width <= 0 || Bounds.Height <= 0) return;
+            LayoutUpdated -= FirstLayout;
+            RefreshProfile(sender, args);
+        }
+
+        private bool refreshing;
+        private static readonly Dictionary<PixelPoint, (long Time, Task<string?> Result)> profiles = new();
+        private static readonly SemaphoreSlim probe = new(1);
+
+        // Querying colord can start several processes. Share a single
+        // pending result per screen and never block the compositor thread.
+        private static Task<string?> Resolve(PixelPoint point)
+        {
+            long now = Environment.TickCount64;
+            if (profiles.TryGetValue(point, out var cached) &&
+                (!cached.Result.IsCompleted || now - cached.Time < 15000)) return cached.Result;
+            if (profiles.Count >= 32) profiles.Clear();
+            var result = Task.Run(async () =>
+            {
+                await probe.WaitAsync();
+                try
+                {
+                    nint monitor = OperatingSystem.IsWindows()
+                        ? MonitorFromPoint((long)point.Y << 32 | (uint)point.X, 2) : 0;
+                    return DisplayProfile.Resolve(point.X, point.Y, monitor);
+                }
+                finally { probe.Release(); }
+            });
+            profiles[point] = (now, result);
+            return result;
+        }
+
+        private PixelPoint ScreenCenter()
+        {
+            var center = this.PointToScreen(new Point(Bounds.Width / 2, Bounds.Height / 2));
+            var bounds = TopLevel.GetTopLevel(this)?.Screens?.ScreenFromPoint(center)?.Bounds;
+            return bounds is { } rect ? new(rect.X + rect.Width / 2, rect.Y + rect.Height / 2) : center;
+        }
+
+        // A paused viewer also needs an update. Discard the result if a
+        // detach, monitor move or project switch raced the background work.
+        private async void RefreshProfile(object? sender, EventArgs args)
+        {
+            if (refreshing || !IsEffectivelyVisible || Bounds.Width <= 0 || Bounds.Height <= 0) return;
+            refreshing = true;
+            DisplayProfile? replacement = null;
+            try
+            {
+                var lifetime = monitorTimer;
+                var settings = App.Defaults;
+                var generation = EditorSession.ColorGeneration;
+                var screen = ScreenCenter();
+                bool Current() => lifetime == monitorTimer && IsEffectivelyVisible &&
+                    settings == App.Defaults && generation == EditorSession.ColorGeneration && screen == ScreenCenter();
+                string? path = null;
+                if (DisplayPolicy.UseProfile(DisplayPolicy.Host, DisplayProfile.WindowsAcm, settings.UseDisplayProfile))
+                    path = settings.DisplayProfilePath.Length == 0 ? await Resolve(screen) : settings.DisplayProfilePath;
+                DateTime stamp = path == null ? default : await Task.Run(() => File.GetLastWriteTimeUtc(path));
+                var key = (path, stamp, generation);
+                if (profileKey == key || !Current()) return;
+                if (path != null)
+                {
+                    try { replacement = await Task.Run(() => DisplayProfile.Open(path)); }
+                    catch (Exception error) when (error is IOException or ArgumentException or InvalidDataException)
+                    { Console.Error.WriteLine(error.Message); }
+                }
+                if (!Current()) return;
+                transform?.Dispose();
+                transform = replacement;
+                replacement = null;
+                profileKey = key;
+                current = null;
+                InvalidateVisual();
+            }
+            catch (Exception error) { Console.Error.WriteLine(error.Message); }
+            finally { replacement?.Dispose(); refreshing = false; }
+        }
         internal int Sample()
         {
             using var data = bitmap!.Lock();
@@ -63,6 +161,17 @@ internal sealed partial class Viewer
                     var frame = picture.Frame;
                     if (frame.IsPq) frame = EditorSession.MapToSdr(frame, scratch ??= new float[W * H * 4]);
                     ThumbnailPixels.Pack(frame, packed);
+                    if (transform != null)
+                    {
+                        try { transform.Apply(packed); }
+                        catch (InvalidOperationException error)
+                        {
+                            transform.Dispose();
+                            transform = null;
+                            ThumbnailPixels.Pack(frame, packed);
+                            Console.Error.WriteLine(error.Message);
+                        }
+                    }
                     bitmap ??= new WriteableBitmap(new(W, H), new(96, 96), PixelFormat.Bgra8888, AlphaFormat.Opaque);
                     using var buffer = bitmap.Lock();
                     for (int y = 0; y < H; y++)
@@ -85,6 +194,12 @@ internal sealed partial class Viewer
 
         protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
         {
+            LayoutUpdated -= FirstLayout;
+            monitorTimer?.Stop();
+            monitorTimer = null;
+            transform?.Dispose();
+            transform = null;
+            profileKey = default;
             bitmap?.Dispose();
             bitmap = null;
             current = null;

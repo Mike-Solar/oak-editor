@@ -12,7 +12,7 @@ ulimit -c 0
 unset OAK_TEST_ALTERNATE_LOCALE OAK_CLOSE_STRESS
 out="$PWD/artifacts/coverage"
 mkdir -p "$out"
-for stage in unit sdk export openfx cameras afv audio windows alternate input playback total; do
+for stage in unit sdk display export openfx cameras afv audio windows alternate input playback total; do
     rm -f -- "$out/$stage.json" "$out/$stage.cobertura.xml"
 done
 bin=bin/Release/net10.0/linux-x64
@@ -40,6 +40,9 @@ measure() {
 }
 measure unit Oak.UnitTests/bin/Release/net10.0/Oak.UnitTests dotnet 'test Oak.UnitTests -c Release --no-build'
 measure sdk "$sdk" "$sdk" "\"$fixture\" Oak.SdkTests/artifacts/multivideo.mkv"
+if [[ -n ${OAK_TEST_ADOBE_ICC:-} ]]; then
+    measure display "$sdk" "$sdk" "--icc-adobe \"$OAK_TEST_ADOBE_ICC\""
+fi
 if [[ -n ${OAK_TEST_OFX:-} ]]; then
     : "${OFX_PLUGIN_PATH:?Missing test plugin directory}"
     install -m 755 "$QUERCUS_LIB/quercus-worker" "Oak.Editor/$bin/"

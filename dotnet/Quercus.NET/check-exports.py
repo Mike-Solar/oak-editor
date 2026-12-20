@@ -14,7 +14,9 @@ def missing(bindings, symbols):
         fields = line.split()
         if len(fields) >= 2 and fields[1] in {"T", "W", "i"}:
             exported.add(fields[0].split("@@", 1)[0])
-    return sorted(set(names) - exported)
+    # These two functions are guarded by _WIN32 in the release header.
+    windows = {"quercus_core_displayicc_windows_acm_active", "quercus_core_displayicc_windows_monitor_fingerprint"}
+    return sorted(set(names) - exported - windows)
 
 
 if __name__ == "__main__":

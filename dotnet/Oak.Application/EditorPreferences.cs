@@ -10,7 +10,8 @@ namespace Oak.Application;
 public sealed record EditorPreferences(string Language = "", int Width = 1280, int Height = 720,
     int Divider = 1, int Crf = 23, bool Audio = true, bool EnableGenerated = true, bool Grid = false, bool Light = false,
     string OutputDevice = "", string InputDevice = "", bool CheckUpdates = true, int DisplayBits = 10,
-    bool UseProxyMedia = true, string CacheRoot = "", int SnapshotSeconds = 600, decimal TransitionSeconds = 0.5m)
+    bool UseProxyMedia = true, string CacheRoot = "", int SnapshotSeconds = 600, decimal TransitionSeconds = 0.5m,
+    bool UseDisplayProfile = true, string DisplayProfilePath = "")
 {
     public static EditorPreferences Read(string file)
     {
@@ -24,7 +25,8 @@ public sealed record EditorPreferences(string Language = "", int Width = 1280, i
                 (bool?)json["light"] ?? false, (string?)json["outputDevice"] ?? "", (string?)json["inputDevice"] ?? "",
                 updates, (int?)json["displayBits"] ?? 10, (bool?)json["useProxyMedia"] ?? true,
                 (string?)json["cacheRoot"] ?? "", (int?)json["snapshotSeconds"] ?? 600,
-                (decimal?)json["transitionSeconds"] ?? 0.5m);
+                (decimal?)json["transitionSeconds"] ?? 0.5m, (bool?)json["useDisplayProfile"] ?? true,
+                (string?)json["displayProfilePath"] ?? "");
             settings.Validate();
             return settings;
         }
@@ -37,6 +39,9 @@ public sealed record EditorPreferences(string Language = "", int Width = 1280, i
     {
         if (SnapshotSeconds is < 0 or > 86400 || TransitionSeconds is < 0 or > 60)
             throw new ArgumentException("Invalid project time settings");
+        if (DisplayProfilePath == null || DisplayProfilePath.Contains('\0') ||
+            DisplayProfilePath != "" && !Path.IsPathFullyQualified(DisplayProfilePath))
+            throw new ArgumentException("Select an absolute ICC profile path");
         if (CacheRoot == null || CacheRoot.Contains('\0') || CacheRoot != "" && !Path.IsPathFullyQualified(CacheRoot))
             throw new ArgumentException("Select an absolute cache directory");
         if (DisplayBits is not (8 or 10)) throw new ArgumentException("Expected 8 or 10 display bits");
@@ -60,7 +65,8 @@ public sealed record EditorPreferences(string Language = "", int Width = 1280, i
             ["crf"] = Crf, ["audio"] = Audio, ["enabled"] = EnableGenerated, ["grid"] = Grid, ["light"] = Light,
             ["outputDevice"] = OutputDevice, ["inputDevice"] = InputDevice, ["checkUpdates"] = CheckUpdates,
             ["displayBits"] = DisplayBits, ["useProxyMedia"] = UseProxyMedia, ["cacheRoot"] = CacheRoot,
-            ["snapshotSeconds"] = SnapshotSeconds, ["transitionSeconds"] = TransitionSeconds
+            ["snapshotSeconds"] = SnapshotSeconds, ["transitionSeconds"] = TransitionSeconds,
+            ["useDisplayProfile"] = UseDisplayProfile, ["displayProfilePath"] = DisplayProfilePath
         };
         Directory.CreateDirectory(Path.GetDirectoryName(file)!);
         string temp = file + "." + Guid.NewGuid().ToString("N");

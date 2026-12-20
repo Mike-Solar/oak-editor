@@ -470,6 +470,24 @@ internal static unsafe partial class Native
     internal static partial ulong editor_edit_subscribe(SessionHandle session,
         delegate* unmanaged<nint, uint, long, void> callback, nint userData,
         delegate* unmanaged<nint, void> drop);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_core_colorproc_convert_bgra8")]
+    internal static partial byte core_colorproc_convert_bgra8(DisplayHandle this_, byte* data, long pixels);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_core_colorproc_create_display_icc_bgra8")]
+    internal static partial nint core_colorproc_create_display_icc_bgra8(byte* src_space, nuint src_space_len, byte* icc_path, nuint icc_path_len);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_core_colorproc_is_valid")]
+    internal static partial byte core_colorproc_is_valid(DisplayHandle this_);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_core_colorproc_release")]
+    internal static partial void core_colorproc_release(nint this_);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_core_displayicc_system_display_icc")]
+    internal static partial int core_displayicc_system_display_icc(byte* buf, nuint buf_len);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_core_displayicc_system_display_icc_for_monitor")]
+    internal static partial int core_displayicc_system_display_icc_for_monitor(byte* fingerprint, nuint fingerprint_len, byte* buf, nuint buf_len);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_core_displayicc_x11_monitor_fingerprint_at")]
+    internal static partial int core_displayicc_x11_monitor_fingerprint_at(double x, double y, byte* buf, nuint buf_len);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_core_displayicc_windows_monitor_fingerprint")]
+    internal static partial int core_displayicc_windows_monitor_fingerprint(ulong hmonitor, byte* buf, nuint buf_len);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_core_displayicc_windows_acm_active")]
+    internal static partial byte core_displayicc_windows_acm_active();
     [LibraryImport("quercus_engine", EntryPoint = "quercus_footage_source_start_time")]
     internal static partial byte footage_source_start_time(ProjectHandle project, ulong footage, Rational* @out);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_audio_estimate_envelope_offset")]

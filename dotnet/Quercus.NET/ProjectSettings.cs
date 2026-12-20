@@ -19,12 +19,18 @@ public sealed record ProjectSettings(string Working, string Gamut, string Transf
 
 public sealed unsafe partial class EditorSession
 {
+    private static long colorGeneration;
+    public static long ColorGeneration => Interlocked.Read(ref colorGeneration);
+
     /// <summary>Drop any process-wide external OCIO configuration before opening a different project.</summary>
     public static void ResetColorConfig()
     {
         lock (renderLock)
+        {
             if (Native.core_color_set_up_default_config_from(null, 0) == 0)
                 throw new InvalidOperationException("Cannot restore the default OCIO configuration");
+            Interlocked.Increment(ref colorGeneration);
+        }
     }
 
     public ProjectSettings ReadSettings()
@@ -74,6 +80,7 @@ public sealed unsafe partial class EditorSession
             nuint length = (nuint)(config.Length - 1);
             if (Native.core_color_set_up_default_config_from(length == 0 ? null : c, length) == 0)
                 throw new InvalidDataException("Quercus could not load the OCIO configuration");
+            Interlocked.Increment(ref colorGeneration);
             if (Native.project_set_setting(project, key, (nuint)"ocioconfig"u8.Length, c, length) == 0 ||
                 Native.project_set_working_color_space(project, w, (nuint)working.Length) == 0 ||
                 Native.project_set_output_color_spec(project, g, (nuint)gamut.Length, t, (nuint)transfer.Length) == 0 ||

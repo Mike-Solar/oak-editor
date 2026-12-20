@@ -202,13 +202,15 @@ public sealed class StorageTests : IDisposable
         json.Remove("outputDevice");
         File.WriteAllText(file, json.ToJsonString());
         Assert.Equal(settings, EditorPreferences.Read(file));
-        settings = settings with { InputDevice = "麦克风", OutputDevice = "Monitor 🎧", CheckUpdates = false, DisplayBits = 8, UseProxyMedia = false, CacheRoot = root.FullName };
+        settings = settings with { InputDevice = "麦克风", OutputDevice = "Monitor 🎧", CheckUpdates = false, DisplayBits = 8, UseDisplayProfile = false, DisplayProfilePath = Path.Combine(root.FullName, "屏幕.icc"), UseProxyMedia = false, CacheRoot = root.FullName };
         settings.Save(file);
         Assert.Equal(root.FullName, settings.CacheDirectory);
         Assert.Equal(OakPaths.Current.Cache, new EditorPreferences().CacheDirectory);
         Assert.Throws<ArgumentException>(() => (settings with { CacheRoot = "relative" }).Validate());
         Assert.Throws<ArgumentException>(() => (settings with { CacheRoot = "bad\0" }).Validate());
         Assert.Throws<DirectoryNotFoundException>(() => (settings with { CacheRoot = Path.Combine(root.FullName, "absent") }).CacheDirectory);
+        Assert.Throws<ArgumentException>(() => (settings with { DisplayProfilePath = "relative.icc" }).Save(file));
+        Assert.Throws<ArgumentException>(() => (settings with { DisplayProfilePath = "bad\0.icc" }).Save(file));
         Assert.Throws<ArgumentException>(() => (settings with { DisplayBits = 12 }).Save(file));
         Assert.Throws<ArgumentException>(() => (settings with { InputDevice = "bad\0" }).Save(file));
         Assert.Throws<ArgumentException>(() => (settings with { OutputDevice = "bad\0" }).Save(file));
