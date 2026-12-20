@@ -24,10 +24,16 @@ internal static partial class ProjectFileIdentity
         throw new IOException("Cannot identify staged project");
     }
 
-    public static bool Same(SafeFileHandle original, SafeFileHandle candidate)
+    public static bool Same(SafeFileHandle original, SafeFileHandle candidate) => Id(original) == Id(candidate);
+
+    internal static (ulong Volume, ulong File) Id(SafeFileHandle file)
     {
-        if (OperatingSystem.IsWindows()) return WindowsId(original) == WindowsId(candidate);
-        if (OperatingSystem.IsLinux() || OperatingSystem.IsMacOS()) return UnixId(original) == UnixId(candidate);
+        if (OperatingSystem.IsWindows())
+        {
+            var id = WindowsId(file);
+            return (id.Volume, ((ulong)id.High << 32) | id.Low);
+        }
+        if (OperatingSystem.IsLinux() || OperatingSystem.IsMacOS()) return UnixId(file);
         throw new PlatformNotSupportedException();
     }
 

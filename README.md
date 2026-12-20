@@ -58,6 +58,12 @@ split	alt-f8
 
 A trailing tab with no keystroke disables an action. Removing its line restores the default. The [Avalonia registry](dotnet/Oak.Editor/ShortcutRegistry.cs) lists editable IDs. The preview preserves unknown IDs but cannot run their commands. Ctrl+L opens the library on the welcome screen and toggles clip links in the editor. Ctrl+Shift+L opens the library in the editor. Imported configurations must avoid conflicts. When exporting, choose a new file.
 
+### SQLite library writes in the Avalonia preview
+
+Opening a project works on an independent snapshot. The manager can create a project, import an OVE file, or duplicate a row in the selected library. **Save as new library project** adds the current edits under a fresh ID. The original row and the current OVE save target stay unchanged.
+
+These explicit writes can upgrade the SQLite schema. Close other writers first. Before each write Oak backs up the database including committed WAL pages, checks that it opens, and keeps the backup under `library-backups` in the state directory listed above. Open a copy of a backup through the project manager to recover projects. Check free space periodically because each backup contains the whole library.
+
 ### Adding translations
 
 Place `<language-code>.yaml` in `i18n` under the data directory, following [the English pack](assets/i18n/en-US.yaml). Set `language.name` to the language’s display name. Select the language in Preferences and restart. The editor merges translations by key and falls back to English for missing translated keys.

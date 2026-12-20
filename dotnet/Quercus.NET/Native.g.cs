@@ -789,6 +789,10 @@ internal static unsafe partial class Native
     internal static partial int storage_library_list_json(byte* uri, nuint uri_len, byte* buf, nuint buf_len);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_storage_close_sqlite_copy")]
     internal static partial int storage_close_sqlite_copy(byte* uri, nuint uri_len);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_storage_library_import")]
+    internal static partial int storage_library_import(byte* uri, nuint uri_len, byte* file_uri, nuint file_uri_len, byte* new_uuid_buf, nuint new_uuid_buf_len);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_storage_library_duplicate")]
+    internal static partial int storage_library_duplicate(byte* uri, nuint uri_len, byte* uuid, nuint uuid_len, byte* new_uuid_buf, nuint new_uuid_buf_len);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_project_release")]
     internal static partial void project_release(nint project);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_project_node_count")]

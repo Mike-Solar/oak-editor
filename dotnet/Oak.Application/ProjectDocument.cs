@@ -270,6 +270,13 @@ public sealed partial class ProjectDocument : IDisposable
         return dirty && journal.Flush();
     }
 
+    public byte[] LibraryCopy()
+    {
+        ObjectDisposedException.ThrowIf(disposed, this);
+        if (extensionGroup) throw new InvalidOperationException("Uncommitted extension edits");
+        return session.CaptureOve();
+    }
+
     public void SaveCopy(string path)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);

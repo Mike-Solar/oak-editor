@@ -8,7 +8,7 @@
 
 | Rust 动作 | Avalonia 入口与限制 |
 | --- | --- |
-| NewProject、OpenProject、OpenFromLibrary、ProjectManager、NewSequence、NewFolder | 文件菜单和启动页。项目使用独立进程，库以 SQLite 快照打开。新工程直接写库、项目锁和多用户协作尚未对等。 |
+| NewProject、OpenProject、OpenFromLibrary、ProjectManager、NewSequence、NewFolder | 文件菜单和启动页。项目使用独立进程，库以 SQLite 快照打开。支持在已打开的 SQLite 库中新建、复制、导入 OVE 和将当前编辑另存为新项目。原项目自动回写、项目锁和多用户协作尚未对等。 |
 | SaveProject、SaveProjectAs、ClearOpenRecent、CloseProject、Exit、Revert | 可保存新副本、继续保存该副本、清空最近项目、关闭窗口。F12 还原已打开的 OVE 或最近保存的副本。关闭项目后在同一进程重建工作区，返回管理器；退出则关闭进程。 |
 | Import、ImportSubtitles、ExportSubtitles、Export、ProjectProperties | 可导入素材和字幕、导出视频、音频、字幕、OTIO 和 FCPXML。时间线交换仅覆盖基础剪辑。 |
 | CaptionTracks、ConvertText、SubtitleProperties | 有字幕面板和轨道样式。可将选中的无特效静态文字批量转到新建或已有字幕轨，原片段停用，可撤销。字幕导入支持选择已有轨或新建轨、按播放头偏移、预览目标轨和重叠分轨。 |

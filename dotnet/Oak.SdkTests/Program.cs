@@ -271,7 +271,48 @@ unsafe
         Expect<InvalidDataException>(() => EditorSession.OpenLibraryProject(path, "missing").Dispose());
         using var loaded = EditorSession.OpenLibraryProject(path, key);
         if (loaded.VersionInfo != 0) throw new Exception("Library project version");
+        Expect<ArgumentException>(() => EditorSession.CreateLibraryEntry(path, " "));
+        Expect<ArgumentException>(() => EditorSession.CreateLibraryEntry(path, "bad\0name"));
+        Expect<ArgumentException>(() => EditorSession.DuplicateLibraryEntry(path, "?project=other"));
+        Expect<IOException>(() => EditorSession.DuplicateLibraryEntry(path, "missing"));
+        Expect<ArgumentException>(() => EditorSession.ImportLibraryEntry(path, "other.otio"));
+        Expect<FileNotFoundException>(() => EditorSession.ImportLibraryEntry(path, "missing.ove"));
+        Expect<ArgumentException>(() => EditorSession.CopyToLibrary(path, [], "bad\0name"));
+        Expect<InvalidDataException>(() => EditorSession.CopyToLibrary(path, [], "bad source"));
+        var absent = path + ".missing";
+        Expect<InvalidDataException>(() => EditorSession.CreateLibraryEntry(absent, "New"));
+        if (File.Exists(absent)) throw new Exception("Library write created missing database");
+        var createdId = EditorSession.CreateLibraryEntry(path, "新建");
+        var duplicateId = EditorSession.DuplicateLibraryEntry(path, key);
+        using var unsaved = EditorSession.Create();
+        unsaved.CreateSequence("未保存序列");
+        string unsavedName = unsaved.ProjectName;
+        long atCopy = EditHistory.Position;
+        using (var target = new LibraryTarget(path))
+        {
+            var expected = target.Identity;
+            LibraryTarget.VerifyExpected(path, expected);
+            // Simulate A being replaced by a valid B during OVE staging.
+            string replacement = target.BackupAsync(dirCopy.FullName).GetAwaiter().GetResult();
+            Expect<IOException>(() => EditorSession.CopyToLibrary(replacement, unsaved.CaptureOve(), "Wrong library",
+                () => LibraryTarget.VerifyExpected(replacement, expected)));
+            using var unchanged = LibrarySnapshot.CreateAsync(replacement).GetAwaiter().GetResult();
+            if (unchanged.Projects.Count != 4) throw new Exception("Wrong library changed");
+        }
+        var inserted = EditorSession.CopyToLibrary(path, unsaved.CaptureOve(), "新副本 🎬");
+        if (unsaved.ProjectName != unsavedName || unsaved.Filename.Length != 0 || EditHistory.Position != atCopy)
+            throw new Exception("Library save modified original document");
+        using (var fresh = LibrarySnapshot.CreateAsync(path).GetAwaiter().GetResult())
+        {
+            var rows = fresh.Projects.ToDictionary(e => e.Uuid, e => e.Name);
+            if (rows.Count != 5 || rows[key] != "测试 🎬" || rows[duplicateId] != "测试 🎬 (copy)" ||
+                rows[createdId] != "新建" || rows[inserted] != "新副本 🎬")
+                throw new Exception("Library row identity or naming mismatch: " + rows[inserted]);
+            using var reopenedCopy = EditorSession.RestoreOve(fresh.ReadProject(fresh.Projects.ToList().FindIndex(e => e.Uuid == inserted)));
+            if (reopenedCopy.VideoSequences().Single().Name != "未保存序列") throw new Exception("Library lost sequence");
+        }
         Console.WriteLine("PASS: explicit SQLite library, Unicode path, invalid schema and missing row");
+        Console.WriteLine("LIBRARY_WRITE_OK");
     }
     finally { dirCopy.Delete(true); }
 }

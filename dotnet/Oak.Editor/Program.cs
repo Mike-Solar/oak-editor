@@ -30,6 +30,8 @@ internal sealed class App : Avalonia.Application
 #endif
         try
         {
+            if (args is ["--library-add"] && Console.IsInputRedirected)
+                return Workspace.LibraryWorker();
             if (args is ["--sqlite-location"])
             {
                 if (EditorSession.ConfiguredLibrary(out bool useDefault) is { } path && Path.IsPathFullyQualified(path))
@@ -299,7 +301,7 @@ internal sealed partial class Workspace : Window
         return shutdown.Stop(StopExtension, stopReader.Dispose, () => proxyCancel?.Cancel(), timer.Stop,
             StopBrowser, () => timeline?.Thumbnails.Stop(), () => timeline?.Waves.Stop(),
             ResetCameras, transport.Dispose, sourceViewer.Clear, sequenceViewer.Clear,
-            ReleaseLibrary, () => document?.Dispose());
+            ReleaseLibrary, () => targetLibrary?.Dispose(), () => document?.Dispose());
     }
 
     private void Try(Action action)
@@ -364,6 +366,8 @@ internal sealed partial class Workspace : Window
             file.Items.Add(Item(Local("保存", "Save"), () => Pick(Operation.Save, current: true), "Ctrl+S"));
             revertItem.IsEnabled = RevertPath != null;
             file.Items.Add(revertItem);
+            if (targetLibrary != null)
+                file.Items.Add(Item(Local("另存为库中新项目", "Save as new library project"), CopyToLibrary));
             file.Items.Add(Item(Labels.SaveCopy, () => Pick(Operation.Save), "Ctrl+Shift+S"));
         }
         if (document != null) file.Items.Add(Item(Local("项目信息", "Project information"), ProjectProperties));
@@ -618,7 +622,7 @@ internal sealed partial class Workspace : Window
 
     private void Apply() => Change(() => document.Apply(Format()), true);
 
-    private enum Operation { Open, Otio, Fcpxml, Save, Video, CleanVideo, ProRes, Wave, Import, Library, ImportCaptions, ExportCaptions }
+    private enum Operation { Open, Otio, Fcpxml, Save, Video, CleanVideo, ProRes, Wave, Import, Library, LibraryImport, ImportCaptions, ExportCaptions }
 
     private void ReleaseLibrary()
     {
@@ -662,20 +666,36 @@ internal sealed partial class Workspace : Window
         copying = cancel;
         try
         {
+            using var pin = new LibraryTarget(path);
             var result = await LibrarySnapshot.CreateAsync(path, cancel.Token);
             if (cancel.IsCancellationRequested)
             {
                 result.Dispose();
                 cancel.Token.ThrowIfCancellationRequested();
             }
+            LibraryTarget target;
+            try
+            {
+                target = new LibraryTarget(path);
+                try { pin.Verify(); }
+                catch { target.Dispose(); throw; }
+            }
+            catch { result.Dispose(); throw; }
             ReleaseLibrary();
+            targetLibrary?.Dispose();
+            targetLibrary = target;
             library = result;
-            projects.Children.Add(new TextBlock { Text = Path.GetFileName(path), FontSize = 20 });
+            projects.Children.Add(LibraryHeader(target.Path));
             for (int i = 0; i < result.Projects.Count; i++)
             {
                 int index = i;
                 var entry = result.Projects[i];
-                projects.Children.Add(ActionButton($"{entry.Name}    {entry.Uuid}", () => opening = OpenEntry(result, index)));
+                var button = ActionButton($"{entry.Name}    {entry.Uuid}", () => opening = OpenEntry(result, index));
+
+                button.ContextMenu = new ContextMenu { Items = {
+                    Item(Local("在此库中复制项目", "Duplicate in this library"), () =>
+                        opening = WriteLibrary(target.Path, "duplicate", entry.Uuid)) } };
+                projects.Children.Add(button);
             }
             status.Text = result.Projects.Count == 0 ? Labels.Empty : Labels.WorkingCopy;
             if (remember)
@@ -721,7 +741,7 @@ internal sealed partial class Workspace : Window
         using var item = op == Operation.Save
             ? await StorageProvider.SaveFilePickerAsync(new() { Title = Labels.ChooseNew, DefaultExtension = "ove", FileTypeChoices = [ove] })
             : (await StorageProvider.OpenFilePickerAsync(new() { AllowMultiple = false,
-                FileTypeFilter = op == Operation.Open ? [new FilePickerFileType("OVE / OTIO / FCPXML")
+                FileTypeFilter = op == Operation.LibraryImport ? [ove] : op == Operation.Open ? [new FilePickerFileType("OVE / OTIO / FCPXML")
                     { Patterns = ["*.ove", "*.OVE", "*.otio", "*.OTIO", "*.fcpxml", "*.FCPXML"] }] : null })).FirstOrDefault();
         if (item == null) return null;
         return item.TryGetLocalPath() ?? throw new IOException(Labels.LocalOnly);

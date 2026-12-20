@@ -2213,6 +2213,42 @@ internal sealed partial class Workspace
             File.WriteAllText(LastLibrary, Path.Combine(config, "missing.db"));
             await RestoreLibrary();
             if (library == null || projects.Children.Count != 2) throw new Exception($"Default database fallback failed {status.Text} {projects.Children.Count}");
+            string destination = targetLibrary!.Path;
+            var stored = library.Projects.Single();
+            var create = projects.Children[0].GetVisualDescendants().OfType<Button>().FirstOrDefault();
+            if (create == null) { UpdateLayout(); create = projects.Children[0].GetVisualDescendants().OfType<Button>().First(); }
+            create.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+            var newProject = OwnedWindows.Single();
+            newProject.UpdateLayout();
+            newProject.GetVisualDescendants().OfType<TextBox>().Single().Text = "项目库测试";
+            newProject.GetVisualDescendants().OfType<Button>().Single(b => b.IsDefault)
+                .RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+            await (opening ?? throw new Exception("Library create did not start"));
+            if (library?.Projects.Count != 2 || !library.Projects.Any(p => p.Name == "项目库测试"))
+                throw new Exception($"Project creation failed {status.Text}");
+            await WriteLibrary(destination, "duplicate", stored.Uuid);
+            if (library?.Projects.Count != 3) throw new Exception($"Project duplication failed {status.Text}");
+            using (var sample = EditorSession.Create())
+            {
+                sample.CreateSequence("Import");
+                string ove = Path.Combine(config, "源.ove");
+                sample.Save(ove);
+                chooseFile = _ => Task.FromResult<string?>(ove);
+                await ImportLibrary(destination);
+                chooseFile = ChooseFile;
+                if (library?.Projects.Count != 4) throw new Exception($"Import failed {status.Text}");
+                await WriteLibrary(destination, "copy", "Snapshot", sample.CaptureOve());
+                if (library?.Projects.Count != 5 || !library.Projects.Any(p => p.Name == "Snapshot"))
+                    throw new Exception($"Copy failed {status.Text}");
+            }
+            var backups = Directory.GetFiles(Path.Combine(OakPaths.Current.State, "library-backups"), "*.db");
+            if (backups.Length < 4) throw new Exception("Missing backups");
+            File.Move(destination, destination + ".old");
+            File.Copy(path, destination);
+            await WriteLibrary(destination, "new", "Wrong target");
+            if (library?.Projects.Count != 5 || status.Text?.Contains("replaced") != true)
+                throw new Exception($"Replacement not detected {status.Text}");
+            Console.WriteLine("LIBRARY_COMMANDS_OK");
             ReleaseLibrary();
         }
         finally
