@@ -787,7 +787,24 @@ internal sealed partial class Workspace
             File.Copy(original, copy);
             await VerifyTracks(copy, original);
         }
-        finally { folder.Delete(true); }
+        catch
+        {
+            try { await ReleaseMedia(); folder.Delete(true); }
+            catch (Exception cleanup) { Console.Error.WriteLine($"Track cleanup: {cleanup.Message}"); }
+            throw;
+        }
+        await ReleaseMedia();
+        folder.Delete(true);
+    }
+
+    private async Task ReleaseMedia()
+    {
+        transport.Stop();
+        await transport.Completion.WaitAsync(TimeSpan.FromSeconds(5));
+        for (int i = 0; document != null && document.PreviewPending && i < 200; i++)
+            await Task.Delay(25);
+        if (document?.PreviewPending == true) throw new TimeoutException("Preview did not drain");
+        EngineLifetime.ReleaseCachedDecoders();
     }
 
     private async Task VerifyTracks(string copy, string original)
@@ -1089,6 +1106,7 @@ internal sealed partial class Workspace
             throw new Exception($"Split waveform {timeline.Waves.Columns}, reads {timeline.Waves.Extractions}");
         if (timeline.Thumbnails.Drawn != 2) throw new Exception("Missing split thumbnail");
         await sequenceViewer.Pending;
+        await ReleaseMedia();
         File.Delete(copy);
         timeline.Thumbnails.Refresh();
         for (int i = 0; i < 120 && timeline.Thumbnails.Drawn != 0; i++) await Task.Delay(25);
