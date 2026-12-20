@@ -11,22 +11,42 @@ internal sealed partial class Workspace
     private void ConnectPostgres()
     {
         if (picking || document != null) return;
-        var address = new TextBox { PasswordChar = '●', PlaceholderText = "postgresql://user@host/database" };
+        var password = new TextBox { Tag = "pg-password", PasswordChar = '●' };
+        var address = new TextBox { Tag = "pg-address", Text = preferences.PostgresBookmark, PasswordChar = '●', PlaceholderText = "postgresql://user@host/database" };
+        var destination = new TextBlock { Tag = "pg-destination", TextWrapping = TextWrapping.Wrap };
+        void UpdateDestination()
+        {
+            try { destination.Text = PostgresLibrary.Parse(address.Text ?? "").Destination; }
+            catch (ArgumentException) { destination.Text = Local("请输入有效的项目库地址", "Enter a valid library address"); }
+        }
+        UpdateDestination();
+        address.PropertyChanged += (_, change) =>
+        {
+            if (change.Property != TextBox.TextProperty) return;
+            // A password entered for one server must not follow an edit
+            // to the destination, even before a queued TextChanged event.
+            password.Text = "";
+            UpdateDestination();
+        };
         var connect = new Button { Content = Local("连接", "Connect"), IsDefault = true };
         var cancel = new Button { Content = Local("取消", "Cancel"), IsCancel = true };
         var message = new TextBlock { TextWrapping = TextWrapping.Wrap, Text = Local(
-            "仅连接可信的 Quercus 项目库。需通过 TLS 证书和主机名验证。连接时可能初始化或升级表结构。地址不会保存。",
-            "Use a trusted Quercus library with a verified TLS certificate. Connecting may initialize or migrate tables. The address is not saved.") };
-        var dialog = new Window { Title = "PostgreSQL", Width = 490, Height = 260,
+            "仅连接可信的 Quercus 项目库。需通过 TLS 证书和主机名验证。连接时可能初始化或升级表结构。本次输入不会保存。",
+            "Use a trusted Quercus library with a verified TLS certificate. Connecting may initialize or migrate tables. Input here is not saved.") };
+        var dialog = new Window { Title = "PostgreSQL", Width = 510, MaxHeight = 560, SizeToContent = SizeToContent.Height,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
-            Content = new StackPanel { Spacing = 12, Margin = new Thickness(18), Children = {
-                Field(Local("项目库地址", "Library address"), address), message, Row(connect, cancel) } } };
+            Content = new ScrollViewer { Content = new StackPanel { Spacing = 12, Margin = new Thickness(18), Children = {
+                Field(Local("项目库地址", "Library address"), address), destination,
+                Field(Local("密码（可选）", "Password (optional)"), password), message, Row(connect, cancel) } } } };
         cancel.Click += (_, _) => dialog.Close();
         connect.Click += (_, _) =>
         {
             try
             {
-                var target = new LibraryTarget(PostgresLibrary.Parse(address.Text ?? ""));
+                var target = new LibraryTarget(string.IsNullOrEmpty(password.Text)
+                    ? PostgresLibrary.Parse(address.Text ?? "")
+                    : PostgresLibrary.WithPassword(address.Text ?? "", password.Text));
+                password.Text = "";
                 address.Text = "";
                 dialog.Close();
                 opening = ConnectRemote(target);
@@ -34,7 +54,7 @@ internal sealed partial class Workspace
             catch (ArgumentException) { message.Text = Local("请检查 PostgreSQL 地址和连接选项。", "Check the PostgreSQL address and options."); }
         };
         _ = dialog.ShowDialog(this);
-        address.Focus();
+        if (string.IsNullOrEmpty(address.Text)) address.Focus(); else password.Focus();
     }
 
     private async Task ConnectRemote(LibraryTarget target)

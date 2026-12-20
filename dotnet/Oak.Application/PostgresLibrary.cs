@@ -6,7 +6,39 @@ public sealed class PostgresLibrary
 {
     internal string EngineUri { get; }
     private PostgresLibrary(string address) => EngineUri = address;
+    /// <summary>Show the actual TLS destination without userinfo or query
+    /// parameters. Use the same normalized host as the native connection.</summary>
+    public string Destination
+    {
+        get
+        {
+            var uri = new Uri(EngineUri);
+            return uri.Authority + uri.AbsolutePath;
+        }
+    }
+
     public override string ToString() => "PostgreSQL";
+
+    // Only the dedicated preferences field can opt in to remembering a
+    // server. Do not infer a safe address by stripping parts of a secret.
+    public static void ValidateBookmark(string address)
+    {
+        var parsed = Parse(address);
+        var authority = parsed.EngineUri["quercusdb+pg://".Length..].Split('/')[0];
+        int at = authority.IndexOf('@');
+        if (at >= 0 && Uri.UnescapeDataString(authority[..at]).Contains(':'))
+            throw new ArgumentException("Do not save passwords in the library address", nameof(address));
+    }
+
+    public static PostgresLibrary WithPassword(string address, string password)
+    {
+        ValidateBookmark(address);
+        if (string.IsNullOrEmpty(password)) return Parse(address);
+        int at = address.IndexOf('@');
+        if (at < 0 || at > address.IndexOf('/', address.IndexOf("://", StringComparison.Ordinal) + 3))
+            throw new ArgumentException("Specify a username in the library address");
+        return Parse(address.Insert(at, ":" + Uri.EscapeDataString(password)));
+    }
 
     public static PostgresLibrary Parse(string address)
     {

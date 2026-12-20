@@ -11,7 +11,8 @@ public sealed record EditorPreferences(string Language = "", int Width = 1280, i
     int Divider = 1, int Crf = 23, bool Audio = true, bool EnableGenerated = true, bool Grid = false, bool Light = false,
     string OutputDevice = "", string InputDevice = "", bool CheckUpdates = true, int DisplayBits = 10,
     bool UseProxyMedia = true, string CacheRoot = "", int SnapshotSeconds = 600, decimal TransitionSeconds = 0.5m,
-    bool UseDisplayProfile = true, string DisplayProfilePath = "")
+    bool UseDisplayProfile = true, string DisplayProfilePath = "",
+    bool StartWithPostgres = false, string PostgresBookmark = "")
 {
     public static EditorPreferences Read(string file)
     {
@@ -26,7 +27,8 @@ public sealed record EditorPreferences(string Language = "", int Width = 1280, i
                 updates, (int?)json["displayBits"] ?? 10, (bool?)json["useProxyMedia"] ?? true,
                 (string?)json["cacheRoot"] ?? "", (int?)json["snapshotSeconds"] ?? 600,
                 (decimal?)json["transitionSeconds"] ?? 0.5m, (bool?)json["useDisplayProfile"] ?? true,
-                (string?)json["displayProfilePath"] ?? "");
+                (string?)json["displayProfilePath"] ?? "", (bool?)json["startWithPostgres"] ?? false,
+                (string?)json["postgresBookmark"] ?? "");
             settings.Validate();
             return settings;
         }
@@ -39,6 +41,7 @@ public sealed record EditorPreferences(string Language = "", int Width = 1280, i
     {
         if (SnapshotSeconds is < 0 or > 86400 || TransitionSeconds is < 0 or > 60)
             throw new ArgumentException("Invalid project time settings");
+        if (PostgresBookmark != "") PostgresLibrary.ValidateBookmark(PostgresBookmark);
         if (DisplayProfilePath == null || DisplayProfilePath.Contains('\0') ||
             DisplayProfilePath != "" && !Path.IsPathFullyQualified(DisplayProfilePath))
             throw new ArgumentException("Select an absolute ICC profile path");
@@ -66,7 +69,8 @@ public sealed record EditorPreferences(string Language = "", int Width = 1280, i
             ["outputDevice"] = OutputDevice, ["inputDevice"] = InputDevice, ["checkUpdates"] = CheckUpdates,
             ["displayBits"] = DisplayBits, ["useProxyMedia"] = UseProxyMedia, ["cacheRoot"] = CacheRoot,
             ["snapshotSeconds"] = SnapshotSeconds, ["transitionSeconds"] = TransitionSeconds,
-            ["useDisplayProfile"] = UseDisplayProfile, ["displayProfilePath"] = DisplayProfilePath
+            ["useDisplayProfile"] = UseDisplayProfile, ["displayProfilePath"] = DisplayProfilePath,
+            ["startWithPostgres"] = StartWithPostgres, ["postgresBookmark"] = PostgresBookmark
         };
         Directory.CreateDirectory(Path.GetDirectoryName(file)!);
         string temp = file + "." + Guid.NewGuid().ToString("N");

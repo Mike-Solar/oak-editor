@@ -200,6 +200,14 @@ internal sealed partial class Workspace
         if (tabs.SelectedIndex != 0) throw new Exception("Preferences general tab");
         tabs.SelectedIndex = 6;
         prefs.UpdateLayout();
+        var storage = prefs.GetVisualDescendants().OfType<ComboBox>().Single(c => Equals(c.Tag, "library-backend"));
+        var bookmark = prefs.GetVisualDescendants().OfType<TextBox>().Single(c => Equals(c.Tag, "pg-bookmark"));
+        if (storage.SelectedIndex != 0 || bookmark.IsEnabled) throw new Exception("Unexpected startup library");
+        storage.SelectedIndex = 1;
+        if (!bookmark.IsEnabled) throw new Exception("Missing PostgreSQL settings");
+        bookmark.Text = "postgres://oak@localhost/fixture";
+        storage.SelectedIndex = 0;
+        if (bookmark.IsEnabled) throw new Exception("PostgreSQL enabled with SQLite selected");
         var projectNumbers = prefs.GetVisualDescendants().OfType<NumericUpDown>().ToArray();
         projectNumbers.Single(n => n.Maximum == 60).Value = 1.25m;
         projectNumbers.Single(n => n.Maximum == 86400).Value = 0;
@@ -236,6 +244,8 @@ internal sealed partial class Workspace
         numbers[0].Value = 1280;
         savePrefs.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
         if (prefs.IsVisible) throw new Exception("Valid proxy defaults rejected");
+        if (preferences.StartWithPostgres || preferences.PostgresBookmark != "postgres://oak@localhost/fixture")
+            throw new Exception("Library preferences lost");
         if (preferences is not { TransitionSeconds: 1.25m, SnapshotSeconds: 0 })
             throw new Exception("Project timing preferences lost");
         if (preferences.DisplayBits != (WindowBackend.SdrOnly ? 10 : 8)) throw new Exception("Bit depth not saved");
@@ -2883,13 +2893,22 @@ internal sealed partial class Workspace
             }
             finally { Environment.SetEnvironmentVariable("PGSSLROOTCERT", trusted); }
         }
-        ConnectPostgres();
+        preferences = preferences with { StartWithPostgres = true, PostgresBookmark = "postgres://test@localhost/fixture" };
+        await RestoreLibrary();
         var dialog = OwnedWindows.Single();
         dialog.UpdateLayout();
-        var field = dialog.GetVisualDescendants().OfType<TextBox>().Single();
+        var field = dialog.GetVisualDescendants().OfType<TextBox>().Single(t => Equals(t.Tag, "pg-address"));
         var connect = dialog.GetVisualDescendants().OfType<Button>().Single(b => b.IsDefault);
+        if (dialog.GetVisualDescendants().OfType<TextBlock>().Single(t => Equals(t.Tag, "pg-destination")).Text != "localhost:5432/fixture")
+            throw new Exception("Missing server identity before password entry");
+        if (field.Text != preferences.PostgresBookmark ||
+            dialog.GetVisualDescendants().OfType<TextBox>().Single(t => Equals(t.Tag, "pg-password")).PasswordChar == '\0')
+            throw new Exception("PostgreSQL startup preference");
         if (field.PasswordChar == '\0') throw new Exception("Unmasked server address");
+        var secret = dialog.GetVisualDescendants().OfType<TextBox>().Single(t => Equals(t.Tag, "pg-password"));
+        secret.Text = "test-only";
         field.Text = "invalid";
+        if (!string.IsNullOrEmpty(secret.Text)) throw new Exception("Password followed edited address");
         connect.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
         if (!dialog.IsVisible) throw new Exception("Invalid address accepted");
         field.Text = address;

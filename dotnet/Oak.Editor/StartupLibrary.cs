@@ -63,6 +63,13 @@ internal sealed partial class Workspace
     internal async Task RestoreLibrary(bool useDefault = false)
     {
         if (picking || document != null) return;
+        // The explicit default command must always reach the local SQLite
+        // database, even when a remote server is unavailable.
+        if (!useDefault && preferences.StartWithPostgres)
+        {
+            ConnectPostgres();
+            return;
+        }
         picking = true;
         menu.IsEnabled = shellBody.IsEnabled = false;
         try

@@ -91,8 +91,18 @@ internal sealed partial class Workspace
         var snapshot = Number(preferences.SnapshotSeconds, 0, 86400, 10);
         var transition = new NumericUpDown { Width = 135, Minimum = 0, Maximum = 60, Increment = 0.5m,
             Value = preferences.TransitionSeconds, FormatString = "0.0##" };
+        var backend = new ComboBox { Tag = "library-backend", ItemsSource = new[] { "SQLite", "PostgreSQL" },
+            SelectedIndex = preferences.StartWithPostgres ? 1 : 0 };
+        var bookmark = new TextBox { Tag = "pg-bookmark", Text = preferences.PostgresBookmark,
+            IsEnabled = preferences.StartWithPostgres, PlaceholderText = "postgresql://user@host/database" };
+        backend.SelectionChanged += (_, _) => bookmark.IsEnabled = backend.SelectedIndex == 1;
         var project = new TabItem { Header = T("preferences.section.project", "项目", "Project"),
             Content = new StackPanel { Margin = new Thickness(12), Spacing = 10, Children = {
+                Field(T("preferences.storage.backend", "项目库后端", "Library storage backend"), backend),
+                Field(T("preferences.storage.pg_url", "PostgreSQL 地址", "PostgreSQL address"), bookmark),
+                new TextBlock { TextWrapping = Avalonia.Media.TextWrapping.Wrap, Text = Local(
+                    "下次启动时使用。可留空，或仅保存不含密码的地址。连接时再输入密码。",
+                    "Applies at next launch. Optionally save an address without a password. Enter the password when connecting.") },
                 Field(T("preferences.transition.default", "默认转场时长（秒）", "Default transition length in seconds"), transition),
                 Field(T("preferences.snapshot.interval", "项目库快照间隔（秒）", "Library snapshot interval in seconds"), snapshot),
                 new TextBlock { TextWrapping = Avalonia.Media.TextWrapping.Wrap, Text = Local(
@@ -145,7 +155,7 @@ internal sealed partial class Workspace
                     WindowBackend.SdrOnly ? preferences.DisplayBits : depth.SelectedIndex == 1 ? 8 : 10,
                     previewProxy.IsChecked == true, cacheRoot.Text ?? "", Read(snapshot),
                     transition.Value ?? throw new ArgumentException(Labels.NoData),
-                    useIcc.IsChecked == true, iccPath.Text ?? "");
+                    useIcc.IsChecked == true, iccPath.Text ?? "", backend.SelectedIndex == 1, bookmark.Text ?? "");
                 if (canMap && next.UseDisplayProfile && next.DisplayProfilePath.Length != 0 &&
                     (next.DisplayProfilePath != preferences.DisplayProfilePath || !preferences.UseDisplayProfile))
                     Quercus.DisplayProfile.Open(next.DisplayProfilePath).Dispose();

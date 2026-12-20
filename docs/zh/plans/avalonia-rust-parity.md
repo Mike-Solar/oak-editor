@@ -33,7 +33,7 @@
 | UseProxyMedia、ProxySettings | 全局预览开关与逐素材代理状态独立。已用不同颜色的原片和代理验证两个查看器，支持批量开关和设置生成参数。代理和序列缓存优先使用项目路径，其次为全局缓存目录。 |
 | SyncBySourceTime、SyncByWaveform、SyncByWaveformSpeed | 片段右键菜单。波形步长 50 毫秒，普通搜索最多分析开头 12 分钟，变速搜索最多分析开头 60 秒。低置信度、超出片源和会导致重叠的匹配不应用。 |
 | MulticamSwitch1 至 MulticamSwitch9、MulticamSwitchNoSplit1 至 MulticamSwitchNoSplit9 | 多机位面板或时间轴选中多机位片段后使用数字键。Ctrl 加数字键只切换机位。 |
-| Preferences、ActionSearch、Feedback、BugReport、About | 有设置、命令搜索、反馈、报告问题和关于。可重绑定 99 个有默认键的动作和 65 个 Rust 无默认键动作，使用 Rust 的 shortcuts 格式，支持导入导出。可枚举、刷新、选择和保存输入输出设备，输出设备缺失时回退到系统默认。启动更新检查使用 Rust 版的版本比较规则，可在常规设置关闭。Wayland 预览可选择 10 位自动输出或 8 位 SDR，重启生效。桌面后端仅有 8 位 SDR。X11 和未开启 ACM 的 Windows 支持按屏幕读取 ICC 或手动选取配置文件。Wayland、XWayland、macOS 和开启 ACM 的 Windows 交给系统管理显示色彩，macOS 暂不支持手动接管。存储后端偏好仍需补齐。 |
+| Preferences、ActionSearch、Feedback、BugReport、About | 有设置、命令搜索、反馈、报告问题和关于。可重绑定 99 个有默认键的动作和 65 个 Rust 无默认键动作，使用 Rust 的 shortcuts 格式，支持导入导出。可枚举、刷新、选择和保存输入输出设备，输出设备缺失时回退到系统默认。启动更新检查使用 Rust 版的版本比较规则，可在常规设置关闭。Wayland 预览可选择 10 位自动输出或 8 位 SDR，重启生效。桌面后端仅有 8 位 SDR。X11 和未开启 ACM 的 Windows 支持按屏幕读取 ICC 或手动选取配置文件。Wayland、XWayland、macOS 和开启 ACM 的 Windows 交给系统管理显示色彩，macOS 暂不支持手动接管。可选择启动时恢复 SQLite 库或打开 PostgreSQL 连接框，仅允许保存无密码地址。 |
 
 ## 命令之外的验收
 

@@ -69,6 +69,45 @@ public class PostgresLibraryTests
         Assert.Equal("address", ex.ParamName);
     }
 
+    [Theory]
+    [InlineData("postgres://u:secret@host/db")]
+    [InlineData("postgres://u%3Asecret@host/db")]
+    [InlineData("postgres://u:@host/db")]
+    [InlineData("postgres://u@host/db?password=secret")]
+    public void RejectSecretsBeforeSaving(string address)
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        try
+        {
+            var file = Path.Combine(directory.FullName, "settings.json");
+            var settings = new EditorPreferences(StartWithPostgres: true, PostgresBookmark: "postgres://u@host/db");
+            settings.Save(file);
+            Assert.Throws<ArgumentException>(() => (settings with { PostgresBookmark = address }).Save(file));
+            Assert.Equal(settings, EditorPreferences.Read(file));
+            Assert.DoesNotContain("secret", File.ReadAllText(file));
+        }
+        finally { directory.Delete(true); }
+    }
+
+    [Fact]
+    public void SessionPasswordIsEscapedExactlyOnce()
+    {
+        const string location = "postgres://user@[::1]/db";
+        var connection = PostgresLibrary.WithPassword(location, ":@/%?#");
+        Assert.Equal("[::1]:5432/db", connection.Destination);
+        Assert.Equal("localhost:5432/db", PostgresLibrary.Parse("postgres://u:p%40ss@localhost/db").Destination);
+        using var target = new LibraryTarget(connection);
+        using var buffer = new MemoryStream();
+        using var writer = new BinaryWriter(buffer);
+        target.WriteLocation(writer);
+        buffer.Position = 0;
+        using var reader = new BinaryReader(buffer);
+        Assert.Equal("quercusdb+pg://user:%3A%40%2F%25%3F%23@[::1]:5432/db?sslmode=verify-full", reader.ReadString());
+        Assert.Equal("PostgreSQL", PostgresLibrary.WithPassword(location, "").ToString());
+        Assert.Throws<ArgumentException>(() => PostgresLibrary.WithPassword("postgres://host/db", "secret"));
+        Assert.Throws<ArgumentException>(() => PostgresLibrary.WithPassword("postgres://host/db@name", "secret"));
+    }
+
     [Fact]
     public void ErrorsHidePasswordsAndQueryFields()
     {
