@@ -31,6 +31,8 @@ public sealed class EffectGraph
     public IReadOnlyList<ulong> Chain { get; }
     public bool Locked { get; }
     public IReadOnlyList<ulong> Effects { get; }
+    // Disconnected nodes and side branches remain editable, but have no stack index.
+    public IReadOnlyList<ulong> OffStack { get; }
     internal int SourceOffset { get; }
 
     internal EffectGraph(EditorSession owner, ulong sequence, ulong clip, long revision, bool locked,
@@ -52,6 +54,9 @@ public sealed class EffectGraph
         int source = Array.FindLastIndex(stack, generators.Contains);
         SourceOffset = source + 1;
         Effects = Array.AsReadOnly(stack[SourceOffset..]);
+        var connected = chain.ToHashSet();
+        OffStack = Array.AsReadOnly(nodes.Where(n => n.Role == GraphRole.Effect && !n.Protected &&
+            !connected.Contains(n.Id) && !generators.Contains(n.Id)).Select(n => n.Id).ToArray());
     }
 
     internal void Validate(EditorSession editor)
@@ -207,7 +212,9 @@ public sealed unsafe partial class EditorSession
     public void ChangeEffect(EffectGraph graph, ulong id, EditOperation op, int index = 0, bool enabled = true)
     {
         graph.Validate(this);
-        if (!graph.Effects.Contains(id)) throw new ArgumentException("Effect outside stack", nameof(id));
+        if (!graph.Effects.Contains(id) && !(op == EditOperation.EffectSetEnabled && graph.OffStack.Contains(id)
+            && graph.Nodes.Single(n => n.Id == id).CanStack))
+            throw new ArgumentException("Effect outside stack", nameof(id));
         if (op == EditOperation.EffectSetEnabled)
             RunEdit(op, new() { a = id, enabled = enabled ? (byte)1 : (byte)0 }, "");
         else if (op == EditOperation.EffectRemove)

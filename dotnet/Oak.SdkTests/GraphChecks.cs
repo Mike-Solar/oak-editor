@@ -119,6 +119,16 @@ internal static class GraphChecks
             throw new Exception("Edge deletion changed nodes");
         try { editor.Disconnect(graph,edge); throw new Exception("Stale graph"); }
         catch (InvalidOperationException) {}
+        if (!cut.OffStack.Contains(effect)) throw new Exception("Detached node not editable");
+        try { editor.ChangeEffect(cut, effect, EditOperation.EffectRemove); throw new Exception("Stack removal of detached effect"); }
+        catch (ArgumentException) {}
+        editor.ChangeEffect(cut, effect, EditOperation.EffectSetEnabled, enabled: false);
+        if (Read().Nodes.Single(n => n.Id == effect).Enabled) throw new Exception("Detached bypass");
+        EditHistory.Undo();
+        if (!Read().Nodes.Single(n => n.Id == effect).Enabled) throw new Exception("Detached bypass undo");
+        editor.SetParameter(Read(), effect, alpha.Id, alpha.Element, "0.625");
+        cut = Read();
+        if (Opacity().Value != "0.625" || cut.Edges.Contains(edge)) throw new Exception("Detached edit reconnected graph");
         var dir = Directory.CreateTempSubdirectory();
         try
         {
@@ -129,12 +139,12 @@ internal static class GraphChecks
             var restoredClip = restored.Tracks(sequence).Single(t=>t.Media==TrackMedia.Video && t.Blocks.Count>0).Blocks[0].Id;
             var reopened = restored.Graph(sequence,restoredClip);
             if (reopened.Nodes.Count != cut.Nodes.Count || reopened.Edges.Count != cut.Edges.Count ||
-                reopened.Effects.Count != 0 || !reopened.Nodes.Any(n=>n.Type.EndsWith(".opacity")))
+                reopened.Effects.Count != 0 || restored.Parameters(reopened, reopened.OffStack.Single()).Single(p => p.Id == "opacity_in").Value != "0.625")
                 throw new Exception("Disconnected nodes not persisted");
         }
         finally { dir.Delete(true); }
         editor.Connect(cut,edge.From,edge.To,edge.Input);
-        if (!Read().Edges.Contains(edge)) throw new Exception("Reconnect failed");
+        if (!Read().Edges.Contains(edge) || Read().OffStack.Contains(effect) || Opacity().Value != "0.625") throw new Exception("Reconnect failed");
         editor.Connect(Read(), source, clip, edge.Input);
         if (Read().Edges.Contains(edge) || !Read().Nodes.Any(n => n.Id == effect)) throw new Exception("Replace input");
         EditHistory.Undo();

@@ -86,6 +86,18 @@ internal sealed partial class Workspace
         var add = ActionButton("+ " + Labels.AddEffect, () => left.Select(3));
         add.IsEnabled = !view.Locked;
         effectStack.Children.Add(add);
+        if (view.OffStack.Count > 0)
+        {
+            effectStack.Children.Add(new Separator());
+            effectStack.Children.Add(new TextBlock { Text = Labels.OffStack, FontWeight = FontWeight.Bold });
+            foreach (ulong id in view.OffStack)
+            {
+                var node = nodes[id];
+                effectStack.Children.Add(new TextBlock { Text = $"{node.Label}  #{id}" });
+                if (node.CanStack) effectStack.Children.Add(EffectActions(view, node));
+                AddParameters(view, node);
+            }
+        }
         DrawGraph(view, nodes);
     }
 
@@ -97,10 +109,14 @@ internal sealed partial class Workspace
             var b = ActionButton(glyph, () => Change(() =>
                 document.ChangeEffect(view, node.Id, op, destination, !node.Enabled)), hint);
             Avalonia.Automation.AutomationProperties.SetName(b, hint);
-            b.IsEnabled = !view.Locked && destination >= 0 && destination < view.Effects.Count;
+            b.IsEnabled = !view.Locked && (op == EditOperation.EffectSetEnabled ||
+                (destination >= 0 && destination < view.Effects.Count));
             b.Padding = new Thickness(8, 2);
             return b;
         }
+        if (index < 0)
+            return Row(Action(node.Enabled ? "●" : "○", node.Enabled ? Labels.Bypass : Labels.Activate,
+                EditOperation.EffectSetEnabled));
         var row = Row(Action(node.Enabled ? "●" : "○", node.Enabled ? Labels.Bypass : Labels.Activate, EditOperation.EffectSetEnabled),
             Action("↑", Labels.Earlier, EditOperation.EffectMove, index - 1),
             Action("↓", Labels.Later, EditOperation.EffectMove, index + 1),

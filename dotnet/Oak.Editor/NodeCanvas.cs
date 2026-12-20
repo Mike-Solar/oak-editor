@@ -34,9 +34,10 @@ internal sealed partial class Workspace
             }, x, top);
             var name = new TextBlock { Text = node.Label, Width = width - 28, TextTrimming = TextTrimming.CharacterEllipsis };
             ToolTip.SetTip(name, node.Type);
-            if (view.Effects.Contains(node.Id) || parameterTargets.ContainsKey(node.Id))
+            if (parameterTargets.ContainsKey(node.Id))
             {
                 var jump = ActionButton(node.Label + "  ↗", () => JumpToParameters(node.Id), Labels.EditParameters);
+                jump.Tag = ("parameters", node.Id);
                 jump.MaxWidth = width - 16;
                 jump.Height = 26;
                 jump.Padding = new Thickness(4, 0);
@@ -76,7 +77,8 @@ internal sealed partial class Workspace
                 inputs[(node.Id, socket.Id)] = new(x, y + 14);
                 Place(port, x, y);
             }
-            if (view.Effects.Contains(node.Id)) Place(EffectActions(view, node), x + 10, top + height - 40);
+            if (view.Effects.Contains(node.Id) || (node.CanStack && view.OffStack.Contains(node.Id)))
+                Place(EffectActions(view, node), x + 10, top + height - 40);
         }
         int routed = 0;
         foreach (var edge in view.Edges)

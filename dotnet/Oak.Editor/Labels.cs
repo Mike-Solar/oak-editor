@@ -52,6 +52,7 @@ internal static class Labels
     public static string SetKey => Chinese ? "写入关键帧" : "Set keyframe";
     public static string DeleteKey => Chinese ? "删除关键帧" : "Remove keyframe";
     public static string[] Curves => Chinese ? ["保持", "线性", "贝塞尔"] : ["Hold", "Linear", "Bezier"];
+    public static string OffStack => Chinese ? "主效果栈外的节点" : "Nodes outside the main stack";
     public static string VideoEffects => Chinese ? "视频效果" : "Video effects";
     public static string AudioEffects => Chinese ? "音频效果" : "Audio effects";
     public static string AudioName(string id)

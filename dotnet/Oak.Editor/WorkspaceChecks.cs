@@ -525,8 +525,22 @@ internal sealed partial class Workspace
         Button Port(object tag) => nodeCanvas.Children.OfType<Button>().Single(b => Equals(b.Tag, tag));
         await Step("wire-cut", Port(wire), new(12, 12), () => !graph!.Edges.Contains(wire));
         if (!graph.Nodes.Select(n => n.Id).Order().SequenceEqual(ids)) throw new Exception("Lost detached nodes");
+        if (!graph.OffStack.Contains(edited) || !effectStack.Children.OfType<TextBlock>().Any(t => t.Text == Labels.OffStack))
+            throw new Exception("Detached inspector");
+        this.right.Select(1);
+        Click(Port(("parameters", edited)));
+        UpdateLayout();
+        await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+        if (parameterTargets[edited] is not TextBox box || !box.IsFocused || !box.IsEffectivelyVisible)
+            throw new Exception("Detached parameter jump");
+        box.Text = "0.65";
+        Click(((StackPanel)box.Parent!).Children.OfType<Button>().Single());
+        UpdateLayout();
+        if (Opacity().Value != "0.65" || graph.Edges.Contains(wire))
+            throw new Exception("Detached inspector edit");
         await Step("wire-output", Port(wire.From), new(12, 12), () => outputNode == wire.From);
         await Step("wire-input", Port((wire.To, wire.Input)), new(12, 12), () => graph!.Edges.Contains(wire));
+        if (graph.OffStack.Contains(edited) || Opacity().Value != "0.65") throw new Exception("Reconnect lost parameter");
         await Step("wire-undo", graphScroll, new(20, 20), () => !graph!.Edges.Contains(wire));
         Console.WriteLine("WAYLAND_INPUT_OK");
     }
