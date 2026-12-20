@@ -41,9 +41,10 @@ public sealed record OakPaths(string Home, string Config, string Data, string St
             var path = env("XDG_" + key + "_HOME");
             return Path.IsPathFullyQualified(path ?? "") ? path! : Path.Combine(home, fallback);
         }
+        var data = Root("DATA", Path.Combine(".local", "share"));
         return new(home, Path.Combine(Root("CONFIG", ".config"), "oak"),
-            Path.Combine(Root("DATA", ".local/share"), "oak"), Path.Combine(Root("STATE", ".local/state"), "oak"),
-            Path.Combine(Root("CACHE", ".cache"), "oak"), Path.Combine(Root("DATA", ".local/share"), "oak-nativeaot"));
+            Path.Combine(data, "oak"), Path.Combine(Root("STATE", Path.Combine(".local", "state")), "oak"),
+            Path.Combine(Root("CACHE", ".cache"), "oak"), Path.Combine(data, "oak-nativeaot"));
     }
 
     /// <summary>

@@ -18,6 +18,9 @@ public sealed class StorageTests : IDisposable
         Assert.Equal(Path.Combine(root.FullName, ".cache", "oak"), paths.Cache);
         Assert.Equal(Path.Combine(root.FullName, ".config", "oak"), paths.Config);
         Assert.Equal(Path.Combine(root.FullName, ".local", "state", "oak"), paths.State);
+        var defaults = OakPaths.Unix(root.FullName, _ => null);
+        Assert.Equal(Path.Combine(root.FullName, ".local", "share", "oak"), defaults.Data);
+        Assert.Equal(Path.Combine(root.FullName, ".local", "share", "oak-nativeaot"), defaults.Preview);
     }
 
     [Fact]
