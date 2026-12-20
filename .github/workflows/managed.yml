@@ -66,7 +66,11 @@ jobs:
           dotnet-version: '10.0.114'
       - name: Publish native desktop editor
         working-directory: dotnet
-        run: dotnet publish Oak.Desktop -c Release -r ${{ matrix.rid }} -o artifacts/desktop -p:RestoreLockedMode=true -p:PublishAotUsingRuntimePack=true
+        shell: bash
+        run: |
+          echo '{"sdk":{"version":"10.0.114","rollForward":"disable"}}' > global.json
+          dotnet --version
+          dotnet publish Oak.Desktop -c Release -p:RuntimeIdentifier=${{ matrix.rid }} -o artifacts/desktop -p:RestoreLockedMode=true -p:PublishAotUsingRuntimePack=true
       - uses: actions/checkout@v7
         with:
           repository: OakVideoEditorCommunity/quercus-engine
