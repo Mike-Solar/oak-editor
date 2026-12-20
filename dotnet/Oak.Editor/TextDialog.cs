@@ -91,10 +91,10 @@ internal sealed partial class Workspace
         var revision = document.Revision;
         var tracks = document.ReadCaptions(seq.Id).Tracks.Where(t => !t.Locked).ToArray();
         var target = new ComboBox { ItemsSource = tracks.Select(t => $"{t.Name} ({t.Language})")
-            .Prepend(Labels.AddCaptionTrack).ToArray(), SelectedIndex = 0 };
+            .Prepend(Labels.NewCaptionLane).ToArray(), SelectedIndex = 0 };
         var language = new TextBox { Text = "und", Width = 100 };
         target.SelectionChanged += (_, _) => language.IsEnabled = target.SelectedIndex == 0;
-        var dialog = new Window { Title = Local("文字转字幕", "Convert text to captions"),
+        var dialog = new Window { Title = Labels.ConvertTitles,
             Width = 480, Height = 325, WindowStartupLocation = WindowStartupLocation.CenterOwner };
         var error = new TextBlock { Foreground = Brushes.OrangeRed, TextWrapping = TextWrapping.Wrap };
         var apply = new Button { Content = Labels.Apply };
@@ -118,7 +118,7 @@ internal sealed partial class Workspace
                 new TextBlock { TextWrapping = TextWrapping.Wrap, Text = Local(
                     $"已选 {ids.Length} 个片段。仅支持可见且未锁定轨道上的无特效静态文字。原片段会停用，字幕保留文字和时间，不保留原样式。",
                     $"{ids.Length} selected. Use static text without effects on visible unlocked tracks. Originals will be disabled. Captions keep text and timing but lose styling.") },
-                target, Field(Local("语言", "Language"), language), error, Row(apply, cancel)
+                target, Field(Labels.CaptionLanguage, language), error, Row(apply, cancel)
             } } };
         _ = dialog.ShowDialog(this);
     }

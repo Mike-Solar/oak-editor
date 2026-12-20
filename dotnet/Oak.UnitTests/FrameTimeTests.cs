@@ -4,6 +4,26 @@ using Xunit;
 
 public class FrameTimeTests
 {
+    [Theory]
+    [InlineData(" 2 ", 2)]
+    [InlineData(" 200 % ", 2)]
+    [InlineData("0,5", .5)]
+    [InlineData("0.75", .75)]
+    [InlineData("12,5%", .125)]
+    public void ClipSpeedUsesMultipliersOrPercentages(string input, double expected) =>
+        Assert.Equal(expected, FrameTime.ParseSpeed(input, System.Globalization.CultureInfo.GetCultureInfo("de-DE")));
+
+    [Theory]
+    [InlineData("0")]
+    [InlineData("-0.1")]
+    [InlineData("1e-7%")]
+    [InlineData("NaN")]
+    [InlineData("1e309")]
+    [InlineData("100%%")]
+    [InlineData("1,500")]
+    public void RejectInvalidClipSpeeds(string input) =>
+        Assert.ThrowsAny<Exception>(() => FrameTime.ParseSpeed(input, System.Globalization.CultureInfo.InvariantCulture));
+
     [Fact]
     public void SourceMarksMapBothBoundariesToSequenceTicks()
     {

@@ -104,8 +104,8 @@ internal sealed partial class Workspace
 
     private void RenameClip() => AskValue(Local("重命名", "Rename"), "", s => RunClip(EditOperation.RenameBlocks, s));
 
-    private void EditSpeed() => AskValue(Local("速度倍数", "Speed multiplier"), "1",
-        s => RunClip(EditOperation.SetClipsSpeed, speed: double.Parse(s, NumberStyles.Float, CultureInfo.CurrentCulture)));
+    private void EditSpeed() => AskValue(Labels.SpeedTitle, "1",
+        s => RunClip(EditOperation.SetClipsSpeed, speed: FrameTime.ParseSpeed(s, CultureInfo.CurrentCulture)));
 
     private void CopySelection(bool cut)
     {

@@ -11,9 +11,9 @@
 | NewProject、OpenProject、OpenFromLibrary、ProjectManager、NewSequence、NewFolder | 文件菜单和启动页。项目使用独立进程，库以 SQLite 快照打开。新工程直接写库、项目锁和多用户协作尚未对等。 |
 | SaveProject、SaveProjectAs、ClearOpenRecent、CloseProject、Exit、Revert | 可保存新副本、继续保存该副本、清空最近项目、关闭窗口。尚缺从磁盘还原当前项目，以及关闭后在原窗口返回项目管理器。 |
 | Import、ImportSubtitles、ExportSubtitles、Export、ProjectProperties | 可导入素材和字幕、导出视频、音频、字幕、OTIO 和 FCPXML。时间线交换仅覆盖基础剪辑。 |
-| CaptionTracks、ConvertText、SubtitleProperties | 有字幕面板和轨道样式。可将选中的无特效静态文字批量转到新建或已有字幕轨，原片段停用，可撤销。字幕导入到已有轨、按播放头偏移仍需补齐。 |
+| CaptionTracks、ConvertText、SubtitleProperties | 有字幕面板和轨道样式。可将选中的无特效静态文字批量转到新建或已有字幕轨，原片段停用，可撤销。字幕导入支持选择已有轨或新建轨、按播放头偏移、预览目标轨和重叠分轨。 |
 | Undo、Redo、Cut、Copy、Paste、PasteInsert、Duplicate、Rename、Delete、RippleDelete | 编辑菜单和键盘操作。联动音视频剪辑作为一次历史操作。 |
-| SplitAtPlayhead、SpeedDuration、DefaultTransition、LinkUnlink、EnableDisable、Nest | 已接入。速度控制仍缺按时长反推速度的独立输入。 |
+| SplitAtPlayhead、SpeedDuration、DefaultTransition、LinkUnlink、EnableDisable、Nest | 已接入。Ctrl+R 与 Rust 一样接受倍数或百分比，两版均无按时长反推速度的独立输入。 |
 | SelectAll、DeselectAll、SelectAfterPlayhead、Insert、Overwrite | 时间轴和素材区按焦点选择，逗号与句号使用素材入出点。会拆散联动片段的覆盖会被拒绝。 |
 | RippleToIn、RippleToOut、EditToIn、EditToOut、MoveInToPlayhead、MoveOutToPlayhead、NudgeLeft、NudgeRight | 支持波纹、滚动、普通修剪和逐帧微移。同一轨道有多个相互影响的切点时拒绝批量滚动。 |
 | SetInPoint、SetOutPoint、ResetIn、ResetOut、ClearInOut、DeleteInOut、RippleDeleteInOut、Marker、RemoveMarker、SetWorkArea、ClearWorkArea | 已接入。素材范围与序列工作区独立。 |

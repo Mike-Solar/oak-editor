@@ -21,7 +21,25 @@ internal static class CaptionChecks
             if (preview.Document.Tracks.Count != 3 || preview.Document.Tracks[2].Cues.Single() is not
                 { Start: 0, End: 30, Text: "B Bottom" } || (preview.Warnings.Length == 0) != (ext == "srt"))
                 throw new Exception($"Bad {ext} preview");
+            var raw = System.Text.Encoding.UTF8.GetBytes(text);
+            var inserted = pair.PreviewSubtitles(raw, ext, format.FrameRate, 0, "und", 15).Document;
+            if (inserted.Tracks.Count != 2 || inserted.Tracks[0].Cues[1].Start != 15 ||
+                inserted.Tracks[0].Language != "zh-Hans") throw new Exception("Existing caption track import");
+            var spill = pair.PreviewSubtitles(raw, ext, format.FrameRate, 0).Document;
+            if (spill.Tracks[2].Language != "zh-Hans") throw new Exception("Caption overflow language");
+            foreach (var (index, tag, offset) in new[] { (-1, "bad_tag", 0L), (3, "und", 0L), (0, "und", long.MaxValue) })
+            {
+                try { pair.PreviewSubtitles(raw, ext, format.FrameRate, index, tag, offset); throw new Exception("Invalid import"); }
+                catch (InvalidDataException) { }
+            }
         }
+        var full = empty;
+        for (int i = 0; i < 256; i++) full = full.AddTrack($"S{i + 1}");
+        byte[] single = "1\n00:00:00,000 --> 00:00:01,000\nOne\n"u8.ToArray();
+        try { full.PreviewSubtitles(single, "srt", format.FrameRate); throw new Exception("Track limit"); }
+        catch (InvalidDataException) { }
+        if (full.PreviewSubtitles(single, "srt", format.FrameRate, 255).Document.Tracks[255].Cues.Single().Text != "One")
+            throw new Exception("Existing target at track limit");
         try { empty.PreviewSubtitles([255], "vtt", format.FrameRate); throw new Exception("Invalid UTF-8"); }
         catch (InvalidDataException) { }
         try { pair.SerializeSubtitles(2, "srt", format); throw new Exception("Invalid track"); }

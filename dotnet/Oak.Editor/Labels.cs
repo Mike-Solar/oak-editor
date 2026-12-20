@@ -120,6 +120,13 @@ internal static class Labels
     public static string DisconnectFirst => Translate("avalonia.DisconnectFirst", Chinese ? "请先断开所有连线" : "Disconnect all ports first");
     public static string ConnectHint => Translate("avalonia.ConnectHint", Chinese ? "从输出拖到输入，点 × 断开。" : "Drag output to input. Click × to disconnect.");
     public static string Captions => Translate("captions.panel", Chinese ? "字幕" : "Captions");
+    public static string SpeedTitle => Translate("timeline.speed.title", Chinese ? "速度倍数或百分比" : "Speed multiplier or percentage");
+    public static string ConvertTitles => Translate("captions.convert", Chinese ? "文字转字幕" : "Convert text to captions");
+    public static string CaptionLanguage => Translate("captions.language", Chinese ? "语言标签" : "Language tag");
+    public static string NewCaptionLane => Translate("captions.new", AddCaptionTrack);
+    public static string CaptionOffset => Translate("captions.playhead", Chinese ? "叠加播放头偏移" : "Add playhead offset");
+    public static string CueLabel => Translate("captions.cue", Chinese ? "字幕" : "Cue");
+    public static string SpillLabel => Translate("captions.spill", Chinese ? "重叠需额外增加的轨道" : "Additional tracks for overlaps");
     public static string ImportCaptions => Translate("menu.file.import_subtitles", Chinese ? "导入字幕" : "Import subtitles");
     public static string ExportCaptions => Translate("avalonia.ExportCaptions", Chinese ? "导出此轨字幕" : "Export subtitle track");
     public static string SubtitleExport => Translate("avalonia.SubtitleExport", Chinese ? "另存为新的 SRT、VTT 或 ASS 文件" : "Save to a new SRT, VTT or ASS file");

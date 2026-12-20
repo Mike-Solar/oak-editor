@@ -1,9 +1,25 @@
+using System.Globalization;
 using Quercus;
 
 namespace Oak.Application;
 
 public static class FrameTime
 {
+    /// <summary>Rust accepts both multipliers and percentages. Accept a local
+    /// decimal separator too, but never interpret a decimal as a thousands group.</summary>
+    public static double ParseSpeed(string text, CultureInfo culture)
+    {
+        var number = text.AsSpan().Trim();
+        bool percent = number.EndsWith("%", StringComparison.Ordinal);
+        if (percent) number = number[..^1].TrimEnd();
+        if (!double.TryParse(number, NumberStyles.Float, culture, out var value) &&
+            !double.TryParse(number, NumberStyles.Float, CultureInfo.InvariantCulture, out value))
+            throw new FormatException("Expected a multiplier or percentage");
+        if (percent) value /= 100;
+        if (!double.IsFinite(value) || value <= 1e-9) throw new ArgumentOutOfRangeException(nameof(text));
+        return value;
+    }
+
     // Container ticks may be coarser than a frame boundary. Round at the
     // original video rate first, then cover that duration on the target grid.
     public static Rational SourceLength(Rational duration, Rational nativeRate)

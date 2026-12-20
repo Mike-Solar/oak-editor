@@ -741,8 +741,8 @@ internal static unsafe partial class Native
     internal static partial int editor_legacy_text_v1(SessionHandle session, ulong sequence, ulong clip, byte* buf, nuint buf_len);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_editor_convert_text_v1")]
     internal static partial byte editor_convert_text_v1(SessionHandle session, ulong sequence, byte* old, nuint old_len, byte* new_doc, nuint new_len, byte* selection, nuint selection_len);
-    [LibraryImport("quercus_engine", EntryPoint = "quercus_editor_preview_subtitles_v1")]
-    internal static partial int editor_preview_subtitles_v1(byte* doc, nuint doc_len, byte* data, nuint data_len, byte* ext, nuint ext_len, int tb_num, int tb_den, byte* buf, nuint buf_len);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_editor_preview_subtitles_v2")]
+    internal static partial int editor_preview_subtitles_v2(byte* doc, nuint doc_len, byte* data, nuint data_len, byte* ext, nuint ext_len, int tb_num, int tb_den, int track_index, byte* language, nuint language_len, long offset, byte* buf, nuint buf_len);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_editor_serialize_subtitles_v1")]
     internal static partial int editor_serialize_subtitles_v1(byte* doc, nuint doc_len, nuint track_index, byte* ext, nuint ext_len, int tb_num, int tb_den, uint width, uint height, byte* buf, nuint buf_len);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_editor_text_has_caption_design")]

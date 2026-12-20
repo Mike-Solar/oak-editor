@@ -1149,7 +1149,7 @@ internal sealed partial class Workspace
         foreach (var (key, modifiers, caption) in new[]
             {
                 (Key.F2, KeyModifiers.None, Local("重命名", "Rename")),
-                (Key.R, KeyModifiers.Control, Local("速度倍数", "Speed multiplier"))
+                (Key.R, KeyModifiers.Control, Labels.SpeedTitle)
             })
         {
             if (!split.Focus()) throw new Exception("Missing shortcut focus");
@@ -1157,7 +1157,23 @@ internal sealed partial class Workspace
             SendKey(split, key, modifiers);
             var dialog = OwnedWindows.Single(w => w.Title == caption);
             if (!dialog.IsVisible || dialog.Content is not StackPanel) throw new Exception($"Shortcut {key}");
-            dialog.Close();
+            if (key == Key.R)
+            {
+                dialog.UpdateLayout();
+                var value = dialog.GetVisualDescendants().OfType<TextBox>().Single(t => t.Text == "1");
+                var applySpeed = dialog.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content, Labels.Apply));
+                var originalRevision = document.Revision;
+                value.Text = "0%";
+                Click(applySpeed);
+                if (!dialog.IsVisible || document.Revision != originalRevision) throw new Exception("Invalid clip speed");
+                value.Text = "50%";
+                Click(applySpeed);
+                if (dialog.IsVisible || First(audio).Blocks.Single(b => b.IsClip).Audio?.Speed != .5)
+                    throw new Exception($"Apply clip speed {status.Text}");
+                Click(undo);
+                if (First(audio).Blocks.Single(b => b.IsClip).Audio?.Speed != 1) throw new Exception("Undo speed");
+            }
+            else dialog.Close();
             await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
         }
         var noCaptions = document.ReadCaptions(seq.Id);
@@ -1520,7 +1536,7 @@ internal sealed partial class Workspace
         timeline.SelectClips(true);
         ConvertTitleDialog();
         await Task.Delay(40);
-        var transfer = TextWindow(Local("文字转字幕", "Convert text to captions"));
+        var transfer = TextWindow(Labels.ConvertTitles);
         var tag = transfer.GetVisualDescendants().OfType<TextBox>().Single(t => t.Text == "und");
         var unchanged = document.Revision;
         tag.Text = "bad_tag";
@@ -1700,13 +1716,45 @@ internal sealed partial class Workspace
         try
         {
             string path = Path.Combine(directory.FullName, "字幕.vtt");
-            async Task Transfer(Control button, bool cancel = false)
+            async Task Transfer(Control button, bool cancel = false, int? destination = null)
             {
                 chooseFile = _ => Task.FromResult<string?>(path);
                 if (button is MenuItem command)
                     command.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(MenuItem.ClickEvent));
                 else Click((Button)button);
                 if (cancel) copying!.Cancel();
+                if (destination is int target)
+                {
+                    for (int i = 0; picking && i < 500 && !OwnedWindows.Any(w => w.Title == Labels.ImportCaptions); i++)
+                        await Task.Delay(10);
+                    var dialog = TextWindow(Labels.ImportCaptions);
+                    var apply = SubmitText(dialog, Labels.Apply);
+                    if (target < 0)
+                    {
+                        if (target == -2)
+                        {
+                            await Task.Delay(350);
+                            if (apply.IsEnabled) throw new Exception("Invalid file accepted");
+                        }
+                        Click(SubmitText(dialog, Labels.Discard));
+                    }
+                    else
+                    {
+                        var tag = dialog.GetVisualDescendants().OfType<TextBox>().Single(t => t.Text == "und");
+                        tag.Text = "bad_tag";
+                        await Task.Delay(250);
+                        if (apply.IsEnabled) throw new Exception("Invalid import language");
+                        tag.Text = "fr";
+                        dialog.GetVisualDescendants().OfType<ComboBox>().Single().SelectedIndex = target;
+                        dialog.GetVisualDescendants().OfType<CheckBox>().Single().IsChecked = target > 0;
+                        for (int i = 0; !apply.IsEnabled && i < 500; i++) await Task.Delay(10);
+                        if (!apply.IsEnabled || tag.IsEnabled != (target == 0)) throw new Exception("Subtitle preview");
+                        var rows = dialog.GetVisualDescendants().OfType<ListBox>().Single();
+                        if (rows.Items.Count != 1 || !rows.Items[0]!.ToString()!.StartsWith(target == 0 ? "S3 " : "S1 "))
+                            throw new Exception("Missing subtitle placement preview");
+                        Click(apply);
+                    }
+                }
                 for (int i = 0; picking && i < 500; i++) await Task.Delay(10);
                 if (picking) throw new TimeoutException();
                 UpdateLayout();
@@ -1721,15 +1769,25 @@ internal sealed partial class Workspace
             await Transfer(importCaptions, cancel: true);
             if (captionRows.Children.Count != 2 || status.Text != Labels.Cancelled)
                 throw new Exception("Import committed after cancellation");
-            await Transfer(((MenuItem)menu.Items[0]!).Items.OfType<MenuItem>().Single(x => Equals(x.Header, Labels.ImportCaptions)));
-            if (captionRows.Children.Count != 3 || Track(2).Cues.Single().Text != original.Text ||
+            long unchangedImport = document.Revision;
+            await Transfer(importCaptions, destination: -1);
+            if (document.Revision != unchangedImport || status.Text != Labels.Cancelled) throw new Exception("Import dialog cancel");
+            await Transfer(((MenuItem)menu.Items[0]!).Items.OfType<MenuItem>().Single(x => Equals(x.Header, Labels.ImportCaptions)), destination: 0);
+            if (captionRows.Children.Count != 3 || Track(2).Language != "fr" || Track(2).Cues.Single().Text != original.Text ||
                 status.Text?.Contains("WebVTT") != true) throw new Exception($"Import failed {status.Text}");
             Click(undo);
             if (captionRows.Children.Count != 2) throw new Exception("Import undo");
+            File.WriteAllText(path, "WEBVTT\n\n00:00:10.000 --> 00:00:11.000\nLater\n");
+            sequenceViewer.Seek(5);
+            await Transfer(importCaptions, destination: 1);
+            if (captionRows.Children.Count != 2 || Track(0).Cues.Last().Text != "Later" ||
+                Track(0).Cues.Last().Start != (long)Math.Round(10.0 * selected!.Value.FrameRate.Numerator /
+                    selected.Value.FrameRate.Denominator) + 5) throw new Exception($"Import offset {status.Text}");
+            Click(undo);
             File.WriteAllText(path, "invalid");
             await Transfer(Find(0, Labels.ExportCaptions));
             if (File.ReadAllText(path) != "invalid") throw new Exception("Overwritten");
-            await Transfer(importCaptions);
+            await Transfer(importCaptions, destination: -2);
             if (captionRows.Children.Count != 2) throw new Exception("Invalid subtitle accepted");
             string project = Path.Combine(directory.FullName, "字幕.ove");
             document.SaveCopy(project);

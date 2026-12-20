@@ -245,13 +245,14 @@ internal sealed partial class Workspace
     {
         using var cancel = new CancellationTokenSource(TimeSpan.FromMinutes(2));
         copying = cancel;
-        try { await TransferCaptions(path, trackId, cancel.Token); }
+        try { await TransferCaptions(path, trackId, cancel); }
         catch (OperationCanceledException) { status.Text = Labels.Cancelled; }
         finally { copying = null; }
     }
 
-    private async Task TransferCaptions(string path, Guid? trackId, CancellationToken cancellation)
+    private async Task TransferCaptions(string path, Guid? trackId, CancellationTokenSource request)
     {
+        var cancellation = request.Token;
         var seq = selected ?? throw new InvalidOperationException(Labels.Select);
         var before = document.ReadCaptions(seq.Id);
         var extension = SubtitleFiles.Extension(path);
@@ -262,13 +263,20 @@ internal sealed partial class Workspace
             status.Text = $"{Labels.ExportCaptions} · {path}";
             return;
         }
+        transport.Stop();
+        long frame = sequenceViewer.Position, revision = document.Revision;
         var data = await Task.Run(() => SubtitleFiles.Read(path), cancellation).WaitAsync(cancellation);
-        var (after, warnings) = await Task.Run(() =>
-            before.PreviewSubtitles(data, extension, seq.FrameRate), cancellation);
+        // The timeout protects I/O, not the time spent reading the preview.
+        request.CancelAfter(Timeout.InfiniteTimeSpan);
         cancellation.ThrowIfCancellationRequested();
-        if (selected?.Id != seq.Id) throw new InvalidOperationException(Labels.Select);
-        Change(() => document.ReplaceCaptions(seq.Id, before, after));
+        if (selected?.Id != seq.Id || revision != document.Revision) throw new InvalidOperationException(Labels.Select);
+        var plan = await ImportDialog(seq, before, data, extension, frame, cancellation);
+        cancellation.ThrowIfCancellationRequested();
+        if (plan == null) { status.Text = Labels.Cancelled; return; }
+        if (selected?.Id != seq.Id || revision != document.Revision) throw new InvalidOperationException(Labels.Select);
+        Change(() => document.ReplaceCaptions(seq.Id, before, plan.Value.Document));
         right.Select(2);
+        var warnings = plan.Value.Warnings;
         status.Text = warnings.Length == 0 ? $"{Labels.ImportCaptions} · {path}" : string.Join(" · ", warnings);
     }
 }
