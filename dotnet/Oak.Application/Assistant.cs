@@ -157,7 +157,7 @@ public sealed partial class ProjectDocument
         {
             var catalog = new JsonArray();
             foreach (var type in Quercus.EditorSession.NodeTypes())
-                catalog.Add(new JsonObject { ["type_id"] = type.Id, ["label"] = type.Label, ["category"] = type.Category });
+                catalog.Add((JsonNode)new JsonObject { ["type_id"] = type.Id, ["label"] = type.Label, ["category"] = type.Category });
             result = catalog;
         }
         else if (name == Assistant.Overview)
