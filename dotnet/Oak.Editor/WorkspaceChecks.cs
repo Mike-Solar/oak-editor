@@ -77,6 +77,21 @@ internal sealed partial class Workspace
         if (!sourceViewer.IsEffectivelyVisible) throw new Exception("Tab restore");
         SendKey(buttons[0], Key.Up, KeyModifiers.None);
         if (!sourceViewer.IsEffectivelyVisible) throw new Exception("Unexpected tab change");
+        // Double-click the project tab and verify that closing the floating
+        // window restores its original slot without duplicating it.
+        var project = buttons[1];
+        Point origin = project.TranslatePoint(new Point(5, 5), this)!.Value;
+        void PressTab(int count) => project.RaiseEvent(new PointerPressedEventArgs(project, pointer, this, origin, 0,
+            new(RawInputModifiers.LeftMouseButton, PointerUpdateKind.LeftButtonPressed), KeyModifiers.None, count));
+        PressTab(1);
+        project.RaiseEvent(new PointerReleasedEventArgs(project, pointer, this, origin, 1,
+            new(RawInputModifiers.None, PointerUpdateKind.LeftButtonReleased), KeyModifiers.None, MouseButton.Left));
+        if (TopLevel.GetTopLevel(project) != this) throw new Exception("Click detached project tab");
+        PressTab(2);
+        var tools = OwnedWindows.Single(w => w.Title == Labels.Project);
+        tools.Close();
+        left.Select(0);
+        UpdateLayout();
     }
 
     private async Task VerifyTransportButtons(Viewer viewer, bool withAudio)
@@ -466,12 +481,21 @@ internal sealed partial class Workspace
         {
             RgbaColor? sampled = null;
             bool? applied = null;
+            BeginEyedropper(() => false, _ => throw new Exception("Inactive picker moved"), _ => { });
+            if (eyedropper != null) throw new Exception("Disabled picker started");
             BeginEyedropper(() => true, c => sampled = c, ok => applied = ok);
+            BeginEyedropper(() => throw new Exception("Nested eyedropper"), _ => { }, _ => { });
+            SendKey(viewer, Key.Right, KeyModifiers.None);
+            if (applied != null) throw new Exception("Arrow committed picker");
             SendKey(viewer, Key.Escape, KeyModifiers.None);
             if (applied != false || sampled != null) throw new Exception("Cancel eyedropper");
             BeginEyedropper(() => true, c => sampled = c, ok => applied = ok);
             using var mouse = new Pointer(99, PointerType.Mouse, true);
             var point = viewer.TranslatePoint(new Point(viewer.Bounds.Width / 2, viewer.Bounds.Height / 2), this)!.Value;
+            viewer.RaiseEvent(new PointerEventArgs(PointerMovedEvent, viewer, mouse, this, point, 0,
+                new(RawInputModifiers.None, PointerUpdateKind.Other), KeyModifiers.None));
+            if (sampled == null || applied != false) throw new Exception("Swatch preview did not stay provisional");
+            sampled = null;
             viewer.RaiseEvent(new PointerPressedEventArgs(viewer, mouse, this, point, 0,
                 new(RawInputModifiers.LeftMouseButton, PointerUpdateKind.LeftButtonPressed), KeyModifiers.None, 1));
             if (applied != true || sampled is not { } pixel || !double.IsFinite(pixel.R))
@@ -2037,6 +2061,15 @@ internal sealed partial class Workspace
             var displayed = effectStack.GetVisualDescendants().OfType<TextBox>().Where(b => Equals(b.Tag, "gain")).Last();
             if (!sequenceViewer.EditingOverlay || displayed.Text != "0.375")
                 throw new Exception($"Stale gain after pen release {displayed.Text}");
+            foreach (var outside in new[] { new Point(-1, 0), new Point(0, -1), new Point(10000, 0), new Point(0, 10000) })
+            {
+                screen.RaiseEvent(new PointerEventArgs(PointerMovedEvent, screen, pointer, this, outside, 3,
+                    new(RawInputModifiers.None, PointerUpdateKind.Other), KeyModifiers.None));
+                screen.RaiseEvent(new PointerPressedEventArgs(screen, pointer, this, outside, 4,
+                    new(RawInputModifiers.LeftMouseButton, PointerUpdateKind.LeftButtonPressed), KeyModifiers.None, 1));
+                if (sequenceViewer.DraggingOverlay) throw new Exception("Outside press captured OFX pen");
+            }
+            sequenceViewer.VerifyOverlayLimits();
             SendKey(screen, Key.Right, KeyModifiers.None);
             screen.RaiseEvent(new KeyEventArgs { RoutedEvent = KeyUpEvent, Key = Key.Right });
             SendKey(screen, Key.Escape, KeyModifiers.None);
@@ -2690,6 +2723,14 @@ internal sealed partial class Workspace
             try { EditorSession.CreateEmptyLibrary(empty); throw new Exception("Overwrote default"); }
             catch (IOException) { }
             ReleaseLibrary();
+            await RestoreNewProjectLibrary();
+            if (targetLibrary?.Path != empty) throw new Exception("New project lost remembered library");
+            await RestoreNewProjectLibrary();
+            ReleaseLibrary();
+            File.Delete(LastLibrary);
+            await RestoreNewProjectLibrary();
+            if (targetLibrary?.Path != empty) throw new Exception("New project lost default library");
+            ReleaseLibrary();
             File.Copy(path, Path.Combine(config, "library.db"));
             // The closed test fixture can still have committed pages in its WAL.
             if (File.Exists(path + "-wal")) File.Copy(path + "-wal", Path.Combine(config, "library.db-wal"));
@@ -2749,7 +2790,40 @@ internal sealed partial class Workspace
             // Exercise visible actions after a reorder and a filter. The
             // snapshot index no longer coincides with the visual row.
             static void PressHub(Button b) => b.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+            foreach (string sensitive in new[] { "quercusdb+pg://alice:private@[::1]:5432/db?token=private", "host=local;password=private", "https://alice:private@example.org/db" })
+                if (SafeLibraryDisplay(sensitive).Contains("private")) throw new Exception("Library credential exposed");
+            if (SafeLibraryDisplay("  ") != "") throw new Exception("Empty library label");
+            void NavigateProjects()
+            {
+                UpdateLayout();
+                var first = visibleProjectRows[0];
+                var before = opening;
+                using var mouse = new Pointer(75, PointerType.Mouse, true);
+                first.Button.RaiseEvent(new PointerPressedEventArgs(first.Button, mouse, this,
+                    first.Button.TranslatePoint(new Point(8, 8), this)!.Value, 0,
+                    new(RawInputModifiers.LeftMouseButton, PointerUpdateKind.LeftButtonPressed), KeyModifiers.None, 1));
+                if (selectedProject != first || opening != before) throw new Exception("Single click opened a project");
+                int stride = projectGridLayout ? projects.Columns : 1;
+                void Step(Key key, int expected)
+                {
+                    SendKey(selectedProject!.Button, key, KeyModifiers.None);
+                    if (selectedProject != visibleProjectRows[expected]) throw new Exception($"Project navigation {key}");
+                }
+                Step(Key.Space, 0);
+                Step(Key.Left, 0);
+                Step(Key.Right, 1);
+                Step(Key.Left, 0);
+                Step(Key.Down, Math.Min(stride, 4));
+                Step(Key.Up, 0);
+                Step(Key.End, 4);
+                Step(Key.Home, 0);
+                Step(Key.F6, 0);
+                SendKey(first.Button, Key.Right, KeyModifiers.Shift);
+                if (selectedProject != first) throw new Exception("Modified arrow changed project");
+            }
+            NavigateProjects();
             PressHub(projectGridMode);
+            NavigateProjects();
             foreach (int order in new[] { 1, 2 })
             {
                 projectSort.SelectedIndex = order;
@@ -2768,6 +2842,8 @@ internal sealed partial class Workspace
             await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
             if (!projectGridLayout || selectedProject?.Uuid != rowId || visibleProjectRows.Count != 1)
                 throw new Exception("Filtered project identity");
+            SendKey(selectedProject!.Button, Key.F2, KeyModifiers.None);
+            ConfirmButton(false);
             PressHub(projectRename);
             OwnedWindows.Single().UpdateLayout();
             OwnedWindows.Single().GetVisualDescendants().OfType<TextBox>().Single().Text = "测试改名 🎞";
@@ -3363,7 +3439,7 @@ internal sealed partial class Workspace
         else
         {
             await ApplyRow(targetLibrary!, "acquire", original.Uuid, null, "亿", null, original, competitor);
-            button.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+            SendKey(button, Key.Enter, KeyModifiers.None);
             await opening!;
         }
         if (!testClose)
@@ -3532,6 +3608,28 @@ internal sealed partial class Workspace
 
 internal sealed partial class Viewer
 {
+    internal void VerifyOverlayLimits()
+    {
+        var control = overlay ?? throw new Exception("Missing interact");
+        foreach (var (w, h, x, y, t) in new (int, int, double, double, double)[]
+        {
+            (0,1,1,1,0), (4097,1,1,1,0), (1,0,1,1,0), (1,4097,1,1,0), (4096,4096,1,1,0),
+            (1,1,0,1,0), (1,1,1,-1,0), (1,1,double.NaN,1,0), (1,1,1,double.PositiveInfinity,0),
+            (1,1,1,1,double.NaN)
+        })
+        {
+            try { control.Draw(w, h, x, y, t); throw new Exception("Invalid overlay viewport accepted"); }
+            catch (ArgumentException) { }
+        }
+        foreach (Key key in new[] { Key.Up, Key.Down, Key.Left, Key.Delete, Key.Back, Key.Enter, Key.A, Key.F6 })
+        {
+            var e = new KeyEventArgs { Key = key, KeySymbol = key == Key.A ? "a" : null };
+            OverlayKey(e, true);
+            OverlayKey(e, false);
+            if (key == Key.F6 && e.Handled) throw new Exception("Unknown OFX key consumed");
+        }
+    }
+
     internal void VerifyFpsMenu(bool sequence)
     {
         var items = Children.OfType<Border>().Single(b => b.ContextMenu != null).ContextMenu!.Items.OfType<MenuItem>().Where(i => i.ToggleType == MenuItemToggleType.CheckBox).ToArray();
