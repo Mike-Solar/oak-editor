@@ -53,6 +53,29 @@ internal sealed partial class Workspace
 
     private Sequence ActiveSequence => selected ?? throw new InvalidOperationException(Labels.Select);
 
+    private void ProjectProperties()
+    {
+        var rows = new StackPanel { Margin = new Thickness(14), Spacing = 8 };
+        void Line(string text) => rows.Children.Add(new SelectableTextBlock
+            { Text = text, TextWrapping = Avalonia.Media.TextWrapping.Wrap });
+        Line(document.ProjectName);
+        Line(document.SavedPath ?? Labels.WorkingCopy);
+        Line($"{Local("素材", "Media")}  {document.Sources.Count}");
+        Line($"{Labels.SequenceMenu}  {document.Sequences.Count}");
+        foreach (var seq in document.Sequences)
+        {
+            var tracks = document.Tracks(seq.Id);
+            int video = tracks.Count(t => t.Media == TrackMedia.Video);
+            int audio = tracks.Count(t => t.Media == TrackMedia.Audio);
+            int captions = document.ReadCaptions(seq.Id).Tracks.Count;
+            var duration = Timecode.Format(FrameTime.Count(document.Length(seq.Id), seq.FrameRate), seq.FrameRate);
+            Line($"{seq.Name}  ·  {seq.Width}×{seq.Height}  ·  {seq.FrameRate.Numerator}/{seq.FrameRate.Denominator} fps  ·  {duration}  ·  V {video}  A {audio}  S {captions}");
+        }
+        var dialog = new Window { Title = Local("项目信息", "Project information"), Width = 520, Height = 350,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner, Content = new ScrollViewer { Content = rows } };
+        _ = dialog.ShowDialog(this);
+    }
+
     private void AskValue(string caption, string initial, Action<string> submit)
     {
         var input = new TextBox { Text = initial };

@@ -1,4 +1,6 @@
 using Quercus;
+using System.Security.Cryptography;
+using Microsoft.Win32.SafeHandles;
 
 namespace Oak.Application;
 
@@ -77,16 +79,33 @@ public sealed class RecoveryJournal : IDisposable
         return true;
     }
 
+    // A file opened from disk or the library never becomes a write target.
+    // Only a successful exclusive Save Copy gives this session permission to update it.
+    public string? SavedPath { get; private set; }
+    private byte[]? savedDigest;
+    private SafeFileHandle? savedFile;
+    public string? RetainedBackup { get; private set; }
+
     /// <summary>Never overwrite an existing project when saving a copy.</summary>
     public void SaveCopy(string path)
     {
         ObjectDisposedException.ThrowIf(closed, this);
         if (!string.Equals(Path.GetExtension(path), ".ove", StringComparison.OrdinalIgnoreCase))
             throw new ArgumentException("Expected an .ove path", nameof(path));
-        WriteSnapshot(Path.GetFullPath(path), editor.CaptureOve(), replace: false);
+        string target = Path.GetFullPath(path);
+        byte[] snapshot = editor.CaptureOve();
+        SaveFile(target, snapshot, update: false);
     }
 
-    private static void WriteSnapshot(string target, byte[] data, bool replace)
+    public void Save()
+    {
+        ObjectDisposedException.ThrowIf(closed, this);
+        if (SavedPath is not { } target || savedDigest == null)
+            throw new InvalidOperationException("Save a new copy first");
+        SaveFile(target, editor.CaptureOve(), update: true);
+    }
+
+    private static string Stage(string target, byte[] data)
     {
         var temp = Path.Combine(Path.GetDirectoryName(target)!, $".oak-{Guid.NewGuid():N}.tmp");
         var options = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write, Share = FileShare.None };
@@ -99,13 +118,59 @@ public sealed class RecoveryJournal : IDisposable
                 stream.Write(data);
                 stream.Flush(flushToDisk: true);
             }
-            File.Move(temp, target, overwrite: replace);
+            return temp;
         }
-        catch
+        catch { File.Delete(temp); throw; }
+    }
+
+    private static void WriteSnapshot(string target, byte[] data, bool replace)
+    {
+        var temp = Stage(target, data);
+        try { File.Move(temp, target, overwrite: replace); }
+        catch { File.Delete(temp); throw; }
+    }
+
+    private void SaveFile(string target, byte[] data, bool update)
+    {
+        var digest = SHA256.HashData(data);
+        string temp = Stage(target, data);
+        SafeFileHandle? staged = null;
+        try
         {
-            File.Delete(temp);
-            throw;
+            staged = ProjectFileIdentity.Pin(temp);
+            RetainedBackup = null;
+            if (!update) File.Move(temp, target);
+            else
+            {
+                if (new FileInfo(target).LinkTarget != null || !Matches(target))
+                    throw new IOException("Project changed outside Oak. Save a new copy.");
+                // Check again after replacement to preserve an intervening external edit.
+                string backup = temp + ".previous";
+                File.Replace(temp, target, backup);
+                RetainedBackup = backup;
+                if (!Matches(backup))
+                    throw new IOException($"Concurrent edit preserved at {backup}. Save a new copy.");
+            }
+            savedFile?.Dispose();
+            savedFile = staged;
+            staged = null;
+            SavedPath = target;
+            savedDigest = digest;
+            if (RetainedBackup is { } old)
+            {
+                try { File.Delete(old); RetainedBackup = null; }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+            }
         }
+        catch { File.Delete(temp); throw; }
+        finally { staged?.Dispose(); }
+    }
+
+    private bool Matches(string path)
+    {
+        using var input = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+        return savedFile != null && ProjectFileIdentity.Same(savedFile, input.SafeFileHandle) &&
+            SHA256.HashData(input).AsSpan().SequenceEqual(savedDigest);
     }
 
     public void Dispose() => Close();
@@ -119,6 +184,7 @@ public sealed class RecoveryJournal : IDisposable
             try { File.Delete(Location(directory, Id)); }
             catch (DirectoryNotFoundException) { }
         }
+        savedFile?.Dispose();
         edits.Dispose();
         closed = true;
     }

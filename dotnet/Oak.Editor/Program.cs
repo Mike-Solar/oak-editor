@@ -324,8 +324,10 @@ internal sealed partial class Workspace : Window
             file.Items.Add(Item(Labels.WaveExport, () => Pick(Operation.Wave)));
             file.Items.Add(Item(Labels.TimelineExport + " OTIO", () => Pick(Operation.Otio)));
             file.Items.Add(Item(Labels.TimelineExport + " FCPXML", () => Pick(Operation.Fcpxml)));
+            file.Items.Add(Item(Local("保存", "Save"), () => Pick(Operation.Save, current: true), "Ctrl+S"));
             file.Items.Add(Item(Labels.SaveCopy, () => Pick(Operation.Save), "Ctrl+Shift+S"));
         }
+        if (document != null) file.Items.Add(Item(Local("项目信息", "Project information"), ProjectProperties));
         file.Items.Add(new Separator());
         file.Items.Add(Item(Labels.Close, Close));
         menu.Items.Add(file);
@@ -682,7 +684,7 @@ internal sealed partial class Workspace : Window
         return item.TryGetLocalPath() ?? throw new IOException(Labels.LocalOnly);
     }
 
-    private async void Pick(Operation op, Guid? trackId = null)
+    private async void Pick(Operation op, Guid? trackId = null, bool current = false)
     {
         if (picking) return;
         picking = true;
@@ -699,7 +701,8 @@ internal sealed partial class Workspace : Window
             }
             if (op is Operation.Save or Operation.Import or Operation.ImportCaptions or Operation.ExportCaptions) EnsureApplied();
             if (op == Operation.Save) sequenceViewer.EndOverlay();
-            string? path = await chooseFile(op);
+            string? existing = op == Operation.Save && current ? document.SavedPath : null;
+            string? path = existing ?? await chooseFile(op);
             if (path == null) return;
             if (IsExport(op))
             {
@@ -743,14 +746,14 @@ internal sealed partial class Workspace : Window
                     transport.Stop();
                     while (document.PreviewPending) await Task.Delay(40);
                 }
-                FileAction(op, path);
+                FileAction(op, path, existing != null);
             }
         }
         catch (Exception error) { status.Text = error.Message; }
         finally { picking = false; menu.IsEnabled = shellBody.IsEnabled = true; }
     }
 
-    private void FileAction(Operation op, string path)
+    private void FileAction(Operation op, string path, bool current = false)
     {
         switch (op)
         {
@@ -763,8 +766,11 @@ internal sealed partial class Workspace : Window
                 break;
             case Operation.Save:
                 EnsureApplied();
-                document.SaveCopy(path);
-                status.Text = $"{Labels.Saved}   {path}";
+                if (current) document.Save();
+                else document.SaveCopy(path);
+                status.Text = document.RetainedBackup is { } backup
+                    ? $"{Labels.Saved}   {path}   ·   {Local("保留备份", "Backup retained")}   {backup}"
+                    : $"{Labels.Saved}   {path}";
                 break;
         }
     }
@@ -833,6 +839,7 @@ internal sealed partial class Workspace : Window
             case (ctrl, Key.K) when split.IsEnabled: Try(SplitTargets); break;
             case (ctrl, Key.M): Pick(Operation.Video); break;
             case (ctrl, Key.I): Pick(Operation.Import); break;
+            case (ctrl, Key.S): Pick(Operation.Save, current: true); break;
             case (ctrl | KeyModifiers.Shift, Key.S): Pick(Operation.Save); break;
             case (ctrl, Key.Z) when undo.IsEnabled: Try(() => Change(() => document.Undo())); break;
             case (ctrl, Key.Y) when redo.IsEnabled:

@@ -136,10 +136,11 @@ internal sealed partial class Workspace
         if (document != originalProject || !commands.SequenceEqual(["--new-project", "--open-project", "--open-library"]))
             throw new Exception("Opening another project must preserve the working session");
         SendKey(this, Key.I);
+        SendKey(this, Key.S);
         SendKey(this, Key.S, KeyModifiers.Control | KeyModifiers.Shift);
         SendKey(this, Key.Z);
         SendKey(this, Key.Y);
-        if (document == null || picking || !requested.SequenceEqual([Operation.Open, Operation.Library, Operation.Import, Operation.Save]))
+        if (document == null || picking || !requested.SequenceEqual([Operation.Open, Operation.Library, Operation.Import, Operation.Save, Operation.Save]))
             throw new Exception("Cancelled project picker");
         chooseFile = ChooseFile;
         Create();
@@ -347,10 +348,23 @@ internal sealed partial class Workspace
         {
             chooseFile = _ => Task.FromResult<string?>(path);
             SendKey(apply, Key.S, KeyModifiers.Control | KeyModifiers.Shift);
+            title.Text = "Saved from keyboard";
+            Apply();
+            bool prompted = false;
+            chooseFile = _ => { prompted = true; return Task.FromResult<string?>(null); };
+            SendKey(apply, Key.S);
             chooseFile = ChooseFile;
+            if (prompted || document.SavedPath != path || status.Text?.Contains(path) != true)
+                throw new Exception("Ctrl+S did not save the active copy");
+            ProjectProperties();
+            var propertiesDialog = OwnedWindows.Single(w => w.Title == Local("项目信息", "Project information"));
+            propertiesDialog.UpdateLayout();
+            if (!propertiesDialog.GetVisualDescendants().OfType<SelectableTextBlock>().Any(t => t.Text == path))
+                throw new Exception("No project path");
+            propertiesDialog.Close();
             using var copy = EditorSession.RestoreOve(File.ReadAllBytes(path));
             using var restored = RecoveryJournal.Recover(recovery, document.Id);
-            if (!copy.FootagePaths().Contains(media) || copy.VideoSequences().Single().Width != 1280 || restored.VideoSequences().Single().Width != 1280)
+            if (copy.VideoSequences().Single().Name != "Saved from keyboard" || !copy.FootagePaths().Contains(media) || copy.VideoSequences().Single().Width != 1280 || restored.VideoSequences().Single().Width != 1280)
                 throw new Exception("Restore");
         }
         finally { File.Delete(path); }
@@ -1464,6 +1478,18 @@ internal sealed partial class Workspace
             if (File.ReadAllText(path) != "invalid") throw new Exception("Overwritten");
             await Transfer(importCaptions);
             if (captionRows.Children.Count != 2) throw new Exception("Invalid subtitle accepted");
+            string project = Path.Combine(directory.FullName, "字幕.ove");
+            document.SaveCopy(project);
+            document.Save();
+            document.Save();
+            if (document.RetainedBackup != null || !File.Exists(project))
+                throw new Exception("Repeated project save");
+            var moved = project + ".original";
+            File.Move(project, moved);
+            File.Copy(moved, project);
+            try { document.Save(); throw new Exception("Updated an externally replaced file"); }
+            catch (IOException) { }
+            Console.WriteLine("PROJECT_SAVE_OK");
         }
         finally { chooseFile = ChooseFile; directory.Delete(true); }
         Console.WriteLine("CAPTIONS_OK");

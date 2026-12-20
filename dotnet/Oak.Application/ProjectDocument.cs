@@ -69,6 +69,9 @@ public sealed partial class ProjectDocument : IDisposable
 
     public bool PreviewPending => workers.Any(t => t != generating && t != export && !t.IsCompleted);
     public Guid Id => journal.Id;
+    public string ProjectName => session.ProjectName;
+    public string? RetainedBackup => journal.RetainedBackup;
+    public string? SavedPath => journal.SavedPath;
     public IReadOnlyList<Sequence> Sequences => session.VideoSequences();
     public IReadOnlyList<string> Media => session.FootagePaths();
     public IReadOnlyList<EditorSession.BinEntry> BinEntries => session.BinEntries();
@@ -265,9 +268,18 @@ public sealed partial class ProjectDocument : IDisposable
 
     public void SaveCopy(string path)
     {
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        SaveCore(path);
+    }
+
+    public void Save() => SaveCore(null);
+
+    private void SaveCore(string? path)
+    {
         if (extensionGroup) throw new InvalidOperationException("Uncommitted extension edits");
         ObserveProxy();
-        journal.SaveCopy(path);
+        if (path == null) journal.Save();
+        else journal.SaveCopy(path);
         dirty = false;
     }
 

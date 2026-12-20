@@ -393,7 +393,35 @@ try
         doc.Redo();
         if (!doc.Media.Contains(Path.GetFullPath(fixture)) || !doc.Flush() || doc.Flush())
             throw new Exception("Document checkpoint");
-        doc.SaveCopy(Path.Combine(root, "独立副本.ove"));
+        Expect<InvalidOperationException>(doc.Save);
+        string firstCopy = Path.Combine(root, "独立副本.ove");
+        doc.SaveCopy(firstCopy);
+        var old = File.ReadAllBytes(firstCopy);
+        doc.Create(format with { Name = "保存修改" });
+        doc.Save();
+        var updated = File.ReadAllBytes(firstCopy);
+        if (updated.AsSpan().SequenceEqual(old)) throw new Exception("Save failed");
+        using (var reopened = EditorSession.RestoreOve(updated))
+            if (!reopened.VideoSequences().Any(s => s.Name == "保存修改")) throw new Exception("Save did not persist");
+        doc.Save();
+        Expect<IOException>(() => doc.SaveCopy(firstCopy));
+        if (doc.SavedPath != firstCopy) throw new Exception("Save target changed");
+        string movedCopy = firstCopy + ".moved";
+        File.Move(firstCopy, movedCopy);
+        File.Copy(movedCopy, firstCopy);
+        Expect<IOException>(doc.Save);
+        File.Delete(firstCopy);
+        File.Move(movedCopy, firstCopy);
+        File.WriteAllBytes(firstCopy, old);
+        Expect<IOException>(doc.Save);
+        if (!File.ReadAllBytes(firstCopy).AsSpan().SequenceEqual(old)) throw new Exception("Clobbered external edit");
+        File.Delete(firstCopy);
+        Expect<IOException>(doc.Save);
+        string secondCopy = Path.Combine(root, "改存.ove");
+        doc.SaveCopy(secondCopy);
+        doc.Save();
+        if (doc.SavedPath != secondCopy || File.Exists(firstCopy) ||
+            Directory.EnumerateFiles(root, ".oak-*").Any()) throw new Exception("Unexpected save destination or staging file");
         Expect<EditException>(() => doc.Apply(format with { Id = ulong.MaxValue }));
         if (!doc.Flush()) throw new Exception("Failed command left no checkpoint");
         doc.Create(format with { Name = "关闭前" });
