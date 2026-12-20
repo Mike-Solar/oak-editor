@@ -5,6 +5,18 @@ using Xunit;
 public class PreviewSurfaceTests
 {
     [Theory]
+    [InlineData(1920, 1080, 3)]
+    [InlineData(3840, 2160, 3)]
+    [InlineData(4096, 2160, 2)]
+    [InlineData(4320, 7680, 1)]
+    public void BoundedF32Lookahead(int width, int height, int depth) =>
+        Assert.Equal(depth, PreviewSurface.PrefetchDepth(width, height));
+
+    [Fact]
+    public void InvalidLookaheadSize() =>
+        Assert.Throws<ArgumentOutOfRangeException>(() => PreviewSurface.PrefetchDepth(0, 1080));
+
+    [Theory]
     [InlineData(1920, 1080, false, 1)]
     [InlineData(1080, 1920, false, 1)]
     [InlineData(1280, 720, false, 1)]

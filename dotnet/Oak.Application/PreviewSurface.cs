@@ -7,6 +7,14 @@ public static class PreviewSurface
 {
     public const int Width = 640, Height = 360, MaxDimension = 7680;
 
+    // Bound outstanding RGBA32F previews by both count and display pixels.
+    // One frame is still needed when a single raster exceeds the budget.
+    public static int PrefetchDepth(int width, int height)
+    {
+        Dimensions(width, height, nameof(width));
+        return (int)Math.Clamp((384L << 20) / (16L * width * height), 1, 3);
+    }
+
     // The FHD envelope rotates with portrait footage. No window, playback
     // state or timing signal participates in choosing the render dimensions.
     public static int DefaultDivisor(int width, int height, bool proxy) =>

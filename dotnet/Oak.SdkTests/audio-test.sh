@@ -1,6 +1,13 @@
 #!/usr/bin/env bash
 # Use a private PipeWire server with no hardware discovery and one synthetic sink.
 set -euo pipefail
+# --dual-av takes two full-resolution sources with audio, each at least 30s long.
+if [[ ${1:-} == --dual-av ]]; then
+    : "${OAK_INPUT_DIR:?Set OAK_INPUT_DIR to the folder containing 1.mov and 2.mov}"
+    OAK_INPUT_DIR=$(realpath -e "$OAK_INPUT_DIR")
+    export OAK_INPUT_DIR
+    test -r "$OAK_INPUT_DIR/1.mov" && test -r "$OAK_INPUT_DIR/2.mov" || exit 1
+fi
 cd "$(dirname "$0")"
 runtime=$(mktemp -d)
 trap 'rm -rf -- "$runtime"' EXIT
@@ -46,7 +53,7 @@ if sinks != ["oak-test"]: raise SystemExit(sinks)'
 pw-record -P "{ stream.capture.sink = true }" --target oak-test --rate 48000 --channels 2 --format s16 "$XDG_RUNTIME_DIR/monitor.wav" >artifacts/record.log 2>&1 &
 record=$!
 sleep .3
-if [[ ${1:-} == --editor || ${1:-} == --cameras || ${1:-} == --multitrack ]]; then
+if [[ ${1:-} == --editor || ${1:-} == --cameras || ${1:-} == --multitrack || ${1:-} == --dual-av ]]; then
     unset DISPLAY WAYLAND_SOCKET SESSION_MANAGER
     export WAYLAND_DISPLAY=oak-playback-test
     kwin_wayland --virtual --width 1600 --height 1000 --output-count 1 --socket "$WAYLAND_DISPLAY" \
@@ -57,6 +64,13 @@ if [[ ${1:-} == --editor || ${1:-} == --cameras || ${1:-} == --multitrack ]]; th
         sleep .05
     done
     test -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY"
+    if [[ $1 == --dual-av ]]; then
+        TRACKS=2 OAK_TEST_DUAL_AV=1 OAK_TEST_OUTPUT=private LC_ALL=en_US.UTF-8 \
+            timeout 75 "${2:-../Oak.Editor/artifacts/aot/Oak.Editor}" --smoke multitrack | tee artifacts/dual-av.log
+        grep -qx DUAL_AV_OK artifacts/dual-av.log
+        grep -qx OAK_EDITOR_OK artifacts/dual-av.log
+        exit 0
+    fi
     if [[ $1 == --multitrack ]]; then
         for TRACKS in 2 4; do
             export TRACKS

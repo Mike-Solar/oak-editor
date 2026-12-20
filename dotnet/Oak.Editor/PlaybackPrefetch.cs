@@ -3,35 +3,44 @@ using Quercus;
 
 internal sealed partial class Viewer
 {
-    // Render one frame ahead of the audio clock. Only Tick can publish it.
-    // Each outstanding allocation has exactly one owner, even if Stop races
-    // with completion on the render thread.
+    // The dispatcher owns this queue. Only the clock can publish an image.
+    // Keep at most 384 MiB of speculative display pixels (three UHD F32
+    // surfaces). Larger rasters retain the original single-frame policy.
     private sealed record Upcoming(long Position, long Revision, CancellationTokenSource Cancel, Task<DisplayFrame> Work);
-    private Upcoming? upcoming;
+    private readonly Queue<Upcoming> upcoming = new();
+    private Upcoming? tail;
 
     private void DiscardUpcoming()
     {
-        if (upcoming is not { } stale) return;
-        upcoming = null;
-        stale.Cancel.Cancel();
-        _ = Retire(stale);
+        tail = null;
+        while (upcoming.TryDequeue(out var stale)) Retire(stale);
+    }
 
-        static async Task Retire(Upcoming stale)
+    private static void Retire(Upcoming stale)
+    {
+        stale.Cancel.Cancel();
+        _ = ReleaseAsync(stale);
+
+        static async Task ReleaseAsync(Upcoming stale)
         {
             try { (await stale.Work.ConfigureAwait(false)).External?.Dispose(); }
-            catch (Exception) { /* Superseded speculative render. Demand rendering reports failures. */ }
+            catch (Exception) { /* Demand rendering reports errors for frames still needed. */ }
             finally { stale.Cancel.Dispose(); }
         }
     }
 
     private async Task<DisplayFrame> PlaybackFrame(ProjectDocument project, ulong id, Rational time, CancellationToken token)
     {
-        if (upcoming is not { } next || next.Position != position || next.Revision != project.Revision)
+        // A late tick may skip one frame but still hit the next queued frame.
+        while (upcoming.TryPeek(out var skipped) && skipped.Position < position)
+            Retire(upcoming.Dequeue());
+        if (!upcoming.TryPeek(out var next) || next.Position != position || next.Revision != project.Revision)
         {
             DiscardUpcoming();
             return await project.RenderSharedAsync(id, time, width, height, token);
         }
-        upcoming = null;
+        upcoming.Dequeue();
+        if (upcoming.Count == 0) tail = null;
         using (next.Cancel)
         using (token.Register(next.Cancel.Cancel))
             return await next.Work;
@@ -39,15 +48,34 @@ internal sealed partial class Viewer
 
     private void QueueUpcoming(ProjectDocument project, ulong id)
     {
-        if (position >= last || FrameTime.FirstSample(position + 1, rate) >= transport.PlaybackRange.EndSample ||
-            HasCachedFrame(project, id, position + 1)) return;
+        // Serial decode preserves codec order. Never enqueue a second worker
+        // behind a slow frame or a CPU fallback, which could starve audio.
+        int capacity = PreviewSurface.PrefetchDepth(width, height);
+        if (upcoming.Count >= capacity || (tail != null && tail.Revision != project.Revision)) return;
+        if (tail != null && (!tail.Work.IsCompletedSuccessfully || tail.Work.Result.External == null)) return;
+        long current = tail?.Position ?? position;
+        if (current >= last || FrameTime.FirstSample(current + 1, rate) >= transport.PlaybackRange.EndSample ||
+            HasCachedFrame(project, id, current + 1)) return;
         var cancel = new CancellationTokenSource();
         try
         {
-            var time = new Rational(checked((position + 1) * rate.Denominator), rate.Numerator);
-            upcoming = new(position + 1, project.Revision, cancel,
+            var time = new Rational(checked((current + 1) * rate.Denominator), rate.Numerator);
+            var item = new Upcoming(current + 1, project.Revision, cancel,
                 project.RenderSharedAsync(id, time, width, height, cancel.Token));
+            upcoming.Enqueue(item);
+            tail = item;
+            if (upcoming.Count < capacity) _ = Refill(item);
         }
         catch (Exception) { cancel.Dispose(); }
+
+        async Task Refill(Upcoming item)
+        {
+            try { await item.Work; }
+            catch (Exception) { return; }
+            // Stop, seek, raster changes and document replacement invalidate
+            // this continuation even if the new queue starts at the same time.
+            if (ReferenceEquals(item, tail) && project.Revision == item.Revision)
+                QueueUpcoming(project, id);
+        }
     }
 }
