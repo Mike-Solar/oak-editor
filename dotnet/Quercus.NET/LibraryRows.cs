@@ -16,6 +16,21 @@ public sealed unsafe partial class EditorSession
         }, verify);
     }
 
+    /// <summary>Rename only the active writer's exact library row. The journal head stays unchanged.</summary>
+    public static void RenameLeased(string path, LibraryRevision revision, Guid session, string expectedName,
+        string name, Action? verify = null)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        if (name.Contains('\0') || session == Guid.Empty) throw new ArgumentException("Invalid project name or session");
+        byte[] replacement = Utf8.GetBytes(name.Trim()), token = Utf8.GetBytes(session.ToString("N"));
+        UpdateEntry(path, revision.Uuid, Utf8.GetBytes(expectedName), (uri, length, key, size, expected, count) =>
+        {
+            fixed (byte* data = replacement, writer = token)
+                return Native.storage_library_rename_leased(uri, length, key, size, expected, count,
+                    data, (nuint)replacement.Length, revision.Row, revision.Sequence, writer, (nuint)token.Length);
+        }, verify);
+    }
+
     /// <summary>The caller must obtain confirmation and back up the library first.</summary>
     public static string DeleteLibraryEntry(string path, LibraryEntry entry, Action? verify = null) =>
         UpdateEntry(path, entry.Uuid, Expected(entry), Native.storage_library_delete_if_named, verify);

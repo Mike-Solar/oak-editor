@@ -47,6 +47,7 @@ make_angle() {
 }
 make_angle red 440 tone
 make_angle blue 880 blue
+timeout 35 artifacts/aot/Oak.SdkTests --track-mixer artifacts/tone.mkv
 timeout 35 artifacts/aot/Oak.SdkTests --afv artifacts/tone.mkv artifacts/blue.mkv
 if [[ -n ${OAK_TEST_OFX:-} ]]; then
     : "${OFX_PLUGIN_PATH:?Missing test plugin directory}"

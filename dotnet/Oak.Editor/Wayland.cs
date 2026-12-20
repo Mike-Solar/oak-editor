@@ -65,10 +65,19 @@ internal sealed partial class Viewer
         [LibraryImport("oakgpu")] private static partial nint gpu_open_preview(nint display, nint surface, int sdr);
         [LibraryImport("oakgpu")] private static partial int gpu_output_mode(nint handle);
         private int mode;
+        [LibraryImport("oakgpu")] private static partial long gpu_frame_count(nint handle);
         [LibraryImport("oakgpu")] private static partial long gpu_presented(nint handle);
         [LibraryImport("oakgpu")] private static partial uint gpu_close(nint handle);
         [LibraryImport("oakgpu")] private static unsafe partial int gpu_preview(nint handle, float* pixels, int w, int h, int pq, long tag);
+        [LibraryImport("oakgpu")] private static unsafe partial int gpu_preview_fd(nint handle, int fd, ulong* info, int w, int h, int pq, long tag);
         private readonly nint handle;
+        private readonly object identity = new();
+        private VulkanImage? leased;
+        private void Release()
+        {
+            leased?.File.DangerousRelease();
+            leased = null;
+        }
         private readonly Viewer owner;
         private readonly PresentationRetry retry;
 
@@ -91,7 +100,28 @@ internal sealed partial class Viewer
             lock (owner.presenters)
             {
                 owner.presenters.Add(this);
-                Drawing = Volatile.Read(ref owner.image);
+                Release();
+                lock (owner.imageLock)
+                {
+                    Drawing = Volatile.Read(ref owner.image);
+                    if (Drawing?.Frame.External is { } external)
+                    {
+                        if (Drawing.Consumer != null && Drawing.Consumer != identity)
+                        {
+                            var stale = Drawing;
+                            Drawing = null;
+                            Dispatcher.UIThread.Post(() =>
+                            {
+                                if (ReferenceEquals(stale, owner.image)) owner.Redraw();
+                            });
+                            return new(stale.Frame.Width, stale.Frame.Height);
+                        }
+                        Drawing.Consumer = identity;
+                        bool retained = false;
+                        external.File.DangerousAddRef(ref retained);
+                        leased = external;
+                    }
+                }
             }
             return Drawing is { } p ? new(p.Frame.Width, p.Frame.Height) : new(W, H);
         }
@@ -102,6 +132,7 @@ internal sealed partial class Viewer
             try { Upload(picture); }
             finally
             {
+                Release();
                 lock (owner.presenters) Drawing = null;
             }
         }
@@ -109,9 +140,23 @@ internal sealed partial class Viewer
         {
             if (picture == null) return;
             var frame = picture.Frame;
+            fixed (ulong* info = (leased?.Metadata ?? default).Span)
             fixed (float* p = frame.Pixels.Span)
             {
-                int result = gpu_preview(handle, p, frame.Width, frame.Height, frame.IsPq ? 1 : 0, picture.Tag);
+                int result = leased != null
+                    ? gpu_preview_fd(handle, (int)leased.File.DangerousGetHandle(), info, frame.Width, frame.Height, frame.IsPq ? 1 : 0, picture.Tag)
+                    : gpu_preview(handle, p, frame.Width, frame.Height, frame.IsPq ? 1 : 0, picture.Tag);
+                if (result == -9)
+                {
+                    Dispatcher.UIThread.Post(() =>
+                    {
+                        if (!owner.sharedPreview) return;
+                        owner.sharedPreview = false;
+                        Console.Error.WriteLine("External preview unavailable. Returning to CPU presentation.");
+                        owner.Redraw();
+                    });
+                    return;
+                }
                 if (result == 1) return;
                 if (result == 2) { retry.Defer(); return; }
                 if (result != 0) throw new InvalidOperationException($"Vulkan submission failed ({result})");
@@ -124,14 +169,17 @@ internal sealed partial class Viewer
                 Console.WriteLine($"PREVIEW_SIGNAL={signal}");
                 Dispatcher.UIThread.Post(() => owner.output.Text = signal);
             }
+            Volatile.Write(ref owner.presentationCount, gpu_frame_count(handle));
             Volatile.Write(ref owner.presented, gpu_presented(handle));
             Volatile.Write(ref owner.shown, picture);
         }
         public void Dispose()
         {
             lock (owner.presenters) owner.presenters.Remove(this);
+            Release();
             retry.Dispose();
             Volatile.Write(ref owner.shown, null);
+            Volatile.Write(ref owner.presentationCount, 0);
             Volatile.Write(ref owner.presented, 0);
             Dispatcher.UIThread.Post(() => owner.output.Text = "");
             gpu_close(handle);

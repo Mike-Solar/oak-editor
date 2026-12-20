@@ -1,7 +1,24 @@
 namespace Quercus;
 
 public readonly record struct Footage(ulong Id, string Path, int Width, int Height, Rational Rate, Rational Length, bool HasAudio);
-public sealed record DisplayFrame(int Width, int Height, bool IsPq, ReadOnlyMemory<float> Pixels);
+public sealed record DisplayFrame(int Width, int Height, bool IsPq, ReadOnlyMemory<float> Pixels)
+{
+    /// <summary>Only RenderSharedAsync can produce an external image. When
+    /// present, Pixels is empty and the caller owns this single-use handle.</summary>
+    public VulkanImage? External { get; init; }
+}
+
+public sealed class VulkanImage : IDisposable
+{
+    public Microsoft.Win32.SafeHandles.SafeFileHandle File { get; }
+    public ReadOnlyMemory<ulong> Metadata { get; }
+    internal VulkanImage(ulong[] info)
+    {
+        File = new((nint)(info[6] - 1), ownsHandle: true);
+        Metadata = info.AsMemory(0, 6);
+    }
+    public void Dispose() => File.Dispose();
+}
 
 public sealed unsafe partial class EditorSession
 {
@@ -56,12 +73,22 @@ public sealed unsafe partial class EditorSession
         return RenderAsync(viewer, null, time, width, height, cancel, destination: destination);
     }
 
+    /// <summary>Request a shareable Vulkan display image with a CPU fallback.
+    /// Dispose External after importing it. Never use this for CPU scopes.</summary>
+    public Task<DisplayFrame> RenderSharedAsync(ulong viewer, Rational time, int width, int height,
+        CancellationToken cancel = default) =>
+        RenderAsync(viewer, null, time, width, height, cancel, share: OperatingSystem.IsLinux());
+
+    // Only touched while holding renderLock. It never escapes when the
+    // native call hands off a texture instead of filling the fallback buffer.
+    private static float[]? spare;
+
     public Task<DisplayFrame> RenderAngleAsync(Multicam camera, Angle angle, Rational time,
         int width, int height, CancellationToken cancel = default, bool forcePq = false) =>
         RenderAsync(camera.SourceSequence, angle.Track, time, width, height, cancel, forcePq: forcePq);
 
     private Task<DisplayFrame> RenderAsync(ulong viewer, ulong? track, Rational time, int width, int height,
-        CancellationToken cancel, bool thumbnail = false, bool forcePq = false, float[]? destination = null)
+        CancellationToken cancel, bool thumbnail = false, bool forcePq = false, float[]? destination = null, bool share = false)
     {
         CheckAccess();
         if (Native.node_id_is_valid(viewer) == 0 || time.Denominator <= 0 || time.Numerator < 0)
@@ -95,27 +122,50 @@ public sealed unsafe partial class EditorSession
                     bool pq = false;
                     // The native success contract initializes all RGBA components. Failed or
                     // cancelled frames never leave this method. Skip a full-frame zero fill.
-                    var pixels = destination ?? GC.AllocateUninitializedArray<float>(checked(width * height * 4));
-                    fixed (float* data = pixels)
+                    int count = checked(width * height * 4);
+                    var pixels = destination ?? (share && spare?.Length == count ? spare :
+                        GC.AllocateUninitializedArray<float>(count));
+                    if (share) spare = null;
+                    var metadata = share ? new ulong[7] : null;
+                    VulkanImage? external = null;
+                    try
                     {
-                        var render = new OpenFxRender.Scope(OpenFxEnabled);
-                        try
+                        fixed (ulong* info = metadata)
+                        fixed (float* data = pixels)
                         {
-                            int signal = Native.render_preview_f32(reference, viewer, track ?? Native.node_id_invalid(),
-                                time, width, height, forcePq ? (byte)1 : (byte)0, data, (nuint)pixels.Length);
-                            if (signal is not (0 or 1)) throw new InvalidDataException("Render failed");
-                            pq = signal == 1;
+                            var render = new OpenFxRender.Scope(OpenFxEnabled);
+                            try
+                            {
+                                int signal = info == null
+                                    ? Native.render_preview_f32(reference, viewer, track ?? Native.node_id_invalid(),
+                                        time, width, height, forcePq ? (byte)1 : (byte)0, data, (nuint)pixels.Length)
+                                    : Native.render_preview_f32_or_fd(reference, viewer, track ?? Native.node_id_invalid(),
+                                    time, width, height, forcePq ? (byte)1 : (byte)0, data, (nuint)pixels.Length, info);
+                                if (metadata != null && metadata[6] != 0)
+                                {
+                                    external = new VulkanImage(metadata);
+                                    spare = pixels;
+                                }
+                                if (signal is not (0 or 1)) throw new InvalidDataException("Render failed");
+                                pq = signal == 1;
+                            }
+                            finally { render.Finish(); }
+                            cancel.ThrowIfCancellationRequested();
+                            if (thumbnail && pq)
+                            {
+                                MapThumbnail(pixels);
+                                pq = false;
+                            }
                         }
-                        finally { render.Finish(); }
                         cancel.ThrowIfCancellationRequested();
-                        if (thumbnail && pq)
-                        {
-                            MapThumbnail(pixels);
-                            pq = false;
-                        }
+                        return new DisplayFrame(width, height, pq, external == null ? pixels : ReadOnlyMemory<float>.Empty)
+                            { External = external };
                     }
-                    cancel.ThrowIfCancellationRequested();
-                    return new DisplayFrame(width, height, pq, pixels);
+                    catch
+                    {
+                        external?.Dispose();
+                        throw;
+                    }
                 }
             }
         });

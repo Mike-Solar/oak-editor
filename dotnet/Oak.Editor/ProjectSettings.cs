@@ -12,6 +12,8 @@ internal sealed partial class Workspace
         EnsureApplied();
         transport.Stop();
         sequenceViewer.EndOverlay();
+        var dialog = new Window { Title = Local("项目属性", "Project properties"), Width = 740, Height = 760,
+            Background = Panels.Surface, WindowStartupLocation = WindowStartupLocation.CenterOwner };
         var current = document.Settings;
         var sources = document.Sources;
         var sequences = document.Sequences;
@@ -35,7 +37,6 @@ internal sealed partial class Workspace
 
         settings.Section(Labels.Project);
         settings.Detail(Labels.Name, document.ProjectName);
-        settings.Detail(PropertyDetails.Text("工作副本 ID", "Working copy ID"), document.Id.ToString("D"));
         settings.Detail(PropertyDetails.Text("素材数量", "Sources"), sources.Count.ToString());
         settings.Detail(PropertyDetails.Text("序列数量", "Sequences"), sequences.Count.ToString());
 
@@ -46,7 +47,6 @@ internal sealed partial class Workspace
                 ? PropertyDetails.Text("PostgreSQL 项目库", "PostgreSQL library")
                 : PropertyDetails.Text("SQLite 项目库", "SQLite library"));
             if (!target.Remote) settings.Detail(PropertyDetails.Text("项目库", "Library"), target.Path);
-            settings.Detail(PropertyDetails.Text("项目 ID", "Project ID"), liveRevision.Uuid);
             settings.Detail(PropertyDetails.Text("修订", "Revision"), liveRevision.Sequence.ToString());
         }
         else if (document.SavedPath is { } saved)
@@ -109,7 +109,27 @@ internal sealed partial class Workspace
             }
             catch (Exception ex) { error.Text = ex.Message; }
         };
-        settings.Children.Add(sequencePicker);
+        var editSequence = new Button { Content = Local("序列属性…", "Sequence properties…"), IsEnabled = false };
+        editSequence.Click += (_, _) =>
+        {
+            int index = sequencePicker.SelectedIndex - 1;
+            if ((uint)index >= sequenceList.Count) return;
+            EditSequenceProperties(sequenceList[index], dialog, updated =>
+            {
+                sequenceList[index] = updated;
+                sequenceItems[index + 1] = updated.Name;
+                sequencePicker.ItemsSource = sequenceItems.ToArray();
+                sequencePicker.SelectedIndex = index + 1;
+            });
+        };
+        sequencePicker.SelectionChanged += (_, _) => editSequence.IsEnabled = sequencePicker.SelectedIndex > 0;
+        var pickerRow = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), ColumnSpacing = 8 };
+        Grid.SetColumn(editSequence, 1);
+        pickerRow.Children.Add(sequencePicker);
+        pickerRow.Children.Add(editSequence);
+        settings.Children.Add(pickerRow);
+        if (sequenceList.Count > 0)
+            sequencePicker.SelectedIndex = 1 + Math.Max(0, sequenceList.FindIndex(s => s.Id == selection));
         settings.Children.Add(sequenceDetails);
 
         settings.Section(PropertyDetails.Text("色彩与输出", "Colour and output"));
@@ -142,8 +162,7 @@ internal sealed partial class Workspace
         Grid.SetRow(footer, 1);
         content.Children.Add(scroll);
         content.Children.Add(footer);
-        var dialog = new Window { Title = Local("项目属性", "Project properties"), Width = 620, Height = 760,
-            WindowStartupLocation = WindowStartupLocation.CenterOwner, Content = content };
+        dialog.Content = content;
         cancel.Click += (_, _) => dialog.Close();
         submit.Click += (_, _) =>
         {

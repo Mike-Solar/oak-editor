@@ -3,6 +3,37 @@ using Xunit;
 
 public sealed class LanguagePackTests
 {
+    [Theory]
+    [InlineData("de", "Über Oak")]
+    [InlineData("en-US", "About Oak")]
+    [InlineData("es", "Acerca de Oak")]
+    [InlineData("fr", "À propos d'Oak")]
+    [InlineData("ja", "Oak について")]
+    [InlineData("pt", "Sobre o Oak")]
+    [InlineData("ru", "О программе Oak")]
+    [InlineData("zh-CN", "关于 Oak")]
+    public void AboutDialogUsesBundledTranslationsWithoutEnglishFallback(string code, string title)
+    {
+        var catalog = new LanguagePacks([], code);
+        Assert.Equal(code, catalog.Active);
+        Assert.Equal(title, catalog.Get("about.title", ""));
+        Assert.Equal(title + "…", catalog.Get("menu.help.about", ""));
+
+        // Every bundled translation of these strings differs from English.
+        // A missing key would otherwise silently resolve to the English value.
+        foreach (string key in new[] { "about.description", "about.thanks", "about.fork_notice",
+            "menu.help.bug_report", "menu.help.feedback", "update.download", "dialog.close" })
+        {
+            catalog.Select("en-US");
+            string english = catalog.Get(key, "");
+            catalog.Select(code);
+            string text = catalog.Get(key, "");
+            Assert.False(string.IsNullOrWhiteSpace(text), $"{code} is missing {key}");
+            if (code != "en-US")
+                Assert.NotEqual(english, text);
+        }
+    }
+
     [Fact]
     public void BundledRustPacksKeepTheirNamesAndUseEnglishAsFallback()
     {

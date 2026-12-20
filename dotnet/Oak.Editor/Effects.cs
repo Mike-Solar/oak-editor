@@ -19,9 +19,10 @@ internal sealed partial class Workspace
     private readonly TextBox effectSearch = new() { PlaceholderText = Labels.Effects };
     private readonly HashSet<ulong> collapsedEffects = [];
     private readonly Dictionary<ulong, Action> expandEffect = [];
+    private readonly Dictionary<ulong, Button> effectHeaders = [];
     private readonly StackPanel effectLibrary = new() { Spacing = 4 };
     private readonly StackPanel effectStack = new() { Spacing = 6 };
-    private readonly Canvas nodeCanvas = new() { Background = Brush.Parse("#191B1E") };
+    private readonly Canvas nodeCanvas = new() { Background = Panels.GraphCanvas };
     private Panels lower = null!;
     private ulong? inspectedClip;
     private EffectGraph? graph;
@@ -31,9 +32,17 @@ internal sealed partial class Workspace
     private Button? outputButton;
     private ulong? outputNode;
 
+    private void ApplyGraphTheme()
+    {
+        nodeCanvas.Background = Panels.GraphCanvas;
+        dragWire.Stroke = Panels.Text;
+        RefreshGraph(keepOverlay: true);
+    }
+
     private void Inspect(ulong? id)
     {
         EndEyedropper(false);
+        if (inspectedClip != id) ClearEffectSelection();
         inspectedClip = id;
         RefreshGraph();
         if (graph != null || audioChain != null) right.Select(0);
@@ -60,6 +69,7 @@ internal sealed partial class Workspace
         effectStack.Children.Clear();
         parameterTargets.Clear();
         expandEffect.Clear();
+        effectHeaders.Clear();
         nodeCanvas.Children.Clear();
         nodeCanvas.Width = 800;
         nodeCanvas.Height = 240;
@@ -71,6 +81,8 @@ internal sealed partial class Workspace
             else inspectedClip = null;
         }
         else inspectedClip = null;
+        if (graph == null || selectedEffect is ulong selectedId && !graph.Effects.Contains(selectedId))
+            ClearEffectSelection();
 
         FilterEffects();
         if (audioChain is { } chain)
@@ -102,13 +114,15 @@ internal sealed partial class Workspace
             ToolTip.SetTip(heading, node.Type);
             heading.Click += (_, _) =>
             {
+                SelectEffect(id);
                 if (!collapsedEffects.Add(id)) collapsedEffects.Remove(id);
                 ExpandEffect(id);
             };
             heading.HorizontalAlignment = HorizontalAlignment.Stretch;
             heading.HorizontalContentAlignment = HorizontalAlignment.Left;
-            heading.Background = Brush.Parse("#34383D");
-            heading.Foreground = Brushes.White;
+            heading.Background = selectedEffect == id ? Panels.Accent : Panels.Header;
+            heading.Foreground = selectedEffect == id ? Brushes.White : Panels.Text;
+            effectHeaders[id] = heading;
             expandEffect[id] = () => { collapsedEffects.Remove(id); ExpandEffect(id); };
             var actions = EffectActions(view, node);
             DockPanel.SetDock(actions, Dock.Right);
@@ -161,27 +175,7 @@ internal sealed partial class Workspace
             Action("×", Labels.DeleteEffect, EditOperation.EffectRemove));
         if (EditorSession.OpenFxEnabled && EditorSession.VideoEffects().Any(t => t.Id == node.Type && t.OpenFx))
         {
-            var controls = ActionButton(Labels.Overlay, () =>
-            {
-                if (sequenceViewer.EditingOverlay)
-                {
-                    sequenceViewer.EndOverlay();
-                    Refresh();
-                    return;
-                }
-                if (selected is not { } sequence || !sequenceViewer.Pending.IsCompleted) return;
-                transport.Stop();
-                var overlay = document.OpenOverlay(view, node.Id);
-                if (overlay == null) { status.Text = Labels.NoOverlay; return; }
-                status.Text = Labels.OverlayHelp;
-                sequenceViewer.BeginOverlay(overlay, sequence, () => Refresh(), () => Try(() =>
-                {
-                    RefreshGraph(keepOverlay: true);
-                    undoItem.IsEnabled = undo.IsEnabled = CanUndo;
-                    redoItem.IsEnabled = redo.IsEnabled = CanRedo;
-                    UpdateHistory();
-                }));
-            }, Labels.OverlayHelp);
+            var controls = ActionButton(Labels.Overlay, () => ToggleEffectOverlay(view, node), Labels.OverlayHelp);
             controls.Tag = node.Id;
             controls.IsEnabled = node.Enabled && !view.Locked;
             row.Children.Add(controls);

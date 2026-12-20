@@ -46,7 +46,7 @@ done
 test -S "$runtime/$WAYLAND_DISPLAY"
 export OAK_CAMERA_LEFT="$1" OAK_CAMERA_RIGHT="$(dirname "$1")/other.mkv"
 export OAK_LINKED_MEDIA="$(dirname "$1")/tone.mkv"
-cases=(welcome "$1" recover library library-live cameras captions captions-zh tracks export exchange assistant)
+cases=(welcome about about-zh "$1" recover library library-live cameras captions captions-zh tracks export exchange assistant)
 if [[ ${OAK_TEST_ALTERNATE_LOCALE:-} != 1 ]]; then
     cases+=(library-close)
     if [[ -n ${OAK_TEST_PG_URL:-} ]]; then cases+=(postgres); fi
@@ -80,6 +80,7 @@ for tool in nice ffmpeg ffprobe; do ln -s "$(command -v "$tool")" "$runtime/prox
 if [[ ${OAK_TEST_OVERLAY:-} == 1 ]]; then export QUERCUS_TEST_PEN_COMMIT=1; fi
 for input in "${cases[@]}"; do
     language=en_US.UTF-8
+    if [[ $input == about-zh ]]; then language=zh_CN.UTF-8; input=about; fi
     if [[ $input == captions-zh ]]; then language=zh_CN.UTF-8; input=captions; fi
     if [[ $input == recover || $input == cameras ]]; then language=zh_CN.UTF-8; fi
     # Captions already run in both languages.
@@ -102,6 +103,7 @@ for input in "${cases[@]}"; do
     if [[ $input == library-close || $input == library-live ]]; then limit=60; fi
     timeout "$limit" env LC_ALL="$language" PATH="$toolpath" DOTNET_ROOT=/nonexistent "$editor" --smoke "$input" "${extra[@]}" >artifacts/editor.log 2>&1 || { tail -30 artifacts/editor.log; exit 1; }
     grep -x "UI_LANG=${language:0:2}" artifacts/editor.log
+    if [[ $input == about ]]; then grep -x ABOUT_OK artifacts/editor.log; fi
     if [[ "$input" == "$1" ]]; then
         if [[ -n ${OAK_LAYOUT_CAPTURE:-} ]]; then python3 check-layout.py "$OAK_LAYOUT_CAPTURE"; fi
         cp artifacts/editor.log artifacts/viewers.log

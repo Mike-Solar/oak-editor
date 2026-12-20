@@ -4,91 +4,217 @@ using System.Runtime.InteropServices;
 
 internal sealed partial class Viewer
 {
-    // A single contiguous region of the current sequence. Store the native
-    // float pixels unchanged, including the transfer flag for mixed SDR/HDR.
-    private sealed class Region(string directory, long revision, long first, int w, int h) : IDisposable
+    // Store native float pixels unchanged, including the transfer flag for mixed SDR/HDR.
+    private sealed class Region(SequenceCacheKey key, string directory, long first) : IDisposable
     {
+        private readonly int stride = checked(key.Width * key.Height * 4 * sizeof(float));
         private readonly FileStream file = new(Path.Combine(directory, $"{Guid.NewGuid():N}.frames"),
             FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, 1, FileOptions.DeleteOnClose);
         private readonly List<bool> pq = [];
-        internal long Revision => revision;
-        internal int Count => pq.Count;
-        private readonly int stride = checked(w * h * 4 * sizeof(float));
+        private readonly object sync = new();
+        private int users;
+        private bool disposed;
+
+        internal SequenceCacheKey Key => key;
+        internal int Count { get { lock (sync) return pq.Count; } }
 
         internal async Task Append(DisplayFrame frame, CancellationToken cancel)
         {
-            if (frame.Width != w || frame.Height != h || frame.Pixels.Length * sizeof(float) != stride)
+            if (frame.Width != key.Width || frame.Height != key.Height || frame.Pixels.Length * sizeof(float) != stride)
                 throw new InvalidDataException("Unexpected preview dimensions");
-            long offset = (long)Count * stride;
+            long offset;
+            lock (sync)
+            {
+                if (disposed) throw new OperationCanceledException();
+                users++;
+                offset = (long)pq.Count * stride;
+            }
             try
             {
-                // Only publish the index on the dispatcher once all bytes are on disk.
+                // Publish the index only after all bytes are on disk.
                 await Task.Run(() =>
                 {
                     if (SequenceStorage.Available(directory) < SequenceStorage.Reserve + stride)
                         throw new IOException("Insufficient space for the sequence cache");
                     RandomAccess.Write(file.SafeFileHandle, MemoryMarshal.AsBytes(frame.Pixels.Span), offset);
                 }, cancel);
+                cancel.ThrowIfCancellationRequested();
+                lock (sync)
+                {
+                    if (disposed) throw new OperationCanceledException();
+                    pq.Add(frame.IsPq);
+                }
             }
             catch (ObjectDisposedException) { throw new OperationCanceledException(); }
-            cancel.ThrowIfCancellationRequested();
-            pq.Add(frame.IsPq);
+            finally { Release(); }
         }
 
         internal Task<DisplayFrame>? Read(long frame, CancellationToken cancel)
         {
             long index = frame - first;
-            if (index < 0 || index >= Count) return null;
-            bool transfer = pq[(int)index];
-            return Task.Run(() =>
+            bool transfer;
+            lock (sync)
             {
-                var pixels = new float[stride / sizeof(float)];
-                var bytes = MemoryMarshal.AsBytes(pixels.AsSpan());
-                long offset = index * stride;
-                while (!bytes.IsEmpty)
-                {
-                    cancel.ThrowIfCancellationRequested();
-                    int read = RandomAccess.Read(file.SafeFileHandle, bytes, offset);
-                    if (read == 0) throw new EndOfStreamException();
-                    bytes = bytes[read..];
-                    offset += read;
-                }
-                return new DisplayFrame(w, h, transfer, pixels);
-            }, cancel);
+                if (disposed || index < 0 || index >= pq.Count) return null;
+                transfer = pq[(int)index];
+                users++;
+            }
+            return ReadCore(index, transfer, cancel);
         }
 
-        public void Dispose() => file.Dispose();
+        private async Task<DisplayFrame> ReadCore(long index, bool transfer, CancellationToken cancel)
+        {
+            try
+            {
+                return await Task.Run(() =>
+                {
+                    var pixels = new float[stride / sizeof(float)];
+                    var bytes = MemoryMarshal.AsBytes(pixels.AsSpan());
+                    long offset = index * stride;
+                    while (!bytes.IsEmpty)
+                    {
+                        cancel.ThrowIfCancellationRequested();
+                        int read = RandomAccess.Read(file.SafeFileHandle, bytes, offset);
+                        if (read == 0) throw new EndOfStreamException();
+                        bytes = bytes[read..];
+                        offset += read;
+                    }
+                    return new DisplayFrame(key.Width, key.Height, transfer, pixels);
+                }, cancel);
+            }
+            finally { Release(); }
+        }
+
+        public void Dispose()
+        {
+            bool close;
+            lock (sync)
+            {
+                if (disposed) return;
+                disposed = true;
+                close = users == 0;
+            }
+            if (close) file.Dispose();
+        }
+
+        private void Release()
+        {
+            bool close;
+            lock (sync)
+            {
+                users--;
+                close = disposed && users == 0;
+            }
+            if (close) file.Dispose();
+        }
     }
 
-    private Region? region;
-    internal int CachedFrames => region?.Count ?? 0;
+    private readonly object cacheSync = new();
+    private readonly SequenceCachePolicy cachePolicy = new();
+    private readonly Dictionary<long, Region> regions = [];
+    private readonly HashSet<Region> pendingRegions = [];
+    private bool HasCachedFrame(ProjectDocument project, ulong id, long frame)
+    {
+        lock (cacheSync)
+            return cachePolicy.TryFind(new(id, project.Revision, width, height), frame, out _);
+    }
+    private long cacheEpoch;
+
+    internal int CachedFrames
+    {
+        get
+        {
+            lock (cacheSync)
+            {
+                int count = 0;
+                foreach (var cached in regions.Values) count = checked(count + cached.Count);
+                return count;
+            }
+        }
+    }
     internal long CacheHits { get; private set; }
 
     internal void DropRegion()
     {
-        var previous = region;
-        region = null;
-        previous?.Dispose();
+        HashSet<Region> removed;
+        lock (cacheSync)
+        {
+            removed = [.. regions.Values, .. pendingRegions];
+            regions.Clear();
+            pendingRegions.Clear();
+            cachePolicy.Clear();
+            cacheEpoch++;
+        }
+        foreach (var cached in removed) cached.Dispose();
+    }
+
+    private bool RequestIsCurrentLocked(ProjectDocument project, ulong id, SequenceCacheKey key) =>
+        ReferenceEquals(document, project) && Id == id && hasVideo &&
+        key == new SequenceCacheKey(id, project.Revision, width, height);
+
+    private bool BuildIsCurrentLocked(Region current, ProjectDocument project, ulong id, long epoch) =>
+        epoch == cacheEpoch && pendingRegions.Contains(current) && RequestIsCurrentLocked(project, id, current.Key);
+
+    private bool InvalidateRegions(ProjectDocument project, ulong id, SequenceCacheKey key)
+    {
+        HashSet<Region> removed = [];
+        lock (cacheSync)
+        {
+            if (!RequestIsCurrentLocked(project, id, key)) return false;
+            foreach (long token in cachePolicy.RemoveStale(key))
+                if (regions.Remove(token, out var stale)) removed.Add(stale);
+            foreach (var pending in pendingRegions)
+                if (pending.Key != key) removed.Add(pending);
+            pendingRegions.RemoveWhere(pending => pending.Key != key);
+        }
+        foreach (var cached in removed) cached.Dispose();
+        return true;
+    }
+
+    private void CheckBuild(Region current, ProjectDocument project, ulong id, long epoch)
+    {
+        lock (cacheSync)
+            if (!BuildIsCurrentLocked(current, project, id, epoch)) throw new OperationCanceledException();
     }
 
     private async Task<DisplayFrame> Preview(ProjectDocument project, ulong id, Rational time, CancellationToken cancel, float[]? buffer)
     {
-        if (region != null && region.Revision != project.Revision) DropRegion();
-        if (region is { } source && source.Read(position, cancel) is { } read)
+        cancel.ThrowIfCancellationRequested();
+        var key = new SequenceCacheKey(id, project.Revision, width, height);
+        long framePosition = position;
+        if (InvalidateRegions(project, id, key))
         {
-            try
+            Region? source = null;
+            long token = 0;
+            Task<DisplayFrame>? read = null;
+            lock (cacheSync)
             {
-                var result = await read;
-                cancel.ThrowIfCancellationRequested();
-                if (source.Revision != project.Revision || region != source)
-                    return await project.RenderAsync(id, time, width, height, cancel);
-                CacheHits++;
-                return result;
+                if (cachePolicy.TryFind(key, framePosition, out token) && regions.TryGetValue(token, out source))
+                    read = source.Read(framePosition, cancel);
             }
-            catch (Exception e) when (e is IOException or ObjectDisposedException)
+            if (source != null && read != null)
             {
-                cancel.ThrowIfCancellationRequested();
-                report(e.Message);
+                try
+                {
+                    var result = await read;
+                    cancel.ThrowIfCancellationRequested();
+                    lock (cacheSync)
+                    {
+                        if (RequestIsCurrentLocked(project, id, key) &&
+                            cachePolicy.TryFind(key, framePosition, out long selected) && selected == token &&
+                            regions.TryGetValue(token, out var active) && ReferenceEquals(active, source))
+                        {
+                            CacheHits++;
+                            return result;
+                        }
+                    }
+                    buffer = null;
+                }
+                catch (Exception e) when (e is IOException or ObjectDisposedException)
+                {
+                    cancel.ThrowIfCancellationRequested();
+                    report(e.Message);
+                }
             }
         }
         return buffer == null
@@ -102,26 +228,57 @@ internal sealed partial class Viewer
     {
         if (document is not { } project || Id is not ulong id || !hasVideo ||
             start < 0 || start >= end || end > last + 1) throw new InvalidOperationException(Labels.NoData);
+        cancel.ThrowIfCancellationRequested();
+        var key = new SequenceCacheKey(id, project.Revision, width, height);
+        if (!InvalidateRegions(project, id, key)) throw new OperationCanceledException();
         var directory = project.CacheDirectory(() => Path.Combine(App.Defaults.CacheDirectory, "sequence"));
         Directory.CreateDirectory(directory);
         long bytes = SequenceStorage.Bytes(end - start, width, height);
         long free = SequenceStorage.Available(directory);
         if (!SequenceStorage.Fits(bytes, free))
             throw new IOException($"{Labels.Translate("menu.sequence.cache", "Cache sequence")}   {bytes / 1048576:N0} MiB > {Math.Max(0, free - SequenceStorage.Reserve) / 1048576:N0} MiB");
-        var current = new Region(directory, project.Revision, start, width, height);
-        DropRegion();
-        region = current;
-        for (long i = start; i < end; i++)
+        long token = cachePolicy.Begin();
+        long epoch;
+        lock (cacheSync)
         {
-            cancel.ThrowIfCancellationRequested();
-            if (region != current || project.Revision != current.Revision) throw new OperationCanceledException();
-            var time = new Rational(checked(i * rate.Denominator), rate.Numerator);
-            var frame = await project.RenderAsync(id, time, width, height, cancel);
-            cancel.ThrowIfCancellationRequested();
-            if (region != current || project.Revision != current.Revision) throw new OperationCanceledException();
-            await current.Append(frame, cancel);
-            if (region != current || project.Revision != current.Revision) throw new OperationCanceledException();
-            progress(i + 1 - start);
+            if (!RequestIsCurrentLocked(project, id, key)) throw new OperationCanceledException();
+            epoch = cacheEpoch;
+        }
+        var current = new Region(key, directory, start);
+        bool published = false;
+        try
+        {
+            lock (cacheSync)
+            {
+                if (epoch != cacheEpoch || !RequestIsCurrentLocked(project, id, key)) throw new OperationCanceledException();
+                pendingRegions.Add(current);
+            }
+            for (long i = start; i < end; i++)
+            {
+                cancel.ThrowIfCancellationRequested();
+                CheckBuild(current, project, id, epoch);
+                var time = new Rational(checked(i * rate.Denominator), rate.Numerator);
+                var frame = await project.RenderAsync(id, time, width, height, cancel);
+                cancel.ThrowIfCancellationRequested();
+                CheckBuild(current, project, id, epoch);
+                await current.Append(frame, cancel);
+                CheckBuild(current, project, id, epoch);
+                progress(i + 1 - start);
+            }
+            lock (cacheSync)
+            {
+                if (!BuildIsCurrentLocked(current, project, id, epoch)) throw new OperationCanceledException();
+                var evicted = cachePolicy.Publish(key, start, end, token);
+                regions.Add(token, current);
+                published = true;
+                foreach (long evictedToken in evicted)
+                    if (regions.Remove(evictedToken, out var previous)) previous.Dispose();
+            }
+        }
+        finally
+        {
+            lock (cacheSync) pendingRegions.Remove(current);
+            if (!published) current.Dispose();
         }
     }
 }

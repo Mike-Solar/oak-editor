@@ -147,6 +147,7 @@ internal sealed class App : Avalonia.Application
     {
         RequestedThemeVariant = ThemeVariant.Dark;
         Styles.Add(new FluentTheme { DensityStyle = DensityStyle.Compact });
+        MenuSpacing.Install(Styles);
         Styles.Add(new Style(x => x.Is<TemplatedControl>())
         {
             Setters = { new Setter(TemplatedControl.FontSizeProperty, 12d) }
@@ -193,9 +194,12 @@ internal sealed class App : Avalonia.Application
                     if (media == "welcome")
                     {
                         Console.WriteLine($"UI_LANG={System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName}");
+                        window.VerifyLanguageMenu();
                         window.Close();
                     }
+                    else if (media == "about") window.VerifyAbout();
                     else if (media == "uhd") await window.VerifyUhd();
+                    else if (media == "multitrack") await window.VerifyMultitrackPlayback();
                     else if (media == "cameras") await window.VerifyCameras();
                     else if (media == "captions") await window.VerifyCaptions();
                     else if (media == "tracks") await window.VerifyTracks();
@@ -406,7 +410,7 @@ internal sealed partial class Workspace : Window
         foreach (var job in exports.Values.ToArray()) job.Cancel();
         caching?.Cancel();
         updateLifetime.Cancel();
-        assistantCancel?.Cancel();
+        CancelAssistantForReset();
         pluginTimer.Stop();
         windowClosed = true;
         camerasVisible = false;
@@ -465,17 +469,17 @@ internal sealed partial class Workspace : Window
         PopulateRecent();
         file.Items.Add(recentMenu);
         file.Items.Add(BindCommand("openlibrary", Item(Labels.Library, () => ProjectCommand("--open-library"))));
+        MenuItem? exportMenu = null;
         if (document != null)
         {
             file.Items.Add(new Separator());
-            file.Items.Add(BindCommand("exportsubtitles", exportSubtitleMenu));
             file.Items.Add(Item(Labels.Import, () => Pick(Operation.Import), "Ctrl+I"));
-            file.Items.Add(Item(Labels.VideoExport, () => Pick(Operation.Video), "Ctrl+M"));
-            file.Items.Add(Item(Labels.CleanExport, () => Pick(Operation.CleanVideo)));
-            file.Items.Add(Item(Labels.ProResExport, () => Pick(Operation.ProRes)));
-            file.Items.Add(Item(Labels.WaveExport, () => Pick(Operation.Wave)));
-            file.Items.Add(Item(Labels.TimelineExport + " OTIO", () => Pick(Operation.Otio)));
-            file.Items.Add(Item(Labels.TimelineExport + " FCPXML", () => Pick(Operation.Fcpxml)));
+            exportMenu = new MenuItem { Header = Local("导出", "Export") };
+            exportSubtitleMenu.Header = Local("字幕…", "Subtitles…");
+            exportMenu.Items.Add(Item(Local("序列…", "Sequence…"), SequenceExportDialog, "Ctrl+M"));
+            exportMenu.Items.Add(Item(Local("时间线…", "Timeline…"), TimelineExportDialog));
+            exportMenu.Items.Add(BindCommand("exportsubtitles", exportSubtitleMenu));
+            file.Items.Add(exportMenu);
             file.Items.Add(Item(Local("保存", "Save"), () => Pick(Operation.Save, current: true), "Ctrl+S"));
             revertItem.IsEnabled = RevertPath != null;
             file.Items.Add(revertItem);
@@ -483,13 +487,13 @@ internal sealed partial class Workspace : Window
                 file.Items.Add(Item(Local("另存为库中新项目", "Save as new library project"), CopyToLibrary));
             file.Items.Add(Item(Labels.SaveCopy, () => Pick(Operation.Save), "Ctrl+Shift+S"));
         }
-        if (document != null) file.Items.Add(Item(Local("项目信息", "Project information"), ProjectProperties));
         file.Items.Add(new Separator());
         if (document == null) file.Items.Add(Item(Labels.Translate("menu.view.preferences", "Preferences"), () => Preferences(false)));
         if (document != null)
             file.Items.Add(BindCommand("closeproj", Item(Labels.Translate("menu.file.close", "Close project"), () => SwitchProject(false))));
         file.Items.Add(Item(Labels.Translate("menu.file.quit", "Quit"), Close, "Ctrl+Q"));
         menu.Items.Add(file);
+        if (document == null) menu.Items.Add(BuildLanguageMenu());
         if (document != null)
         {
             var edit = new MenuItem { Header = Labels.EditMenu };
@@ -531,7 +535,7 @@ internal sealed partial class Workspace : Window
                 if (button == addAudio) BindCommand("addaudiotrack", linked);
                 sequence.Items.Add(linked);
             }
-            file.Items.Insert(file.Items.IndexOf(exportSubtitleMenu), BindCommand("importsubtitles", Linked(Labels.ImportCaptions, importCaptions)));
+            file.Items.Insert(file.Items.IndexOf(exportMenu!), BindCommand("importsubtitles", Linked(Labels.ImportCaptions, importCaptions)));
             file.Items.Insert(1, Item(Labels.Create, NewSequence));
             file.Items.Insert(2, BindCommand("projectmanager", Item(Local("项目管理器", "Project manager"), () => ProjectCommand("--project-manager"))));
             var viewMenu = Group(Labels.ViewMenu, (Labels.ZoomIn, () => timeline.Zoom(2)), (Labels.ZoomOut, () => timeline.Zoom(.5)),
@@ -559,19 +563,11 @@ internal sealed partial class Workspace : Window
             Panel("focusaiassistant", Labels.Ai, () => right.FocusPanel(3));
             Panel("focustimeline", Labels.Tracks, () => lower.FocusPanel(0));
             Panel("focusnodeeditor", Labels.Nodes, () => center.FocusPanel(1));
-            var toolsMenu = Group(Labels.ToolsMenu, (Labels.Effects, () => { left.Select(3); effectSearch.Focus(); }),
-                (Labels.Cameras, () => left.Select(2)), (Labels.Captions, () => right.Select(2)),
-                (Labels.Nodes, () => center.Select(1)), (Labels.Ai, () => right.Select(3)));
+            var toolsMenu = Group(Labels.ToolsMenu);
             var help = Group(Labels.HelpMenu, (Labels.ActionSearch, ShowCommands),
-                (Labels.Translate("menu.help.bug_report", "Report a bug"), () => OpenWeb("https://www.oakvideoeditor.org/bug-report")),
-                (Labels.Translate("menu.help.feedback", "Feedback"), () => OpenWeb("https://github.com/OakVideoEditorCommunity/oak-editor/issues")), (Labels.About, () =>
-            {
-                var about = new Window { Title = Labels.About, Width = 360, Height = 140,
-                    WindowStartupLocation = WindowStartupLocation.CenterOwner,
-                    Content = new TextBlock { Margin = new Thickness(20),
-                        Text = "Oak Video Editor\nAvalonia · NativeAOT · Quercus\nGPL-3.0-or-later" } };
-                _ = about.ShowDialog(this);
-            }));
+                (Labels.Translate("menu.help.bug_report", "Report a Bug…"), () => OpenWeb(AboutBugReportUrl)),
+                (Labels.Translate("menu.help.feedback", "Send Feedback…"), () => OpenWeb(AboutFeedbackUrl)),
+                (Labels.About, ShowAbout));
             BindCommand("bugreport", (MenuItem)help.Items[1]!);
             BindCommand("feedback", (MenuItem)help.Items[2]!);
             BindCommand("about", (MenuItem)help.Items[3]!);
@@ -592,9 +588,9 @@ internal sealed partial class Workspace : Window
         return new() { Spacing = 5, Children = { new TextBlock { Text = label }, input } };
     }
 
-    private void Begin(EditorSession session)
+    private void Begin(EditorSession session, string? libraryName = null)
     {
-        document = new(session, recovery);
+        document = new(session, recovery, libraryName);
         ReleaseLibrary();
         BuildLayout();
         UpdateMenu();
@@ -823,7 +819,7 @@ internal sealed partial class Workspace : Window
         {
             var bytes = await Task.Run(() => snapshot.ReadProject(index, cancel.Token), cancel.Token);
             cancel.Token.ThrowIfCancellationRequested();
-            Begin(EditorSession.RestoreOve(bytes));
+            Begin(EditorSession.RestoreOve(bytes), snapshot.Projects[index].Name);
         }
         catch (OperationCanceledException) { status.Text = Labels.Cancelled; }
         catch (Exception error) { status.Text = error.Message; }
@@ -1060,6 +1056,19 @@ internal sealed partial class Workspace : Window
         }
     }
 
+    private bool TimelineKeyboardContext(object? sender) =>
+        timeline.IsKeyboardFocusWithin ||
+        sender is Window window && !ReferenceEquals(window, this) &&
+        ReferenceEquals(TopLevel.GetTopLevel(timeline), window);
+
+    private static bool TextOrPickerHasFocus(KeyEventArgs e)
+    {
+        if (e.Source is TextBox or ComboBox or Slider) return true;
+        TopLevel? top = e.Source is TopLevel level ? level :
+            e.Source is Avalonia.Visual visual ? TopLevel.GetTopLevel(visual) : null;
+        return top?.FocusManager?.GetFocusedElement() is TextBox or ComboBox or Slider;
+    }
+
     protected override void OnKeyDown(KeyEventArgs e)
     {
         base.OnKeyDown(e);
@@ -1126,6 +1135,15 @@ internal sealed partial class Workspace : Window
             e.Handled = true;
             return;
         }
+        // The timeline owns Space even when focus is on a toolbar/header button,
+        // and a detached timeline window has no panel ancestor on its key route.
+        if (e.Key == Key.Space && e.KeyModifiers == KeyModifiers.None &&
+            !TextOrPickerHasFocus(e) && TimelineKeyboardContext(sender))
+        {
+            e.Handled = true;
+            sequenceViewer.TransportKey(Key.Space);
+            return;
+        }
         if ((camerasVisible || timeline.IsKeyboardFocusWithin && timeline.SelectedClipCount > 0) && e.Key is >= Key.D1 and <= Key.D9 && e.KeyModifiers is KeyModifiers.None or ctrl &&
             e.Source is not TextBox && FocusManager?.GetFocusedElement() is not TextBox)
         {
@@ -1162,7 +1180,7 @@ internal sealed partial class Workspace : Window
             case (KeyModifiers.None, Key.OemOpenBrackets) when timeline.IsKeyboardFocusWithin: Try(() => TrimAtPlayhead(true)); break;
             case (KeyModifiers.None, Key.OemCloseBrackets) when timeline.IsKeyboardFocusWithin: Try(() => TrimAtPlayhead(false)); break;
             case (KeyModifiers.None, Key.OemBackslash) when timeline.IsKeyboardFocusWithin: Try(timeline.ToggleFit); break;
-            case (KeyModifiers.Shift, Key.Space) when timeline.IsKeyboardFocusWithin: Try(PlayMarked); break;
+            case (KeyModifiers.Shift, Key.Space) when TimelineKeyboardContext(sender): Try(PlayMarked); break;
             case (KeyModifiers.Alt, Key.Left) when timeline.IsKeyboardFocusWithin: Try(() => Nudge(-1)); break;
             case (KeyModifiers.Alt, Key.Right) when timeline.IsKeyboardFocusWithin: Try(() => Nudge(1)); break;
             case (ctrl, Key.C) when timeline.IsKeyboardFocusWithin: Try(() => CopySelection(false)); break;
@@ -1173,7 +1191,7 @@ internal sealed partial class Workspace : Window
             case (KeyModifiers.None, Key.O) when timeline.IsKeyboardFocusWithin: Try(() => MarkRange(false)); break;
             case (KeyModifiers.None, Key.M) when timeline.IsKeyboardFocusWithin: Try(() => SetMarker(true)); break;
             case (ctrl, Key.K) when split.IsEnabled: Try(SplitTargets); break;
-            case (ctrl, Key.M): Pick(Operation.Video); break;
+            case (ctrl, Key.M): Try(SequenceExportDialog); break;
             case (ctrl, Key.I): Pick(Operation.Import); break;
             case (ctrl, Key.S): Pick(Operation.Save, current: true); break;
             case (ctrl | KeyModifiers.Shift, Key.S): Pick(Operation.Save); break;

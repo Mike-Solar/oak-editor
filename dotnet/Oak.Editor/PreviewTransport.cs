@@ -44,8 +44,9 @@ internal sealed class PreviewTransport : IDisposable
     public void Stop(Viewer? viewer = null)
     {
         if (Active == null || (viewer != null && viewer != Active)) return;
-        Active.Playing(false);
+        var stopped = Active;
         Active = null;
+        stopped.Playing(false);
         LevelsChanged?.Invoke(StereoPeaks.Silence);
         var previous = current;
         current = null;
@@ -177,7 +178,9 @@ internal sealed class PreviewTransport : IDisposable
                 ClockSample = sample;
                 ClockFrame = target;
                 viewer.Tick(target);
-                await Task.Delay(4, token);
+                // Wake near the next frame boundary without spinning or polling the audio device faster throughout the frame.
+                long remainingSamples = FrameTime.FirstSample(target + 1, rate) - sample;
+                await Task.Delay((int)Math.Clamp(remainingSamples / 48, 1, 4), token);
             }
             await viewer.Pending;
             token.ThrowIfCancellationRequested();

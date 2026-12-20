@@ -42,18 +42,26 @@ internal sealed partial class Workspace
 
     private IEnumerable<(string Name, MenuItem Command)> SearchCommands()
     {
-        foreach (var group in menu.Items.OfType<MenuItem>())
-        foreach (var command in group.Items.OfType<MenuItem>())
+        IEnumerable<(string Name, MenuItem Command)> Walk(MenuItem group, string prefix)
         {
-            if (Equals(command.Header, Labels.ActionSearch)) continue;
-            string name = $"{group.Header}  ›  {command.Header}";
-            if (command == exportSubtitleMenu || command == recentMenu)
+            foreach (var command in group.Items.OfType<MenuItem>())
             {
-                foreach (var track in command.Items.OfType<MenuItem>())
-                    yield return ($"{name}  ›  {track.Header}", track);
+                if (Equals(command.Header, Labels.ActionSearch)) continue;
+                string name = $"{prefix}  ›  {command.Header}";
+                if (command == exportSubtitleMenu || command == recentMenu)
+                {
+                    foreach (var track in command.Items.OfType<MenuItem>())
+                        yield return ($"{name}  ›  {track.Header}", track);
+                }
+                else if (command.Items.OfType<MenuItem>().Any())
+                {
+                    foreach (var child in Walk(command, name)) yield return child;
+                }
+                else yield return (name, command);
             }
-            else yield return (name, command);
         }
+        foreach (var group in menu.Items.OfType<MenuItem>())
+        foreach (var item in Walk(group, $"{group.Header}")) yield return item;
     }
 
     private void ShowCommands() => ShowCommands(null);

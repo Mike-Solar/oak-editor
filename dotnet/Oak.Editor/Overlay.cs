@@ -15,16 +15,37 @@ internal sealed partial class Viewer
     private Point lastPoint;
     internal bool EditingOverlay => overlay != null;
     internal bool DraggingOverlay => pen != null;
+    internal ulong? OverlayEffect { get; private set; }
+    internal event Action? OverlayIdle;
 
-    internal void BeginOverlay(EditorSession.Overlay control, Sequence target, Action done, Action onEdit)
+    private bool ValidOverlayCpuFrame(Picture picture)
+    {
+        var frame = picture.Frame;
+        return frame.External == null && width > 0 && height > 0 && width <= frame.Width && height <= frame.Height &&
+            frame.Pixels.Length % 4 == 0 && (long)frame.Width * frame.Height == frame.Pixels.Length / 4;
+    }
+
+    private bool HasOverlayCpuFrame()
+    {
+        var picture = Volatile.Read(ref image);
+        return picture != null && picture.Tag == tag && ValidOverlayCpuFrame(picture);
+    }
+
+    internal bool CanBeginOverlay(Sequence target) =>
+        HasOverlayCpuFrame() && plane.IsVisible && target.Id == Id && views.SelectedIndex == 0;
+
+    internal bool OverlayFrameMissing => !HasOverlayCpuFrame();
+
+    internal void BeginOverlay(EditorSession.Overlay control, Sequence target, Action done, Action onEdit, ulong effect)
     {
         overlay = control;
         try
         {
-            if (image == null || image.Tag != tag || !plane.IsVisible || target.Id != Id || views.SelectedIndex != 0)
+            if (!CanBeginOverlay(target) || Volatile.Read(ref image) is not { } current)
                 throw new InvalidOperationException(Labels.NoOverlay);
             sequence = target;
-            background = image;
+            background = current;
+            OverlayEffect = effect;
             exit = done;
             changed = onEdit;
             DrawOverlay();
@@ -41,6 +62,7 @@ internal sealed partial class Viewer
         if (overlay is not { } control) return;
         ReleasePen(control);
         overlay = null;
+        OverlayEffect = null;
         exit = changed = null;
         control.Dispose();
         surface.Focusable = false;
@@ -71,7 +93,9 @@ internal sealed partial class Viewer
 
     internal void IdleOverlay()
     {
-        if (overlay?.Idle() == true) RedrawOverlay();
+        if (transport.Active == this || !HasOverlayCpuFrame()) EndOverlay();
+        else if (overlay?.Idle() == true) RedrawOverlay();
+        OverlayIdle?.Invoke();
     }
 
     private void RedrawOverlay()
@@ -83,6 +107,7 @@ internal sealed partial class Viewer
     private void DrawOverlay()
     {
         if (overlay == null || background == null) return;
+        if (!HasOverlayCpuFrame() || !ValidOverlayCpuFrame(background)) { EndOverlay(); return; }
         var layer = overlay.Draw(width, height, sequence.Width, sequence.Height,
             position * (double)rate.Denominator / rate.Numerator);
         Volatile.Write(ref image, new Picture(++tag, OverlayComposite.Apply(background.Frame, layer, width, height)));
@@ -100,7 +125,8 @@ internal sealed partial class Viewer
         surface = screen;
         screen.PointerPressed += (_, e) =>
         {
-            if (overlay == null || pen != null || !e.GetCurrentPoint(screen).Properties.IsLeftButtonPressed) return;
+            if (overlay == null || !HasOverlayCpuFrame() || pen != null ||
+                !e.GetCurrentPoint(screen).Properties.IsLeftButtonPressed) return;
             var p = Local(e);
             if (p.X < 0 || p.Y < 0 || p.X >= width || p.Y >= height) return;
             screen.Focus();
@@ -114,7 +140,7 @@ internal sealed partial class Viewer
         };
         screen.PointerMoved += (_, e) =>
         {
-            if (!screen.IsFocused || overlay == null || pen != null && pen != e.Pointer) return;
+            if (!screen.IsFocused || overlay == null || !HasOverlayCpuFrame() || pen != null && pen != e.Pointer) return;
             var p = Local(e);
             if (pen == null && (p.X < 0 || p.Y < 0 || p.X >= width || p.Y >= height)) return;
             lastPoint = p;
@@ -140,7 +166,10 @@ internal sealed partial class Viewer
             document!.RecordOverlayEdit();
             changed?.Invoke();
         };
-        screen.GotFocus += (_, _) => overlay?.Focus(true);
+        screen.GotFocus += (_, _) =>
+        {
+            if (HasOverlayCpuFrame()) overlay?.Focus(true);
+        };
         screen.LostFocus += (_, _) =>
         {
             if (overlay == null) return;
@@ -164,7 +193,7 @@ internal sealed partial class Viewer
 
     private void OverlayKey(KeyEventArgs e, bool down)
     {
-        if (overlay == null || e.KeyModifiers.HasFlag(KeyModifiers.Control)) return;
+        if (overlay == null || !HasOverlayCpuFrame() || e.KeyModifiers.HasFlag(KeyModifiers.Control)) return;
         string text = e.KeySymbol ?? "";
         int symbol = e.Key switch
         {

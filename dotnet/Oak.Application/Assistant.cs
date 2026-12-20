@@ -10,32 +10,77 @@ public sealed class Assistant : IDisposable
     public const string Overview = "project.get_overview";
     public const string Nodes = "node.list_types";
     public const string Media = "media.list_footage";
+    public const string DefaultBaseUrl = "https://token-plan-cn.xiaomimimo.com/v1";
+    public const string DefaultModel = "mimo-v2.6-flash";
+    private const string ChatCompletions = "/chat/completions";
     private readonly HttpClient client;
     private readonly string model;
     public Uri Endpoint { get; }
+    public Uri ModelsEndpoint => ResolveModelsEndpoint(Endpoint.AbsoluteUri);
 
     public static Uri ResolveEndpoint(string? configured)
     {
-        string url = (configured?.Trim() is { Length: > 0 } custom ? custom : "https://token-plan-cn.xiaomimimo.com/v1").TrimEnd('/');
+        string url = (configured?.Trim() is { Length: > 0 } custom ? custom : DefaultBaseUrl).TrimEnd('/');
         if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.UserInfo != "" ||
             uri.Query != "" || uri.Fragment != "" ||
             !(uri.Scheme == "https" || uri.Scheme == "http" && uri.IsLoopback))
             throw new ArgumentException("OAK_AI_BASE_URL");
-        return new Uri(url + "/chat/completions");
+        return new Uri(url.EndsWith(ChatCompletions, StringComparison.Ordinal) ? url : url + ChatCompletions);
+    }
+
+    public static Uri ResolveModelsEndpoint(string? configured)
+    {
+        string endpoint = ResolveEndpoint(configured).AbsoluteUri;
+        return new Uri(endpoint[..^"chat/completions".Length] + "models");
+    }
+
+    private static string Value(Func<string, string?> setting, string key, string fallback) =>
+        setting(key)?.Trim() is { Length: > 0 } value ? value : fallback;
+
+    internal static string ValidateKey(string key)
+    {
+        key = key.Trim();
+        if (key.Length == 0 || key.Any(c => c <= ' ' || c > '~')) throw new InvalidOperationException("AI_NOT_CONFIGURED");
+        return key;
     }
 
     public Assistant(Func<string, string?> setting, HttpMessageHandler? transport = null)
+        : this(ResolveEndpoint(setting("OAK_AI_BASE_URL")), Value(setting, "OAK_AI_MODEL", DefaultModel),
+            Value(setting, "OAK_AI_API_KEY", ""), transport) { }
+
+    public Assistant(AiSettings settings, HttpMessageHandler? transport = null)
+        : this((settings ?? throw new ArgumentNullException(nameof(settings))).Endpoint, settings.EffectiveModel,
+            settings.CredentialFor(settings.Endpoint), transport) { }
+
+    private Assistant(Uri endpoint, string model, string key, HttpMessageHandler? transport)
     {
-        string Value(string key, string fallback) => setting(key)?.Trim() is { Length: > 0 } value ? value : fallback;
-        Endpoint = ResolveEndpoint(setting("OAK_AI_BASE_URL"));
-        model = Value("OAK_AI_MODEL", "mimo-v2.6-flash");
-        var key = Value("OAK_AI_API_KEY", "");
-        if (key.Length == 0 || key.Any(c => c <= ' ' || c > '~')) throw new InvalidOperationException("AI_NOT_CONFIGURED");
+        Endpoint = endpoint;
+        this.model = model;
+        key = ValidateKey(key);
         client = new HttpClient(transport ?? new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false })
         {
             Timeout = TimeSpan.FromSeconds(90), MaxResponseContentBufferSize = 1024 * 1024
         };
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", key);
+    }
+
+    public async Task<IReadOnlyList<string>> ScanModelsAsync(CancellationToken cancel)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, ModelsEndpoint);
+        using var response = await client.SendAsync(request, cancel).ConfigureAwait(false);
+        if (!response.IsSuccessStatusCode) throw new HttpRequestException($"HTTP {(int)response.StatusCode}");
+        var json = JsonNode.Parse(await response.Content.ReadAsByteArrayAsync(cancel).ConfigureAwait(false));
+        if (json?["data"] is not JsonArray data) throw new JsonException("Missing model list");
+        var models = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var item in data)
+        {
+            cancel.ThrowIfCancellationRequested();
+            if (item?["id"]?.GetValue<string>() is not { } id) continue;
+            id = id.Trim();
+            if (id.Length is > 0 and <= 256 && !id.Any(char.IsControl)) models.Add(id);
+        }
+        return models.OrderBy(id => id, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(id => id, StringComparer.Ordinal).Take(512).ToArray();
     }
 
     private static JsonObject Tool(string name)
@@ -70,13 +115,13 @@ public sealed class Assistant : IDisposable
         return new JsonObject
         {
             ["type"] = "function",
-            ["function"] = new JsonObject { ["name"] = name, ["description"] = description, ["parameters"] = schema }
+            ["function"] = new JsonObject { ["name"] = name.Replace('.', '_'), ["description"] = description, ["parameters"] = schema }
         };
     }
 
     // Each user message gets a fresh context and its own explicit sharing grants.
     public async Task<string> AskAsync(string prompt, bool overview, bool media,
-        Func<string, string> read, CancellationToken cancel, Action<string, JsonObject>? propose = null, bool nodes = false)
+        Func<string, string> read, CancellationToken cancel, Action<string, JsonObject>? propose = null, bool nodes = false, bool extended = false)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(prompt);
         if (prompt.Length > 8192) throw new ArgumentException("Prompt too long");
@@ -84,21 +129,63 @@ public sealed class Assistant : IDisposable
         // Freeze only the data granted for this prompt, before the first await.
         // An import or edit during a later round must not expand its scope.
         var snapshot = new Dictionary<string, string>();
-        if (overview) snapshot.Add(Overview, read(Overview));
-        if (nodes) snapshot.Add(Nodes, read(Nodes));
-        if (media) snapshot.Add(Media, read(Media));
         var messages = new JsonArray(new JsonObject { ["role"] = "user", ["content"] = prompt });
         var body = new JsonObject { ["model"] = model, ["messages"] = messages };
         var tools = new JsonArray();
-        if (overview) tools.Add((JsonNode)Tool(Overview));
-        if (media) tools.Add((JsonNode)Tool(Media));
-        if (nodes) tools.Add((JsonNode)Tool(Nodes));
         bool proposed = false;
-        if (propose != null && overview)
+        var allowed = new HashSet<string>();
+        var mcp = new ExampleMcpTools((name, args) =>
         {
-            tools.Add((JsonNode)Tool(EditProposal.Add));
-            tools.Add((JsonNode)Tool(EditProposal.Split));
-            tools.Add((JsonNode)Tool(EditProposal.Mark));
+            var data = JsonNode.Parse(snapshot[name])!.AsObject();
+            if (args["sequence"] is JsonNode sequence)
+            {
+                string key = sequence.GetValue<string>();
+                var entry = data["sequences"]!.AsArray().SingleOrDefault(s => s!["id"]!.GetValue<string>() == key)
+                    ?? throw new InvalidDataException("Unknown sequence");
+                data["sequences"] = new JsonArray(entry.DeepClone());
+            }
+            return data;
+        }, overview ? propose : null);
+        if (extended)
+        {
+            // Freeze only granted data. All later turns filter these snapshots;
+            // the model has no direct access to a live document or the filesystem.
+            foreach (var tool in mcp.OpenAITools())
+            {
+                string name = tool!["function"]!["name"]!.GetValue<string>();
+                bool granted = name switch
+                {
+                    ExampleMcpTools.MediaList => media,
+                    ExampleMcpTools.EffectTypes => nodes,
+                    ExampleMcpTools.ProjectInfo or ExampleMcpTools.TimelineGet or
+                        ExampleMcpTools.History or ExampleMcpTools.MarkersList => overview,
+                    ExampleMcpTools.TrackAdd or ExampleMcpTools.MarkerAdd or ExampleMcpTools.ClipSplit
+                        => overview && propose != null,
+                    _ => false
+                };
+                if (!granted) continue;
+                if (name is not (ExampleMcpTools.TrackAdd or ExampleMcpTools.MarkerAdd or ExampleMcpTools.ClipSplit))
+                    snapshot.Add(name, read(name));
+                allowed.Add(name);
+                tools.Add(tool.DeepClone());
+            }
+        }
+        else
+        {
+            void Grant(string name)
+            {
+                snapshot.Add(name, read(name));
+                tools.Add((JsonNode)Tool(name));
+            }
+            if (overview) Grant(Overview);
+            if (media) Grant(Media);
+            if (nodes) Grant(Nodes);
+            if (propose != null && overview)
+            {
+                tools.Add((JsonNode)Tool(EditProposal.Add));
+                tools.Add((JsonNode)Tool(EditProposal.Split));
+                tools.Add((JsonNode)Tool(EditProposal.Mark));
+            }
         }
         if (tools.Count > 0) body["tools"] = tools;
         for (int turn = 0; turn < 4; turn++)
@@ -128,7 +215,24 @@ public sealed class Assistant : IDisposable
                     JsonNode.Parse(function?["arguments"]?.GetValue<string>() ?? "null") is not JsonObject args)
                     throw new JsonException("Invalid tool call");
                 string output;
-                if (name != null && snapshot.TryGetValue(name, out var data))
+                if (!extended && name != null)
+                    name = name switch
+                    {
+                        "project_get_overview" => Overview, "media_list_footage" => Media, "node_list_types" => Nodes,
+                        "timeline_add_track" => EditProposal.Add, "timeline_split_clip" => EditProposal.Split,
+                        "timeline_add_marker" => EditProposal.Mark, _ => name
+                    };
+                if (extended)
+                {
+                    if (name == null || !allowed.Contains(name)) throw new InvalidDataException("Tool unavailable");
+                    if (!snapshot.ContainsKey(name))
+                    {
+                        if (proposed) throw new InvalidDataException("Tool unavailable");
+                        proposed = true;
+                    }
+                    output = mcp.Call(name, args).ToJsonString();
+                }
+                else if (name != null && snapshot.TryGetValue(name, out var data))
                 {
                     if (args.Count != 0) throw new JsonException("Unexpected arguments");
                     output = data;
@@ -158,6 +262,9 @@ public sealed partial class ProjectDocument
     public string AssistantRead(string name)
     {
         ObjectDisposedException.ThrowIf(disposed, this);
+        if (name is ExampleMcpTools.ProjectInfo or ExampleMcpTools.TimelineGet or ExampleMcpTools.MarkersList
+            or ExampleMcpTools.EffectTypes or ExampleMcpTools.MediaList or ExampleMcpTools.History)
+            return ReadExampleMcp(name, new JsonObject(), name == ExampleMcpTools.MediaList).ToJsonString();
         JsonNode result;
         if (name == Assistant.Media)
             result = MediaList()["footage"]!.DeepClone();

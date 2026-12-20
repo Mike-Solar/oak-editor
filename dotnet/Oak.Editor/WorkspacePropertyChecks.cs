@@ -53,6 +53,13 @@ internal sealed partial class Workspace
                 dialog.GetVisualDescendants().OfType<ComboBox>().Count() != 5 ||
                 !dialog.GetVisualDescendants().OfType<TextBlock>().Any(text => text.Text == "ACEScg"))
                 throw new Exception("Project property summary");
+            dialog.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content, Local("序列属性…", "Sequence properties…")))
+                .RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+            var nested = dialog.OwnedWindows.Single();
+            nested.UpdateLayout();
+            if (nested.GetVisualDescendants().OfType<TextBox>().Single(t => t.Name == "sequence-name").Text != original.Name)
+                throw new Exception("Wrong nested sequence");
+            nested.Close();
             var buttons = dialog.GetVisualDescendants().OfType<Button>().ToArray();
             var ok = buttons.SingleOrDefault(button => button.IsDefault);
             var cancel = buttons.SingleOrDefault(button => button.IsCancel);

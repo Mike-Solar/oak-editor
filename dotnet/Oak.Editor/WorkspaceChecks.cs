@@ -94,6 +94,138 @@ internal sealed partial class Workspace
         UpdateLayout();
     }
 
+    private void VerifyDockSplitters()
+    {
+        UpdateLayout();
+        var top = (Grid)shellBody.Children[0];
+        var vertical = top.Children.OfType<GridSplitter>().ToArray();
+        var horizontal = shellBody.Children.OfType<GridSplitter>().Single();
+        if (vertical.Length != 2 || top.ColumnDefinitions.Count != 5 || shellBody.RowDefinitions.Count != 3 ||
+            Grid.GetColumn(left) != 0 || Grid.GetColumn(vertical[0]) != 1 ||
+            Grid.GetColumn((Control)center.Parent!) != 2 || Grid.GetColumn(vertical[1]) != 3 ||
+            Grid.GetColumn(right) != 4 || Grid.GetRow(top) != 0 ||
+            Grid.GetRow(horizontal) != 1 || Grid.GetRow(lower) != 2)
+            throw new Exception("Dock splitter track indices");
+        if (top.ColumnDefinitions[0].Width.Value != 22 || !top.ColumnDefinitions[0].Width.IsStar ||
+            top.ColumnDefinitions[2].Width.Value != 51 || !top.ColumnDefinitions[2].Width.IsStar ||
+            top.ColumnDefinitions[4].Width.Value != 27 || !top.ColumnDefinitions[4].Width.IsStar ||
+            shellBody.RowDefinitions[0].Height.Value != 53 || !shellBody.RowDefinitions[0].Height.IsStar ||
+            shellBody.RowDefinitions[2].Height.Value != 47 || !shellBody.RowDefinitions[2].Height.IsStar)
+            throw new Exception("Dock splitter changed initial ratios");
+        if (vertical.Any(s => s.ResizeDirection != GridResizeDirection.Columns ||
+                              s.ResizeBehavior != GridResizeBehavior.PreviousAndNext || s.Cursor == null ||
+                              s.Bounds.Width < 5) ||
+            horizontal.ResizeDirection != GridResizeDirection.Rows ||
+            horizontal.ResizeBehavior != GridResizeBehavior.PreviousAndNext || horizontal.Cursor == null ||
+            horizontal.Bounds.Height < 5)
+            throw new Exception("Dock splitter direction, cursor or grab width");
+        if (top.ColumnDefinitions[0].MinWidth <= 0 || top.ColumnDefinitions[2].MinWidth <= 0 ||
+            top.ColumnDefinitions[4].MinWidth <= 0 ||
+            shellBody.RowDefinitions[0].MinHeight <= 0 || shellBody.RowDefinitions[2].MinHeight <= 0)
+            throw new Exception("Dock splitter minimum sizes");
+        var initialColumns = top.ColumnDefinitions.Select(definition => definition.Width).ToArray();
+        var initialRows = shellBody.RowDefinitions.Select(definition => definition.Height).ToArray();
+        void RestoreLayout()
+        {
+            for (int i = 0; i < initialColumns.Length; i++) top.ColumnDefinitions[i].Width = initialColumns[i];
+            for (int i = 0; i < initialRows.Length; i++) shellBody.RowDefinitions[i].Height = initialRows[i];
+            UpdateLayout();
+        }
+        using var pointer = new Pointer(57, PointerType.Mouse, true);
+        void Hover(Control target, bool entered)
+        {
+            var point = target.TranslatePoint(new Point(1, 1), this)!.Value;
+            if (entered)
+                target.RaiseEvent(new PointerEventArgs(PointerEnteredEvent, target, pointer, this, point, 0,
+                    new(RawInputModifiers.None, PointerUpdateKind.Other), KeyModifiers.None));
+            else
+                target.RaiseEvent(new PointerEventArgs(PointerExitedEvent, target, pointer, this, point, 0,
+                    new(RawInputModifiers.None, PointerUpdateKind.Other), KeyModifiers.None));
+        }
+        void Drag(Control target, Vector delta)
+        {
+            var origin = target.TranslatePoint(new Point(target.Bounds.Width / 2, target.Bounds.Height / 2), this)!.Value;
+            target.RaiseEvent(new PointerPressedEventArgs(target, pointer, this, origin, 0,
+                new(RawInputModifiers.LeftMouseButton, PointerUpdateKind.LeftButtonPressed), KeyModifiers.None, 1));
+            target.RaiseEvent(new PointerEventArgs(PointerMovedEvent, target, pointer, this, origin + delta, 1,
+                new(RawInputModifiers.LeftMouseButton, PointerUpdateKind.Other), KeyModifiers.None));
+            target.RaiseEvent(new PointerReleasedEventArgs(target, pointer, this, origin + delta, 2,
+                new(RawInputModifiers.None, PointerUpdateKind.LeftButtonReleased), KeyModifiers.None, MouseButton.Left));
+            UpdateLayout();
+        }
+        try
+        {
+            Hover(vertical[0], true);
+            if (vertical[0].Background != Panels.Accent) throw new Exception("Dock splitter hover color");
+            Hover(vertical[0], false);
+            if (vertical[0].Background != Separator) throw new Exception("Dock splitter hover reset");
+            double leftBefore = left.Bounds.Width, centerBefore = center.Bounds.Width;
+            Drag(vertical[0], new Vector(48, 0));
+            if (left.Bounds.Width <= leftBefore + 10 || center.Bounds.Width >= centerBefore - 10)
+                throw new Exception($"Dock column drag {leftBefore}->{left.Bounds.Width} {centerBefore}->{center.Bounds.Width}");
+            RestoreLayout();
+            double rightBefore = right.Bounds.Width;
+            centerBefore = center.Bounds.Width;
+            Drag(vertical[1], new Vector(-40, 0));
+            if (right.Bounds.Width <= rightBefore + 10 || center.Bounds.Width >= centerBefore - 10)
+                throw new Exception($"Dock second column drag {rightBefore}->{right.Bounds.Width} {centerBefore}->{center.Bounds.Width}");
+            RestoreLayout();
+            double topBefore = top.Bounds.Height, lowerBefore = lower.Bounds.Height;
+            Drag(horizontal, new Vector(0, 36));
+            if (top.Bounds.Height <= topBefore + 10 || lower.Bounds.Height >= lowerBefore - 10)
+                throw new Exception($"Dock row drag {topBefore}->{top.Bounds.Height} {lowerBefore}->{lower.Bounds.Height}");
+            RestoreLayout();
+            Drag(vertical[0], new Vector(-5000, 0));
+            if (left.Bounds.Width < top.ColumnDefinitions[0].MinWidth - .5 ||
+                left.Bounds.Width > top.ColumnDefinitions[0].MinWidth + 1)
+                throw new Exception($"Dock column minimum {left.Bounds.Width}");
+            RestoreLayout();
+            Drag(horizontal, new Vector(0, -5000));
+            if (top.Bounds.Height < shellBody.RowDefinitions[0].MinHeight - .5 ||
+                top.Bounds.Height > shellBody.RowDefinitions[0].MinHeight + 1)
+                throw new Exception($"Dock row minimum {top.Bounds.Height}");
+            RestoreLayout();
+            activeGroup = center;
+            TogglePanel();
+            UpdateLayout();
+            if (!center.IsEffectivelyVisible || left.IsEffectivelyVisible || right.IsEffectivelyVisible ||
+                lower.IsEffectivelyVisible || vertical.Any(s => s.IsEffectivelyVisible) ||
+                horizontal.IsEffectivelyVisible || Grid.GetColumn((Control)center.Parent!) != 2 ||
+                Math.Abs(((Control)center.Parent!).Bounds.Width - top.Bounds.Width) > .5)
+                throw new Exception("Dock splitter maximize indices");
+            TogglePanel();
+            UpdateLayout();
+            if (!left.IsEffectivelyVisible || !center.IsEffectivelyVisible || !right.IsEffectivelyVisible ||
+                !lower.IsEffectivelyVisible || !vertical.All(s => s.IsEffectivelyVisible) ||
+                !horizontal.IsEffectivelyVisible ||
+                top.ColumnDefinitions[0].Width.Value != 22 || !top.ColumnDefinitions[0].Width.IsStar ||
+                top.ColumnDefinitions[2].Width.Value != 51 || !top.ColumnDefinitions[2].Width.IsStar ||
+                top.ColumnDefinitions[4].Width.Value != 27 || !top.ColumnDefinitions[4].Width.IsStar ||
+                shellBody.RowDefinitions[0].Height.Value != 53 || !shellBody.RowDefinitions[0].Height.IsStar ||
+                shellBody.RowDefinitions[2].Height.Value != 47 || !shellBody.RowDefinitions[2].Height.IsStar)
+                throw new Exception("Dock splitter restore indices");
+            activeGroup = lower;
+            TogglePanel();
+            UpdateLayout();
+            if (!lower.IsEffectivelyVisible || top.IsEffectivelyVisible || horizontal.IsEffectivelyVisible ||
+                vertical.Any(s => s.IsEffectivelyVisible) ||
+                Math.Abs(lower.Bounds.Width - shellBody.Bounds.Width) > .5 ||
+                Math.Abs(lower.Bounds.Height - shellBody.Bounds.Height) > .5)
+                throw new Exception("Dock lower maximize indices");
+            TogglePanel();
+            UpdateLayout();
+            if (!top.IsEffectivelyVisible || !lower.IsEffectivelyVisible || !left.IsEffectivelyVisible ||
+                !center.IsEffectivelyVisible || !right.IsEffectivelyVisible ||
+                !vertical.All(s => s.IsEffectivelyVisible) || !horizontal.IsEffectivelyVisible)
+                throw new Exception("Dock lower restore indices");
+        }
+        finally
+        {
+            if (enlarged != null) TogglePanel();
+            RestoreLayout();
+        }
+    }
+
     private async Task VerifyTransportButtons(Viewer viewer, bool withAudio)
     {
         T Find<T>(string label) where T : Control => viewer.GetVisualDescendants().OfType<T>()
@@ -118,6 +250,116 @@ internal sealed partial class Workspace
             throw new Exception("Can step before zero");
         Press(Labels.Next, 1);
         await viewer.Pending;
+    }
+
+    private async Task VerifyTimelineSpace()
+    {
+        long savedPosition = sequenceViewer.Position;
+        void Expect(Control target, string context)
+        {
+            if (!target.Focus()) throw new Exception($"Missing timeline focus: {context}");
+            transport.Stop();
+            SendKey(target, Key.Space, KeyModifiers.None);
+            if (transport.Active != sequenceViewer) throw new Exception($"Space did not play sequence in {context}");
+            SendKey(target, Key.Space, KeyModifiers.None);
+            if (transport.Active != null) throw new Exception($"Space did not pause sequence in {context}");
+        }
+        try
+        {
+            var seq = selected!.Value;
+            var video = document.Tracks(seq.Id).First(t => t.Media == TrackMedia.Video && t.Index == 0);
+            var clip = timeline.GetVisualDescendants().OfType<Button>()
+                .First(b => b.Content is TextBlock && timeline.IsClipButton(b));
+            var header = timeline.GetVisualDescendants().OfType<StackPanel>()
+                .Single(p => Equals(p.Tag, video.Id));
+            var trackButton = timeline.GetVisualDescendants().OfType<Avalonia.Controls.Primitives.ToggleButton>()
+                .Single(b => b.Content as string == "V1");
+            var magnet = timeline.GetVisualDescendants().OfType<Avalonia.Controls.Primitives.ToggleButton>()
+                .Single(b => Equals(b.Content, Labels.Snap));
+            Expect(timeline, "blank timeline");
+            Expect(clip, "clip");
+            bool targetState = trackButton.IsChecked == true;
+            Expect(header, "track header");
+            Expect(trackButton, "track header button");
+            if ((trackButton.IsChecked == true) != targetState) throw new Exception("Space toggled track header button");
+            long blocks = timeline.BlockCount;
+            Expect(split, "timeline toolbar button");
+            if (timeline.BlockCount != blocks) throw new Exception("Space activated toolbar split button");
+            bool snap = magnet.IsChecked == true;
+            Expect(magnet, "timeline toolbar toggle");
+            if ((magnet.IsChecked == true) != snap) throw new Exception("Space activated toolbar toggle");
+            // Text input keeps ownership of Space.
+            right.Select(4);
+            UpdateLayout();
+            if (!title.Focus()) throw new Exception("Missing text focus for space");
+            transport.Stop();
+            SendKey(title, Key.Space, KeyModifiers.None);
+            if (transport.Active != null) throw new Exception("Space in text input started playback");
+            // Detached timeline window routes Space even when the window chrome has focus.
+            var detached = lower.FloatPanel(0);
+            try
+            {
+                await Task.Delay(80);
+                detached.UpdateLayout();
+                if (TopLevel.GetTopLevel(timeline) != detached) throw new Exception("Timeline did not float");
+                Expect(timeline, "floating timeline");
+                SendKey(detached, Key.Space, KeyModifiers.None);
+                if (transport.Active != sequenceViewer) throw new Exception("Space missed floating window");
+                SendKey(detached, Key.Space, KeyModifiers.None);
+                if (transport.Active != null) throw new Exception("Space did not pause floating window");
+            }
+            finally
+            {
+                detached.Close();
+                for (int i = 0; i < 80 && TopLevel.GetTopLevel(timeline) != this; i++) await Task.Delay(20);
+                UpdateLayout();
+            }
+            split.Focus();
+            SendKey(split, Key.Space, KeyModifiers.None);
+            if (transport.Active != sequenceViewer) throw new Exception("Missing Space before Shift+Space");
+            SendKey(split, Key.Space, KeyModifiers.Shift);
+            if (transport.Active != sequenceViewer)
+                throw new Exception("Shift+Space toggled sequence playback");
+            SendKey(split, Key.Space, KeyModifiers.None);
+            if (transport.Active != null) throw new Exception("Space did not pause after Shift+Space");
+            // Shortcut customization still owns the Space binding.
+            SetShortcuts(ShortcutFile.Parse("playpause\talt-f8"));
+            try
+            {
+                split.Focus();
+                SendKey(split, Key.Space, KeyModifiers.None);
+                if (transport.Active != null) throw new Exception("Remapped play/pause still used Space");
+                SendKey(split, Key.F8, KeyModifiers.Alt);
+                if (transport.Active != sequenceViewer) throw new Exception("Remapped play/pause did not start");
+                SendKey(split, Key.F8, KeyModifiers.Alt);
+                if (transport.Active != null) throw new Exception("Remapped play/pause did not stop");
+                SetShortcuts(ShortcutFile.Parse("playpause\t"));
+                split.Focus();
+                SendKey(split, Key.Space, KeyModifiers.None);
+                if (transport.Active != null) throw new Exception("Unbound play/pause still used Space");
+            }
+            finally { SetShortcuts(new()); }
+            SetShortcuts(ShortcutFile.Parse("playpause\t\nloop\tspace"));
+            try
+            {
+                bool looping = sequenceViewer.LoopPlayback;
+                split.Focus();
+                SendKey(split, Key.Space, KeyModifiers.None);
+                if (transport.Active != null || sequenceViewer.LoopPlayback == looping)
+                    throw new Exception("Custom Space command did not run");
+                SendKey(split, Key.Space, KeyModifiers.None);
+                if (transport.Active != null || sequenceViewer.LoopPlayback != looping)
+                    throw new Exception("Custom Space command did not restore");
+            }
+            finally { SetShortcuts(new()); }
+            Console.WriteLine("TIMELINE_SPACE_OK");
+        }
+        finally
+        {
+            transport.Stop();
+            sequenceViewer.Seek(savedPosition);
+            UpdateLayout();
+        }
     }
 
     private static bool TestChinese => System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "zh";
@@ -191,6 +433,87 @@ internal sealed partial class Workspace
         Press("key-defaults");
         Press("key-record");
         SendKey(record, Key.F8, KeyModifiers.Alt);
+    }
+
+    private void VerifyToolsMenu()
+    {
+        var windows = menu.Items.OfType<MenuItem>().Single(m => Equals(m.Header, Labels.WindowMenu));
+        var tools = menu.Items.OfType<MenuItem>().Single(m => Equals(m.Header, Labels.ToolsMenu));
+        var windowPanels = windows.Items.OfType<MenuItem>().Select(m => m.Header?.ToString() ?? "").ToArray();
+        var toolItems = tools.Items.OfType<MenuItem>().ToArray();
+        var toolLeaves = toolItems.Where(m => m.Items.Count == 0).ToArray();
+        foreach (var panel in new[] { Labels.Effects, Labels.Cameras, Labels.Captions, Labels.Nodes, Labels.Ai })
+        {
+            if (!windowPanels.Contains(panel)) throw new Exception($"Window menu missing panel {panel}");
+            if (toolItems.Any(m => Equals(m.Header, panel))) throw new Exception($"Duplicate panel in Tools {panel}");
+        }
+        foreach (var tool in TimelineView.Tools)
+        {
+            if (toolLeaves.Any(m => Equals(m.Header, tool.Label)))
+                throw new Exception($"Duplicate timeline tool in Tools {tool.Key}");
+        }
+        if (toolLeaves.Any(m => Equals(m.Header, Labels.Snap)))
+            throw new Exception("Duplicate snap toggle in Tools");
+        var add = toolItems.SingleOrDefault(m => Equals(m.Header, Local("添加", "Add")) && m.Items.Count > 0)
+            ?? throw new Exception("Missing Add submenu");
+        string[] expectedAdd =
+        [
+            Labels.Translate("menu.tools.addable.subtitle", Local("添加字幕", "Add subtitle")),
+            Labels.Translate("menu.tools.addable.title", Local("添加标题", "Add title")),
+            .. Enum.GetValues<VideoGenerator>().Select(GeneratorLabel),
+            Labels.Translate("menu.tools.addable.tone", Local("测试音", "Test Tone"))
+        ];
+        if (!add.Items.OfType<MenuItem>().Select(m => m.Header?.ToString()).SequenceEqual(expectedAdd) ||
+            add.Items.OfType<MenuItem>().Count() != expectedAdd.Length)
+            throw new Exception("Add submenu contents");
+        bool SnapState()
+        {
+            UpdateLayout();
+            return timeline.GetVisualDescendants().OfType<Avalonia.Controls.Primitives.ToggleButton>()
+                .Single(b => Equals(b.Content, Labels.Snap)).IsChecked == true;
+        }
+        bool snap = SnapState();
+        try
+        {
+            foreach (var tool in TimelineView.Tools)
+            {
+                split.Focus();
+                SendKey(split, tool.Key, KeyModifiers.None);
+                if (timeline.Tool != tool.Tool || timeline.ToolKey != tool.Key)
+                    throw new Exception($"Select tool {tool.Key}");
+            }
+            timeline.SelectTool(Key.V);
+            split.Focus();
+            SendKey(split, Key.S, KeyModifiers.None);
+            if (SnapState() == snap) throw new Exception("Snap shortcut inactive");
+            SendKey(split, Key.S, KeyModifiers.None);
+            if (SnapState() != snap) throw new Exception("Snap shortcut did not restore");
+            SetShortcuts(ShortcutFile.Parse("pointertool\talt-f8\nsnapping\talt-f9"));
+            timeline.SelectTool(Key.C);
+            split.Focus();
+            SendKey(split, Key.V, KeyModifiers.None);
+            if (timeline.ToolKey != Key.C) throw new Exception("Old pointer shortcut active");
+            SendKey(split, Key.S, KeyModifiers.None);
+            if (SnapState() != snap) throw new Exception("Old snap shortcut active");
+            SendKey(split, Key.F8, KeyModifiers.Alt);
+            if (timeline.ToolKey != Key.V || timeline.Tool != null)
+                throw new Exception("Rebound pointer shortcut");
+            split.Focus();
+            SendKey(split, Key.F9, KeyModifiers.Alt);
+            if (SnapState() == snap) throw new Exception("Rebound snap shortcut");
+            SendKey(split, Key.F9, KeyModifiers.Alt);
+            if (SnapState() != snap) throw new Exception("Rebound snap restore");
+            SetShortcuts(ShortcutFile.Parse("snapping\t"));
+            split.Focus();
+            SendKey(split, Key.S, KeyModifiers.None);
+            if (SnapState() != snap) throw new Exception("Unbound snap shortcut active");
+        }
+        finally
+        {
+            SetShortcuts(new());
+            timeline.SelectTool(Key.V);
+            if (SnapState() != snap) timeline.ToggleSnap();
+        }
     }
 
     internal async Task Verify(string media)
@@ -328,6 +651,12 @@ internal sealed partial class Workspace
         chooseFile = ChooseFile;
         Create();
         if (menu.Items.Count != 8 || undoItem.IsEnabled || rows.Children.Count < 1) throw new Exception("Missing controls");
+        VerifyToolsMenu();
+        var languages = menu.Items.OfType<MenuItem>().Single(m => Equals(m.Header, Labels.ViewMenu))
+            .Items.OfType<MenuItem>().Single(m => Equals(m.Header, "Language"));
+        foreach (string native in new[] { "English", "简体中文", "日本語", "Español" })
+            if (!languages.Items.OfType<MenuItem>().Any(item => Equals(item.Header, native)))
+                throw new Exception($"Missing native language label {native}");
         var windows = menu.Items.OfType<MenuItem>().Single(m => Equals(m.Header, Labels.WindowMenu));
         void WindowPanel(string name)
         {
@@ -425,6 +754,7 @@ internal sealed partial class Workspace
         if (shellBody.Bounds.Width < 1500 || sourceViewer.Bounds.Width >= sequenceViewer.Bounds.Width ||
             !title.IsEffectivelyVisible || timeline.Bounds.Width != shellBody.Bounds.Width)
             throw new Exception($"Workspace layout {shellBody.Bounds} {sourceViewer.Bounds} {sequenceViewer.Bounds} {timeline.Bounds}");
+        VerifyDockSplitters();
         timeline.Load(selected, [], new Rational(60, 1));
         if (timeline.CanvasWidth < 60 * 96) throw new Exception("Trailing gap lost");
         VerifyNavigation();
@@ -545,6 +875,7 @@ internal sealed partial class Workspace
         }
         await VerifyTransportButtons(sourceViewer, withAudio);
         await VerifyTransportButtons(sequenceViewer, withAudio);
+        await VerifyTimelineSpace();
         new ScopeView().VerifySparseHistogram();
         for (int mode = 1; mode <= 3; mode++)
         {
@@ -630,8 +961,8 @@ internal sealed partial class Workspace
             launchProject = priorLaunch;
             if (reopened == null) throw new Exception("Recent project launch");
             ExpectLaunch(reopened, "--open-ove", path);
-            ProjectProperties();
-            var propertiesDialog = OwnedWindows.Single(w => w.Title == Local("项目信息", "Project information"));
+            EditProjectSettings();
+            var propertiesDialog = OwnedWindows.Single(w => w.Title == Local("项目属性", "Project properties"));
             propertiesDialog.UpdateLayout();
             if (!propertiesDialog.GetVisualDescendants().OfType<SelectableTextBlock>().Any(t => t.Text == path))
                 throw new Exception("No project path");
@@ -755,8 +1086,9 @@ internal sealed partial class Workspace
         var target = timeline.GetVisualDescendants().OfType<Avalonia.Controls.Primitives.ToggleButton>()
             .Single(b => b.Content as string == "V1");
         if (!target.Focus()) throw new Exception("No target focus");
-        SendKey(target, Key.Space, KeyModifiers.None);
-        target.RaiseEvent(new KeyEventArgs { RoutedEvent = KeyUpEvent, Key = Key.Space });
+        target.IsChecked = true;
+        target.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        if (!timeline.Targets.Contains(document.Tracks(selected!.Value.Id).First(t => t.Media == TrackMedia.Video && t.Index == 0).Id)) throw new Exception("Track target not enabled");
         sequenceViewer.Seek(12);
         await sequenceViewer.Pending;
         sequenceViewer.ResumeAt(12, 19200);
@@ -874,7 +1206,7 @@ internal sealed partial class Workspace
         if (!First(TrackMedia.Video).Blocks.SequenceEqual(video.Blocks) ||
             !First(TrackMedia.Audio).Blocks.SequenceEqual(audio.Blocks))
             throw new Exception("Undo did not restore clip identities");
-        if (sequenceViewer.Position != 10 || timeline.Targets.Count != 1)
+        if (sequenceViewer.Position != 10 || !timeline.Targets.Contains(document.Tracks(selected!.Value.Id).First(t => t.Media == TrackMedia.Video && t.Index == 0).Id))
             throw new Exception("Input changed the playhead or targets");
         scroll.Offset = default;
         AppendMedia(document.Sources.Single());
@@ -1218,6 +1550,7 @@ internal sealed partial class Workspace
 
     internal async Task VerifyTracks()
     {
+        TimelineView.VerifyTargetSelection();
         string original = Environment.GetEnvironmentVariable("OAK_LINKED_MEDIA")!;
         await Task.Run(() => VerifyPeakCache(original));
         var folder = Directory.CreateTempSubdirectory();
@@ -1380,8 +1713,8 @@ internal sealed partial class Workspace
                 .Single(b => AutomationProperties.GetName(b) == $"{name} · {hint}");
             if (ToolTip.GetTip(button) as string != hint || button.IsChecked != expected || !button.Focus())
                 throw new Exception($"Track state {name} {hint} {button.IsChecked}");
-            SendKey(button, Key.Space, KeyModifiers.None);
-            button.RaiseEvent(new KeyEventArgs { RoutedEvent = KeyUpEvent, Key = Key.Space });
+            button.IsChecked = !expected;
+            button.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
         }
         Click(addVideo);
         Click(addAudio);
@@ -1582,6 +1915,8 @@ internal sealed partial class Workspace
         left.Select(0);
         UpdateLayout();
         Console.WriteLine("AUDIO_PANEL_OK");
+        VerifyLoudnessScope();
+        await VerifyLinkMenu(seq.Id);
         Toggle("A1", Labels.Mute, false);
         Toggle("A1", Labels.Solo, false);
         Toggle("V1", Labels.VideoOutput, true);
@@ -1766,7 +2101,7 @@ internal sealed partial class Workspace
         if (!title.Focus()) throw new Exception("Missing text focus for remapping");
         var unbound = Shortcuts.Registry.Where(entry => entry.Keys.Length == 0).ToArray();
         var missing = unbound.Where(entry => !commandItems.ContainsKey(entry.Id)).ToArray();
-        if (unbound.Length != 65 || missing.Length > 0)
+        if (unbound.Length != 66 || missing.Length > 0)
             throw new Exception("Menu commands missing: " + string.Join(",", missing.Select(a => a.Id)));
         SetShortcuts(ShortcutFile.Parse("focussourceviewer\talt-f8\nfocusprogramviewer\talt-f9\nopenlibrary\tf8"));
         if (commandItems["openlibrary"].InputGesture?.Key != Key.F8) throw new Exception("Library remap");
@@ -1818,6 +2153,22 @@ internal sealed partial class Workspace
             throw new Exception("Deselect or undo disable");
         sequenceViewer.Seek(10);
         long before = EditHistory.Position;
+        SendKey(this, Key.K);
+        void CheckHalves()
+        {
+            var v = First(video).Blocks;
+            var a = First(audio).Blocks;
+            if (v.Count != 2 || a.Count != 2) throw new Exception("Default Ctrl+K must split both tracks");
+            for (int i = 0; i < 2; i++)
+                if (!document.LinkedBlocks(v[i].Id).SequenceEqual([a[i].Id]) ||
+                    !document.LinkedBlocks(a[i].Id).SequenceEqual([v[i].Id]))
+                    throw new Exception("Incorrect split pair");
+        }
+        CheckHalves();
+        Click(undo);
+        var originalTargets = timeline.Targets.ToHashSet();
+        Toggle("V1", Labels.Target, true);
+        Toggle("A1", Labels.Target, true);
         SendKey(this, Key.K);
         if (status.Text != Labels.NothingToSplit || EditHistory.Position != before)
             throw new Exception("No target should be a no-op");
@@ -1965,12 +2316,12 @@ internal sealed partial class Workspace
         Console.WriteLine("PROXY_CONTROLS_OK");
         title.Text = "Other";
         Create();
-        if (timeline.Targets.Count != 0) throw new Exception("Split targets crossed sequences");
+        if (timeline.Targets.Count == 0) throw new Exception("No default targets for new sequence");
         Fill(seq);
-        if (!timeline.Targets.SetEquals([First(video).Id, First(audio).Id])) throw new Exception("Lost sequence targets");
+        if (!timeline.Targets.SetEquals(originalTargets)) throw new Exception("Lost sequence targets");
         Toggle("V1", Labels.Target, true);
         Toggle("A1", Labels.Target, true);
-        if (timeline.Targets.Count != 0) throw new Exception("Could not clear targets");
+        if (timeline.Targets.Contains(First(video).Id) || timeline.Targets.Contains(First(audio).Id)) throw new Exception("Could not clear targets");
         await sequenceViewer.Pending;
         Fill(document.Sequences.Single(s => s.Name == "Other"));
         Toggle("A1", Labels.Lock, false);
@@ -1985,6 +2336,101 @@ internal sealed partial class Workspace
         try { document.SwitchAngle(host, new(0, 1), 1, false); throw new Exception("Locked V1"); }
         catch (InvalidOperationException) { }
         Console.WriteLine("TRACKS_OK");
+    }
+
+    private async Task VerifyLinkMenu(ulong seq)
+    {
+        TimelineTrack First(TrackMedia kind) => document.Tracks(seq).Single(t => t.Media == kind && t.Index == 0);
+        Button[] Clips() => timeline.GetVisualDescendants().OfType<Button>()
+            .Where(timeline.IsClipButton).OrderBy(Canvas.GetTop).ThenBy(Canvas.GetLeft).ToArray();
+        MenuItem LinkItem(Button button) => (MenuItem)button.ContextMenu!.Items[7]!;
+        void Expect(string label, bool enabled, string stage)
+        {
+            UpdateLayout();
+            var item = LinkItem(Clips().First());
+            if (!Equals(item.Header, label) || item.IsEnabled != enabled)
+                throw new Exception($"Link menu {stage}: {item.Header} enabled={item.IsEnabled}");
+        }
+        void Click(Button button) => button.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        void InvokeLink() => LinkItem(Clips().First())
+            .RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(MenuItem.ClickEvent));
+        if (Labels.Link != Local("链接", "Link") || Labels.Unlink != Local("取消链接", "Unlink"))
+            throw new Exception("Link menu labels");
+        long savedHistory = EditHistory.Position, savedPosition = sequenceViewer.Position;
+        try
+        {
+            split.Focus();
+            SendKey(split, Key.A);
+            if (timeline.SelectedClipCount != 2) throw new Exception("Link test pair selection");
+            Expect(Labels.Unlink, true, "linked pair");
+
+            var audioTrack = First(TrackMedia.Audio);
+            Change(() => document.SetTrack(audioTrack.Id, TrackSwitch.Locked, true));
+            timeline.SelectClips(true);
+            Expect(Labels.Unlink, false, "locked linked pair");
+            Click(undo);
+            split.Focus();
+            SendKey(split, Key.A);
+            Expect(Labels.Unlink, true, "unlocked linked pair");
+
+            InvokeLink();
+            var videoId = First(TrackMedia.Video).Blocks.Single().Id;
+            var audioId = First(TrackMedia.Audio).Blocks.Single().Id;
+            if (document.LinkedBlocks(videoId).Count != 0 || document.LinkedBlocks(audioId).Count != 0)
+                throw new Exception("Unlink menu command");
+            Expect(Labels.Link, true, "unlinked pair");
+            InvokeLink();
+            if (!document.LinkedBlocks(videoId).Contains(audioId) || !document.LinkedBlocks(audioId).Contains(videoId))
+                throw new Exception("Link menu command");
+            Expect(Labels.Unlink, true, "relinked pair");
+
+            InvokeLink();
+            timeline.SelectClips(false);
+            timeline.SelectTool(Key.D);
+            UpdateLayout();
+            var videoClip = Clips().OrderBy(Canvas.GetTop).First();
+            var point = new Point(Canvas.GetLeft(videoClip) + 5, Canvas.GetTop(videoClip) + 5);
+            if (!timeline.ApplyTool(point, true) || timeline.SelectedClipCount != 1)
+                throw new Exception("Single clip selection");
+            Expect(Labels.Link, false, "single");
+            timeline.SelectTool(Key.V);
+            timeline.SelectClips(true);
+            Expect(Labels.Link, true, "unlinked pair again");
+            InvokeLink();
+            Expect(Labels.Unlink, true, "restored linked pair");
+
+            AppendMedia(document.Sources.Single());
+            await sequenceViewer.Pending;
+            timeline.SelectClips(true);
+            if (timeline.SelectedClipCount != 4) throw new Exception("Mixed link selection");
+            Expect(Labels.Link, false, "mixed");
+            var mixed = timeline.Selection();
+            var mixedState = document.ResolveClipLinks(seq, mixed);
+            if (mixedState.Enabled || mixedState.Action != ClipLinkAction.Link)
+                throw new Exception("Mixed link state");
+            try
+            {
+                document.EditClips(seq, mixed, ClipAction.ToggleLinks);
+                throw new Exception("Mixed link accepted");
+            }
+            catch (InvalidOperationException error) when (error.Message.Contains("mixes", StringComparison.OrdinalIgnoreCase)) { }
+            Change(() => document.SetTrack(audioTrack.Id, TrackSwitch.Locked, true));
+            timeline.SelectClips(true);
+            Expect(Labels.Link, false, "locked mixed");
+            Click(undo);
+            while (EditHistory.Position > savedHistory) Click(undo);
+            if (EditHistory.Position != savedHistory || First(TrackMedia.Video).Blocks.Count != 1 ||
+                First(TrackMedia.Audio).Blocks.Count != 1 ||
+                !document.LinkedBlocks(videoId).Contains(audioId))
+                throw new Exception("Link menu cleanup");
+            timeline.SelectClips(false);
+            sequenceViewer.Seek(savedPosition);
+            Console.WriteLine("LINK_MENU_OK");
+        }
+        finally
+        {
+            while (EditHistory.Position > savedHistory) Click(undo);
+        }
     }
 
     internal async Task VerifyOpenFx()
@@ -2040,8 +2486,33 @@ internal sealed partial class Workspace
             insert.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
             await sequenceViewer.Pending;
             UpdateLayout();
+            ulong interact = graph!.Effects.Last();
+            Button Header() => effectStack.GetVisualDescendants().OfType<Button>()
+                .Single(b => Equals(b.Tag, interact) && !Equals(b.Content, Labels.Overlay));
             var control = effectStack.GetVisualDescendants().OfType<Button>()
-                .Single(b => Equals(b.Tag, graph!.Effects.Last()) && Equals(b.Content, Labels.Overlay));
+                .Single(b => Equals(b.Tag, interact) && Equals(b.Content, Labels.Overlay));
+            if (sequenceViewer.EditingOverlay) throw new Exception("Overlay opened without an explicit selection");
+            string? automaticStatus = status.Text;
+            var automaticGraph = graph;
+            Header().RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+            sequenceViewer.IdleOverlay();
+            if (!sequenceViewer.EditingOverlay || sequenceViewer.OverlayEffect != interact ||
+                status.Text != automaticStatus || graph != automaticGraph)
+                throw new Exception($"Cannot automatically start selected overlay {status.Text}");
+            var selectedScreen = sequenceViewer.Children.OfType<Border>().Single();
+            SendKey(selectedScreen, Key.Escape, KeyModifiers.None);
+            sequenceViewer.IdleOverlay();
+            if (sequenceViewer.EditingOverlay) throw new Exception("Escape did not suppress automatic overlay");
+            await sequenceViewer.VerifyMissingOverlayFrame(seq, () =>
+                Header().RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent)));
+            if (!sequenceViewer.EditingOverlay) throw new Exception("Reselection did not restore overlay");
+            sequenceViewer.ClickPlay();
+            if (sequenceViewer.EditingOverlay) throw new Exception("Playback did not hide overlay");
+            sequenceViewer.ClickPlay();
+            await sequenceViewer.Pending;
+            sequenceViewer.IdleOverlay();
+            if (!sequenceViewer.EditingOverlay) throw new Exception("Pause did not restore selected overlay");
+            SendKey(selectedScreen, Key.Escape, KeyModifiers.None);
             control.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
             if (!sequenceViewer.EditingOverlay) throw new Exception($"Cannot start overlay {status.Text}");
             var screen = sequenceViewer.Children.OfType<Border>().Single();
@@ -2510,9 +2981,16 @@ internal sealed partial class Workspace
                 if (picking) throw new TimeoutException();
                 UpdateLayout();
             }
+            var exportMenu = ((MenuItem)menu.Items[0]!).Items.OfType<MenuItem>()
+                .Single(item => Equals(item.Header, Local("导出", "Export")));
+            var exportItems = exportMenu.Items.OfType<MenuItem>().ToArray();
             if (!exportSubtitleMenu.IsEnabled || exportSubtitleMenu.Items.Count != 2 ||
                 SearchCommands().Count(x => exportSubtitleMenu.Items.Contains(x.Command)) != 2 ||
-                !((MenuItem)menu.Items[0]!).Items.Contains(exportSubtitleMenu)) throw new Exception("Subtitle file menu");
+                exportItems.Length != 3 || !exportItems.Contains(exportSubtitleMenu) ||
+                !Equals(exportItems[0].Header, Local("序列…", "Sequence…")) ||
+                !Equals(exportItems[1].Header, Local("时间线…", "Timeline…")) ||
+                !Equals(exportSubtitleMenu.Header, Local("字幕…", "Subtitles…")))
+                throw new Exception("Subtitle file menu");
             await Transfer((MenuItem)exportSubtitleMenu.Items[0]!);
             var output = File.ReadAllText(path);
             if (!output.StartsWith("WEBVTT") || !output.Contains(original.Text))
@@ -2952,7 +3430,7 @@ internal sealed partial class Workspace
             throw new Exception("Library entry missing");
         ((MenuItem)button.ContextMenu!.Items[4]!).RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(MenuItem.ClickEvent));
         await (opening ?? throw new Exception("Independent copy did not start loading"));
-        if (document == null || HasWriterLease || library != null || !before.AsSpan().SequenceEqual(File.ReadAllBytes(path)))
+        if (document == null || !document.ProjectName.StartsWith("项目 🎬", StringComparison.Ordinal) || HasWriterLease || library != null || !before.AsSpan().SequenceEqual(File.ReadAllBytes(path)))
             throw new Exception("Explicit independent copy failed");
         Create();
         if (document.Sequences.Count != 1) throw new Exception("Library copy is not editable");
@@ -2976,34 +3454,47 @@ internal sealed partial class Workspace
         internal int Count;
         internal ulong? Cut;
         internal bool Mark;
+        internal bool HoldNoTools;
+        internal bool FailNext;
+        internal bool SimpleReply;
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancel)
         {
             var json = System.Text.Json.Nodes.JsonNode.Parse(await request.Content!.ReadAsStringAsync(cancel))!;
             Count++;
+            if (FailNext)
+            {
+                FailNext = false;
+                throw new HttpRequestException("HTTP 503", null, System.Net.HttpStatusCode.ServiceUnavailable);
+            }
+            if (SimpleReply)
+            {
+                SimpleReply = false;
+                return new HttpResponseMessage { Content = new StringContent("""{"choices":[{"message":{"content":"重试成功"}}]}""") };
+            }
             if (Count == 1)
             {
-                if (json["tools"]!.AsArray().Count != 3) throw new Exception("Missing tools");
+                if (json["tools"]!.AsArray().Count != 6) throw new Exception("Missing tools");
                 return new HttpResponseMessage { Content = new StringContent("""
                     {"choices":[{"message":{"tool_calls":[
-                      {"id":"1","type":"function","function":{"name":"project.get_overview","arguments":"{}"}},
-                      {"id":"2","type":"function","function":{"name":"media.list_footage","arguments":"{}"}},
-                      {"id":"3","type":"function","function":{"name":"node.list_types","arguments":"{}"}}
+                      {"id":"1","type":"function","function":{"name":"timeline_get","arguments":"{}"}},
+                      {"id":"2","type":"function","function":{"name":"media_list","arguments":"{}"}},
+                      {"id":"3","type":"function","function":{"name":"effect_types","arguments":"{}"}},
+                      {"id":"4","type":"function","function":{"name":"project_info","arguments":"{}"}}
                     ]}}]}
                     """) };
             }
             if (Count == 2)
             {
                 var messages = json["messages"]!.AsArray();
-                var types = System.Text.Json.Nodes.JsonNode.Parse(messages[4]!["content"]!.GetValue<string>())!["result"]!.AsArray();
+                var types = System.Text.Json.Nodes.JsonNode.Parse(messages[4]!["content"]!.GetValue<string>())!["effects"]!.AsArray();
                 if (!types.Any(t => t!["category"]!.GetValue<string>() == "Color") ||
-                    types.Any(t => t!.AsObject().Count != 3 || t["type_id"] == null || t["label"] == null))
+                    types.Any(t => t!.AsObject().Count != 3 || t["type_id"] == null || t["name"] == null))
                     throw new Exception("Assistant node catalog");
                 var overview = System.Text.Json.Nodes.JsonNode.Parse(messages[2]!["content"]!.GetValue<string>())!;
                 var media = System.Text.Json.Nodes.JsonNode.Parse(messages[3]!["content"]!.GetValue<string>())!;
-                if (!media["ok"]!.GetValue<bool>() || !overview["ok"]!.GetValue<bool>()) throw new Exception("Tool envelope");
-                var path = media["result"]![0]!["path"]!.GetValue<string>();
-                overview = overview["result"]!;
-                if (!overview["dirty"]!.GetValue<bool>() || overview["sequences"]![0]!["length"]!["num"]!.GetValue<int>() != 1)
+                var project = System.Text.Json.Nodes.JsonNode.Parse(messages[5]!["content"]!.GetValue<string>())!;
+                var path = media["footages"]![0]!["path"]!.GetValue<string>();
+                if (!project["modified"]!.GetValue<bool>() || project["footages"] != null || project["path"] != null || overview["sequences"]![0]!["length"]!["num"]!.GetValue<int>() != 1)
                     throw new Exception("Project overview");
                 if (!path.EndsWith("tone.mkv") || overview.ToJsonString().Contains(path) ||
                     overview["sequences"]![0]!["tracks"]![0]!["clips"]!.AsArray().Count != 1)
@@ -3012,14 +3503,20 @@ internal sealed partial class Workspace
             }
             if (Count > 3)
             {
-                if (json["tools"]!.AsArray().Count != 4) throw new Exception("Edit tools");
+                if (HoldNoTools && json["tools"] != null) throw new Exception("Queued request inherited grants");
+                if (json["tools"] is not { } tools)
+                {
+                    if (HoldNoTools) { await Task.Delay(Timeout.Infinite, cancel); throw new Exception(); }
+                    throw new Exception("Edit tools");
+                }
+                if (tools.AsArray().Count != 7) throw new Exception("Edit tools");
                 if (Count % 2 == 0)
                 {
                     var call = Mark
-                        ? """{"name":"timeline.add_marker","arguments":"{\"time\":15,\"name\":\"Review\"}"}"""
+                        ? """{"name":"marker_add","arguments":"{\"time\":0.5,\"name\":\"Review\"}"}"""
                         : Cut is ulong id
-                        ? """{"name":"timeline.split_clip","arguments":"{\"clip\":\"ID\",\"time\":15}"}""".Replace("ID", id.ToString())
-                        : """{"name":"timeline.add_track","arguments":"{\"type\":\"audio\"}"}""";
+                        ? """{"name":"clip_split","arguments":"{\"clip\":\"ID\",\"time\":0.5}"}""".Replace("ID", id.ToString())
+                        : """{"name":"track_add","arguments":"{\"kind\":\"audio\"}"}""";
                     return new HttpResponseMessage { Content = new StringContent(
                         """{"choices":[{"message":{"tool_calls":[{"id":"e","type":"function","function":CALL}]}}]}""".Replace("CALL", call)) };
                 }
@@ -3047,6 +3544,20 @@ internal sealed partial class Workspace
         FileAction(Operation.Import, Environment.GetEnvironmentVariable("OAK_LINKED_MEDIA")!);
         AppendMedia(document.Sources.Single());
         right.Select(3);
+        RefreshAssistantConfiguration();
+        var aiDraft = AiPreferences();
+        var fields = ((StackPanel)aiDraft.Tab.Content!).Children.OfType<StackPanel>().SelectMany(panel => panel.Children)
+            .OfType<TextBox>().ToArray();
+        var url = fields.Single(c => Equals(c.Tag, "ai-base-url"));
+        var key = fields.Single(c => Equals(c.Tag, "ai-api-key"));
+        await Task.Yield();
+        if (!string.IsNullOrEmpty(key.Text) || !aiDraft.Draft().ApiKeyFromEnvironment ||
+            aiDraft.Draft().ApiKey != "fixture") throw new Exception("AI environment credential");
+        key.Text = "explicit";
+        if (aiDraft.Draft().ApiKey != "explicit") throw new Exception("AI key edit");
+        url.Text = "https://other.invalid/v1";
+        if (aiDraft.Draft().ApiKey != "") throw new Exception("AI credential crossed services");
+        aiDraft.Cancel();
         void Click() => sendQuestion.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
         Click();
         if (fixture.Count != 0) throw new Exception("Empty prompt");
@@ -3058,16 +3569,44 @@ internal sealed partial class Workspace
             throw new Exception($"Assistant result {answer.Text}");
         if (conversation.Children.Count != 2 || !string.IsNullOrEmpty(question.Text))
             throw new Exception("Chat transcript or composer did not update");
+        // Busy sends queue instead of cancelling; Stop cancels the live run,
+        // and a replacement queued line is shown but the earlier one is not sent.
+        fixture.HoldNoTools = true;
         question.Text = "剪辑";
         Click();
         if (fixture.Count != 3 || assistantCancel == null) throw new Exception("Missing request");
+        if (!assistantStrip.IsVisible || assistantStrip.Text != Labels.AiBusy)
+            throw new Exception($"Missing busy strip {assistantStrip.Text}");
         question.Text = "draft";
         Click();
+        if (assistantQueuedPrompt != "draft" || assistantQueuedReplaced || question.Text != "" ||
+            assistantStrip.Text != Labels.AiQueued || conversation.Children.Count != 5 || !stopAssistant.IsVisible)
+            throw new Exception($"Queue assistant {assistantQueuedPrompt} {assistantStrip.Text} {conversation.Children.Count}");
+        question.Text = "replacement";
+        Click();
+        if (assistantQueuedPrompt != "replacement" || !assistantQueuedReplaced || question.Text != "" ||
+            assistantStrip.Text != Labels.AiQueuedReplaced || conversation.Children.Count != 6)
+            throw new Exception($"Queue replacement {assistantQueuedPrompt} {assistantStrip.Text} {conversation.Children.Count}");
+        stopAssistant.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        for (int i = 0; i < 100 && fixture.Count < 4; i++) await Task.Delay(25);
+        if (fixture.Count != 4 || assistantCancel == null || conversation.Children.Count != 7 ||
+            assistantStrip.Text != Labels.AiBusy || stopAssistant.Content as string != Labels.AiStop)
+            throw new Exception($"Queued run did not start after stop {fixture.Count} {conversation.Children.Count} {assistantStrip.Text}");
+        stopAssistant.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
         for (int i = 0; i < 100 && assistantCancel != null; i++) await Task.Delay(25);
-        if (answer.Text != Labels.Cancelled || !question.IsEnabled || question.Text != "draft")
-            throw new Exception("Cancel assistant");
+        if (assistantCancel != null || answer.Text != Labels.AiStopped || !question.IsEnabled ||
+            stopAssistant.IsVisible || assistantStrip.IsVisible)
+            throw new Exception($"Stop assistant {answer.Text} {assistantStrip.Text}");
+        fixture.HoldNoTools = false;
+        fixture.Count = 3;
+        question.Text = "draft";
         ClearAssistantChat();
-        if (conversation.Children.Count != 0 || question.Text != "draft") throw new Exception("Clear transcript");
+        if (conversation.Children.Count != 0 || question.Text != "draft" || suggestion.Children.Count != 0)
+            throw new Exception("Clear transcript");
+        var examples = ((StackPanel)assistantEmpty).Children.OfType<Button>().ToArray();
+        if (examples.Length != 3) throw new Exception("Missing assistant examples");
+        examples[0].RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        if (question.Text != Labels.AiExample1) throw new Exception($"Example prompt {question.Text}");
         var seq = selected!.Value;
         int AudioTracks() => document.Tracks(seq.Id).Count(t => t.Media == TrackMedia.Audio);
         TimelineTrack Video() => document.Tracks(seq.Id).Single(t => t.Media == TrackMedia.Video && t.Index == 0);
@@ -3085,7 +3624,7 @@ internal sealed partial class Workspace
         int count = AudioTracks();
         long position = EditHistory.Position;
         await Suggest();
-        Decide(2);
+        await VerifyPendingSuggestionQueue(fixture);
         if (AudioTracks() != count || suggestion.Children.Count != 0) throw new Exception("Dismiss");
         await Suggest();
         Decide(1);
@@ -3123,6 +3662,23 @@ internal sealed partial class Workspace
         if (document.Markers(seq.Id).Single().Label != "Review") throw new Exception("Add marker");
         Change(document.Undo);
         if (document.Markers(seq.Id).Count != 0) throw new Exception("Undo marker");
+        // Error strip keeps the category plus the concrete HTTP detail, and Retry re-sends the last line.
+        fixture.FailNext = true;
+        question.Text = "error test";
+        Click();
+        for (int i = 0; i < 100 && assistantCancel != null; i++) await Task.Delay(25);
+        if (assistantFailure is not AssistantFailure failure || failure.Kind != AssistantFailureKind.Api ||
+            assistantStrip.Text?.StartsWith(Labels.AiErrorApi) != true ||
+            !assistantStrip.Text.Contains("HTTP 503") || !assistantStrip.IsVisible ||
+            !retryAssistant.IsVisible || stopAssistant.IsVisible)
+            throw new Exception($"Assistant error strip {assistantStrip.Text}");
+        int failedBubbles = conversation.Children.Count;
+        fixture.SimpleReply = true;
+        retryAssistant.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        for (int i = 0; i < 100 && assistantCancel != null; i++) await Task.Delay(25);
+        if (answer.Text != "重试成功" || conversation.Children.Count != failedBubbles + 2 ||
+            assistantFailure != null || assistantStrip.IsVisible || retryAssistant.IsVisible)
+            throw new Exception($"Assistant retry {answer.Text} {assistantStrip.Text}");
         Console.WriteLine("ASSISTANT_OK");
         Close();
     }
@@ -3227,17 +3783,76 @@ internal sealed partial class Workspace
             await Wait();
             if (document.Sequences.Single().Width != 640 || !document.Sources.Single().HasAudio)
                 throw new Exception("Timeline open");
+            var exportMenu = ((MenuItem)menu.Items[0]!).Items.OfType<MenuItem>()
+                .Single(item => Equals(item.Header, Local("导出", "Export")));
+            var sequenceItem = exportMenu.Items.OfType<MenuItem>()
+                .Single(item => Equals(item.Header, Local("序列…", "Sequence…")));
+            var timelineItem = exportMenu.Items.OfType<MenuItem>()
+                .Single(item => Equals(item.Header, Local("时间线…", "Timeline…")));
+            if (sequenceItem == timelineItem || exportMenu.Items.Count != 3 ||
+                !exportMenu.Items.Contains(exportSubtitleMenu))
+                throw new Exception("Timeline export submenu");
+            void Choose(MenuItem item) => item.RaiseEvent(
+                new Avalonia.Interactivity.RoutedEventArgs(MenuItem.ClickEvent));
+            async Task<Window> OpenTimelineDialog()
+            {
+                Choose(timelineItem);
+                for (int i = 0; i < 100; i++)
+                {
+                    var found = OwnedWindows.FirstOrDefault(w =>
+                        w.IsVisible && w.Title == Local("导出时间线", "Export timeline"));
+                    if (found != null)
+                    {
+                        found.UpdateLayout();
+                        return found;
+                    }
+                    await Task.Delay(20);
+                }
+                throw new Exception("Missing timeline export dialog");
+            }
+            static T Tagged<T>(Window dialog, string tag) where T : Control =>
+                dialog.GetVisualDescendants().OfType<T>().Single(control => Equals(control.Tag, tag));
+            static void Press(Button button) => button.RaiseEvent(
+                new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+            var requested = new List<Operation>();
+            chooseFile = operation =>
+            {
+                requested.Add(operation);
+                return Task.FromResult<string?>(null);
+            };
+            var dialog = await OpenTimelineDialog();
+            var format = Tagged<ComboBox>(dialog, "timeline-format");
+            if (format.SelectedIndex != 0 || format.ItemCount != 2 ||
+                !dialog.GetVisualDescendants().OfType<TextBlock>()
+                    .Any(text => text.Text == Labels.ExchangeNotice))
+                throw new Exception("Timeline export defaults");
+            string? statusBefore = status.Text;
+            Press(Tagged<Button>(dialog, "timeline-cancel"));
+            if (dialog.IsVisible || requested.Count != 0 || picking || status.Text != statusBefore)
+                throw new Exception("Timeline export cancel");
             foreach (var op in new[] { Operation.Otio, Operation.Fcpxml })
             {
                 path = Path.Combine(dir.FullName, op == Operation.Otio ? "out.otio" : "out.fcpxml");
-                Pick(op);
+                requested.Clear();
+                chooseFile = operation =>
+                {
+                    requested.Add(operation);
+                    return Task.FromResult<string?>(path);
+                };
+                dialog = await OpenTimelineDialog();
+                format = Tagged<ComboBox>(dialog, "timeline-format");
+                if (format.SelectedIndex != 0) throw new Exception("Timeline format default");
+                format.SelectedIndex = op == Operation.Otio ? 0 : 1;
+                Press(Tagged<Button>(dialog, "timeline-confirm"));
                 await Wait();
                 if (new FileInfo(path).Length == 0) throw new Exception("Timeline save");
+                if (!requested.SequenceEqual([op]))
+                    throw new Exception($"Timeline operation {string.Join(',', requested)}");
             }
             Console.WriteLine("EXCHANGE_UI_OK");
             Close();
         }
-        finally { dir.Delete(true); }
+        finally { chooseFile = ChooseFile; dir.Delete(true); }
     }
 
     internal async Task VerifyExport()
@@ -3246,6 +3861,20 @@ internal sealed partial class Workspace
         Begin(EditorSession.Create());
         SendKey(this, Key.M);
         if (status.Text != Labels.Select) throw new Exception("Export without sequence");
+        var exportMenu = ((MenuItem)menu.Items[0]!).Items.OfType<MenuItem>()
+            .Single(item => Equals(item.Header, Local("导出", "Export")));
+        var sequenceItem = exportMenu.Items.OfType<MenuItem>()
+            .Single(item => Equals(item.Header, Local("序列…", "Sequence…")));
+        var timelineItem = exportMenu.Items.OfType<MenuItem>()
+            .Single(item => Equals(item.Header, Local("时间线…", "Timeline…")));
+        if (exportMenu.Items.Count != 3 || !exportMenu.Items.Contains(exportSubtitleMenu) ||
+            !Equals(exportSubtitleMenu.Header, Local("字幕…", "Subtitles…")) ||
+            sequenceItem == timelineItem)
+            throw new Exception("Export submenu");
+        sequenceItem.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(MenuItem.ClickEvent));
+        if (status.Text != Labels.Select ||
+            OwnedWindows.Any(w => w.IsVisible && w.Title == Local("导出序列", "Export sequence")))
+            throw new Exception("Sequence export without selection");
         width.Text = "640";
         height.Text = "360";
         Create();
@@ -3263,7 +3892,8 @@ internal sealed partial class Workspace
             Change(() => document.ReplaceCaptions(id, empty, empty.AddTrack("Titles", "en").Insert(0, 0, 15, "Oak export")));
             var original = document.ReadCaptions(id).Tracks.Single();
             long position = EditHistory.Position;
-            chooseFile = op => Task.FromResult<string?>(op switch
+            var requested = new List<Operation>();
+            Task<string?> PathFor(Operation op) => Task.FromResult<string?>(op switch
             {
                 Operation.Video => video,
                 Operation.CleanVideo => clean,
@@ -3271,32 +3901,160 @@ internal sealed partial class Workspace
                 Operation.Wave => audio,
                 _ => throw new Exception("Unexpected export")
             });
+            chooseFile = op =>
+            {
+                requested.Add(op);
+                return PathFor(op);
+            };
             async Task Wait(bool start = false)
             {
                 for (int i = 0; i < 300 && (picking || !start && exports.Count != 0); i++) await Task.Delay(40);
                 if (picking || start != exportPanel.IsVisible) throw new Exception($"Export state {status.Text}");
             }
-            SendKey(this, Key.M);
+            async Task Until(Func<bool> ready, string message)
+            {
+                for (int i = 0; i < 300 && !ready(); i++) await Task.Delay(20);
+                if (!ready()) throw new Exception($"{message} {status.Text}");
+            }
+            static void Press(Button button) => button.RaiseEvent(
+                new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+            static T Tagged<T>(Window dialog, string tag) where T : Control =>
+                dialog.GetVisualDescendants().OfType<T>().Single(control => Equals(control.Tag, tag));
+            async Task<Window> OpenSequenceDialog()
+            {
+                sequenceItem.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(MenuItem.ClickEvent));
+                for (int i = 0; i < 100; i++)
+                {
+                    var found = OwnedWindows.FirstOrDefault(w =>
+                        w.IsVisible && w.Title == Local("导出序列", "Export sequence"));
+                    if (found != null)
+                    {
+                        found.UpdateLayout();
+                        return found;
+                    }
+                    await Task.Delay(20);
+                }
+                throw new Exception("Missing sequence export dialog");
+            }
+            var dialog = await OpenSequenceDialog();
+            var format = Tagged<ComboBox>(dialog, "export-format");
+            var captions = Tagged<CheckBox>(dialog, "export-captions");
+            var mode = Tagged<ComboBox>(dialog, "export-quality-mode");
+            var quality = Tagged<TextBox>(dialog, "export-quality-value");
+            if (format.SelectedIndex != 0 || format.ItemCount != 3 ||
+                captions.IsChecked != true || !captions.IsEnabled ||
+                mode.SelectedIndex != 0 || mode.ItemCount != 4 || quality.Text != "18" ||
+                !dialog.GetVisualDescendants().OfType<TextBlock>()
+                    .Any(text => text.Text == Local("CRF（0–51）", "CRF (0–51)")))
+                throw new Exception("Sequence export H264 CRF default");
+            format.SelectedIndex = 2;
+            dialog.UpdateLayout();
+            if (captions.IsEnabled || captions.IsChecked != false || quality.IsEffectivelyVisible)
+                throw new Exception("Wave export captions or quality");
+            format.SelectedIndex = 1;
+            dialog.UpdateLayout();
+            if (!captions.IsEnabled || captions.IsChecked != true || quality.IsEffectivelyVisible)
+                throw new Exception("ProRes export options");
+            format.SelectedIndex = 0;
+            dialog.UpdateLayout();
+            if (!captions.IsEnabled || captions.IsChecked != true || !quality.IsEffectivelyVisible)
+                throw new Exception("H264 export options");
+            Press(Tagged<Button>(dialog, "export-cancel"));
+            if (dialog.IsVisible || requested.Count != 0 || exports.Count != 0 || picking)
+                throw new Exception("Sequence export cancel");
+
+            dialog = await OpenSequenceDialog();
+            mode = Tagged<ComboBox>(dialog, "export-quality-mode");
+            quality = Tagged<TextBox>(dialog, "export-quality-value");
+            mode.SelectedIndex = 1;
+            if (quality.Text != "18" ||
+                !dialog.GetVisualDescendants().OfType<TextBlock>()
+                    .Any(text => text.Text == Local("CQP（0–51）", "CQP (0–51)")))
+                throw new Exception("CQP mode selection");
+            bool HasError() => dialog.GetVisualDescendants().OfType<TextBlock>()
+                .Any(text => !string.IsNullOrEmpty(text.Text) &&
+                    text.Foreground is Avalonia.Media.ISolidColorBrush brush &&
+                    brush.Color == Avalonia.Media.Colors.OrangeRed);
+            int beforeRequested = requested.Count;
+            foreach (string invalid in new[] { "52", "1.5", "-1", "abc" })
+            {
+                quality.Text = invalid;
+                Press(Tagged<Button>(dialog, "export-confirm"));
+                if (!dialog.IsVisible || !HasError() || requested.Count != beforeRequested ||
+                    exports.Count != 0 || picking)
+                    throw new Exception($"CQP validation accepted {invalid}");
+            }
+            chooseFile = op =>
+            {
+                requested.Add(op);
+                return Task.FromResult<string?>(null);
+            };
+            quality.Text = "23";
+            Press(Tagged<Button>(dialog, "export-confirm"));
+            await Until(() => !dialog.IsVisible && !picking && requested.Count == beforeRequested + 1,
+                "Valid CQP rejected");
+            if (requested[^1] != Operation.Video || exports.Count != 0)
+                throw new Exception("CQP did not start H264 export");
+            chooseFile = op =>
+            {
+                requested.Add(op);
+                return PathFor(op);
+            };
+
+            requested.Clear();
+            dialog = await OpenSequenceDialog();
+            format = Tagged<ComboBox>(dialog, "export-format");
+            captions = Tagged<CheckBox>(dialog, "export-captions");
+            mode = Tagged<ComboBox>(dialog, "export-quality-mode");
+            quality = Tagged<TextBox>(dialog, "export-quality-value");
+            if (format.SelectedIndex != 0 || captions.IsChecked != true ||
+                mode.SelectedIndex != 0 || quality.Text != "18")
+                throw new Exception("Default H264 export changed");
+            Press(Tagged<Button>(dialog, "export-confirm"));
             await Wait(true);
-            SendKey(this, Key.M);
-            if (exports.Count != 1 || status.Text?.Contains(Path.GetFileName(video)) != true)
+            if (exports.Count != 1 || !requested.SequenceEqual([Operation.Video]))
+                throw new Exception("Default H264 export did not start");
+            dialog = await OpenSequenceDialog();
+            Press(Tagged<Button>(dialog, "export-confirm"));
+            await Until(() => !dialog.IsVisible && !picking &&
+                status.Text?.Contains(Path.GetFileName(video)) == true, "Duplicate output status");
+            if (exports.Count != 1 || !requested.SequenceEqual([Operation.Video, Operation.Video]))
                 throw new Exception("Duplicate output queued");
             Close();
             if (windowClosed) throw new Exception("Closed during export");
             exports.Keys.Single().RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
             await Wait();
             if (status.Text?.StartsWith(Labels.Cancelled) != true || File.Exists(video) || File.Exists(audio)) throw new Exception($"Cancel {status.Text}");
-            SendKey(this, Key.M);
-            Pick(Operation.Wave);
+
+            requested.Clear();
+            dialog = await OpenSequenceDialog();
+            Press(Tagged<Button>(dialog, "export-confirm"));
+            await Until(() => !dialog.IsVisible && !picking && exports.Count == 1, "Missing video export");
+            dialog = await OpenSequenceDialog();
+            format = Tagged<ComboBox>(dialog, "export-format");
+            captions = Tagged<CheckBox>(dialog, "export-captions");
+            format.SelectedIndex = 2;
+            dialog.UpdateLayout();
+            if (captions.IsEnabled || captions.IsChecked != false ||
+                Tagged<TextBox>(dialog, "export-quality-value").IsEffectivelyVisible)
+                throw new Exception("Wave export options");
+            Press(Tagged<Button>(dialog, "export-confirm"));
+            await Until(() => !dialog.IsVisible && !picking && exports.Count == 2, "Missing queued audio");
             if (exports.Count != 2) throw new Exception("Missing queued audio");
             exports.Keys.Single(b => Equals(ToolTip.GetTip(b), audio))
                 .RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
-            var file = (MenuItem)menu.Items[0]!;
-            file.Items.OfType<MenuItem>().Single(item => Equals(item.Header, Labels.CleanExport))
-                .RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(MenuItem.ClickEvent));
+            dialog = await OpenSequenceDialog();
+            captions = Tagged<CheckBox>(dialog, "export-captions");
+            if (captions.IsChecked != true || !captions.IsEnabled)
+                throw new Exception("Clean export captions default");
+            captions.IsChecked = false;
+            Press(Tagged<Button>(dialog, "export-confirm"));
+            await Until(() => !dialog.IsVisible && !picking && exports.Count == 3, "Queue missing snapshot");
             if (exports.Count != 3) throw new Exception("Queue missing snapshot");
             await Wait();
             if (File.Exists(audio) || new FileInfo(video).Length == 0) throw new Exception("Isolated cancellation");
+            if (!requested.SequenceEqual([Operation.Video, Operation.Wave, Operation.CleanVideo]))
+                throw new Exception($"Export operation mapping {string.Join(',', requested)}");
             static int WhitePixels(string path)
             {
                 using var decoder = new VideoDecoder(path);
@@ -3310,19 +4068,47 @@ internal sealed partial class Workspace
                 });
                 return white;
             }
-            file.Items.OfType<MenuItem>().Single(item => Equals(item.Header, Labels.ProResExport))
-                .RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(MenuItem.ClickEvent));
+            requested.Clear();
+            dialog = await OpenSequenceDialog();
+            format = Tagged<ComboBox>(dialog, "export-format");
+            captions = Tagged<CheckBox>(dialog, "export-captions");
+            format.SelectedIndex = 1;
+            dialog.UpdateLayout();
+            if (!captions.IsEnabled || captions.IsChecked != true ||
+                Tagged<TextBox>(dialog, "export-quality-value").IsEffectivelyVisible)
+                throw new Exception("ProRes export options");
+            Press(Tagged<Button>(dialog, "export-confirm"));
             await Wait();
+            if (!requested.SequenceEqual([Operation.ProRes]))
+                throw new Exception("ProRes operation mapping");
             if (WhitePixels(master) < 60) throw new Exception("Missing MOV captions");
             var after = document.ReadCaptions(id).Tracks.Single();
             if (WhitePixels(video) < 60 || WhitePixels(clean) != 0 || position != EditHistory.Position ||
                 original.Id != after.Id || original.Visible != after.Visible || !original.Cues.SequenceEqual(after.Cues))
                 throw new Exception("Caption preset or timeline was changed");
-            Pick(Operation.Wave);
+            requested.Clear();
+            dialog = await OpenSequenceDialog();
+            format = Tagged<ComboBox>(dialog, "export-format");
+            captions = Tagged<CheckBox>(dialog, "export-captions");
+            format.SelectedIndex = 2;
+            dialog.UpdateLayout();
+            if (captions.IsEnabled || captions.IsChecked != false ||
+                Tagged<TextBox>(dialog, "export-quality-value").IsEffectivelyVisible)
+                throw new Exception("Wave export options");
+            Press(Tagged<Button>(dialog, "export-confirm"));
             await Wait();
+            if (!requested.SequenceEqual([Operation.Wave]))
+                throw new Exception("Wave operation mapping");
             if (new FileInfo(audio).Length == 0 || !status.Text!.Contains(audio)) throw new Exception("Audio export");
-            Pick(Operation.Wave);
+            requested.Clear();
+            dialog = await OpenSequenceDialog();
+            format = Tagged<ComboBox>(dialog, "export-format");
+            format.SelectedIndex = 2;
+            dialog.UpdateLayout();
+            Press(Tagged<Button>(dialog, "export-confirm"));
             await Wait();
+            if (!requested.SequenceEqual([Operation.Wave]))
+                throw new Exception("Repeated wave operation");
             if (status.Text!.Contains(Labels.Exported) || folder.EnumerateFileSystemInfos().Count() != 4)
                 throw new Exception("Overwrote or leaked files");
             Console.WriteLine("EXPORT_UI_OK");
@@ -3405,7 +4191,7 @@ internal sealed partial class Workspace
         await LeaseRequest(target, token, competitor, "release");
         ((Button)choices.Children[0]).RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
         await opening!;
-        if (!HasWriterLease || document == null) throw new Exception("Remote open failed " + status.Text);
+        if (!HasWriterLease || document == null || document.ProjectName != title) throw new Exception("Remote open failed " + status.Text);
         if (Title != $"{title} — Oak") throw new Exception("Unexpected project title " + Title);
         var revision = liveRevision;
         var other = Guid.NewGuid();
@@ -3514,6 +4300,14 @@ internal sealed partial class Workspace
             await opening!;
             if (document?.Sequences.Single().Name != "Saved during contention" || liveRevision.Sequence <= original.Sequence)
                 throw new Exception("Retry opened an obsolete version " + status.Text);
+            var previousName = document.ProjectName;
+            var savedHead = liveRevision;
+            await RenameLiveProject("编辑中的项目");
+            if (document.ProjectName != "编辑中的项目" || Title != "编辑中的项目 — Oak" ||
+                browserProjectName.Text != document.ProjectName || savedHead != liveRevision || !HasWriterLease)
+                throw new Exception("Live rename " + status.Text);
+            await RenameLiveProject(previousName);
+            if (document.ProjectName != previousName) throw new Exception("Rename restore " + status.Text);
             if (!CanUndo || EditHistory.CanUndo) throw new Exception($"Missing database history {historyCursor}");
             SendKey(this, Key.Z);
             await opening!;
@@ -3661,6 +4455,20 @@ internal sealed partial class Workspace
 
 internal sealed partial class Viewer
 {
+    internal async Task VerifyMissingOverlayFrame(Sequence target, Action select)
+    {
+        var picture = Volatile.Read(ref image) ?? throw new Exception("Missing overlay test frame");
+        if (!CanBeginOverlay(target)) throw new Exception("Overlay test frame is not ready");
+        Volatile.Write(ref image, picture with { Frame = picture.Frame with { Pixels = ReadOnlyMemory<float>.Empty } });
+        long previous = RequestedTag;
+        select();
+        if (EditingOverlay || RequestedTag != previous + 1)
+            throw new Exception("Missing CPU pixels did not defer overlay to one redraw");
+        await Pending;
+        IdleOverlay();
+        if (!EditingOverlay) throw new Exception("Valid CPU frame did not release deferred overlay");
+    }
+
     internal void VerifyOverlayLimits()
     {
         var control = overlay ?? throw new Exception("Missing interact");

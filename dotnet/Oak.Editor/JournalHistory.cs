@@ -52,7 +52,7 @@ internal sealed partial class Workspace
             target.Verify();
             if (session != writerSession || liveRevision != head || document.Revision != before || windowClosed)
                 throw new IOException(Labels.AiStale);
-            assistantCancel?.Cancel();
+            CancelAssistantForReset();
             sourceViewer.Clear();
             sequenceViewer.Clear();
             ResetCameras();

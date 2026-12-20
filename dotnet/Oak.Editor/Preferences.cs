@@ -10,14 +10,14 @@ internal sealed partial class Workspace
     private EditorPreferences preferences = App.Defaults;
 
     /// <summary>The selected language is applied before constructing controls at the next launch.</summary>
-    private void Preferences(bool proxies, bool audioTab = false)
+    private void Preferences(bool proxies, bool audioTab = false, bool aiTab = false)
     {
         string T(string key, string zh, string en) => Labels.Translate(key, Local(zh, en));
         var packs = new LanguagePacks(App.Smoke ? [] : LanguagePacks.Directories(), preferences.Language);
         var codes = new[] { "" }.Concat(packs.Codes).ToArray();
         var language = new ComboBox
         {
-            ItemsSource = codes.Select(code => code == "" ? Local("跟随系统", "System default") : $"{packs.Name(code)} ({code})").ToArray(),
+            ItemsSource = codes.Select(code => code == "" ? Local("跟随系统", "System default") : packs.Name(code)).ToArray(),
             SelectedIndex = Math.Max(0, Array.IndexOf(codes, preferences.Language))
         };
         var grid = new CheckBox { Content = Labels.GridView, IsChecked = preferences.Grid };
@@ -55,6 +55,7 @@ internal sealed partial class Workspace
             new TextBlock { Text = Local("仅影响之后生成的代理。自定义宽高必须为偶数。", "Applies to future proxies. Custom dimensions must be even.") } } };
         var keyboard = KeyboardPreferences();
         var devices = AudioPreferences();
+        var ai = AiPreferences();
         var depth = new ComboBox { Tag = "display-depth",
             ItemsSource = new[] { T("preferences.bit_depth.10bit", "10 位", "10-bit"),
                 T("preferences.bit_depth.8bit", "8 位", "8-bit") },
@@ -111,8 +112,8 @@ internal sealed partial class Workspace
             } } };
         var tabs = new TabControl { Items = {
             new TabItem { Header = T("preferences.section.general", "常规", "General"), Content = general },
-            new TabItem { Header = T("preferences.section.proxy", "代理", "Proxy"), Content = proxy }, keyboard.Tab, devices.Tab, render, cache, project },
-            SelectedIndex = audioTab ? 3 : proxies ? 1 : 0 };
+            new TabItem { Header = T("preferences.section.proxy", "代理", "Proxy"), Content = proxy }, keyboard.Tab, devices.Tab, render, cache, project, ai.Tab },
+            SelectedIndex = aiTab ? 7 : audioTab ? 3 : proxies ? 1 : 0 };
         var save = new Button { Content = Labels.Apply };
         var cancel = new Button { Content = Local("取消", "Cancel"), IsCancel = true };
         var error = new TextBlock { TextWrapping = Avalonia.Media.TextWrapping.Wrap };
@@ -143,12 +144,14 @@ internal sealed partial class Workspace
             catch (Exception ex) { error.Text = ex.Message; }
         };
         cancel.Click += (_, _) => dialog.Close();
+        dialog.Closed += (_, _) => ai.Cancel();
         save.Click += (_, _) =>
         {
             try
             {
                 static int Read(NumericUpDown field) => field.Value is decimal n && decimal.Truncate(n) == n
                     ? (int)n : throw new ArgumentException(Local("请输入整数", "Enter whole numbers"));
+                var nextAi = ai.Draft();
                 var next = new EditorPreferences(codes[language.SelectedIndex], Read(w), Read(h), 1 << size.SelectedIndex,
                     Read(crf), audio.IsChecked == true, use.IsChecked == true, grid.IsChecked == true, preferences.Light,
                     devices.Output(), devices.Input(), checkUpdates.IsChecked == true,
@@ -162,6 +165,7 @@ internal sealed partial class Workspace
                 if (next.CacheRoot != preferences.CacheRoot) _ = next.CacheDirectory;
                 if (App.Smoke) next.Validate();
                 else next.Save(SettingsFile);
+                ai.Save(nextAi);
                 keyboard.Apply();
                 if (next.OutputDevice != preferences.OutputDevice || next.InputDevice != preferences.InputDevice)
                     transport.ResetDevices();
@@ -182,7 +186,11 @@ internal sealed partial class Workspace
         Avalonia.Application.Current!.RequestedThemeVariant = light
             ? Avalonia.Styling.ThemeVariant.Light : Avalonia.Styling.ThemeVariant.Dark;
         foreach (var panel in new[] { left, center, right, lower }) panel.ApplyTheme();
+        sourceViewer.ApplyTheme();
+        sequenceViewer.ApplyTheme();
         timeline.RefreshRulerTheme();
+        ApplyGraphTheme();
+        meter.ApplyTheme();
         DrawBrowser();
     }
 

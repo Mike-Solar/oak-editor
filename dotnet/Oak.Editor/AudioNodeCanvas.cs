@@ -204,7 +204,7 @@ internal sealed partial class Workspace
             var port = new Ellipse
             {
                 Width = 10, Height = 10, Fill = enabled ? Panels.Accent : Brushes.Gray,
-                Stroke = Brush.Parse("#191B1E"), StrokeThickness = 2
+                Stroke = Panels.GraphCanvas, StrokeThickness = 2
             };
             ToolTip.SetTip(port, Text("AudioSerialPort", "Serial signal · fixed connection order",
                 "串行信号 · 固定连接顺序"));
@@ -246,7 +246,7 @@ internal sealed partial class Workspace
             string state = effect.Enabled ? Text("AudioEnabled", "Enabled", "已启用") :
                 Text("AudioBypassed", "Bypassed", "已旁路");
             details.Children.Add(SummaryLine((effect.Enabled ? "●  " : "○  ") + state, effectName,
-                effect.Enabled ? Brush.Parse("#83C5AE") : Brush.Parse("#B0A6A6")));
+                effect.Enabled ? Panels.AudioEnabled : Panels.AudioBypassed));
             foreach (var control in AudioChain.Controls(effect.Type))
             {
                 double value = effect.Values[control.Id];
@@ -255,7 +255,7 @@ internal sealed partial class Workspace
                 if (effect.Keys.Count > 0) text += "  ◆";
                 string tip = FormattableString.Invariant(
                     $"{Labels.AudioParameter(effect.Type, control.Id)}: {value:R} [{control.Minimum}, {control.Maximum}]");
-                details.Children.Add(SummaryLine(text, tip, effect.Enabled ? null : Brush.Parse("#AAAEB5")));
+                details.Children.Add(SummaryLine(text, tip, effect.Enabled ? null : Panels.AudioMuted));
             }
             if (effect.Keys.Count > 0)
                 details.Children.Add(KeyLine(effect.Keys.Count, effect.Keys.Select(key => key.Value)));
@@ -272,7 +272,7 @@ internal sealed partial class Workspace
             var heading = new TextBlock
             {
                 Text = title, FontSize = 12, FontWeight = FontWeight.SemiBold,
-                Foreground = enabled || selected ? Brushes.White : Brush.Parse("#C1C1C1"),
+                Foreground = enabled || selected ? Panels.Text : Panels.Muted,
                 TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center
             };
             var drag = new Border
@@ -285,8 +285,8 @@ internal sealed partial class Workspace
             var header = new Grid
             {
                 Height = 34, ColumnDefinitions = new("*,Auto"),
-                Background = Brush.Parse(selected ? "#3B536B" : node.Id == AudioSourceNode ? "#305673" :
-                    node.Id == AudioOutputNode ? "#414850" : enabled ? "#34564D" : "#45464A")
+                Background = selected ? Panels.NodeSelected : node.Id == AudioSourceNode ? Panels.NodeClip :
+                    node.Id == AudioOutputNode ? Panels.NodeOutput : enabled ? Panels.NodeEffect : Panels.NodeDisabled
             };
             header.Children.Add(drag);
             if (inspectorHint != null)
@@ -299,8 +299,8 @@ internal sealed partial class Workspace
             var body = new StackPanel { Children = { header, details } };
             var card = new Border
             {
-                Width = AudioNodeWidth, Background = Brush.Parse(enabled ? "#30343A" : "#292C31"),
-                BorderBrush = selected ? Panels.Accent : enabled ? Brush.Parse("#52645F") : Brushes.Gray,
+                Width = AudioNodeWidth, Background = enabled ? Panels.NodeCard : Panels.NodeCardOff,
+                BorderBrush = selected ? Panels.Accent : enabled ? Panels.NodeBorder : Brushes.Gray,
                 BorderThickness = new Thickness(selected ? 2 : 1), CornerRadius = new CornerRadius(5),
                 ClipToBounds = true, Child = body
             };
@@ -314,7 +314,7 @@ internal sealed partial class Workspace
         {
             var line = new TextBlock
             {
-                Text = text, FontSize = 11, Foreground = foreground ?? Brush.Parse("#D5D9DF"),
+                Text = text, FontSize = 11, Foreground = foreground ?? Panels.NodeText,
                 TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = AudioNodeWidth - 20,
                 MinHeight = 18
             };
@@ -326,7 +326,7 @@ internal sealed partial class Workspace
         {
             string label = Text("AudioKeyframes", "Keyframes", "关键帧");
             return SummaryLine($"◆ {label} · {count}", label + "\n" + string.Join("\n", values),
-                Brush.Parse("#8EB9E2"));
+                Panels.Icon);
         }
 
         private static string CompactLabel(string label)

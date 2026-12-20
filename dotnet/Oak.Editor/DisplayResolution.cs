@@ -12,6 +12,7 @@ internal sealed partial class Viewer
 
     private void ConfigureRaster()
     {
+        DiscardUpcoming();
         var (w, h) = proxySize ?? (inputWidth, inputHeight);
         divisor = (proxySize.HasValue ? proxyChoice : originalChoice)
             ?? PreviewSurface.DefaultDivisor(w, h, proxySize.HasValue);

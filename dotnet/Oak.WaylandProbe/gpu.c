@@ -8,6 +8,25 @@
 #include "feedback.h"
 #include "timings.h"
 #include "half.h"
+#include "vk-preview.h"
+
+struct imported_frame {
+    VkImage image;
+    VkDeviceMemory memory;
+    pl_tex tex;
+    uint64_t tag;
+};
+
+// The VkImage is borrowed by libplacebo. Do not release its backing
+// allocation until all submissions sampling this image are complete.
+static void retire(pl_vulkan vk, struct imported_frame *f) {
+    if (!f->tex) return;
+    if (pl_tex_poll(vk->gpu, f->tex, 0)) pl_gpu_finish(vk->gpu);
+    pl_tex_destroy(vk->gpu, &f->tex);
+    vkDestroyImage(vk->device, f->image, NULL);
+    vkFreeMemory(vk->device, f->memory, NULL);
+    *f = (struct imported_frame){0};
+}
 
 enum { capacity = 12 };
 struct gpu_plane {
@@ -21,6 +40,8 @@ struct gpu_plane {
     pl_tex frames[capacity];
     pl_buf staging[3];
     struct histogram transfer, acquire, render, submit, shader;
+    struct imported_frame imports[3];
+    unsigned imported;
     unsigned next_slot;
     bool half, srgb, editor, prefer_sdr;
     int output;
@@ -42,6 +63,8 @@ unsigned gpu_close(struct gpu_plane *p) {
     unsigned count = feedback_close(&p->feedback);
     if (p->vk) {
         pl_gpu_finish(p->vk->gpu);
+        for (int i=0;i<3;i++) retire(p->vk, &p->imports[i]);
+        if (p->imported) fprintf(stderr,"vulkan_imported=%u\n",p->imported);
         for (int i = 0; i < 3; i++) pl_buf_destroy(p->vk->gpu, &p->staging[i]);
         pl_renderer_destroy(&p->renderer);
         for (int i = 0; i < capacity; i++) pl_tex_destroy(p->vk->gpu, &p->frames[i]);
@@ -81,7 +104,18 @@ static struct gpu_plane *open_plane(struct wl_display *display, struct wl_surfac
     VkWaylandSurfaceCreateInfoKHR info = {.sType = VK_STRUCTURE_TYPE_WAYLAND_SURFACE_CREATE_INFO_KHR,
                                          .display = display, .surface = surface};
     if (vkCreateWaylandSurfaceKHR(p->instance->instance, &info, NULL, &p->surface) != VK_SUCCESS) goto fail;
-    if (!shared.vk) shared.vk = pl_vulkan_create(p->log, pl_vulkan_params(.instance = p->instance->instance, .surface = p->surface));
+    if (!shared.vk) {
+        const char *external = VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME;
+        struct pl_vulkan_params opts = pl_vulkan_default_params;
+        opts.instance = p->instance->instance;
+        opts.surface = p->surface;
+        opts.opt_extensions = &external;
+        opts.num_opt_extensions = 1;
+        const char *share = getenv("OAK_VK_PREVIEW");
+        if (editor && (!share || strcmp(share, "0")))
+            opts.async_transfer = opts.async_compute = false;
+        shared.vk = pl_vulkan_create(p->log, &opts);
+    }
     p->vk = shared.vk;
     if (!p->vk) goto fail;
     VkPhysicalDeviceProperties props;
@@ -127,6 +161,8 @@ int gpu_output_mode(const struct gpu_plane *p) {
 }
 
 static int draw(struct gpu_plane *p, int index, const float *data, int stride, int width, int height) {
+    bool imported = index == -4;
+    if (imported) index = 0;
     bool stream = index < 0;
     if (index < -3 || index >= capacity || width <= 0 || height <= 0 || stride < width * 16) return -1;
     if (stream) index = -1 - index;
@@ -135,8 +171,8 @@ static int draw(struct gpu_plane *p, int index, const float *data, int stride, i
     if (stream && p->frames[index] && (p->frames[index]->params.w != width ||
         p->frames[index]->params.h != height))
         pl_tex_destroy(gpu, &p->frames[index]);
-    bool upload = stream || !p->frames[index];
-    if (!p->frames[index]) {
+    bool upload = !imported && (stream || !p->frames[index]);
+    if (!imported && !p->frames[index]) {
         int bits = p->half ? 16 : 32;
         pl_fmt format = pl_find_fmt(gpu, PL_FMT_FLOAT, 4, bits, bits, PL_FMT_CAP_SAMPLEABLE);
         if (!format) return -2;
@@ -184,7 +220,7 @@ static int draw(struct gpu_plane *p, int index, const float *data, int stride, i
         target.fbo->params.format->name, depth, target.color_space.transfer == PL_COLOR_TRC_PQ);
     struct pl_frame src = {
         .num_planes = 1,
-        .planes = {{.texture = p->frames[index], .components = 4, .component_mapping = {0, 1, 2, 3}}},
+        .planes = {{.texture = imported ? p->imports[(p->imported-1)%3].tex : p->frames[index], .components = 4, .component_mapping = {0, 1, 2, 3}}},
         .repr = pl_color_repr_rgb, .color = p->srgb ? pl_color_space_srgb : pl_color_space_hdr10
     };
     struct pl_frame dst;
@@ -219,17 +255,23 @@ static int draw(struct gpu_plane *p, int index, const float *data, int stride, i
 
 // A broken display is recovered by the backend's disconnect/replay cycle.
 // Do not turn a WSI error on the old connection into a permanent UI failure.
-int gpu_draw(struct gpu_plane *p, int index, const float *data, int stride, int width, int height) {
+static int submit_draw(struct gpu_plane *p, int index, const float *data, int stride, int width, int height) {
     int result = draw(p, index, data, stride, width, height);
     if (result && wl_display_get_error(p->feedback.display)) return 1;
     return result;
 }
 
 
+int gpu_draw(struct gpu_plane *p, int index, const float *data, int stride, int width, int height) {
+    if (index < -3) return -1;
+    return submit_draw(p, index, data, stride, width, height);
+}
+
 // The editor supplies one complete, bounded 16:9 RGBA raster.
 // Change the surface hint before acquiring a frame at an SDR/HDR cut.
-int gpu_preview(struct gpu_plane *p, const float *data, int width, int height, int pq, uint64_t tag) {
-    if (!p || !data || width < 1 || height < 1 || width > 7680 || height > 7680) return -1;
+static int preview(struct gpu_plane *p, const float *data, int width, int height, int pq, uint64_t tag,
+                   int fd, const uint64_t *info) {
+    if (!p || (!data && !info) || width < 1 || height < 1 || width > 7680 || height > 7680) return -1;
     // Never start a frame that cannot be tracked. A slow compositor can
     // tie up every feedback slot while the parent is still being mapped.
     struct feedback *f = &p->feedback;
@@ -237,11 +279,34 @@ int gpu_preview(struct gpu_plane *p, const float *data, int width, int height, i
         if (wl_display_dispatch_queue_pending(f->display, f->queue) < 0) return 1;
         if (feedback_full(f)) return 2;
     }
+    if (info && (!p->imported || p->imports[(p->imported-1)%3].tag != tag)) {
+        if (!vkGetDeviceProcAddr(p->vk->device, "vkGetMemoryFdKHR")) return -9;
+        struct imported_frame *slot = &p->imports[p->imported%3];
+        retire(p->vk, slot);
+        slot->tex = preview_import(p->vk, fd, width, height, info[5], info[4],
+                                   (const uint8_t *)info, &slot->image, &slot->memory);
+        if (!slot->tex) return -9;
+        slot->tag = tag;
+        p->imported++;
+    }
     if (!p->prefer_sdr && p->srgb != !pq)
         pl_swapchain_colorspace_hint(p->swap, pq ? &pl_color_space_hdr10 : &pl_color_space_srgb);
     p->srgb = !pq;
     p->feedback.tag = tag;
-    return gpu_draw(p, -1, data, width * 16, width, height);
+    return submit_draw(p, info ? -4 : -1, data, width * 16, width, height);
+}
+
+int gpu_preview(struct gpu_plane *p, const float *data, int width, int height, int pq, uint64_t tag) {
+    return preview(p,data,width,height,pq,tag,-1,NULL);
+}
+
+int gpu_preview_fd(struct gpu_plane *p, int fd, const uint64_t *info, int width, int height, int pq, uint64_t tag) {
+    if (fd < 0 || !info) return -9;
+    return preview(p,NULL,width,height,pq,tag,fd,info);
+}
+
+uint64_t gpu_frame_count(const struct gpu_plane *p) {
+    return p->feedback.unique_frames;
 }
 
 uint64_t gpu_presented(const struct gpu_plane *p) {

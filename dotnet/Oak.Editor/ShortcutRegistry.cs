@@ -43,6 +43,7 @@ internal static partial class Shortcuts
         new("audioaddvolume", "menu.sequence.audio_add_volume"),
         new("audioaddpan", "menu.sequence.audio_add_pan"),
         new("audioproperties", "menu.sequence.audio_properties"),
+        new("audionormalizeloudness", "menu.sequence.audio_normalize_loudness"),
         new("seqcache", "menu.sequence.cache"),
         new("seqcacheinout", "menu.sequence.cache_in_out"),
         new("seqcacheclear", "menu.sequence.cache_clear"),

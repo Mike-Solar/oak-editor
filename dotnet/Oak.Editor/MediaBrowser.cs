@@ -16,6 +16,12 @@ internal sealed partial class Workspace
     private readonly ScrollViewer mediaScroll = new() { HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
     private readonly WrapPanel mediaActions = new();
     private readonly TextBlock mediaCount = new() { Foreground = Brushes.Silver, VerticalAlignment = VerticalAlignment.Center };
+    private readonly TextBlock browserProjectName = new()
+    {
+        FontWeight = FontWeight.SemiBold,
+        TextTrimming = TextTrimming.CharacterEllipsis,
+        VerticalAlignment = VerticalAlignment.Center
+    };
     private Panel rows = new StackPanel();
     private Button listMode = null!, gridMode = null!;
     private bool gridMedia = App.Defaults.Grid, loadingBins;
@@ -28,11 +34,25 @@ internal sealed partial class Workspace
     }
     private IReadOnlyList<EditorSession.BinEntry> entries = [];
     private readonly Dictionary<ulong, Button> mediaButtons = [];
+    private readonly Dictionary<ulong, TextBlock> mediaSymbols = [];
     private readonly List<(Footage Source, Image Image)> posters = [];
     private CancellationTokenSource? posterRequest;
 
     private Control BuildBrowser()
     {
+        ContextMenu ProjectMenu() => new() { Items = {
+            Item(Local("重命名项目", "Rename project"), RenameProject),
+            Item(Local("项目属性", "Project properties"), EditProjectSettings)
+        } };
+        var projectHeader = new Border
+        {
+            Background = Panels.Surface,
+            CornerRadius = new CornerRadius(3),
+            Padding = new Thickness(6, 3),
+            Child = browserProjectName
+        };
+        projectHeader.ContextMenu = ProjectMenu();
+
         listMode = ActionButton(Labels.ListView, () => SetBrowser(false));
         gridMode = ActionButton(Labels.GridView, () => SetBrowser(true));
         var tools = new WrapPanel { Children = {
@@ -43,13 +63,15 @@ internal sealed partial class Workspace
         mediaSearch.TextChanged += (_, _) => Try(DrawBrowser);
         bins.SelectionChanged += (_, _) => { if (!loadingBins) Try(DrawBrowser); };
         mediaScroll.ScrollChanged += (_, _) => RefreshPosters();
-        var top = new StackPanel { Spacing = 4, Children = { tools, bins, mediaSearch } };
+        var top = new StackPanel { Spacing = 4, Children = { projectHeader, tools, bins, mediaSearch } };
         var bottom = mediaActions;
         mediaScroll.ContextMenu = new ContextMenu { Items = {
             Item(Labels.Import, () => Pick(Operation.Import)),
             Item(Labels.SelectAll, () => SelectAllMedia(true)),
             Item(Labels.SelectNone, () => SelectAllMedia(false)),
-            Item(Labels.CreateCameras, CreateCameras)
+            Item(Labels.CreateCameras, CreateCameras),
+            Item(Local("重命名项目", "Rename project"), RenameProject),
+            Item(Local("项目属性", "Project properties"), EditProjectSettings)
         } };
         DockPanel.SetDock(top, Dock.Top);
         DockPanel.SetDock(bottom, Dock.Bottom);
@@ -88,7 +110,9 @@ internal sealed partial class Workspace
     private void DrawBrowser()
     {
         StopBrowser();
+        browserProjectName.Text = document?.ProjectName ?? "";
         mediaButtons.Clear();
+        mediaSymbols.Clear();
         proxyButtons.Clear();
         mediaActions.Children.Clear();
         rows = gridMedia ? new WrapPanel() : new StackPanel { Spacing = 1 };
@@ -100,7 +124,7 @@ internal sealed partial class Workspace
             BoxSelection.Update(mediaSelection, area is { } rect ? BoxSelection.Hits(surface, mediaButtons, rect) : [], modifiers);
             RefreshSelection();
         });
-        mediaCount.Foreground = App.Defaults.Light ? Brushes.Black : Brushes.Silver;
+        mediaCount.Foreground = Panels.Muted;
         listMode.Background = gridMedia ? Panels.Surface : Panels.Accent;
         gridMode.Background = gridMedia ? Panels.Accent : Panels.Surface;
         string query = mediaSearch.Text?.Trim() ?? "";
@@ -122,10 +146,12 @@ internal sealed partial class Workspace
                 Fill(seq);
                 DrawBrowser();
                 status.Text = $"{Labels.Editing}   {seq.Name}";
-            });
-            if (selection == seq.Id) entry.Foreground = Brushes.White;
-            entry.Background = selection == seq.Id ? Brush.Parse("#304458") : Panels.Surface;
+            }, selected: selection == seq.Id);
             ToolTip.SetTip(entry, $"{seq.Name} · {seq.FrameRate.Numerator}/{seq.FrameRate.Denominator} fps");
+            entry.ContextMenu = new ContextMenu { Items = {
+                Item(Local("重命名", "Rename"), () => RenameSequence(seq)),
+                Item(Labels.Properties, () => EditSequenceProperties(seq))
+            } };
             rows.Children.Add(entry);
         }
         foreach (var item in binSources)
@@ -170,18 +196,21 @@ internal sealed partial class Workspace
         RefreshPosters();
     }
 
-    private Button MediaEntry(string name, string icon, string info, Action select, Footage? source = null)
+    private Button MediaEntry(string name, string icon, string info, Action select, Footage? source = null, bool selected = false)
     {
         var button = ActionButton(name, select);
         button.HorizontalAlignment = button.HorizontalContentAlignment = HorizontalAlignment.Stretch;
         button.Padding = new Thickness(5, 3);
-        button.Background = Panels.Surface;
+        button.Background = selected ? Panels.RowSelection : Panels.Surface;
+        button.Foreground = selected ? Panels.SelectionText : Panels.Text;
         AutomationProperties.SetName(button, name);
         var label = new TextBlock { Text = name, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
-        var symbol = new TextBlock { Text = icon, Foreground = Brushes.LightSkyBlue, VerticalAlignment = VerticalAlignment.Center };
+        var symbol = new TextBlock { Text = icon, Foreground = selected ? Panels.SelectionText : Panels.Icon,
+            VerticalAlignment = VerticalAlignment.Center };
+        if (source is { } itemSource) mediaSymbols[itemSource.Id] = symbol;
         if (gridMedia)
         {
-            var tile = new Grid { Height = 65, Background = Brush.Parse("#151617"), Children = { symbol } };
+            var tile = new Grid { Height = 65, Background = Panels.Tile, Children = { symbol } };
             symbol.HorizontalAlignment = HorizontalAlignment.Center;
             if (source is { Width: > 0, Height: > 0 } video)
             {
@@ -240,7 +269,13 @@ internal sealed partial class Workspace
     {
         mediaCount.Text = mediaSelection.Count > 0 ? $"  {mediaSelection.Count}/{mediaButtons.Count}" : $"  {rows.Children.Count}";
         foreach (var (id, button) in mediaButtons)
-            button.Background = mediaSelection.Contains(id) ? Panels.Accent : Panels.Surface;
+        {
+            bool chosen = mediaSelection.Contains(id);
+            button.Background = chosen ? Panels.Accent : Panels.Surface;
+            button.Foreground = chosen ? Panels.OnAccent : Panels.Text;
+            if (mediaSymbols.TryGetValue(id, out var symbol))
+                symbol.Foreground = chosen ? Panels.OnAccent : Panels.Icon;
+        }
         mediaActions.Children.Clear();
         proxyButtons.Clear();
         if (mediaSelection.Count == 0) { chosenMedia = null; return; }

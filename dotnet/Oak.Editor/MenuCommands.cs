@@ -53,29 +53,6 @@ internal sealed partial class Workspace
 
     private Sequence ActiveSequence => selected ?? throw new InvalidOperationException(Labels.Select);
 
-    private void ProjectProperties()
-    {
-        var rows = new StackPanel { Margin = new Thickness(14), Spacing = 8 };
-        void Line(string text) => rows.Children.Add(new SelectableTextBlock
-            { Text = text, TextWrapping = Avalonia.Media.TextWrapping.Wrap });
-        Line(document.ProjectName);
-        Line(HasWriterLease ? targetLibrary!.Path : document.SavedPath ?? Labels.WorkingCopy);
-        Line($"{Local("素材", "Media")}  {document.Sources.Count}");
-        Line($"{Labels.SequenceMenu}  {document.Sequences.Count}");
-        foreach (var seq in document.Sequences)
-        {
-            var tracks = document.Tracks(seq.Id);
-            int video = tracks.Count(t => t.Media == TrackMedia.Video);
-            int audio = tracks.Count(t => t.Media == TrackMedia.Audio);
-            int captions = document.ReadCaptions(seq.Id).Tracks.Count;
-            var duration = Timecode.Format(FrameTime.Count(document.Length(seq.Id), seq.FrameRate), seq.FrameRate);
-            Line($"{seq.Name}  ·  {seq.Width}×{seq.Height}  ·  {seq.FrameRate.Numerator}/{seq.FrameRate.Denominator} fps  ·  {duration}  ·  V {video}  A {audio}  S {captions}");
-        }
-        var dialog = new Window { Title = Local("项目信息", "Project information"), Width = 520, Height = 350,
-            WindowStartupLocation = WindowStartupLocation.CenterOwner, Content = new ScrollViewer { Content = rows } };
-        _ = dialog.ShowDialog(this);
-    }
-
     private void AskValue(string caption, string initial, Action<string> submit)
     {
         var input = new TextBox { Text = initial };
@@ -239,9 +216,12 @@ internal sealed partial class Workspace
         panel.AddHandler(KeyDownEvent, (_, e) =>
         {
             if (picking || e.Handled || e.Source is TextBox or ComboBox or Slider ||
+                TopLevel.GetTopLevel(panel)?.FocusManager?.GetFocusedElement() is TextBox or ComboBox or Slider ||
                 (panel == viewer && viewer.EditingOverlay)) return;
-            if (e.Key == Key.Space && e.KeyModifiers == KeyModifiers.None &&
-                e.Source is Button button && !timeline.IsClipButton(button)) return;
+            // On the timeline, Space always drives sequence playback even when
+            // a clip, track-header or toolbar button has keyboard focus.
+            if (panel != timeline && e.Key == Key.Space && e.KeyModifiers == KeyModifiers.None &&
+                e.Source is Button) return;
             if (e.KeyModifiers == KeyModifiers.None && e.Key is Key.I or Key.O or Key.G)
             {
                 e.Handled = true;
@@ -350,6 +330,7 @@ internal sealed partial class Workspace
         Audio("add_volume", "添加音量效果", "Add volume", chain => document.AppendAudio(chain, "org.olivevideoeditor.Olive.volume"));
         Audio("add_pan", "添加声像效果", "Add pan", chain => document.AppendAudio(chain, "org.olivevideoeditor.Olive.pan"));
         Add(sequence, "menu.sequence.audio_properties", "音频属性", "Audio properties", () => right.Select(0));
+        Add(sequence, "menu.sequence.audio_normalize_loudness", "响度归一化…", "Normalize Loudness…", LoudnessDialog);
         windows.Items.Add(BindCommand("focusprogramviewer", Item(Labels.Timeline, () => center.FocusPanel(0))));
         Add(sequence, "captions.title", "字幕轨道", "Caption tracks", () => right.Select(2));
         Add(sequence, "timeline.context.sync_source_time", "按源时间同步", "Sync by source time", () => _ = SynchronizeSelection(SyncMethod.SourceTime));
@@ -372,8 +353,6 @@ internal sealed partial class Workspace
         Add(view, "menu.view.show_all", "显示完整时间轴", "Toggle show all", timeline.ToggleFit, "OemBackslash");
         Add(view, "menu.view.increase_track_height", "增大轨道高度", "Increase track height", () => timeline.ResizeTracks(18));
         Add(view, "menu.view.decrease_track_height", "减小轨道高度", "Decrease track height", () => timeline.ResizeTracks(-18));
-        foreach (var tool in TimelineView.Tools)
-            tools.Items.Add(Item(tool.Label, () => timeline.SelectTool(tool.Key), tool.Key.ToString()));
         Add(edit, "menu.edit.insert", "插入", "Insert", () => EditSource(true), "OemComma");
         Add(edit, "menu.edit.overwrite", "覆盖", "Overwrite", () => EditSource(false), "OemPeriod");
         Add(edit, "menu.edit.ripple_to_in", "波纹修剪入点", "Ripple to in", () => PrecisionAtPlayhead(true, false), "Q");
@@ -385,19 +364,20 @@ internal sealed partial class Workspace
         proxyPreview.IsChecked = preferences.UseProxyMedia;
         tools.Items.Add(BindCommand("useproxymedia", proxyPreview));
         tools.Items.Add(Item(Local("批量切换已就绪素材的代理", "Toggle ready proxies on footage"), ToggleProxies));
-        Add(tools, "menu.tools.addable.subtitle", "添加字幕", "Add subtitle", StartCaption);
-        Add(tools, "menu.tools.addable.title", "添加标题", "Add title", () => TextDialog(null, ""));
+        var add = new MenuItem { Header = Local("添加", "Add") };
+        tools.Items.Add(add);
+        Add(add, "menu.tools.addable.subtitle", "添加字幕", "Add subtitle", StartCaption);
+        Add(add, "menu.tools.addable.title", "添加标题", "Add title", () => TextDialog(null, ""));
         foreach (var kind in Enum.GetValues<VideoGenerator>())
         {
             string id = kind == VideoGenerator.ColorBars ? "add:bars" : "add:" + kind.ToString().ToLowerInvariant();
-            tools.Items.Add(BindCommand(id, Item(GeneratorLabel(kind), () => TextDialog(null, "", kind))));
+            add.Items.Add(BindCommand(id, Item(GeneratorLabel(kind), () => TextDialog(null, "", kind))));
         }
-        Add(tools, "menu.tools.addable.tone", "测试音", "Test Tone", () => Pick(Operation.TestTone));
-        tools.Items.Add(Item(Labels.Snap, timeline.ToggleSnap));
+        Add(add, "menu.tools.addable.tone", "测试音", "Test Tone", () => Pick(Operation.TestTone));
         Add(tools, "menu.tools.settings", "设置…", "Settings…", () => Preferences(false));
         Add(view, "menu.view.theme.dark", "深色主题", "Dark theme", () => SetLightTheme(false));
         Add(view, "menu.view.theme.light", "浅色主题", "Light theme", () => SetLightTheme(true));
         Add(view, "menu.view.preferences", "偏好设置", "Preferences", () => Preferences(false));
-        Add(view, "menu.view.language", "语言", "Language", () => Preferences(false));
+        view.Items.Add(BuildLanguageMenu());
     }
 }

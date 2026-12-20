@@ -18,6 +18,7 @@ internal sealed partial class Viewer : DockPanel
     private readonly TextBlock counter = TimeLabel(Labels.CurrentTime, Brush.Parse("#E9B02A"));
     private readonly TextBlock duration = TimeLabel(Labels.Duration, Brushes.LightGray);
     private readonly Button first, previous, next, final, play;
+    private readonly List<Button> transportButtons = [];
 
     private static TextBlock TimeLabel(string name, IBrush brush)
     {
@@ -37,8 +38,26 @@ internal sealed partial class Viewer : DockPanel
     private long totalSamples;
     private readonly Action<string> report;
     private CancellationTokenSource? request;
-    private sealed record Picture(long Tag, DisplayFrame Frame);
+    private sealed record Picture(long Tag, DisplayFrame Frame)
+    {
+        // A one-way Vulkan ownership transfer cannot be replayed into a
+        // second VkDevice when a detached viewer creates a new surface.
+        internal object? Consumer;
+    }
     private Picture? image;
+    internal bool NeedsCpuPreview => image?.Frame.External != null || (sharedPreview && !Pending.IsCompleted);
+    private bool sharedPreview = OperatingSystem.IsLinux() && !WindowBackend.SdrOnly && Environment.GetEnvironmentVariable("OAK_VK_PREVIEW") != "0";
+    private long retrySharedAt;
+    private readonly object imageLock = new();
+
+    private void Publish(Picture? next)
+    {
+        lock (imageLock)
+        {
+            var old = Interlocked.Exchange(ref image, next);
+            if (old?.Frame.External != next?.Frame.External) old?.Frame.External?.Dispose();
+        }
+    }
     private long tag;
     private ProjectDocument? document;
     private Rational rate;
@@ -101,7 +120,6 @@ internal sealed partial class Viewer : DockPanel
         this.report = report;
         fixedGrid = gridClick != null;
         play = TransportButton("▶", Labels.Play, TogglePlay);
-        play.Background = Brush.Parse("#3570AD");
         Avalonia.Automation.AutomationProperties.SetName(this, label);
         plane = CreatePlane();
         if (WindowBackend.SdrOnly) output.Text = "SDR";
@@ -116,6 +134,8 @@ internal sealed partial class Viewer : DockPanel
         previous = TransportButton("◀◀", Labels.Previous, () => Seek(position - 1));
         next = TransportButton("▶▶", Labels.Next, () => Seek(position + 1));
         final = TransportButton("▶|", Labels.Last, () => Seek(last));
+        transportButtons.AddRange([first, previous, play, next, final]);
+        ApplyTheme();
         var buttons = new StackPanel
         {
             Orientation = Orientation.Horizontal, Spacing = 8,
@@ -198,9 +218,33 @@ internal sealed partial class Viewer : DockPanel
         Children.Add(screen);
     }
 
+    internal void ApplyTheme()
+    {
+        foreach (var button in transportButtons)
+        {
+            bool primary = ReferenceEquals(button, play);
+            var background = primary ? Panels.Primary : Panels.Control;
+            var foreground = primary ? Panels.PrimaryText : Panels.ControlText;
+            button.Background = background;
+            button.Foreground = foreground;
+            button.Resources["ButtonBackground"] = background;
+            button.Resources["ButtonBackgroundPointerOver"] = primary ? Panels.PrimaryHover : Panels.ControlHover;
+            button.Resources["ButtonBackgroundPressed"] = primary ? Panels.PrimaryPressed : Panels.ControlPressed;
+            button.Resources["ButtonBackgroundDisabled"] = primary ? Panels.Primary : Panels.ControlDisabled;
+            button.Resources["ButtonForeground"] = foreground;
+            button.Resources["ButtonForegroundPointerOver"] = foreground;
+            button.Resources["ButtonForegroundPressed"] = foreground;
+            button.Resources["ButtonForegroundDisabled"] = primary ? Panels.PrimaryText : Panels.ControlDisabledText;
+            button.Resources["ButtonBorderBrush"] = Brushes.Transparent;
+            button.Resources["ButtonBorderBrushPointerOver"] = Brushes.Transparent;
+            button.Resources["ButtonBorderBrushPressed"] = Brushes.Transparent;
+            button.Resources["ButtonBorderBrushDisabled"] = Brushes.Transparent;
+        }
+    }
+
     internal void ShowGrid(DisplayFrame grid)
     {
-        Volatile.Write(ref image, new Picture(++tag, PreviewSurface.Center(grid)));
+        Publish(new Picture(++tag, PreviewSurface.Center(grid)));
         plane.IsVisible = true;
         plane.RequestFrame();
     }
@@ -209,7 +253,7 @@ internal sealed partial class Viewer : DockPanel
     {
         var button = new Button
         {
-            Content = label, Width = 26, Height = 23, Background = Brush.Parse("#333333"), Foreground = Brushes.White, MinHeight = 0, Padding = new Thickness(0),
+            Content = label, Width = 26, Height = 23, MinHeight = 0, Padding = new Thickness(0),
             HorizontalContentAlignment = HorizontalAlignment.Center, VerticalContentAlignment = VerticalAlignment.Center,
             FontFamily = new FontFamily("DejaVu Sans"), FontSize = 12, IsEnabled = false
         };
@@ -221,6 +265,7 @@ internal sealed partial class Viewer : DockPanel
 
     public void Clear()
     {
+        DiscardUpcoming();
         EndEyedropper();
         EndOverlay();
         transport.Stop(this);
@@ -238,7 +283,7 @@ internal sealed partial class Viewer : DockPanel
         proxySize = null;
         first.IsEnabled = previous.IsEnabled = next.IsEnabled = final.IsEnabled = plane.IsVisible = false;
         duration.Text = counter.Text = "";
-        Volatile.Write(ref image, null);
+        Publish(null);
     }
 
     public void Load(ProjectDocument project, ulong id, int w, int h, Rational fps, Rational length, bool audio, (int, int)? proxy = null)
@@ -275,7 +320,14 @@ internal sealed partial class Viewer : DockPanel
     internal void Playing(bool active)
     {
         ResetPresentationFps();
+        DiscardUpcoming();
         if (active) EndOverlay();
+        else if (document != null && (image?.Frame.External != null || sharedPreview && request != null))
+        {
+            // Active is already clear. Restart even a first in-flight request:
+            // the position may be ahead of both the published and shown frame.
+            Redraw();
+        }
         play.Content = active ? "Ⅱ" : "▶";
         string hint = active ? Labels.Pause : Labels.Play;
         ToolTip.SetTip(play, hint);
@@ -401,27 +453,41 @@ internal sealed partial class Viewer : DockPanel
     private async Task DrawAsync(ProjectDocument project, ulong id, CancellationTokenSource cancel)
     {
         float[]? buffer = null;
+        VulkanImage? pendingImage = null;
         try
         {
             // Finish the editor command and project queries before the worker takes the project lock.
             if (EditorSession.OpenFxEnabled) await Task.Yield();
             cancel.Token.ThrowIfCancellationRequested();
             var time = new Rational(checked(position * rate.Denominator), rate.Numerator);
-            bool reuse = transport.Active == this && region == null;
-            if (reuse) RentPlaybackBuffer(ref buffer);
-            var frame = await Preview(project, id, time, cancel.Token, buffer);
+            bool reuse = transport.Active == this && !HasCachedFrame(project, id, position);
+            bool share = reuse && sharedPreview && Environment.TickCount64 >= retrySharedAt && views.SelectedIndex == 0;
+            if (!share) DiscardUpcoming();
+            if (reuse && !share) RentPlaybackBuffer(ref buffer);
+            var frame = share ? await PlaybackFrame(project, id, time, cancel.Token)
+                              : await Preview(project, id, time, cancel.Token, buffer);
+            pendingImage = frame.External;
+            if (share && pendingImage == null)
+            {
+                // Avoid allocating a fresh fallback frame for every tick.
+                retrySharedAt = Environment.TickCount64 + 2000;
+                Console.Error.WriteLine("GPU display export unavailable. Using buffered playback.");
+            }
             cancel.Token.ThrowIfCancellationRequested();
             if (views.SelectedIndex > 0)
             {
+                if (pendingImage != null) return;
                 var data = await Task.Run(() => new VideoScopes(frame), cancel.Token);
                 cancel.Token.ThrowIfCancellationRequested();
                 scope.Show(data, views.SelectedIndex);
                 return;
             }
-            Volatile.Write(ref image, new Picture(tag, PreviewSurface.Exact(frame, width, height)));
+            Publish(new Picture(tag, pendingImage != null ? frame : PreviewSurface.Exact(frame, width, height)));
+            pendingImage = null;
             if (reuse && buffer == null) RememberPlaybackBuffer(frame);
             plane.IsVisible = true;
             plane.RequestFrame();
+            if (share && frame.External != null) QueueUpcoming(project, id);
         }
         catch (OperationCanceledException) when (cancel.IsCancellationRequested) { }
         catch (Exception error)
@@ -429,7 +495,7 @@ internal sealed partial class Viewer : DockPanel
             if (!cancel.IsCancellationRequested)
             {
                 scope.Reset();
-                Volatile.Write(ref image, null);
+                Publish(null);
                 transport.Stop(this);
                 counter.Text = "—";
                 plane.IsVisible = false;
@@ -438,6 +504,7 @@ internal sealed partial class Viewer : DockPanel
         }
         finally
         {
+            pendingImage?.Dispose();
             if (buffer != null && document == project) ReturnPlaybackBuffer(buffer);
             if (request == cancel) request = null;
             cancel.Dispose();

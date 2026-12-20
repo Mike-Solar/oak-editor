@@ -20,6 +20,7 @@ internal sealed partial class Workspace
     private static readonly IBrush assistantTextBrush = new SolidColorBrush(Color.Parse("#FFE8EBF0"));
     private static readonly IBrush assistantMutedBrush = new SolidColorBrush(Color.Parse("#FF96A0AE"));
     private static readonly IBrush assistantAccentBrush = new SolidColorBrush(Color.Parse("#FF83A9CA"));
+    private static readonly IBrush assistantErrorBrush = new SolidColorBrush(Color.Parse("#FFE57373"));
     private static readonly IBrush suggestionBrush = new SolidColorBrush(Color.Parse("#FF282720"));
     private static readonly IBrush suggestionBorderBrush = new SolidColorBrush(Color.Parse("#FF514C39"));
 
@@ -63,30 +64,47 @@ internal sealed partial class Workspace
     };
     private Button sendQuestion = null!;
     private Button clearChat = null!;
+    private Button stopAssistant = null!;
+    private Button retryAssistant = null!;
     private ToggleButton contextToggle = null!;
     private StackPanel contextOptions = null!;
     private Control assistantEmpty = null!;
+    private TextBlock assistantStrip = null!;
     private Control? assistantPanel;
+    private TextBlock assistantTarget = null!;
+    private ComboBox assistantModelChoices = null!;
+    private bool assistantModelsRefreshing;
+    private readonly List<string> assistantScannedModels = [];
+    private string? assistantDisplayedEndpoint;
+    private string? assistantSessionModel;
+    private AiSettings? assistantSessionSettings;
     private CancellationTokenSource? assistantCancel;
     private Func<string, string?> assistantSetting = Environment.GetEnvironmentVariable;
     private Func<HttpMessageHandler?> assistantTransport = () => null;
-    private Uri? assistantEndpoint;
+    private AssistantFailure? assistantFailure;
+    private string? assistantLastPrompt;
+    private string? assistantQueuedPrompt;
+    private bool assistantQueuedReplaced;
+    private long assistantRunGeneration;
+    private static string AiSettingsFile => AiSettingsStore.DefaultFile;
+
+    private AiSettings ReadAssistantSettings()
+    {
+        if (assistantSessionSettings != null) return assistantSessionSettings;
+        return App.Smoke ? AiSettings.FromEnvironment(assistantSetting) :
+            AiSettingsStore.Resolve(AiSettingsFile, assistantSetting);
+    }
 
     private Control BuildAssistant()
     {
         if (assistantPanel != null) return assistantPanel;
 
-        var target = new TextBlock
+        assistantTarget = new TextBlock
         {
             FontSize = 11, Foreground = assistantMutedBrush, TextWrapping = TextWrapping.Wrap,
             VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10, 0)
         };
-        try
-        {
-            assistantEndpoint = Assistant.ResolveEndpoint(assistantSetting("OAK_AI_BASE_URL"));
-            target.Text = $"{Local("服务", "Service")} · {AssistantServiceIdentity(assistantEndpoint)}";
-        }
-        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException) { target.Text = Labels.AiConfig; }
+        var target = assistantTarget;
 
         clearChat = ActionButton(Local("清空", "Clear"), ClearAssistantChat);
         clearChat.FontSize = 11;
@@ -98,6 +116,38 @@ internal sealed partial class Workspace
         clearChat.VerticalAlignment = VerticalAlignment.Center;
         AutomationProperties.SetName(clearChat, Local("清空对话", "Clear chat"));
         ToolTip.SetTip(clearChat, Local("清空对话", "Clear chat"));
+
+        stopAssistant = ActionButton(Labels.AiStop, StopAssistant);
+        stopAssistant.FontSize = 11;
+        stopAssistant.Padding = new Thickness(9, 4);
+        stopAssistant.MinHeight = 28;
+        stopAssistant.Foreground = assistantTextBrush;
+        stopAssistant.Background = new SolidColorBrush(Color.Parse("#FF36536B"));
+        stopAssistant.BorderBrush = userBorderBrush;
+        stopAssistant.VerticalAlignment = VerticalAlignment.Center;
+        stopAssistant.IsVisible = false;
+        AutomationProperties.SetName(stopAssistant, Labels.AiStop);
+        ToolTip.SetTip(stopAssistant, Local("停止当前请求", "Stop the current run"));
+
+        retryAssistant = ActionButton(Labels.AiRetry, RetryAssistantLast);
+        retryAssistant.FontSize = 11;
+        retryAssistant.Padding = new Thickness(9, 4);
+        retryAssistant.MinHeight = 28;
+        retryAssistant.Foreground = assistantTextBrush;
+        retryAssistant.Background = Brushes.Transparent;
+        retryAssistant.BorderBrush = assistantBorderBrush;
+        retryAssistant.VerticalAlignment = VerticalAlignment.Center;
+        retryAssistant.IsVisible = false;
+        AutomationProperties.SetName(retryAssistant, Labels.AiRetry);
+        ToolTip.SetTip(retryAssistant, Local("重新发送上一条消息", "Re-send the last message"));
+
+        var actions = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 6,
+            VerticalAlignment = VerticalAlignment.Center,
+            Children = { stopAssistant, retryAssistant, clearChat }
+        };
 
         var header = new Grid
         {
@@ -111,12 +161,53 @@ internal sealed partial class Workspace
         });
         Grid.SetColumn(target, 1);
         header.Children.Add(target);
-        Grid.SetColumn(clearChat, 2);
-        header.Children.Add(clearChat);
+        Grid.SetColumn(actions, 2);
+        header.Children.Add(actions);
+
+        assistantStrip = new TextBlock
+        {
+            FontSize = 11,
+            Foreground = assistantMutedBrush,
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(12, 0, 12, 4),
+            IsVisible = false
+        };
+        AutomationProperties.SetName(assistantStrip, Local("助手状态", "Assistant status"));
+
+        assistantModelChoices = new ComboBox
+        {
+            Tag = "assistant-models", MinWidth = 0, Margin = new Thickness(8, 0),
+            HorizontalAlignment = HorizontalAlignment.Stretch
+        };
+        string modelLabel = Local("模型", "Model");
+        AutomationProperties.SetName(assistantModelChoices, modelLabel);
+        ToolTip.SetTip(assistantModelChoices, Local("选择本次会话使用的模型；手动模型和扫描在偏好设置中提供。",
+            "Choose a model for this session. Manual entry and scanning are available in Preferences."));
+        assistantModelChoices.SelectionChanged += (_, _) =>
+        {
+            if (!assistantModelsRefreshing && assistantModelChoices.SelectedItem is string selected)
+                assistantSessionModel = selected;
+        };
+        var configureAi = ActionButton(Local("AI 设置", "AI settings"), () => Preferences(false, aiTab: true));
+        configureAi.FontSize = 11;
+        configureAi.Padding = new Thickness(9, 4);
+        var modelBar = new Grid
+        {
+            ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"), Margin = new Thickness(12, 0, 12, 4)
+        };
+        modelBar.Children.Add(new TextBlock
+        {
+            Text = modelLabel, FontSize = 11, Foreground = assistantMutedBrush,
+            VerticalAlignment = VerticalAlignment.Center
+        });
+        Grid.SetColumn(assistantModelChoices, 1);
+        modelBar.Children.Add(assistantModelChoices);
+        Grid.SetColumn(configureAi, 2);
+        modelBar.Children.Add(configureAi);
 
         conversationScroll.Content = conversation;
         AutomationProperties.SetName(conversationScroll, Local("对话历史", "Conversation history"));
-        assistantEmpty = new StackPanel
+        var emptyPanel = new StackPanel
         {
             Orientation = Orientation.Vertical, Spacing = 6, Margin = new Thickness(24),
             HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
@@ -133,9 +224,13 @@ internal sealed partial class Workspace
                     Text = Local("询问剪辑、素材或节点", "Ask about edits, media or nodes"),
                     FontSize = 12, Foreground = assistantMutedBrush, TextWrapping = TextWrapping.Wrap,
                     TextAlignment = TextAlignment.Center, MaxWidth = 300
-                }
+                },
+                AssistantExampleButton(Labels.AiExample1),
+                AssistantExampleButton(Labels.AiExample2),
+                AssistantExampleButton(Labels.AiExample3)
             }
         };
+        assistantEmpty = emptyPanel;
         var history = new Grid { Margin = new Thickness(12, 0) };
         history.Children.Add(conversationScroll);
         history.Children.Add(assistantEmpty);
@@ -193,7 +288,6 @@ internal sealed partial class Workspace
         sendQuestion.Background = new SolidColorBrush(Color.Parse("#FF36536B"));
         sendQuestion.BorderBrush = userBorderBrush;
         sendQuestion.Foreground = assistantTextBrush;
-        UpdateAssistantSendButton(false);
 
         var composerBox = new Border
         {
@@ -213,20 +307,87 @@ internal sealed partial class Workspace
         var layout = new Grid
         {
             Background = assistantPanelBrush,
-            RowDefinitions = new RowDefinitions("Auto,*,Auto,Auto,Auto")
+            RowDefinitions = new RowDefinitions("Auto,Auto,Auto,*,Auto,Auto,Auto")
         };
         layout.Children.Add(header);
-        Grid.SetRow(history, 1);
+        Grid.SetRow(assistantStrip, 1);
+        layout.Children.Add(assistantStrip);
+        Grid.SetRow(modelBar, 2);
+        layout.Children.Add(modelBar);
+        Grid.SetRow(history, 3);
         layout.Children.Add(history);
-        Grid.SetRow(suggestionCard, 2);
+        Grid.SetRow(suggestionCard, 4);
         layout.Children.Add(suggestionCard);
-        Grid.SetRow(context, 3);
+        Grid.SetRow(context, 5);
         layout.Children.Add(context);
-        Grid.SetRow(composer, 4);
+        Grid.SetRow(composer, 6);
         layout.Children.Add(composer);
         assistantPanel = layout;
+        RefreshAssistantConfiguration();
         UpdateAssistantEmptyState();
+        UpdateAssistantSendButton(false);
+        UpdateAssistantStatus();
+        UpdateAssistantActions();
         return layout;
+    }
+
+    private Button AssistantExampleButton(string text)
+    {
+        var button = new Button
+        {
+            Content = new TextBlock
+            {
+                Text = text, FontSize = 11, Foreground = assistantMutedBrush,
+                TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center, MaxWidth = 280
+            },
+            Background = suggestionBrush,
+            BorderBrush = suggestionBorderBrush,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(6),
+            Padding = new Thickness(10, 5),
+            HorizontalAlignment = HorizontalAlignment.Center
+        };
+        AutomationProperties.SetName(button, text);
+        ToolTip.SetTip(button, text);
+        button.Click += (_, _) => UseAssistantExample(text);
+        return button;
+    }
+
+    private void RefreshAssistantConfiguration()
+    {
+        try
+        {
+            var settings = ReadAssistantSettings();
+            if (assistantDisplayedEndpoint != settings.Endpoint.AbsoluteUri)
+                assistantScannedModels.Clear();
+            assistantDisplayedEndpoint = settings.Endpoint.AbsoluteUri;
+            assistantTarget.Text = $"{Local("服务", "Service")} · {AssistantServiceIdentity(settings.Endpoint)}";
+            UpdateAssistantModelChoices(settings.EffectiveModel);
+        }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
+        {
+            assistantDisplayedEndpoint = null;
+            assistantScannedModels.Clear();
+            assistantTarget.Text = Labels.AiConfig;
+            UpdateAssistantModelChoices(Assistant.DefaultModel);
+        }
+    }
+
+    private void UpdateAssistantModelChoices(string? selected = null)
+    {
+        if (assistantModelChoices == null) return;
+        selected ??= assistantSessionModel;
+        if (string.IsNullOrWhiteSpace(selected))
+        {
+            try { selected = ReadAssistantSettings().EffectiveModel; }
+            catch (Exception ex) when (ex is ArgumentException or InvalidOperationException) { selected = Assistant.DefaultModel; }
+        }
+        var models = assistantScannedModels.Concat([selected]).Distinct(StringComparer.Ordinal).ToArray();
+        assistantModelsRefreshing = true;
+        assistantModelChoices.ItemsSource = models;
+        assistantModelChoices.SelectedItem = selected;
+        assistantSessionModel = assistantModelChoices.SelectedItem as string ?? selected;
+        assistantModelsRefreshing = false;
     }
 
     private static string AssistantServiceIdentity(Uri endpoint)
@@ -268,17 +429,9 @@ internal sealed partial class Workspace
         };
     }
 
-    private void AppendAssistantExchange(string prompt)
-    {
-        conversation.Children.Add(AssistantBubble(true, AssistantMessageText(prompt)));
-        answer = AssistantMessageText(Labels.AiBusy);
-        conversation.Children.Add(AssistantBubble(false, answer));
-        UpdateAssistantEmptyState();
-        ScrollAssistantToEnd();
-    }
-
     private void UpdateAssistantEmptyState()
     {
+        if (assistantEmpty is null || clearChat is null || conversationScroll is null) return;
         bool empty = conversation.Children.Count == 0;
         assistantEmpty.IsVisible = empty;
         conversationScroll.IsVisible = !empty;
@@ -305,6 +458,7 @@ internal sealed partial class Workspace
 
     private void UpdateAssistantContextSummary()
     {
+        if (contextToggle is null || contextOptions is null) return;
         string label = Local("本次请求上下文", "Context for this request");
         string summary = AssistantContextSummary();
         contextToggle.Content = $"{(contextOptions.IsVisible ? "▾" : "▸")} {label} · {summary}";
@@ -312,19 +466,67 @@ internal sealed partial class Workspace
         ToolTip.SetTip(contextToggle, contextToggle.Content);
     }
 
+    private static string AssistantFailureText(AssistantFailureKind kind) => kind switch
+    {
+        AssistantFailureKind.Stopped => Labels.AiStopped,
+        AssistantFailureKind.Config => Labels.AiConfig,
+        AssistantFailureKind.Network => Labels.AiErrorHttp,
+        AssistantFailureKind.Api => Labels.AiErrorApi,
+        AssistantFailureKind.Timeout => Labels.AiErrorTimeout,
+        AssistantFailureKind.BadResponse => Labels.AiErrorBadResponse,
+        AssistantFailureKind.TooLarge => Labels.AiErrorTooLarge,
+        AssistantFailureKind.ToolLimit => Labels.AiErrorToolLimit,
+        _ => Labels.AiErrorUnknown
+    };
+
+    private static string AssistantFailureMessage(AssistantFailure failure) =>
+        AssistantChat.ComposeStatus(AssistantFailureText(failure.Kind), failure.Detail,
+            null, false, null, null) ?? AssistantFailureText(failure.Kind);
+
+    private void UpdateAssistantStatus()
+    {
+        if (assistantStrip is null) return;
+        string? errorText = assistantFailure is { } failure ? AssistantFailureText(failure.Kind) : null;
+        string? queuedText = assistantQueuedPrompt != null
+            ? (assistantQueuedReplaced ? Labels.AiQueuedReplaced : Labels.AiQueued)
+            : null;
+        string? body = AssistantChat.ComposeStatus(errorText, assistantFailure?.Detail,
+            queuedText, assistantCancel != null, Labels.AiBusy, null);
+        assistantStrip.Text = body ?? "";
+        assistantStrip.IsVisible = body != null;
+        assistantStrip.Foreground = errorText != null ? assistantErrorBrush
+            : assistantCancel != null ? assistantTextBrush : assistantMutedBrush;
+    }
+
+    private void UpdateAssistantActions()
+    {
+        if (stopAssistant is null || retryAssistant is null || clearChat is null) return;
+        stopAssistant.IsVisible = assistantCancel != null;
+        retryAssistant.IsVisible = assistantCancel == null && assistantFailure != null && assistantLastPrompt != null;
+        clearChat.IsEnabled = conversation.Children.Count != 0 && assistantCancel == null;
+    }
+
     private void UpdateAssistantSendButton(bool busy)
     {
-        string label = busy ? Labels.AiCancel : Labels.Ask;
+        if (sendQuestion is null) return;
+        string label = Labels.Ask;
         sendQuestion.Content = label;
         AutomationProperties.SetName(sendQuestion, label);
-        ToolTip.SetTip(sendQuestion, busy ? Labels.AiCancel : Local("发送（Enter）", "Send (Enter)"));
+        ToolTip.SetTip(sendQuestion, busy
+            ? Local("发送并排队（Enter）", "Send to queue (Enter)")
+            : Local("发送（Enter）", "Send (Enter)"));
+        UpdateAssistantStatus();
+        UpdateAssistantActions();
     }
 
     private void OnAssistantQuestionKeyDown(object? sender, KeyEventArgs e)
     {
-        if (e.Key == Key.ImeProcessed || e.Handled || e.Key != Key.Enter || e.KeyModifiers != KeyModifiers.None) return;
+        if (e.Key == Key.ImeProcessed || e.Handled) return;
+        bool shift = e.KeyModifiers.HasFlag(KeyModifiers.Shift);
+        bool noOtherModifiers = (e.KeyModifiers & ~KeyModifiers.Shift) == KeyModifiers.None;
+        if (!noOtherModifiers || !AssistantChat.EnterSends(e.Key == Key.Enter ? "enter" : "", shift, false)) return;
         e.Handled = true;
-        if (assistantCancel == null) _ = AskAssistant();
+        _ = AskAssistant();
     }
 
     private void ClearAssistantChat()
@@ -332,9 +534,45 @@ internal sealed partial class Workspace
         if (assistantCancel != null) return;
         conversation.Children.Clear();
         suggestion.Children.Clear();
+        assistantQueuedPrompt = null;
+        assistantQueuedReplaced = false;
+        assistantLastPrompt = null;
+        assistantFailure = null;
+        assistantRunGeneration++;
         answer = AssistantMessageText();
         UpdateAssistantEmptyState();
+        UpdateAssistantStatus();
+        UpdateAssistantActions();
         question.Focus();
+    }
+
+    private void UseAssistantExample(string text)
+    {
+        question.Text = text;
+        question.Focus();
+    }
+
+    private void StopAssistant()
+    {
+        if (assistantCancel is { } stop)
+        {
+            stop.Cancel();
+            UpdateAssistantStatus();
+        }
+    }
+
+    private void RetryAssistantLast()
+    {
+        if (assistantLastPrompt is string prompt) StartAssistantLine(prompt, false);
+    }
+
+    // External resets (project switch, history replay, window shutdown) must not
+    // wake up a queued line against a document that is being replaced.
+    private void CancelAssistantForReset()
+    {
+        assistantQueuedPrompt = null;
+        assistantQueuedReplaced = false;
+        assistantCancel?.Cancel();
     }
 
     private void ShowSuggestion(EditProposal plan, long revision, long selectionAtSend)
@@ -356,67 +594,169 @@ internal sealed partial class Workspace
         var apply = ActionButton(Labels.AiApply, () =>
         {
             suggestion.Children.Clear();
-            if (!Current()) { status.Text = Labels.AiStale; return; }
-            Change(() => document.ApplyProposal(plan, revision));
+            try
+            {
+                if (!Current()) { status.Text = Labels.AiStale; return; }
+                Change(() => document.ApplyProposal(plan, revision));
+            }
+            finally { ResumeAssistantQueue(); }
         });
         apply.HorizontalAlignment = HorizontalAlignment.Left;
         suggestion.Children.Add(apply);
-        var reject = ActionButton(Labels.AiReject, suggestion.Children.Clear);
+        var reject = ActionButton(Labels.AiReject, () =>
+        {
+            suggestion.Children.Clear();
+            ResumeAssistantQueue();
+        });
         reject.HorizontalAlignment = HorizontalAlignment.Left;
         suggestion.Children.Add(reject);
     }
 
-    private async Task AskAssistant()
+    private Task AskAssistant()
     {
-        if (assistantCancel != null) { assistantCancel.Cancel(); return; }
-        if (string.IsNullOrWhiteSpace(question.Text)) { question.Focus(); return; }
-        string prompt = question.Text;
-        bool overview = shareProject.IsChecked == true, media = shareMedia.IsChecked == true, nodes = shareNodes.IsChecked == true;
+        StartAssistantLine(question.Text?.Trim() ?? string.Empty, false);
+        return Task.CompletedTask;
+    }
+
+    private void StartAssistantLine(string text, bool alreadyShown)
+    {
+        if (assistantCancel != null || suggestion.Children.Count != 0)
+        {
+            if (string.IsNullOrEmpty(text)) return;
+            // Busy ⇒ queue (at most one line). The queued bubble is shown now
+            // and the composer is cleared; the flush reuses it without a
+            // second bubble. Replacing an earlier queued line keeps both
+            // visible and states that the earlier one will not be sent.
+            if (!alreadyShown)
+            {
+                conversation.Children.Add(AssistantBubble(true, AssistantMessageText(text)));
+                question.Text = string.Empty;
+                UpdateAssistantEmptyState();
+                ScrollAssistantToEnd();
+            }
+            assistantQueuedReplaced = assistantQueuedPrompt != null;
+            assistantQueuedPrompt = text;
+            // Queued prompts never inherit grants, even if the user toggled
+            // a context checkbox while reviewing the preceding suggestion.
+            shareProject.IsChecked = shareMedia.IsChecked = shareNodes.IsChecked = false;
+            UpdateAssistantStatus();
+            UpdateAssistantActions();
+            return;
+        }
+        if (string.IsNullOrWhiteSpace(text)) { question.Focus(); return; }
+        _ = RunAssistantQueueAsync(text, alreadyShown);
+    }
+
+    private void ResumeAssistantQueue()
+    {
+        if (windowClosed || assistantCancel != null || suggestion.Children.Count != 0 ||
+            assistantQueuedPrompt is not { Length: > 0 } prompt) return;
+        assistantQueuedPrompt = null;
+        assistantQueuedReplaced = false;
+        _ = RunAssistantQueueAsync(prompt, true);
+    }
+
+    private async Task RunAssistantQueueAsync(string prompt, bool alreadyShown)
+    {
+        if (windowClosed) return;
+        await RunAssistantOnceAsync(prompt, alreadyShown);
+        ResumeAssistantQueue();
+    }
+
+    private async Task RunAssistantOnceAsync(string prompt, bool alreadyShown)
+    {
+        bool overview = !alreadyShown && shareProject.IsChecked == true;
+        bool media = !alreadyShown && shareMedia.IsChecked == true;
+        bool nodes = !alreadyShown && shareNodes.IsChecked == true;
         bool propose = overview && allowEdit.IsChecked == true;
         using var stop = new CancellationTokenSource();
+        long generation = ++assistantRunGeneration;
+        bool Current() => !windowClosed && assistantRunGeneration == generation;
         assistantCancel = stop;
-        suggestion.Children.Clear();
-        AppendAssistantExchange(prompt);
-        question.Text = string.Empty;
-        question.Focus();
-        shareProject.IsChecked = shareMedia.IsChecked = shareNodes.IsChecked = false;
-        shareProject.IsEnabled = shareMedia.IsEnabled = shareNodes.IsEnabled = false;
+        assistantFailure = null;
+        assistantLastPrompt = prompt;
+        if (!alreadyShown)
+        {
+            conversation.Children.Add(AssistantBubble(true, AssistantMessageText(prompt)));
+            question.Text = string.Empty;
+        }
+        var answerBlock = AssistantMessageText(Labels.AiBusy);
+        answer = answerBlock;
+        conversation.Children.Add(AssistantBubble(false, answerBlock));
+        UpdateAssistantEmptyState();
         UpdateAssistantSendButton(true);
+        UpdateAssistantStatus();
+        UpdateAssistantActions();
+        ScrollAssistantToEnd();
+        question.Focus();
+        if (!alreadyShown) shareProject.IsChecked = shareMedia.IsChecked = shareNodes.IsChecked = false;
+        shareProject.IsEnabled = shareMedia.IsEnabled = shareNodes.IsEnabled = false;
         try
         {
-            using var service = new Assistant(assistantSetting, assistantTransport());
-            if (service.Endpoint.AbsoluteUri != assistantEndpoint?.AbsoluteUri) throw new ArgumentException("Endpoint changed");
+            var settings = ReadAssistantSettings();
+            // A config change outside Oak must not redirect a prompt already composed.
+            if (settings.Endpoint.AbsoluteUri != assistantDisplayedEndpoint)
+            {
+                RefreshAssistantConfiguration();
+                answerBlock.Text = Labels.AiConfig;
+                return;
+            }
+            if (!string.IsNullOrWhiteSpace(assistantSessionModel)) settings = settings with { Model = assistantSessionModel };
+            using var service = new Assistant(settings, assistantTransport());
             long revision = document.Revision, selectionAtSend = selectionRevision;
             EditProposal? plan = null;
             Action<string, System.Text.Json.Nodes.JsonObject>? resolve = null;
             if (propose)
             {
-                if (selected is not Sequence seq) { answer.Text = Labels.Select; return; }
+                if (selected is not Sequence seq) { answerBlock.Text = Labels.Select; return; }
                 EnsureApplied();
                 var tracks = document.Tracks(seq.Id);
                 resolve = (name, args) => plan = EditProposal.Resolve(seq, tracks, name, args);
             }
-            var text = await service.AskAsync(prompt, overview, media, document.AssistantRead, stop.Token, resolve, nodes);
-            if (!windowClosed && !stop.IsCancellationRequested && plan != null)
-                ShowSuggestion(plan, revision, selectionAtSend);
-            if (!windowClosed) answer.Text = stop.IsCancellationRequested ? Labels.Cancelled : text;
+            var text = await service.AskAsync(prompt, overview, media, document.AssistantRead, stop.Token, resolve, nodes, extended: true);
+            if (!Current()) return;
+            if (!stop.IsCancellationRequested)
+            {
+                if (plan != null) ShowSuggestion(plan, revision, selectionAtSend);
+                answerBlock.Text = text;
+            }
+            else
+            {
+                answerBlock.Text = Labels.AiStopped;
+                answerBlock.Foreground = assistantMutedBrush;
+            }
         }
-        catch (OperationCanceledException) { if (!windowClosed) answer.Text = stop.IsCancellationRequested ? Labels.Cancelled : Labels.AiFailed; }
-        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
+        catch (Exception ex)
         {
-            if (!windowClosed) answer.Text = Labels.AiConfig;
+            if (!Current()) return;
+            var failure = AssistantChat.Classify(ex, stop.IsCancellationRequested);
+            if (failure.Kind == AssistantFailureKind.Stopped)
+            {
+                answerBlock.Text = Labels.AiStopped;
+                answerBlock.Foreground = assistantMutedBrush;
+            }
+            else
+            {
+                assistantFailure = failure;
+                answerBlock.Text = AssistantFailureMessage(failure);
+                answerBlock.Foreground = assistantErrorBrush;
+            }
         }
-        catch (Exception) { if (!windowClosed) answer.Text = Labels.AiFailed; }
         finally
         {
-            assistantCancel = null;
-            if (!windowClosed)
+            if (assistantRunGeneration == generation)
             {
-                UpdateAssistantSendButton(false);
-                shareProject.IsEnabled = shareMedia.IsEnabled = shareNodes.IsEnabled = question.IsEnabled = true;
-                UpdateAssistantEmptyState();
-                UpdateAssistantContextSummary();
-                ScrollAssistantToEnd();
+                assistantCancel = null;
+                if (!windowClosed)
+                {
+                    shareProject.IsEnabled = shareMedia.IsEnabled = shareNodes.IsEnabled = question.IsEnabled = true;
+                    UpdateAssistantEmptyState();
+                    UpdateAssistantSendButton(false);
+                    UpdateAssistantStatus();
+                    UpdateAssistantActions();
+                    UpdateAssistantContextSummary();
+                    ScrollAssistantToEnd();
+                }
             }
         }
     }

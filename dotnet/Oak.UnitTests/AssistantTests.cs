@@ -80,7 +80,7 @@ public sealed class AssistantTests
         using var client = Open(new(data =>
         {
             var tool = Assert.Single(data["tools"]!.AsArray())!["function"]!;
-            Assert.Equal(name, tool["name"]!.GetValue<string>());
+            Assert.Equal(name.Replace('.', '_'), tool["name"]!.GetValue<string>());
             Assert.False(tool["parameters"]!["additionalProperties"]!.GetValue<bool>());
             if (name == Assistant.Nodes) Assert.Empty(tool["parameters"]!["properties"]!.AsObject());
             if (round++ == 0) return Calls(name);
@@ -184,7 +184,7 @@ public sealed class AssistantTests
             else
             {
                 var append = data["tools"]![1]!["function"]!;
-                Assert.Equal(EditProposal.Add, append["name"]!.GetValue<string>());
+                Assert.Equal("timeline_add_track", append["name"]!.GetValue<string>());
                 Assert.Contains("appending", append["description"]!.GetValue<string>());
                 Assert.Equal("type", Assert.Single(append["parameters"]!["properties"]!.AsObject()).Key);
             }

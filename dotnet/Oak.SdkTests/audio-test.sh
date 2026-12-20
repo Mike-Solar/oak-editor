@@ -46,7 +46,7 @@ if sinks != ["oak-test"]: raise SystemExit(sinks)'
 pw-record -P "{ stream.capture.sink = true }" --target oak-test --rate 48000 --channels 2 --format s16 "$XDG_RUNTIME_DIR/monitor.wav" >artifacts/record.log 2>&1 &
 record=$!
 sleep .3
-if [[ ${1:-} == --editor || ${1:-} == --cameras ]]; then
+if [[ ${1:-} == --editor || ${1:-} == --cameras || ${1:-} == --multitrack ]]; then
     unset DISPLAY WAYLAND_SOCKET SESSION_MANAGER
     export WAYLAND_DISPLAY=oak-playback-test
     kwin_wayland --virtual --width 1600 --height 1000 --output-count 1 --socket "$WAYLAND_DISPLAY" \
@@ -57,6 +57,13 @@ if [[ ${1:-} == --editor || ${1:-} == --cameras ]]; then
         sleep .05
     done
     test -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY"
+    if [[ $1 == --multitrack ]]; then
+        for TRACKS in 2 4; do
+            export TRACKS
+            OAK_TEST_OUTPUT=private LC_ALL=en_US.UTF-8 timeout 75 "${2:-../Oak.Editor/artifacts/aot/Oak.Editor}" --smoke multitrack
+        done
+        exit 0
+    fi
     if [[ $1 == --cameras ]]; then
         ffmpeg -v error -nostdin -f lavfi -i color=blue:s=64x32:r=30:d=1 -i artifacts/tone.wav -c:v ffv1 -c:a copy -y artifacts/blue.mkv
         export OAK_CAMERA_LEFT="$PWD/artifacts/tone.mkv" OAK_CAMERA_RIGHT="$PWD/artifacts/blue.mkv"

@@ -13,7 +13,7 @@ internal sealed partial class Workspace
     private sealed record GraphGesture(IPointer Pointer, Point Start, EffectGraph View, ulong Id, Point Anchor,
         Action? Click, bool Wiring);
     private GraphGesture? gesture;
-    private readonly Line dragWire = new() { Stroke = Brushes.White, StrokeThickness = 2, IsHitTestVisible = false };
+    private readonly Line dragWire = new() { Stroke = Panels.Text, StrokeThickness = 2, IsHitTestVisible = false };
     private bool graphMoved;
 
     private void GraphHandle(Control handle, EffectGraph view, ulong id, Point anchor, bool wiring, Action? click = null)
@@ -132,16 +132,18 @@ internal sealed partial class Workspace
             nodeCanvas.Height = Math.Max(nodeCanvas.Height, top + height + 75);
             var body = new Border
             {
-                Background = Brush.Parse("#30343A"), BorderBrush = node.Enabled ? Panels.Accent : Brushes.Gray,
+                Background = Panels.NodeCard, BorderBrush = node.Enabled ? Panels.Accent : Brushes.Gray,
                 BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(5), Width = width, Height = height
             };
             GraphHandle(body, view, node.Id, location, false);
             Place(body, x, top);
-            var tint = node.Id == view.Clip ? "#305673" : view.OffStack.Contains(node.Id) ? "#514853" : "#34564D";
-            Place(new Border { Background = Brush.Parse(tint), Width = width - 2, Height = 30,
+            var tint = node.Id == view.Clip ? Panels.NodeClip :
+                view.OffStack.Contains(node.Id) ? Panels.NodeOff : Panels.NodeEffect;
+            Place(new Border { Background = tint, Width = width - 2, Height = 30,
                 CornerRadius = new CornerRadius(4, 4, 0, 0), IsHitTestVisible = false }, x + 1, top + 1);
             string label = node.Role == GraphRole.Effect ? Labels.EffectName(node.Type, node.Label) : node.Label;
-            var name = new TextBlock { Text = label, Width = width - 28, TextTrimming = TextTrimming.CharacterEllipsis };
+            var name = new TextBlock { Text = label, Foreground = Panels.Text, Width = width - 28,
+                TextTrimming = TextTrimming.CharacterEllipsis };
             ToolTip.SetTip(name, node.Type);
             if (parameterTargets.ContainsKey(node.Id))
             {

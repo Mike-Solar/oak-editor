@@ -111,13 +111,10 @@ public sealed unsafe partial class EditorSession
                         (nuint)input.Length, &value) != 0 ? value : control.Default);
             }
             var keys = values.Count == 1 ? AudioKeys(clip, i, values.Keys.Single()) ?? throw new InvalidDataException("Missing automation lane") : [];
-            ulong source = 0;
-            if (type == AudioEffect.Ducking &&
-                Native.editor_clip_audio_effect_sidechain_track(session, clip, i, &source) == 0)
-                throw new InvalidDataException("Missing sidechain routing");
+            ulong? source = type == AudioEffect.Ducking ? ReadSidechain(clip, i) : null;
             effects[i] = new(type, info.enabled != 0, values.AsReadOnly(), keys)
             {
-                SidechainTrack = source == 0 ? null : source
+                SidechainTrack = source
             };
         }
         return new(this, sequence, clip, track, effects, state, AudioKeys(clip, -1, AudioChain.ClipGain.Id));
@@ -154,19 +151,6 @@ public sealed unsafe partial class EditorSession
         lock (sessionGate)
             if (Native.editor_move_clip_audio_effect(session, view.Clip, index, destination) == 0)
                 throw new InvalidOperationException("Cannot move audio effect");
-    }
-
-    /// <summary>Use another audio track as the ducking trigger, or null for the previously mixed tracks.</summary>
-    public void SetSidechain(AudioChain view, int index, ulong? track)
-    {
-        CheckAccess();
-        view.Validate(this);
-        if (view.Effects[index].Type != AudioEffect.Ducking || track == 0 || track == view.Track)
-            throw new ArgumentException("Invalid ducking route");
-        if (view.Effects[index].SidechainTrack == track) return;
-        lock (sessionGate)
-            if (Native.editor_set_clip_audio_effect_sidechain_track(session, view.Clip, index, track ?? 0) == 0)
-                throw new InvalidOperationException("Cannot set ducking source");
     }
 
     public void SetClipGain(AudioChain view, double gain)

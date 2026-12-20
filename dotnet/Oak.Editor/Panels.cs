@@ -11,8 +11,67 @@ using Quercus;
 internal sealed partial class Panels : DockPanel
 {
     private static readonly IBrush DarkSurface = Brush.Parse("#242424"), LightSurface = Brush.Parse("#ECECEC");
+    private static readonly IBrush DarkCanvas = Brush.Parse("#222222"), DarkHeader = Brush.Parse("#2E2E2E");
+    private static readonly IBrush DarkGraphCanvas = Brush.Parse("#191B1E");
+    private static readonly IBrush DarkControl = Brush.Parse("#333333"), LightControlHover = Brush.Parse("#DCDCDC");
+    private static readonly IBrush DarkControlHover = Brush.Parse("#3F3F3F"), LightControlPressed = Brush.Parse("#D0D0D0");
+    private static readonly IBrush DarkControlPressed = Brush.Parse("#4A4A4A"), LightControlDisabled = Brush.Parse("#E4E4E4");
+    private static readonly IBrush DarkControlDisabled = Brush.Parse("#2E2E2E"), LightControlDisabledText = Brush.Parse("#555555");
+    private static readonly IBrush DarkControlDisabledText = Brush.Parse("#A0A0A0");
+    private static readonly IBrush DarkSelection = Brush.Parse("#365376"), DarkRowSelection = Brush.Parse("#304458");
+    private static readonly IBrush DarkIcon = Brush.Parse("#85BDFF"), LightIcon = Brush.Parse("#175CA3");
+    private static readonly IBrush DarkTile = Brush.Parse("#151617"), LightMuted = Brush.Parse("#4A4A4A");
+    private static readonly IBrush DarkPrimary = Brush.Parse("#3570AD"), DarkPrimaryHover = Brush.Parse("#3D7DBE");
+    private static readonly IBrush DarkPrimaryPressed = Brush.Parse("#2D6095"), LightPrimaryHover = Brush.Parse("#3D84CF");
+    private static readonly IBrush LightPrimaryPressed = Brush.Parse("#2F75BD");
+    private static readonly IBrush DarkNodeCard = Brush.Parse("#30343A"), DarkNodeCardOff = Brush.Parse("#292C31");
+    private static readonly IBrush DarkNodeClip = Brush.Parse("#305673"), DarkNodeOff = Brush.Parse("#514853");
+    private static readonly IBrush DarkNodeEffect = Brush.Parse("#34564D"), DarkNodeSelected = Brush.Parse("#3B536B");
+    private static readonly IBrush DarkNodeOutput = Brush.Parse("#414850"), DarkNodeDisabled = Brush.Parse("#45464A");
+    private static readonly IBrush DarkNodeText = Brush.Parse("#D5D9DF"), LightNodeText = Brush.Parse("#222222");
+    private static readonly IBrush LightNodeClip = Brush.Parse("#D6E7F8"), LightNodeOff = Brush.Parse("#EADFEB");
+    private static readonly IBrush LightNodeEffect = Brush.Parse("#D4ECE1"), LightNodeSelected = Brush.Parse("#C7DDF5");
+    private static readonly IBrush LightNodeOutput = Brush.Parse("#E2E5E9"), LightNodeDisabled = Brush.Parse("#E6E6E6");
+    private static readonly IBrush DarkNodeBorder = Brush.Parse("#52645F"), DarkAudioEnabled = Brush.Parse("#83C5AE");
+    private static readonly IBrush DarkAudioBypassed = Brush.Parse("#B0A6A6"), DarkAudioMuted = Brush.Parse("#AAAEB5");
+    private static readonly IBrush LightAudioEnabled = Brush.Parse("#1C6B50"), LightAudioBypassed = Brush.Parse("#6B5A5A");
+    private static readonly IBrush LightAudioMuted = Brush.Parse("#555A61"), LightNodeBorder = Brush.Parse("#9FB3AD");
     internal static IBrush Surface => App.Defaults.Light ? LightSurface : DarkSurface;
     internal static readonly IBrush Accent = Brush.Parse("#4A90D9");
+    internal static IBrush Canvas => App.Defaults.Light ? LightSurface : DarkCanvas;
+    internal static IBrush Header => App.Defaults.Light ? LightSurface : DarkHeader;
+    internal static IBrush GraphCanvas => App.Defaults.Light ? LightSurface : DarkGraphCanvas;
+    internal static IBrush Text => App.Defaults.Light ? Brushes.Black : Brushes.White;
+    internal static IBrush Muted => App.Defaults.Light ? LightMuted : Brushes.Silver;
+    internal static IBrush Selection => App.Defaults.Light ? Accent : DarkSelection;
+    internal static IBrush RowSelection => App.Defaults.Light ? Accent : DarkRowSelection;
+    internal static IBrush SelectionText => App.Defaults.Light ? Brushes.Black : Brushes.White;
+    internal static readonly IBrush OnAccent = Brushes.Black;
+    internal static IBrush Icon => App.Defaults.Light ? LightIcon : DarkIcon;
+    internal static IBrush Tile => App.Defaults.Light ? LightSurface : DarkTile;
+    internal static IBrush Control => App.Defaults.Light ? LightSurface : DarkControl;
+    internal static IBrush ControlText => App.Defaults.Light ? Brushes.Black : Brushes.White;
+    internal static IBrush ControlHover => App.Defaults.Light ? LightControlHover : DarkControlHover;
+    internal static IBrush ControlPressed => App.Defaults.Light ? LightControlPressed : DarkControlPressed;
+    internal static IBrush ControlDisabled => App.Defaults.Light ? LightControlDisabled : DarkControlDisabled;
+    internal static IBrush ControlDisabledText => App.Defaults.Light ? LightControlDisabledText : DarkControlDisabledText;
+    internal static IBrush Primary => App.Defaults.Light ? Accent : DarkPrimary;
+    internal static IBrush PrimaryHover => App.Defaults.Light ? LightPrimaryHover : DarkPrimaryHover;
+    internal static IBrush PrimaryPressed => App.Defaults.Light ? LightPrimaryPressed : DarkPrimaryPressed;
+    internal static IBrush PrimaryText => App.Defaults.Light ? Brushes.Black : Brushes.White;
+    internal static IBrush NodeCard => App.Defaults.Light ? Brushes.White : DarkNodeCard;
+    internal static IBrush NodeCardOff => App.Defaults.Light ? LightSurface : DarkNodeCardOff;
+    internal static IBrush NodeBorder => App.Defaults.Light ? LightNodeBorder : DarkNodeBorder;
+    internal static IBrush NodeClip => App.Defaults.Light ? LightNodeClip : DarkNodeClip;
+    internal static IBrush NodeOff => App.Defaults.Light ? LightNodeOff : DarkNodeOff;
+    internal static IBrush NodeEffect => App.Defaults.Light ? LightNodeEffect : DarkNodeEffect;
+    internal static IBrush NodeSelected => App.Defaults.Light ? LightNodeSelected : DarkNodeSelected;
+    internal static IBrush NodeOutput => App.Defaults.Light ? LightNodeOutput : DarkNodeOutput;
+    internal static IBrush NodeDisabled => App.Defaults.Light ? LightNodeDisabled : DarkNodeDisabled;
+    internal static IBrush NodeText => App.Defaults.Light ? LightNodeText : DarkNodeText;
+    internal static IBrush AudioEnabled => App.Defaults.Light ? LightAudioEnabled : DarkAudioEnabled;
+    internal static IBrush AudioBypassed => App.Defaults.Light ? LightAudioBypassed : DarkAudioBypassed;
+    internal static IBrush AudioMuted => App.Defaults.Light ? LightAudioMuted : DarkAudioMuted;
     private readonly StackPanel strip = new() { Orientation = Orientation.Horizontal, Spacing = 1 };
     private readonly Grid host = new();
     private readonly ScrollViewer scroll;
@@ -387,6 +446,8 @@ internal sealed partial class Workspace
     private Panels left = null!, center = null!;
     private readonly OutputMeter meter = new();
     private TimelineView timeline = null!;
+    private const double SplitterSize = 6;
+    private static readonly IBrush Separator = Brush.Parse("#545454");
 
     private static ScrollViewer ListPanel(Control contents) => new()
     {
@@ -396,6 +457,25 @@ internal sealed partial class Workspace
 
     internal Panels? activeGroup, enlarged;
     private Action? restoreLayout;
+
+    private static GridSplitter NewSplitter(GridResizeDirection direction)
+    {
+        bool columns = direction == GridResizeDirection.Columns;
+        var splitter = new GridSplitter
+        {
+            Background = Separator,
+            ResizeDirection = direction,
+            ResizeBehavior = GridResizeBehavior.PreviousAndNext,
+            Cursor = new Cursor(columns ? StandardCursorType.SizeWestEast : StandardCursorType.SizeNorthSouth),
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            VerticalAlignment = VerticalAlignment.Stretch,
+            Width = columns ? SplitterSize : double.NaN,
+            Height = columns ? double.NaN : SplitterSize
+        };
+        splitter.PointerEntered += (_, _) => splitter.Background = Panels.Accent;
+        splitter.PointerExited += (_, _) => splitter.Background = Separator;
+        return splitter;
+    }
 
     // Keep the visual parent stable. Reparenting a Wayland viewer can tear
     // down its native surface in the middle of playback.
@@ -410,28 +490,54 @@ internal sealed partial class Workspace
         }
         var group = activeGroup ?? lower;
         var top = (Grid)shellBody.Children[0];
-        int column = group == left ? 0 : group == center ? 1 : 2;
+        // Splitters occupy their own tracks between the three dock columns.
+        int column = group == left ? 0 : group == center ? 2 : group == right ? 4 : -1;
         var rows = shellBody.RowDefinitions;
         var columns = top.ColumnDefinitions;
         var heights = rows.Select(row => row.Height).ToArray();
         var widths = columns.Select(col => col.Width).ToArray();
+        var minimums = columns.Select(c => c.MinWidth).ToArray();
+        var minimumHeights = rows.Select(r => r.MinHeight).ToArray();
+        var topVisibility = top.Children.Select(child => child.IsVisible).ToArray();
+        var shellVisibility = shellBody.Children.Select(child => child.IsVisible).ToArray();
         double gap = shellBody.RowSpacing, spacing = top.ColumnSpacing;
         restoreLayout = () =>
         {
             for (int i = 0; i < rows.Count; i++) rows[i].Height = heights[i];
             for (int i = 0; i < columns.Count; i++) columns[i].Width = widths[i];
+            for (int i = 0; i < columns.Count; i++) columns[i].MinWidth = minimums[i];
+            for (int i = 0; i < rows.Count; i++) rows[i].MinHeight = minimumHeights[i];
             shellBody.RowSpacing = gap;
             top.ColumnSpacing = spacing;
             top.IsVisible = lower.IsVisible = true;
-            foreach (var child in top.Children) child.IsVisible = true;
+            for (int i = 0; i < top.Children.Count && i < topVisibility.Length; i++)
+                top.Children[i].IsVisible = topVisibility[i];
+            for (int i = 0; i < shellBody.Children.Count && i < shellVisibility.Length; i++)
+                shellBody.Children[i].IsVisible = shellVisibility[i];
         };
         enlarged = group;
+        foreach (var c in columns) c.MinWidth = 0;
+        foreach (var r in rows) r.MinHeight = 0;
         shellBody.RowSpacing = top.ColumnSpacing = 0;
-        rows[group == lower ? 0 : 1].Height = new GridLength(0);
-        lower.IsVisible = group == lower;
-        top.IsVisible = group != lower;
-        for (int i = 0; i < columns.Count; i++) if (i != column) columns[i].Width = new GridLength(0);
-        foreach (var child in top.Children) child.IsVisible = Grid.GetColumn(child) == column;
+        rows[1].Height = new GridLength(0);
+        if (group == lower)
+        {
+            rows[0].Height = new GridLength(0);
+            lower.IsVisible = true;
+            top.IsVisible = false;
+            foreach (var child in shellBody.Children) child.IsVisible = child == lower;
+            foreach (var child in top.Children)
+                if (child is GridSplitter) child.IsVisible = false;
+        }
+        else
+        {
+            rows[2].Height = new GridLength(0);
+            lower.IsVisible = false;
+            top.IsVisible = true;
+            foreach (var child in shellBody.Children) child.IsVisible = child == top;
+            for (int i = 0; i < columns.Count; i++) if (i != column) columns[i].Width = new GridLength(0);
+            foreach (var child in top.Children) child.IsVisible = Grid.GetColumn(child) == column;
+        }
     }
 
     private void BuildLayout()
@@ -499,13 +605,23 @@ internal sealed partial class Workspace
         // have distinct panel boundaries, without shrinking either viewport.
         var top = new Grid
         {
-            ColumnDefinitions = new("22*,51*,27*"), ColumnSpacing = 4,
-            Background = Brush.Parse("#545454")
+            ColumnDefinitions = new("22*,6,51*,6,27*"), ColumnSpacing = 0,
+            Background = Separator
         };
-        Grid.SetColumn(monitors, 1);
-        Grid.SetColumn(right, 2);
+        top.ColumnDefinitions[0].MinWidth = 140;
+        top.ColumnDefinitions[2].MinWidth = 220;
+        top.ColumnDefinitions[4].MinWidth = 150;
+        var leftSplitter = NewSplitter(GridResizeDirection.Columns);
+        var rightSplitter = NewSplitter(GridResizeDirection.Columns);
+        Grid.SetColumn(leftSplitter, 1);
+        Grid.SetColumn(rightSplitter, 3);
+        Grid.SetColumn(left, 0);
+        Grid.SetColumn(monitors, 2);
+        Grid.SetColumn(right, 4);
         top.Children.Add(left);
+        top.Children.Add(leftSplitter);
         top.Children.Add(monitors);
+        top.Children.Add(rightSplitter);
         top.Children.Add(right);
         addTitle = ActionButton(Labels.AddTextClip, () => TextDialog(null, ""));
         addVideo = ActionButton(Labels.NewVideo, () => AddTrack(TrackMedia.Video));
@@ -554,11 +670,16 @@ internal sealed partial class Workspace
             ResetCameras();
             if (camerasVisible) ScheduleCameras();
         });
-        Grid.SetRow(lower, 1);
+        Grid.SetRow(lower, 2);
         shellBody.Children.Clear();
-        shellBody.RowDefinitions = new("53*,47*");
-        shellBody.RowSpacing = 5;
+        shellBody.RowDefinitions = new("53*,6,47*");
+        shellBody.RowDefinitions[0].MinHeight = 160;
+        shellBody.RowDefinitions[2].MinHeight = 120;
+        shellBody.RowSpacing = 0;
+        var splitter = NewSplitter(GridResizeDirection.Rows);
+        Grid.SetRow(splitter, 1);
         shellBody.Children.Add(top);
+        shellBody.Children.Add(splitter);
         shellBody.Children.Add(lower);
     }
 

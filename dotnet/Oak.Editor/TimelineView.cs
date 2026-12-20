@@ -21,9 +21,11 @@ internal sealed partial class TimelineView : DockPanel
     private double RowHeight = 54;
     private const double RulerHeight = 32;
     private readonly Action<long> seek;
-    private readonly Canvas lanes = new() { Background = Brush.Parse("#222222"), ClipToBounds = true };
+    private readonly Canvas lanes = new() { Background = Panels.Canvas, ClipToBounds = true };
     private readonly Border playhead = new() { Width = 2, Background = Brush.Parse("#4798E4"), IsHitTestVisible = false };
     private readonly StackPanel names = new();
+    private readonly Border headers;
+    private readonly List<MenuItem> linkItems = [];
     private readonly ScrollViewer scroll;
     internal readonly Canvas ruler = new() { ZIndex = 10, Height = RulerHeight, Background = Panels.Surface };
     internal readonly WaveLayer Waves;
@@ -46,6 +48,7 @@ internal sealed partial class TimelineView : DockPanel
         this.project = document;
         this.seek = seek;
         InitializeDrag();
+        lanes.AddHandler(PointerPressedEvent, (_, _) => Focus(), Avalonia.Interactivity.RoutingStrategies.Tunnel);
         var tools = new StackPanel
         {
             Orientation = Orientation.Horizontal, Spacing = 6,
@@ -53,9 +56,9 @@ internal sealed partial class TimelineView : DockPanel
         };
         SetDock(tools, Dock.Top);
         Children.Add(tools);
-        var headers = new Border
+        headers = new Border
         {
-            Width = 168, ClipToBounds = true, Background = Brush.Parse("#2E2E2E"),
+            Width = 168, ClipToBounds = true, Background = Panels.Header,
             Child = new Canvas { Children = { names } }
         };
         SetDock(headers, Dock.Left);
@@ -170,9 +173,26 @@ internal sealed partial class TimelineView : DockPanel
     }
     internal void RefreshRulerTheme()
     {
+        lanes.Background = Panels.Canvas;
+        headers.Background = Panels.Header;
         ruler.Background = Panels.Surface;
+        foreach (var child in names.Children)
+        {
+            if (child is TextBlock title)
+            {
+                title.Foreground = Panels.Text;
+                continue;
+            }
+            if (child is not StackPanel row) continue;
+            row.Background = Equals(row.Tag, SelectedTrack) ? Panels.Selection : Brushes.Transparent;
+            foreach (var item in row.Children)
+            {
+                if (item is TextBlock text) text.Foreground = Panels.Text;
+                else if (item is ToggleButton button) button.Foreground = Panels.Text;
+            }
+        }
         foreach (var tick in ruler.Children.OfType<TextBlock>().Where(t => t.Text?.StartsWith("│") == true))
-            tick.Foreground = App.Defaults.Light ? Brushes.Black : Brushes.Silver;
+            tick.Foreground = Panels.Muted;
     }
 
     internal double CanvasWidth => lanes.Width;
@@ -186,6 +206,7 @@ internal sealed partial class TimelineView : DockPanel
         // the persistent timeline without scrolling a clip into view.
         if (lanes.IsKeyboardFocusWithin || names.IsKeyboardFocusWithin) Focus();
         clipButtons.Clear();
+        linkItems.Clear();
         trackRows.Clear();
         if (current != sequence?.Id) selectedClips.Clear();
         this.captions = captions;
@@ -193,8 +214,8 @@ internal sealed partial class TimelineView : DockPanel
         duration = length;
         loaded = sequence;
         snapshot = tracks;
-        targets = sequence is { } seq ? TargetsFor(seq.Id) : [];
-        targets.IntersectWith(tracks.Select(t => t.Id));
+        excludedTargets = sequence is { } seq ? ExclusionsFor(seq.Id) : [];
+        targets = TargetTracks(tracks, excludedTargets);
         if (!tracks.Any(t => t.Id == SelectedTrack)) SelectedTrack = null;
         scale.Text = $"{pixelsPerSecond:0} px/s";
         current = sequence?.Id;
@@ -206,7 +227,7 @@ internal sealed partial class TimelineView : DockPanel
         ruler.Children.Clear();
         lanes.Children.Add(ruler);
         UpdateVerticalOffsets();
-        names.Children.Add(new TextBlock { Text = sequence?.Name, Height = RulerHeight, Padding = new Thickness(8, 5),
+        names.Children.Add(new TextBlock { Text = sequence?.Name, Foreground = Panels.Text, Height = RulerHeight, Padding = new Thickness(8, 5),
             TextTrimming = TextTrimming.CharacterEllipsis, Width = 168 });
         double y = RulerHeight, end = X(length);
         void AddClip(double x, double width, string label, string color, ulong? clipId = null, Guid? cueId = null)
@@ -277,7 +298,7 @@ internal sealed partial class TimelineView : DockPanel
         for (int i = 0; i <= 500 && (double)i * step * pixelsPerSecond < lanes.Width; i++)
         {
             long second = checked(i * step);
-            var tick = new TextBlock { Text = $"│ {second / 60:00}:{second % 60:00}", FontSize = 12, Foreground = App.Defaults.Light ? Brushes.Black : Brushes.Silver };
+            var tick = new TextBlock { Text = $"│ {second / 60:00}:{second % 60:00}", FontSize = 12, Foreground = Panels.Muted };
             Canvas.SetLeft(tick, second * pixelsPerSecond);
             Canvas.SetTop(tick, 8);
             ruler.Children.Add(tick);
@@ -321,5 +342,6 @@ internal sealed partial class TimelineView : DockPanel
         lanes.Children.Add(preview);
         lanes.Children.Add(playhead);
         MoveTo(frame);
+        RefreshRulerTheme();
     }
 }

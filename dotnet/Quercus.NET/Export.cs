@@ -15,10 +15,12 @@ public sealed unsafe partial class EditorSession
     private readonly ExportQueue exports = new();
 
     public Task ExportAsync(ulong id, string destination, ExportPreset preset, bool captions,
-        IProgress<double>? progress = null, CancellationToken cancel = default)
+        IProgress<double>? progress = null, CancellationToken cancel = default, VideoQuality? quality = null)
     {
         CheckAccess();
         cancel.ThrowIfCancellationRequested();
+        if (quality is not null && preset != ExportPreset.H264)
+            throw new ArgumentException("Quality is only supported for H.264 exports", nameof(quality));
         string path = Path.GetFullPath(destination);
         bool video = preset != ExportPreset.Wave;
         bool proRes = preset == ExportPreset.ProRes;
@@ -30,6 +32,7 @@ public sealed unsafe partial class EditorSession
         if (length.Numerator <= 0 || length.Denominator <= 0) throw new InvalidOperationException("Empty sequence");
         if (video && ((sequence.Width | sequence.Height) & 1) != 0)
             throw new InvalidOperationException("Video export requires even dimensions");
+        var qualitySettings = VideoQuality.Resolve(preset, quality, length);
         var options = new EncodingParams
         {
             format = proRes ? 4 : video ? 2 : 7, video_enabled = video ? (byte)1 : (byte)0,
@@ -41,7 +44,8 @@ public sealed unsafe partial class EditorSession
             video_pixel_format = proRes ? 1 : 0, audio_enabled = 1, audio_codec = preset == ExportPreset.H264 ? 12 : 13,
             audio_sample_rate = 48000, audio_channel_layout = 3, audio_bit_rate = 192000,
             export_length_num = checked((int)length.Numerator), export_length_den = checked((int)length.Denominator),
-            video_rate_control = proRes ? 0 : 1, video_quality = proRes ? 0 : 18
+            video_bit_rate = qualitySettings.BitRate, video_rate_control = qualitySettings.RateControl,
+            video_quality = qualitySettings.Quality
         };
         byte[]? frozen = null;
         if (video)

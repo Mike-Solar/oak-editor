@@ -6,6 +6,33 @@ using Quercus;
 
 internal sealed partial class TimelineView
 {
+    internal static void VerifyTargetSelection()
+    {
+        static TimelineTrack Track(ulong id, TrackMedia media, bool locked = false) =>
+            new(id, media, (int)id, [new TimelineBlock(100 + id, $"target-{id}", new(0, 1), new(10, 1), true)],
+                locked, false, false);
+        var tracks = new[]
+        {
+            Track(1, TrackMedia.Video), Track(2, TrackMedia.Audio, locked: true),
+            Track(3, TrackMedia.Audio), Track(4, TrackMedia.Subtitle)
+        };
+        var all = TargetTracks(tracks, new HashSet<ulong>());
+        if (!all.SetEquals([1, 2, 3])) throw new Exception("Default target tracks");
+        var excluded = new HashSet<ulong> { 3 };
+        var selected = TargetTracks(tracks, excluded);
+        if (!selected.SetEquals([1, 2])) throw new Exception("Target track opt-out");
+        var hits = EditorSession.TargetClips(tracks, selected, new(5, 1));
+        if (!hits.SequenceEqual([101UL])) throw new Exception("Locked or excluded split target");
+        var added = tracks.Append(Track(5, TrackMedia.Video)).ToArray();
+        if (!TargetTracks(added, excluded).SetEquals([1, 2, 5])) throw new Exception("New track target default");
+        var removed = tracks.Where(t => t.Id != 3).ToArray();
+        if (!TargetTracks(removed, excluded).SetEquals([1, 2])) throw new Exception("Deleted track target cleanup");
+        if (TargetTracks(tracks, all).Count != 0 ||
+            EditorSession.TargetClips(tracks, new HashSet<ulong>(), new(5, 1)).Length != 0)
+            throw new Exception("Empty targets must not fall back to all tracks");
+        Console.WriteLine("TIMELINE_TARGET_UNIT_OK");
+    }
+
     internal void VerifyTrackAlignmentAfterRemoval()
     {
         var view = new TimelineView(project, _ => { }, new(), new(), new(), new(), new());

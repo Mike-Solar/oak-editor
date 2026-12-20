@@ -7,6 +7,8 @@ using Oak.Application;
 
 internal sealed partial class Viewer
 {
+    private long presentationCount;
+    internal long PresentationCount => Volatile.Read(ref presentationCount);
     private readonly ViewerPresentation fpsMeter = new();
     private readonly long fpsClock = Stopwatch.GetTimestamp();
     private readonly TextBlock fpsDisplay = new()
@@ -50,7 +52,7 @@ internal sealed partial class Viewer
         if (!showFps || transport.Active != this) return;
         long deliveredTag = Volatile.Read(ref shown)?.Tag ?? 0;
         var reading = fpsMeter.Sample(Volatile.Read(ref presented), deliveredTag,
-            Stopwatch.GetElapsedTime(fpsClock).TotalSeconds);
+            Stopwatch.GetElapsedTime(fpsClock).TotalSeconds, PresentationCount);
         if (reading == fpsReading) return;
         fpsReading = reading;
         UpdatePresentationFpsHeader();

@@ -11,6 +11,7 @@ internal sealed partial class Viewer
     {
         EndEyedropper();
         if (!plane.IsEffectivelyVisible || !Displayed || Volatile.Read(ref shown) is not { } picture) return false;
+        if (picture.Frame.External != null) return false;
         eyedropperSnapshot = picture;
         cursorBeforeEyedropper = Cursor;
         eyedropperCursor = new Cursor(StandardCursorType.Cross);

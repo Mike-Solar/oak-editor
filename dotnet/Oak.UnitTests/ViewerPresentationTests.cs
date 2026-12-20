@@ -4,6 +4,16 @@ using Xunit;
 public sealed class ViewerPresentationTests
 {
     [Fact]
+    public void CountsBatchedFeedbackWithoutCountingDiscardedTags()
+    {
+        var meter = new ViewerPresentation();
+        for (int i = 0; i <= 120; i++)
+            meter.Sample(1 + 3 * i, 1 + 3 * i, i / 30d, 1 + 2 * i);
+        Assert.Equal(60d, meter.Reading!.Value.FramesPerSecond, 3);
+        Assert.Equal(ViewerFpsSource.DeliveredFrames, meter.Sample(1, 0, 4.3, 1)!.Value.Source);
+    }
+
+    [Fact]
     public void UsesMeasuredPresentationFeedbackWhenAvailable()
     {
         var meter = new ViewerPresentation();

@@ -103,6 +103,23 @@ internal sealed partial class TimelineView
             button.Resources["ButtonBorderBrushPressed"] = button.BorderBrush;
             if (button.Content is TextBlock label) label.FontWeight = main ? FontWeight.Bold : FontWeight.Normal;
         }
+        RefreshLinkMenu();
+    }
+
+    internal void RegisterLinkItem(MenuItem item) => linkItems.Add(item);
+
+    internal void RefreshLinkMenu()
+    {
+        if (linkItems.Count == 0) return;
+        var state = current is ulong seq && selectedClips.Count > 0
+            ? project.ResolveClipLinks(seq, selectedClips)
+            : new ClipLinkSelection(ClipLinkAction.Link, false, [], null);
+        string label = state.Action == ClipLinkAction.Unlink ? Labels.Unlink : Labels.Link;
+        foreach (var item in linkItems)
+        {
+            item.Header = label;
+            item.IsEnabled = state.Enabled;
+        }
     }
 
     private void WireMove(ProjectDocument project, Button button, ulong id)

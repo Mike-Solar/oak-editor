@@ -10,15 +10,19 @@ using Quercus;
 
 internal sealed partial class TimelineView
 {
-    private readonly Dictionary<ulong, HashSet<ulong>> selections = [];
+    private readonly Dictionary<ulong, HashSet<ulong>> targetExclusions = [];
+    private HashSet<ulong> excludedTargets = [];
     private HashSet<ulong> targets = [];
     internal event Action<ulong, TrackSwitch, bool>? SwitchTrack;
 
-    private HashSet<ulong> TargetsFor(ulong sequence)
+    private HashSet<ulong> ExclusionsFor(ulong sequence)
     {
-        if (!selections.TryGetValue(sequence, out var set)) selections[sequence] = set = [];
+        if (!targetExclusions.TryGetValue(sequence, out var set)) targetExclusions[sequence] = set = [];
         return set;
     }
+
+    internal static HashSet<ulong> TargetTracks(IEnumerable<TimelineTrack> tracks, IReadOnlySet<ulong> excluded) =>
+        tracks.Where(t => t.Media != TrackMedia.Subtitle && !excluded.Contains(t.Id)).Select(t => t.Id).ToHashSet();
 
     internal IReadOnlySet<ulong> Targets => targets;
     internal ulong? SelectedTrack { get; private set; }
@@ -27,13 +31,11 @@ internal sealed partial class TimelineView
     {
         SelectedTrack = id;
         foreach (var row in names.Children.OfType<StackPanel>())
-            row.Background = Equals(row.Tag, id) ? Brush.Parse("#365376") : Brushes.Transparent;
+            row.Background = Equals(row.Tag, id) ? Panels.Selection : Brushes.Transparent;
     }
     internal IReadOnlySet<ulong> SplitSelection(Rational time)
     {
-        IReadOnlySet<ulong> requested = targets.Count > 0 ? targets : snapshot.Select(t => t.Id).ToHashSet();
-        var hits = EditorSession.TargetClips(snapshot, requested, time).ToHashSet();
-        if (targets.Count == 0) hits.IntersectWith(selectedClips);
+        var hits = EditorSession.TargetClips(snapshot, targets, time).ToHashSet();
         return snapshot.Where(t => t.Blocks.Any(b => hits.Contains(b.Id))).Select(t => t.Id).ToHashSet();
     }
 
@@ -42,17 +44,19 @@ internal sealed partial class TimelineView
         var row = new StackPanel
         {
             Tag = track.Id, ContextMenu = TrackMenu?.Invoke(track),
-            Background = SelectedTrack == track.Id ? Brush.Parse("#365376") : Brushes.Transparent,
-            Width = 158, Height = RowHeight, Orientation = Orientation.Horizontal, Spacing = 3, Margin = new Thickness(5, 0)
+            Background = SelectedTrack == track.Id ? Panels.Selection : Brushes.Transparent,
+            Width = 158, Height = RowHeight, Orientation = Orientation.Horizontal, Spacing = 3, Margin = new Thickness(5, 0),
+            Focusable = true
         };
         row.AddHandler(PointerPressedEvent, (_, e) =>
         {
+            row.Focus();
             HighlightTrack(track.Id);
             SelectClips(false);
         }, RoutingStrategies.Tunnel);
         if (track.Media == TrackMedia.Subtitle)
         {
-            row.Children.Add(new TextBlock { Text = name, Padding = new Thickness(10, 16) });
+            row.Children.Add(new TextBlock { Text = name, Foreground = Panels.Text, Padding = new Thickness(10, 16) });
             return row;
         }
         void Add(string text, string hint, bool state, TrackSwitch? control)
@@ -61,7 +65,7 @@ internal sealed partial class TimelineView
             {
                 Content = text, IsChecked = state, Width = control == null ? 42 : 31, Height = 26,
                 Padding = new Thickness(0), HorizontalContentAlignment = HorizontalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Center
+                VerticalAlignment = VerticalAlignment.Center, Foreground = Panels.Text
             };
             AutomationProperties.SetName(button, $"{name} · {hint}");
             ToolTip.SetTip(button, hint);
@@ -75,8 +79,16 @@ internal sealed partial class TimelineView
                     button.IsChecked = state;
                     SwitchTrack?.Invoke(track.Id, flag, flag == TrackSwitch.Muted && track.Media == TrackMedia.Video ? !enabled : enabled);
                 }
-                else if (enabled) targets.Add(track.Id);
-                else targets.Remove(track.Id);
+                else if (enabled)
+                {
+                    excludedTargets.Remove(track.Id);
+                    targets.Add(track.Id);
+                }
+                else
+                {
+                    excludedTargets.Add(track.Id);
+                    targets.Remove(track.Id);
+                }
             };
             row.Children.Add(button);
         }

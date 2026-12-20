@@ -40,26 +40,46 @@ internal sealed partial class Workspace
         MenuItem Video() => Item(Labels.NewVideo, () => AddTrack(TrackMedia.Video));
         MenuItem Audio() => Item(Labels.NewAudio, () => AddTrack(TrackMedia.Audio));
         MenuItem Caption() => Item(Labels.AddCaptionTrack, AddCaptionTrack);
-        timeline.TrackMenu = track => new ContextMenu { Items = {
-            Video(), Audio(), Caption(), new Separator(),
-            Item(RemoveTrackLabel, () => AskRemoveTrack(track.Id)) } };
+        timeline.TrackMenu = track =>
+        {
+            var menu = new ContextMenu();
+            if (track.Media == TrackMedia.Audio)
+            {
+                menu.Items.Add(Item(TrackAudioEffectsDialog.Text("timeline.context.track_audio_effects",
+                    "轨道音频效果…", "Track Audio Effects…"), () => OpenTrackAudioEffects(track.Id)));
+                menu.Items.Add(new Separator());
+            }
+            menu.Items.Add(Video());
+            menu.Items.Add(Audio());
+            menu.Items.Add(Caption());
+            menu.Items.Add(new Separator());
+            menu.Items.Add(Item(RemoveTrackLabel, () => AskRemoveTrack(track.Id)));
+            return menu;
+        };
         timeline.DropSurface.ContextMenu = new ContextMenu { Items = {
             Video(), Audio(), Caption(), Item(Labels.AddTextClip, () => TextDialog(null, "")),
             Item(Local("粘贴", "Paste"), () => PasteSelection(false), "Ctrl+V") } };
-        timeline.ClipMenu = () => new ContextMenu { Items = {
-            Item(Labels.Inspector, () => right.Select(0)), Item(Labels.Nodes, () => center.Select(1)),
-            Item(Local("重命名", "Rename"), RenameClip, "F2"),
-            Item(Local("速度", "Speed"), EditSpeed, "Ctrl+R"),
-            Item(Local("剪切", "Cut"), () => CopySelection(true), "Ctrl+X"),
-            Item(Local("复制", "Copy"), () => CopySelection(false), "Ctrl+C"),
-            Item(Labels.ToggleEnabled, () => EditSelection(ClipAction.ToggleEnabled)),
-            Item(Labels.ToggleLinks, () => EditSelection(ClipAction.ToggleLinks)),
-            Item(Labels.Translate("timeline.context.sync_source_time", "Sync by source time"), () => _ = SynchronizeSelection(SyncMethod.SourceTime)),
-            Item(Labels.Translate("timeline.context.sync_waveform", "Sync by waveform"), () => _ = SynchronizeSelection(SyncMethod.Waveform), "Ctrl+Shift+W"),
-            Item(Labels.Translate("timeline.context.sync_waveform_speed", "Sync by waveform and speed"), () => _ = SynchronizeSelection(SyncMethod.WaveformAndSpeed)),
-            Item(Labels.DeleteClips, () => timeline.DeleteSelection()),
-            Item(Local("波纹删除", "Ripple delete"), () => timeline.DeleteSelection(true), "Shift+Delete")
-        } };
+        timeline.ClipMenu = () =>
+        {
+            var link = Item(Labels.Link, () => EditSelection(ClipAction.ToggleLinks));
+            var menu = new ContextMenu { Items = {
+                Item(Labels.Inspector, () => right.Select(0)), Item(Labels.Nodes, () => center.Select(1)),
+                Item(Local("重命名", "Rename"), RenameClip, "F2"),
+                Item(Local("速度", "Speed"), EditSpeed, "Ctrl+R"),
+                Item(Local("剪切", "Cut"), () => CopySelection(true), "Ctrl+X"),
+                Item(Local("复制", "Copy"), () => CopySelection(false), "Ctrl+C"),
+                Item(Labels.ToggleEnabled, () => EditSelection(ClipAction.ToggleEnabled)),
+                link,
+                Item(Labels.Translate("timeline.context.sync_source_time", "Sync by source time"), () => _ = SynchronizeSelection(SyncMethod.SourceTime)),
+                Item(Labels.Translate("timeline.context.sync_waveform", "Sync by waveform"), () => _ = SynchronizeSelection(SyncMethod.Waveform), "Ctrl+Shift+W"),
+                Item(Labels.Translate("timeline.context.sync_waveform_speed", "Sync by waveform and speed"), () => _ = SynchronizeSelection(SyncMethod.WaveformAndSpeed)),
+                Item(Labels.DeleteClips, () => timeline.DeleteSelection()),
+                Item(Local("波纹删除", "Ripple delete"), () => timeline.DeleteSelection(true), "Shift+Delete")
+            } };
+            timeline.RegisterLinkItem(link);
+            menu.Opening += (_, _) => timeline.RefreshLinkMenu();
+            return menu;
+        };
     }
 
     private void AskRemoveTrack(ulong id)

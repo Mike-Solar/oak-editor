@@ -12,7 +12,7 @@ struct feedback {
     struct wp_presentation *presentation;
     struct wp_presentation_feedback *pending[32];
     unsigned presented, discarded, requested;
-    uint64_t tag, last_presented_tag, pending_tags[32];
+    uint64_t unique_frames, tag, last_presented_tag, pending_tags[32];
     clockid_t clock;
     uint64_t last, max_gap;
 };
@@ -53,7 +53,12 @@ static void presented(void *data, struct wp_presentation_feedback *p, uint32_t h
         f->max_gap = now - f->last;
     f->last = now;
     for (int i = 0; i < 32; ++i)
-        if (f->pending[i] == p) f->last_presented_tag = f->pending_tags[i];
+        if (f->pending[i] == p) {
+            // A redraw of an already displayed buffer is not a new video frame.
+            if (f->pending_tags[i] != f->last_presented_tag) f->unique_frames++;
+            f->last_presented_tag = f->pending_tags[i];
+            break;
+        }
     f->presented++;
     if (f->presented % 900 == 0)
         fprintf(stderr, "presented=%u discarded=%u max_gap_ms=%.2f\n", f->presented, f->discarded, f->max_gap / 1e6);

@@ -37,10 +37,16 @@ internal sealed partial class Workspace
                 WriteRemoteResult(path, action, value, input.ReadString());
                 return 0;
             }
-            if (action is "commit" or "acquire" or "renew" or "release")
+            if (action is "commit" or "rename-live" or "acquire" or "renew" or "release")
             {
                 var revision = new LibraryRevision(value, input.ReadInt64(), input.ReadInt64());
                 var session = new Guid(input.ReadBytes(16));
+                if (action == "rename-live")
+                {
+                    EditorSession.RenameLeased(path, revision, session, input.ReadString(), input.ReadString(), Verify);
+                    Console.Write("0");
+                    return 0;
+                }
                 if (action != "commit")
                 {
                     Verify();
@@ -134,6 +140,12 @@ internal sealed partial class Workspace
                     writer.Write(token.Row);
                     writer.Write(token.Sequence);
                     writer.Write((session ?? writerSession).ToByteArray());
+                    if (action == "rename-live")
+                    {
+                        if (token.Uuid != value) throw new InvalidDataException();
+                        writer.Write(expected ?? throw new InvalidDataException());
+                        writer.Write(name ?? throw new InvalidDataException());
+                    }
                     if (managing) writer.Write(name ?? "Oak");
                 }
                 if (snapshot != null) writer.Write(snapshot.Length);

@@ -33,7 +33,13 @@ internal sealed partial class Workspace
         return file.TryGetLocalPath() ?? throw new IOException(Labels.LocalOnly);
     }
 
-    private async Task Export(ulong sequence, string path, Operation operation)
+    private Task Export(ulong sequence, string path, Operation operation)
+    {
+        var (preset, captions, _) = Profile(operation);
+        return Export(sequence, path, preset, captions, null);
+    }
+
+    private async Task Export(ulong sequence, string path, ExportPreset preset, bool burnCaptions, VideoQuality? quality)
     {
         using var cancel = new CancellationTokenSource();
         string name = Path.GetFileName(path);
@@ -52,8 +58,8 @@ internal sealed partial class Workspace
                 if (!windowClosed && exports.ContainsKey(row) && !cancel.IsCancellationRequested)
                     row.Content = $"{Labels.CancelExport} · {name} · {value:P0}";
             });
-            var (preset, captions, _) = Profile(operation);
-            var work = document.ExportAsync(sequence, path, preset, progress, cancel.Token, burnCaptions: captions);
+            var work = document.ExportAsync(sequence, path, preset, progress, cancel.Token,
+                burnCaptions: burnCaptions, quality: quality);
             exports.Add(row, cancel);
             exportRows.Children.Add(row);
             exportPanel.IsVisible = true;

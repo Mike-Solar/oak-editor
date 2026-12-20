@@ -8,6 +8,7 @@ using Quercus;
 internal sealed class OutputMeter : Grid
 {
     private readonly Bars bars = new();
+    private readonly List<TextBlock> labels = [];
     internal StereoPeaks Levels => bars.Levels;
 
     public OutputMeter()
@@ -21,14 +22,21 @@ internal sealed class OutputMeter : Grid
         {
             var label = new TextBlock
             {
-                Text = (-6 * i).ToString(), Foreground = Brushes.Silver, FontSize = 9,
+                Text = (-6 * i).ToString(), Foreground = Panels.Muted, FontSize = 9,
                 VerticalAlignment = i == 6 ? Avalonia.Layout.VerticalAlignment.Bottom : Avalonia.Layout.VerticalAlignment.Top
             };
+            labels.Add(label);
             SetRow(label, Math.Min(5, i));
             scale.Children.Add(label);
         }
         Children.Add(scale);
         Children.Add(bars);
+    }
+
+    internal void ApplyTheme()
+    {
+        Background = Panels.Surface;
+        foreach (var label in labels) label.Foreground = Panels.Muted;
     }
 
     internal void Set(StereoPeaks levels)

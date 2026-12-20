@@ -37,7 +37,7 @@ internal static class AudioEffectChecks
         ulong external = editor.Tracks(foreign).First(t => t.Media == TrackMedia.Audio).Id;
         long created = EditHistory.Position;
         try { editor.SetSidechain(Read(), 0, external); throw new Exception("Cross-sequence source"); }
-        catch (InvalidOperationException) { }
+        catch (ArgumentException) { }
         if (EditHistory.Position != created || Read().Effects.Single().SidechainTrack != null)
             throw new Exception("Rejected cross-sequence edit changed routing or history");
     }
@@ -108,7 +108,7 @@ internal static class AudioEffectChecks
         catch (ArgumentException) { }
         try { editor.SetSidechain(Read(), 0, editor.Tracks(seq).First(t => t.Media == TrackMedia.Video).Id);
             throw new Exception("Video sidechain"); }
-        catch (InvalidOperationException) { }
+        catch (ArgumentException) { }
         if (EditHistory.Position != routeStart) throw new Exception("Rejected route changed history");
         editor.SetSidechain(Read(), 0, other.Id);
         editor.SetSidechain(Read(), 0, other.Id);

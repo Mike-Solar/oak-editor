@@ -828,6 +828,8 @@ internal static unsafe partial class Native
     internal static partial int storage_library_duplicate(byte* uri, nuint uri_len, byte* uuid, nuint uuid_len, byte* new_uuid_buf, nuint new_uuid_buf_len);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_storage_library_rename_if_named")]
     internal static partial int storage_library_rename_if_named(byte* uri, nuint uri_len, byte* uuid, nuint uuid_len, byte* expected, nuint expected_len, byte* new_name, nuint new_name_len);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_storage_library_rename_leased")]
+    internal static partial int storage_library_rename_leased(byte* uri, nuint uri_len, byte* uuid, nuint uuid_len, byte* expected, nuint expected_len, byte* new_name, nuint new_name_len, long row, long sequence, byte* session, nuint session_len);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_storage_library_delete_if_named")]
     internal static partial int storage_library_delete_if_named(byte* uri, nuint uri_len, byte* uuid, nuint uuid_len, byte* expected, nuint expected_len);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_storage_library_delete_at")]
@@ -940,6 +942,8 @@ internal static unsafe partial class Native
     internal static partial int render_frame_f32(ProjectHandle project, ulong viewer, Rational time, int width, int height, float* dst, nuint dst_capacity);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_render_preview_f32")]
     internal static partial int render_preview_f32(ProjectHandle project, ulong viewer, ulong track, Rational time, int width, int height, byte force_pq, float* dst, nuint dst_capacity);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_render_preview_f32_or_fd")]
+    internal static partial int render_preview_f32_or_fd(ProjectHandle project, ulong viewer, ulong track, Rational time, int width, int height, byte force_pq, float* dst, nuint dst_capacity, ulong* info);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_core_config_load")]
     internal static partial byte core_config_load();
     [LibraryImport("quercus_engine", EntryPoint = "quercus_core_config_get")]

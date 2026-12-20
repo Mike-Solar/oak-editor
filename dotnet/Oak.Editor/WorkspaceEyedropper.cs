@@ -46,7 +46,14 @@ internal sealed partial class Workspace
         if (eyedropper != null) return;
         // The preview ABI returns either sRGB or PQ BT.2020 regardless of
         // project export settings. Read the signal from the selected frame.
+        var playing = transport.Active;
+        bool wait = playing?.NeedsCpuPreview == true;
         transport.Stop();
+        if (wait && playing != null)
+        {
+            _ = PickAfterPause(playing, begin, preview, end);
+            return;
+        }
         sequenceViewer.EndOverlay();
         bool begun = false;
         try
@@ -72,6 +79,17 @@ internal sealed partial class Workspace
             if (begun) end(false);
             throw;
         }
+    }
+
+    private async Task PickAfterPause(Viewer viewer, Func<bool> begin, Action<RgbaColor> preview, Action<bool> end)
+    {
+        var pending = viewer.Pending;
+        try { await pending; }
+        catch (OperationCanceledException) { return; }
+        catch (Exception ex) { if (!windowClosed) status.Text = ex.Message; return; }
+        for (int i = 0; i < 100 && !viewer.Displayed; i++) await Task.Delay(10);
+        if (!windowClosed && pending == viewer.Pending && transport.Active == null && viewer.Displayed)
+            Try(() => BeginEyedropper(begin, preview, end));
     }
 
     private bool TryEyedropperColor(PointerEventArgs e, out RgbaColor color) =>

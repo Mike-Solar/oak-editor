@@ -78,7 +78,7 @@ internal sealed partial class Workspace
                 var data = prepared.data;
                 target.Verify();
                 await LeaseRequest(target, token, session, "renew");
-                Begin(EditorSession.RestoreOve(data));
+                Begin(EditorSession.RestoreOve(data), entry.Name);
             }
             catch
             {

@@ -12,7 +12,15 @@ public sealed partial class ProjectDocument : IDisposable
     private bool dirty, disposed;
     private static int active;
 
-    public ProjectDocument(EditorSession session, string recovery)
+    private string? libraryName;
+    public void AcknowledgeLibraryName(string name) => libraryName = name;
+    public void RenameCopy(string name) => Change(() =>
+    {
+        session.SetProjectName(name);
+        libraryName = null;
+    });
+
+    public ProjectDocument(EditorSession session, string recovery, string? libraryName = null)
     {
         if (Interlocked.Exchange(ref active, 1) != 0)
         {
@@ -24,6 +32,7 @@ public sealed partial class ProjectDocument : IDisposable
             EditHistory.Clear();
             recoveryDirectory = recovery;
             this.session = session;
+            this.libraryName = libraryName;
             journal = new(session, recovery, TimeSpan.FromSeconds(20));
         }
         catch
@@ -57,11 +66,11 @@ public sealed partial class ProjectDocument : IDisposable
     }
 
     public Task ExportAsync(ulong id, string path, ExportPreset preset, IProgress<double> progress, CancellationToken cancel,
-        bool burnCaptions = true)
+        bool burnCaptions = true, VideoQuality? quality = null)
     {
         ObjectDisposedException.ThrowIf(disposed, this);
         if (exchange is { IsCompleted: false }) throw new InvalidOperationException("Export already running");
-        var work = session.ExportAsync(id, path, preset, burnCaptions, progress, cancel);
+        var work = session.ExportAsync(id, path, preset, burnCaptions, progress, cancel, quality);
         // The new tail awaits every previous snapshot, including cancelled jobs.
         if (export != null) workers.Remove(export);
         workers.RemoveAll(static t => t.IsCompleted);
@@ -71,7 +80,7 @@ public sealed partial class ProjectDocument : IDisposable
 
     public bool PreviewPending => workers.Any(t => t != generating && t != export && !t.IsCompleted);
     public Guid Id => journal.Id;
-    public string ProjectName => session.ProjectName;
+    public string ProjectName => string.IsNullOrWhiteSpace(libraryName) ? session.ProjectName : libraryName;
     public string? RetainedBackup => journal.RetainedBackup;
     public bool Dirty => dirty;
     public string? SavedPath => journal.SavedPath;
@@ -81,6 +90,9 @@ public sealed partial class ProjectDocument : IDisposable
     public IReadOnlyList<Footage> Sources => session.MediaItems();
     public IReadOnlyList<TimelineTrack> Tracks(ulong sequence) => session.Tracks(sequence);
     public Rational Length(ulong sequence) => session.SequenceLength(sequence);
+    public Task<DisplayFrame> RenderSharedAsync(ulong id, Rational time, int width, int height, CancellationToken cancel) =>
+        Track(session.RenderSharedAsync(id, time, width, height, cancel));
+
     public Task<DisplayFrame> RenderIntoAsync(ulong id, Rational time, int width, int height, float[] buffer, CancellationToken cancel) =>
         Track(session.RenderIntoAsync(id, time, width, height, buffer, cancel));
 
@@ -151,6 +163,10 @@ public sealed partial class ProjectDocument : IDisposable
     public ulong[] LinkedSelection(ulong sequence, IEnumerable<ulong> clips) =>
         session.LinkedSelection(sequence, clips);
 
+    public IReadOnlyList<ulong> LinkedBlocks(ulong clip) => session.LinkedBlocks(clip);
+    public ClipLinkSelection ResolveClipLinks(ulong sequence, IEnumerable<ulong> clips) =>
+        session.ResolveClipLinks(sequence, clips);
+
     public void EditClips(ulong sequence, ulong[] clips, ClipAction action) =>
         Change(() => session.EditClips(sequence, clips, action));
 
@@ -203,14 +219,25 @@ public sealed partial class ProjectDocument : IDisposable
 
     private void Change(Action edit)
     {
+        BeginChange();
+        edit();
+        Edited?.Invoke();
+    }
+
+    private void RecordChange()
+    {
+        BeginChange();
+        Edited?.Invoke();
+    }
+
+    private void BeginChange()
+    {
         ObjectDisposedException.ThrowIf(disposed, this);
         if (extensionGroup) throw new InvalidOperationException("Extension transaction in progress");
         // A native command can fail after committing. Never retry implicitly.
         Revision++;
         dirty = true;
         journal.Invalidate();
-        edit();
-        Edited?.Invoke();
     }
 
     public ulong Create(Sequence format)
