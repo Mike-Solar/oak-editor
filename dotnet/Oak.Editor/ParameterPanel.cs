@@ -35,6 +35,15 @@ internal sealed partial class Workspace
         var fields = document.Parameters(view, node.Id)
             .Where(field => field.Id != "plain_text_in" || node.Type != "org.olivevideoeditor.Olive.text3")
             .ToArray();
+        if (node.Type == "org.olivevideoeditor.Olive.text3" && view.Chain.Contains(node.Id))
+        {
+            int index = Array.FindIndex(fields, f => f.Id == TitleMotionInput && f.Kind == ParameterKind.Combo);
+            if (index >= 0)
+            {
+                fields[index] = fields[index] with { Options = Labels.Motions };
+                titleMotion = (node.Id, fields[index]);
+            }
+        }
         var bands = ThreeWayColorIds.Select(id =>
             fields.FirstOrDefault(field => field.Id == id && field.Kind == ParameterKind.Color)).ToArray();
         string[] wheelIds = bands.All(field => field != null) ? ThreeWayColorIds : [];

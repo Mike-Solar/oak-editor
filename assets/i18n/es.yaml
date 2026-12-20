@@ -45,7 +45,7 @@
 "menu.edit.select_all": "Seleccionar todo"
 "menu.edit.deselect_all": "Deseleccionar todo"
 "menu.edit.select_after_playhead": "Seleccionar después del cursor de reproducción"
-"menu.edit.insert": "Insertar"
+"menu.edit.insert": "Insertar con desplazamiento"
 "menu.edit.overwrite": "Sobrescribir"
 "menu.edit.ripple_to_in": "Ondulación hasta la entrada"
 "menu.edit.ripple_to_out": "Ondulación hasta la salida"
@@ -1226,6 +1226,10 @@
 "captions.style": "Estilo"
 
 "captions.font": "Fuente"
+"captions.fontDefault": "Fuente predeterminada"
+"captions.fontMissing": "No instalada"
+"captions.fontPoints": "Tamaño (pt)"
+"captions.fontPointsInvalid": "El tamaño debe ser positivo y no superar la altura del fotograma."
 
 "captions.size": "Tamaño %"
 

@@ -63,6 +63,7 @@ internal sealed partial class Workspace
         if (!keepOverlay) sequenceViewer.EndOverlay();
         CancelGraphGesture();
         graph = null;
+        titleMotion = null;
         audioChain = null;
         outputNode = null;
         outputButton = null;
@@ -105,6 +106,7 @@ internal sealed partial class Workspace
             effectStack.Children.Add(edit);
             parameterTargets[text.Node] = edit;
             AddParameters(view, nodes[text.Node]);
+            FilterEffects();
         }
         foreach (var id in view.Effects)
         {
@@ -217,7 +219,7 @@ internal sealed partial class Workspace
         foreach (var button in captionButtons)
         {
             button.IsVisible = kind is 0 or 3 && Match((string)button.Content!);
-            button.IsEnabled = originalCue != null && cueEditor.IsEnabled;
+            button.IsEnabled = CanApplyTitleMotion || CanApplyCueMotion;
         }
         captionTitle.IsVisible = captionButtons.Any(b => b.IsVisible);
         foreach (var button in audioButtons)
@@ -267,7 +269,12 @@ internal sealed partial class Workspace
 
     private void ApplyMotion(CaptionMotion motion)
     {
-        if (selected is not { } seq || originalCue is not { } cue) return;
+        if (CanApplyTitleMotion)
+        {
+            ApplyTitleMotion(motion);
+            return;
+        }
+        if (!CanApplyCueMotion || selected is not { } seq || originalCue is not { } cue) return;
         var before = document.ReadCaptions(seq.Id);
         int index = Enumerable.Range(0, before.Tracks.Count).Single(i => before.Tracks[i].Cues.Any(c => c.Id == cue.Id));
         var style = before.Style(index, cue.Id) with { Motion = motion, Bypass = false };
@@ -488,6 +495,8 @@ internal sealed partial class Workspace
     {
         var effect = data.TryGetValue(EffectFormat);
         if (effect?.Owner != this || (captionsOnly && !effect.Caption)) return false;
+        // A stale cue editor must not receive a drop aimed at a text clip.
+        if (effect.Caption && !(captionsOnly ? CanApplyCueMotion : CanApplyTitleMotion)) return false;
         if (drop) Try(effect.Apply);
         return true;
     }

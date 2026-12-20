@@ -45,7 +45,7 @@
 "menu.edit.select_all": "Выделить всё"
 "menu.edit.deselect_all": "Снять выделение"
 "menu.edit.select_after_playhead": "Выбрать клипы после позиции воспроизведения"
-"menu.edit.insert": "Вставка"
+"menu.edit.insert": "Вставка со сдвигом"
 "menu.edit.overwrite": "Перезаписать"
 "menu.edit.ripple_to_in": "Со сдвигом до точки входа"
 "menu.edit.ripple_to_out": "Со сдвигом до точки выхода"
@@ -1226,6 +1226,10 @@
 "captions.style": "Стиль"
 
 "captions.font": "Шрифт"
+"captions.fontDefault": "Шрифт по умолчанию"
+"captions.fontMissing": "Не установлен"
+"captions.fontPoints": "Размер (пт)"
+"captions.fontPointsInvalid": "Размер должен быть положительным и не превышать высоту кадра."
 
 "captions.size": "Размер %"
 

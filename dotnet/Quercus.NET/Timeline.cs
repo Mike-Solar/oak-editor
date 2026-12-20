@@ -217,6 +217,11 @@ public sealed unsafe partial class EditorSession
         var rate = VideoSequences().Single(s => s.Id == sequence).FrameRate;
         var point = new Rational(checked(frame * rate.Denominator), rate.Numerator);
         var clips = TargetClips(Tracks(sequence), targets, point);
+        return SplitSelected(clips, frame);
+    }
+
+    private int SplitSelected(ulong[] clips, long frame)
+    {
         if (clips.Length == 0) return 0;
         fixed (ulong* ids = clips)
             RunEdit(EditOperation.SplitClipsPreservingLinks, new()

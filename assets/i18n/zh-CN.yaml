@@ -48,8 +48,8 @@
 "menu.edit.select_all": "全选"
 "menu.edit.deselect_all": "取消全选"
 "menu.edit.select_after_playhead": "选择播放头之后的全部剪辑"
-"menu.edit.insert": "插入"
-"menu.edit.overwrite": "覆盖"
+"menu.edit.insert": "波纹插入"
+"menu.edit.overwrite": "覆盖插入"
 "menu.edit.ripple_to_in": "波纹修剪到入点"
 "menu.edit.ripple_to_out": "波纹修剪到出点"
 "menu.edit.edit_to_in": "编辑到入点"
@@ -398,6 +398,8 @@
 "node.text3.input.pos_in": "位置"
 "node.text3.input.size_in": "尺寸"
 "node.text3.input.plain_text_in": "文本"
+"node.text3.input.caption_motion_in": "字幕动画"
+"node.text3.input.caption_duration_in": "动画时长（秒）"
 "node.text3.input.text_in": "文本"
 "node.text3.input.font_family_in": "字体族"
 "node.text3.input.font_size_in": "字号"
@@ -1228,6 +1230,10 @@
 "captions.style": "样式"
 
 "captions.font": "字体"
+"captions.fontDefault": "默认字体"
+"captions.fontMissing": "未安装"
+"captions.fontPoints": "字号（pt）"
+"captions.fontPointsInvalid": "字号须大于零且不能超过画面高度"
 
 "captions.size": "字号 %"
 

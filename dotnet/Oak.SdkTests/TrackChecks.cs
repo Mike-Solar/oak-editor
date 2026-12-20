@@ -320,7 +320,6 @@ internal static class TrackChecks
                 !Track(TrackMedia.Audio).Blocks.SequenceEqual(sounds)) throw new Exception("Partial source edit");
         }
         Refuses(() => session.EditSource(seq, source, null, null, 1, 5, 0, false));
-        Refuses(() => session.EditSource(seq, source, video, null, 1, 5, 0, false));
         Refuses(() => session.EditSource(seq, source, null, audio, 1, 5, 0, true));
         Refuses(() => session.EditSource(seq, source, video, audio, -1, 5, 0, false));
         Refuses(() => session.EditSource(seq, source, video, audio, 1, 0, 0, false));
@@ -476,6 +475,61 @@ internal static class TrackChecks
         {
             try { session.PrecisionEdit(seq, ids[0], tool, true, -100); throw new Exception($"Invalid {tool}"); }
             catch (InvalidOperationException) { }
+        }
+        {
+            var drag = session.PlanMove(seq, [ids[1]]);
+            if (drag.Moving.Count != 2) throw new Exception("Overwrite move lost linked pair");
+            long beforeOverwrite = EditHistory.Position;
+            long Frame(Rational time) => time.Numerator * 30000 / (time.Denominator * 1001);
+            void CheckOverwrite(long[] starts, long[] ends)
+            {
+                var videos = Track(TrackMedia.Video).Blocks;
+                var audios = Track(TrackMedia.Audio).Blocks;
+                foreach (var blocks in new[] { videos, audios })
+                    if (!blocks.Select(b => Frame(b.Start)).SequenceEqual(starts) ||
+                        !blocks.Select(b => Frame(b.End)).SequenceEqual(ends))
+                        throw new Exception($"Overwrite bounds {string.Join(",", blocks.Select(b => $"{Frame(b.Start)}-{Frame(b.End)}"))}");
+                for (int i = 0; i < starts.Length; i++)
+                    if (session.LinkedBlocks(videos[i].Id).Single() != audios[i].Id ||
+                        session.LinkedBlocks(audios[i].Id).Single() != videos[i].Id)
+                        throw new Exception("Overwrite lost linkage");
+            }
+            drag.Apply(session, -5);
+            if (EditHistory.Position != beforeOverwrite + 1) throw new Exception("Overwrite was not one undo group");
+            CheckOverwrite(new long[] { 0, 9 }, new long[] { 9, 24 });
+            EditHistory.Undo();
+            if (EditHistory.Position != beforeOverwrite) throw new Exception("Overwrite undo history");
+            CheckOverwrite(new long[] { 0, 14 }, new long[] { 14, 29 });
+            EditHistory.Redo();
+            if (EditHistory.Position != beforeOverwrite + 1) throw new Exception("Overwrite redo history");
+            CheckOverwrite(new long[] { 0, 9 }, new long[] { 9, 24 });
+            EditHistory.Undo();
+            // Check a middle punch, a range straddling a linked cut, and a
+            // complete overwrite. Source offsets on the remaining tails survive.
+            foreach (var (start, end, boundaries) in new (long, long, long[])[]
+            {
+                (2, 7, [0, 2, 7, 14, 29]), (8, 19, [0, 8, 19, 29]), (0, 29, [0, 29])
+            })
+            {
+                session.EditSource(seq, source, video, audio, start, end - start, 0, false);
+                CheckOverwrite(boundaries[..^1], boundaries[1..]);
+                foreach (var kind in new[] { TrackMedia.Video, TrackMedia.Audio })
+                foreach (var part in Track(kind).Blocks)
+                    if (Frame(part.MediaIn) != (Frame(part.Start) == start ? 0 : Frame(part.Start)))
+                        throw new Exception("Overwrite lost source offset");
+                EditHistory.Undo();
+                CheckPair(2);
+            }
+            session.PlaceTitle(seq, video, 4, 20, "Title", overwrite: true);
+            if (Track(TrackMedia.Video).Blocks.Count != 3 || !Track(TrackMedia.Audio).Blocks.SequenceEqual(sounds))
+                throw new Exception("Title overwrite damaged audio");
+            EditHistory.Undo();
+            CheckPair(2);
+            session.EditSource(seq, source, video, null, 1, 5, 0, false);
+            if (!Track(TrackMedia.Audio).Blocks.SequenceEqual(sounds) || Track(TrackMedia.Video).Blocks.Count != 4)
+                throw new Exception("Single lane overwrite affected another lane");
+            EditHistory.Undo();
+            CheckPair(2);
         }
         foreach (bool insert in new[] { true, false })
         {

@@ -637,6 +637,7 @@ internal sealed partial class Workspace
         timeline.AddAt = (track, at) => Try(() => TextDialog(null, "", target: track, at: at));
         timeline.RecordAt = (track, at) => Try(() => RecordDialog(track, at));
         timeline.OpenCue += id => Try(() => OpenCaption(id));
+        timeline.EditCues += EditCues;
         timeline.Inspect += id => Try(() => Inspect(id));
         timeline.Razor = (targets, at) => Try(() => Change(() => document.Split(ActiveSequence.Id, targets, at)));
         timeline.Transition = id => Try(() => Change(() =>

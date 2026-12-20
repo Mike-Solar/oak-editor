@@ -23,7 +23,8 @@ public sealed unsafe partial class EditorSession
         BeginEditGroup(insert ? "Insert footage" : "Overwrite footage");
         try
         {
-            MakeRoom(sequence, lanes, start, end, insert);
+            if (insert) MakeRoom(sequence, lanes, start, end, true);
+            else ClearOverwrites(sequence, lanes.Select(id => (id, start, end)));
             if (video != null && audio != null) PlaceLinked(source, start, end, offset, v, a);
             else if (video != null) PlaceVideo(source, v, start, end, offset);
             else PlaceAudio(source, a, start, end, offset);

@@ -94,7 +94,7 @@ internal sealed partial class Workspace
     {
         if (document.ReadCaptions(ActiveSequence.Id).Tracks.Count == 0) AddCaptionTrack();
         right.Select(2);
-        captionStart.Text = sequenceViewer.Position.ToString();
+        captionTiming.Playhead.IsChecked = true;
         captionText.Focus();
     }
 }

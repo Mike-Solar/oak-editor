@@ -164,8 +164,8 @@ internal static class Labels
     public static string CaptionStyle => Translate("avalonia.CaptionStyle", Chinese ? "字幕样式" : "Caption style");
     public static string Inherit => Translate("avalonia.Inherit", Chinese ? "使用轨道样式" : "Use track style");
     public static string[] StyleFields => Chinese ?
-        ["字体", "字号（画高比例）", "字重", "斜体", "下划线", "文字 RRGGBBAA", "背景 RRGGBBAA", "描边", "描边 RRGGBBAA", "发光", "动画", "单位", "持续帧数", "反向"] :
-        ["Font", "Size (frame fraction)", "Weight", "Italic", "Underline", "Text RRGGBBAA", "Fill RRGGBBAA", "Stroke", "Stroke RRGGBBAA", "Glow", "Motion", "Unit", "Duration (frames)", "Reverse"];
+        ["字体", "字号（pt）", "字重", "斜体", "下划线", "文字 RRGGBBAA", "背景 RRGGBBAA", "描边", "描边 RRGGBBAA", "发光", "动画", "单位", "持续帧数", "反向"] :
+        ["Font", "Size (pt)", "Weight", "Italic", "Underline", "Text RRGGBBAA", "Fill RRGGBBAA", "Stroke", "Stroke RRGGBBAA", "Glow", "Motion", "Unit", "Duration (frames)", "Reverse"];
     public static string[] Motions =>
     [
         Translate("captions.still", Chinese ? "静止" : "Still"),
@@ -184,8 +184,8 @@ internal static class Labels
         ["X offset", "Y offset", "Width", "X margin", "Y margin"];
     public static string Anchor => Translate("avalonia.Anchor", Chinese ? "字幕位置" : "Caption position");
     public static string ApplyPosition => Translate("avalonia.ApplyPosition", Chinese ? "应用位置" : "Apply position");
-    public static string InvalidCaption => Chinese ? "请填写字幕、非负起始帧和正的持续帧数" :
-        "Enter text, a nonnegative start frame and a positive duration";
+    public static string InvalidCaption => Chinese ? "请填写字幕和有效时间，持续时间至少为一帧" :
+        "Enter caption text, a valid start time and a duration of at least one frame";
     public static string[] Anchors => Chinese ? ["左上", "上中", "右上", "左中", "中心", "右中", "左下", "下中", "右下"] :
         ["Top left", "Top center", "Top right", "Middle left", "Center", "Middle right", "Bottom left", "Bottom center", "Bottom right"];
     public static string AddTextClip => Translate("avalonia.AddTextClip", Chinese ? "添加文字片段" : "Add text clip");

@@ -45,7 +45,7 @@
 "menu.edit.select_all": "すべて選択"
 "menu.edit.deselect_all": "選択を解除"
 "menu.edit.select_after_playhead": "再生ヘッド以降を選択"
-"menu.edit.insert": "挿入"
+"menu.edit.insert": "リップル挿入"
 "menu.edit.overwrite": "上書き"
 "menu.edit.ripple_to_in": "イン点までリップル"
 "menu.edit.ripple_to_out": "アウト点までリップル"
@@ -1226,6 +1226,10 @@
 "captions.style": "スタイル"
 
 "captions.font": "フォント"
+"captions.fontDefault": "既定のフォント"
+"captions.fontMissing": "未インストール"
+"captions.fontPoints": "サイズ（pt）"
+"captions.fontPointsInvalid": "文字サイズは 0 より大きく、画面の高さ以下にしてください。"
 
 "captions.size": "サイズ %"
 

@@ -45,7 +45,7 @@
 "menu.edit.select_all": "Alles auswählen"
 "menu.edit.deselect_all": "Auswahl aufheben"
 "menu.edit.select_after_playhead": "Clips nach dem Abspielkopf auswählen"
-"menu.edit.insert": "Einsetzen"
+"menu.edit.insert": "Einfügen und verschieben"
 "menu.edit.overwrite": "Überschreiben"
 "menu.edit.ripple_to_in": "Ripple zum Einstiegspunkt"
 "menu.edit.ripple_to_out": "Ripple zum Ausstiegspunkt"
@@ -1226,6 +1226,10 @@
 "captions.style": "Stil"
 
 "captions.font": "Schrift"
+"captions.fontDefault": "Standardschrift"
+"captions.fontMissing": "Nicht installiert"
+"captions.fontPoints": "Größe (pt)"
+"captions.fontPointsInvalid": "Die Schriftgröße muss positiv sein und darf die Bildhöhe nicht überschreiten."
 
 "captions.size": "Größe %"
 

@@ -45,7 +45,7 @@
 "menu.edit.select_all": "Tout sélectionner"
 "menu.edit.deselect_all": "Désélectionner tout"
 "menu.edit.select_after_playhead": "Sélectionner après la tête de lecture"
-"menu.edit.insert": "Insérer"
+"menu.edit.insert": "Insertion avec décalage"
 "menu.edit.overwrite": "Écraser"
 "menu.edit.ripple_to_in": "Ondulation jusqu'à l'entrée"
 "menu.edit.ripple_to_out": "Ondulation jusqu'à la sortie"
@@ -1226,6 +1226,10 @@
 "captions.style": "Style"
 
 "captions.font": "Police"
+"captions.fontDefault": "Police par défaut"
+"captions.fontMissing": "Non installée"
+"captions.fontPoints": "Taille (pt)"
+"captions.fontPointsInvalid": "La taille doit être positive et ne pas dépasser la hauteur de l’image."
 
 "captions.size": "Taille %"
 

@@ -38,10 +38,10 @@ public sealed unsafe partial class EditorSession
     }
 
     /// <summary>Use an unoccupied video range or append one new video track in the same undo step.</summary>
-    public ulong PlaceTitle(ulong sequence, ulong? track, long start, long end, string value)
+    public ulong PlaceTitle(ulong sequence, ulong? track, long start, long end, string value, bool overwrite = false)
     {
         CheckTitle(value);
-        return PlaceGenerated(sequence, track, start, end, value, null);
+        return PlaceGenerated(sequence, track, start, end, value, null, overwrite);
     }
 
     internal static string GeneratorType(VideoGenerator generator) => "org.olivevideoeditor.Olive." + (generator switch
@@ -52,10 +52,10 @@ public sealed unsafe partial class EditorSession
         _ => throw new ArgumentOutOfRangeException(nameof(generator))
     });
 
-    public ulong PlaceGenerator(ulong sequence, ulong? track, long start, long end, VideoGenerator generator) =>
-        PlaceGenerated(sequence, track, start, end, GeneratorType(generator), generator);
+    public ulong PlaceGenerator(ulong sequence, ulong? track, long start, long end, VideoGenerator generator, bool overwrite = false) =>
+        PlaceGenerated(sequence, track, start, end, GeneratorType(generator), generator, overwrite);
 
-    private ulong PlaceGenerated(ulong sequence, ulong? track, long start, long end, string value, VideoGenerator? generator)
+    private ulong PlaceGenerated(ulong sequence, ulong? track, long start, long end, string value, VideoGenerator? generator, bool overwrite)
     {
         CheckAccess();
         var rate = VideoSequences().Single(s => s.Id == sequence).FrameRate;
@@ -66,7 +66,7 @@ public sealed unsafe partial class EditorSession
         {
             var lane = lanes.Single(t => t.Id == track);
             if (lane.Locked) throw new InvalidOperationException("Locked video track");
-            CheckTitleGaps(ClipMove.Spans([lane], rate), rate, start, end);
+            if (!overwrite) CheckTitleGaps(ClipMove.Spans([lane], rate), rate, start, end);
             index = lane.Index;
         }
         SelectSequence(sequence);
@@ -78,6 +78,7 @@ public sealed unsafe partial class EditorSession
         try
         {
             if (!track.HasValue) AddTrack(TrackMedia.Video);
+            else if (overwrite) ClearOverwrites(sequence, [(track.Value, start, end)]);
             // CreateNode participates in the group, so undo removes the
             // source node as well as its edge, clip and optional new track.
             ulong node;

@@ -128,7 +128,8 @@ internal sealed partial class Workspace
             double x = location.X, top = location.Y;
             nodeCanvas.Width = Math.Max(nodeCanvas.Width, x + width + 48);
             var ports = node.Inputs.Where(p => p.Connectable).ToArray();
-            double height = 92 + ports.Length * 32;
+            bool title = titleMotion?.Node == node.Id;
+            double height = 92 + ports.Length * 32 + (title ? 44 : 0);
             nodeCanvas.Height = Math.Max(nodeCanvas.Height, top + height + 75);
             var body = new Border
             {
@@ -141,8 +142,9 @@ internal sealed partial class Workspace
                 view.OffStack.Contains(node.Id) ? Panels.NodeOff : Panels.NodeEffect;
             Place(new Border { Background = tint, Width = width - 2, Height = 30,
                 CornerRadius = new CornerRadius(4, 4, 0, 0), IsHitTestVisible = false }, x + 1, top + 1);
-            string label = node.Role == GraphRole.Effect ? Labels.EffectName(node.Type, node.Label) : node.Label;
-            var name = new TextBlock { Text = label, Foreground = Panels.Text, Width = width - 28,
+            string label = node.Id == view.Clip ? Labels.Translate("node.category.output", Local("输出", "Output"))
+                : node.Role == GraphRole.Effect ? Labels.EffectName(node.Type, node.Label) : node.Label;
+            var name = new TextBlock { Text = label, Tag = ("node-title", node.Id), Foreground = Panels.Text, Width = width - 28,
                 TextTrimming = TextTrimming.CharacterEllipsis };
             ToolTip.SetTip(name, node.Type);
             if (parameterTargets.ContainsKey(node.Id))
@@ -184,7 +186,7 @@ internal sealed partial class Workspace
                 var socket = ports[j];
                 double y = top + 34 + j * 32;
                 var port = ActionButton("◀ " + (node.Id == view.Clip && socket.Id == "texin"
-                    ? Labels.Translate("node.category.output", Local("输出", "Output"))
+                    ? Labels.Translate("node.category.input", Local("输入", "Input"))
                     : Labels.ParameterName(node.Type, socket.Id, socket.Label)), () =>
                 {
                     if (outputNode is not ulong from) throw new InvalidOperationException(Labels.ConnectHint);
@@ -198,6 +200,8 @@ internal sealed partial class Workspace
                 inputs[(node.Id, socket.Id)] = new(x, y + 14);
                 Place(port, x, y);
             }
+            if (title)
+                Place(TitleMotionPicker(view, width - 20), x + 10, top + 68 + ports.Length * 32);
             if (view.Effects.Contains(node.Id) || (node.CanStack && view.OffStack.Contains(node.Id)))
                 Place(EffectActions(view, node), x + 10, top + height - 40);
             else if (node.Type is EditorSession.Dissolve or EditorSession.KeyMix && view.OffStack.Contains(node.Id))

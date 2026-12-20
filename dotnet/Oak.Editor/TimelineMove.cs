@@ -66,6 +66,7 @@ internal sealed partial class TimelineView
 
     internal bool CancelDrag()
     {
+        if (CancelCueDrag()) return true;
         if (drag is not { } d) return false;
         drag = null;
         preview.Children.Clear();
@@ -75,7 +76,8 @@ internal sealed partial class TimelineView
 
     internal void SelectClips(bool all)
     {
-        if (drag != null) return;
+        if (drag != null || cueDrag != null) return;
+        ClearCueSelection();
         selectedClips.Clear();
         PrimaryClip = null;
         if (all) selectedClips.UnionWith(clipButtons.Keys);
@@ -87,12 +89,14 @@ internal sealed partial class TimelineView
 
     internal void DeleteSelection(bool ripple = false)
     {
+        if (SelectedCue != null) { DeleteSelectedCue(); return; }
         if (current is ulong seq && drag == null && selectedClips.Count != 0)
             DeleteClips?.Invoke(seq, selectedClips.ToArray(), ripple);
     }
 
     private void PaintSelection()
     {
+        if (selectedClips.Count != 0) ClearCueSelection();
         if (PrimaryClip is { } primary && !selectedClips.Contains(primary)) PrimaryClip = null;
         foreach (var (id, button) in clipButtons)
         {
@@ -151,7 +155,7 @@ internal sealed partial class TimelineView
         button.BorderThickness = new Thickness(2);
         button.AddHandler(PointerPressedEvent, (_, e) =>
         {
-            if (current is not ulong seq || drag != null || !e.GetCurrentPoint(lanes).Properties.IsLeftButtonPressed)
+            if (current is not ulong seq || drag != null || cueDrag != null || !e.GetCurrentPoint(lanes).Properties.IsLeftButtonPressed)
                 return;
             bool additive = (e.KeyModifiers & (KeyModifiers.Control | KeyModifiers.Shift)) != 0;
             if (!additive && e.ClickCount == 2 && EditTitle?.Invoke(id) == true)

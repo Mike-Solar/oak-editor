@@ -48,6 +48,7 @@ internal sealed partial class TimelineView : DockPanel
         this.project = document;
         this.seek = seek;
         InitializeDrag();
+        InitializeCueDrag();
         DetachedFromVisualTree += (_, _) => revalidateSources?.Stop();
         lanes.AddHandler(PointerPressedEvent, (_, _) => Focus(), Avalonia.Interactivity.RoutingStrategies.Tunnel);
         var strip = new StackPanel
@@ -115,10 +116,11 @@ internal sealed partial class TimelineView : DockPanel
             if (e.Property == ScrollViewer.OffsetProperty) UpdateVerticalOffsets();
         };
         scroll.AddHandler(PointerWheelChangedEvent, Scroll, Avalonia.Interactivity.RoutingStrategies.Tunnel);
-        BoxSelection.Attach(lanes, preview, () => current != null && drag == null, (area, modifiers, start) =>
+        BoxSelection.Attach(lanes, preview, () => current != null && drag == null && cueDrag == null, (area, modifiers, start) =>
         {
             if (area is { } box)
             {
+                ClearCueSelection();
                 var ids = BoxSelection.Hits(lanes, clipButtons, box).ToArray();
                 var unlocked = snapshot.Where(t => !t.Locked).SelectMany(t => t.Blocks).Select(b => b.Id).ToHashSet();
                 var hits = ids.Where(unlocked.Contains).ToArray();
@@ -265,7 +267,7 @@ internal sealed partial class TimelineView : DockPanel
             {
                 var a = captions.Tracks[i];
                 var b = next.Tracks[i];
-                if (a.Id != b.Id || a.Visible != b.Visible || !a.Cues.SequenceEqual(b.Cues)) return false;
+                if (a.Id != b.Id || a.Visible != b.Visible || a.Locked != b.Locked || !a.Cues.SequenceEqual(b.Cues)) return false;
             }
         }
         return true;
@@ -313,6 +315,8 @@ internal sealed partial class TimelineView : DockPanel
         // the persistent timeline without scrolling a clip into view.
         if (lanes.IsKeyboardFocusWithin || names.IsKeyboardFocusWithin) Focus();
         clipButtons.Clear();
+        cueButtons.Clear();
+        if (current != sequence?.Id) SelectedCue = null;
         linkItems.Clear();
         trackRows.Clear();
         if (current != sequence?.Id) selectedClips.Clear();
@@ -337,7 +341,7 @@ internal sealed partial class TimelineView : DockPanel
         names.Children.Add(new TextBlock { Text = sequence?.Name, Foreground = Panels.Text, Height = RulerHeight, Padding = new Thickness(8, 5),
             TextTrimming = TextTrimming.CharacterEllipsis, Width = 168 });
         double y = RulerHeight, end = X(length);
-        void AddClip(double x, double width, string label, string color, ulong? clipId = null, Guid? cueId = null)
+        void AddClip(double x, double width, string label, string color, ulong? clipId = null, CaptionCue? cue = null, int layerIndex = -1)
         {
             end = Math.Max(end, x + width);
             var clip = new Button
@@ -354,15 +358,8 @@ internal sealed partial class TimelineView : DockPanel
             AutomationProperties.SetName(clip, label);
             ToolTip.SetTip(clip, label);
             if (clipId is ulong id) WireMove(project, clip, id);
-            clip.Click += (_, _) =>
-            {
-                if (cueId.HasValue)
-                {
-                    SelectClips(false);
-                    OpenCue?.Invoke(cueId.Value);
-                }
-                else Inspect?.Invoke(clipId);
-            };
+            if (cue != null) WireCue(clip, cue, layerIndex);
+            else clip.Click += (_, _) => Inspect?.Invoke(clipId);
             Canvas.SetLeft(clip, x);
             Canvas.SetTop(clip, y + 1);
             lanes.Children.Add(clip);
@@ -395,7 +392,7 @@ internal sealed partial class TimelineView : DockPanel
                 double unit = pixelsPerSecond * rate.Denominator / rate.Numerator;
                 foreach (var cue in layer.Cues)
                     AddClip(cue.Start * unit, (cue.End - cue.Start) * unit, cue.Text,
-                        layer.Visible ? color : "#544A5B", cueId: cue.Id);
+                        layer.Visible ? color : "#544A5B", cue: cue, layerIndex: track.Index);
             }
             y += RowHeight;
         }
@@ -442,6 +439,7 @@ internal sealed partial class TimelineView : DockPanel
         lanes.Children.Add(Thumbnails);
         Thumbnails.Refresh();
         Waves.Refresh();
+        if (SelectedCue is { } selected && !cueButtons.ContainsKey(selected)) SelectedCue = null;
         selectedClips.IntersectWith(clipButtons.Keys);
         PaintSelection();
         preview.Width = lanes.Width;

@@ -45,7 +45,7 @@ public class MoveTests
         ClipMove WithTracks(params ulong[] ids) => new(1, new(30, 1), Items, ids, tracks: tracks);
         var single = WithTracks(1);
         Assert.Equal(0L, single.Preview(0, 6, 3, new(1, 14)));
-        Assert.Null(single.Preview(0, 6, 0, new(1, 11)));
+        Assert.Equal(0L, single.Preview(0, 6, 0, new(1, 11)));
         Assert.Equal(4L, single.Preview(4, 6, 0, new(1, 11)));
         Assert.Null(single.Preview(0, 6, 0, new(2, 14)));
         foreach (ulong track in new ulong[] { 12, 13, 99 })

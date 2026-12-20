@@ -1170,7 +1170,7 @@ internal sealed partial class Workspace
             UpdateLayout();
             var p = control.TranslatePoint(offset, this) ?? throw new Exception("Detached control");
             if (command == "graph-drop" ||
-                control is Button && command is not ("drop" or "escape" or "reject" or "trim-drop" or "trim-end"))
+                control is Button && command is not ("drop" or "escape" or "overwrite" or "trim-drop" or "trim-end"))
             {
                 // Layout can already reflect the new clip positions while the compositor's
                 // input scene still targets the previous batch after undo or scrolling.
@@ -1185,12 +1185,12 @@ internal sealed partial class Workspace
                 $"frame={sequenceViewer.Position} blocks={timeline.BlockCount} scroll={scroll.Offset}");
         }
         var target = timeline.GetVisualDescendants().OfType<Avalonia.Controls.Primitives.ToggleButton>()
-            .Single(b => b.Content as string == "V1");
+            .Single(b => b.Content as string == "A1");
         var seq = selected!.Value;
         TimelineTrack First(TrackMedia kind) => document.Tracks(seq.Id).Single(t => t.Media == kind && t.Index == 0);
         var video = First(TrackMedia.Video);
         var audio = First(TrackMedia.Audio);
-        await Step("target", target, new(20, 12), () => timeline.Targets.SetEquals([video.Id]));
+        await Step("target", target, new(20, 12), () => timeline.Targets.Contains(video.Id) && !timeline.Targets.Contains(audio.Id));
         var lanes = (Canvas)scroll.Content!;
         await Step("ruler", lanes, new(34, 12), () => sequenceViewer.Position == 10);
         await Step("cut", scroll, new(200, 15), () => timeline.BlockCount == 3);
@@ -1258,9 +1258,13 @@ internal sealed partial class Workspace
         if (EditHistory.Position != position) throw new Exception("Escape mutated the timeline");
         await Step("single", clips[1], new(15, 14), () => timeline.SelectedClipCount == 2);
         await Step("overlap", clips[0], new(15, 14), () => timeline.PreviewCount == 2);
-        await Step("reject", clips[0], new(63, 14), () => timeline.PreviewCount == 0 && status.Text == Labels.Occupied);
-        if (EditHistory.Position != position || !First(TrackMedia.Video).Blocks.SequenceEqual(originals) ||
-            !First(TrackMedia.Audio).Blocks.SequenceEqual(pair)) throw new Exception("Overlap overwrote clips");
+        await Step("overwrite", clips[0], new(63, 14), () => timeline.PreviewCount == 0 && EditHistory.Position == position + 1);
+        foreach (var kind in new[] { TrackMedia.Video, TrackMedia.Audio })
+            if (First(kind).Blocks.Count != 2 || FrameTime.Count(First(kind).Blocks[1].Start, seq.FrameRate) != 45)
+                throw new Exception("Overlap did not preserve tail");
+        Change(() => document.Undo());
+        UpdateLayout();
+        clips = lanes.Children.OfType<Button>().OrderBy(Canvas.GetTop).ThenBy(Canvas.GetLeft).Take(2).ToArray();
         await Step("trim-head", clips[0], new(3, 14), () => timeline.PreviewCount == 2);
         if (EditHistory.Position != position) throw new Exception("Trim published before release");
         await Step("trim-drop", clips[0], new(51, 14), () => EditHistory.Position == position + 1);
@@ -1402,8 +1406,11 @@ internal sealed partial class Workspace
         ZoomGraph(0);
         await Task.Delay(160);
         if (wire.Input == "texin" && !Equals(Port((wire.To, wire.Input)).Content,
-            "◀ " + Labels.Translate("node.category.output", Local("输出", "Output"))))
-            throw new Exception("Graph output label");
+            "◀ " + Labels.Translate("node.category.input", Local("输入", "Input"))))
+            throw new Exception("Graph input label");
+        var outputTitle = nodeCanvas.Children.OfType<TextBlock>().Single(t => Equals(t.Tag, ("node-title", graph.Clip)));
+        if (outputTitle.Text != Labels.Translate("node.category.output", Local("输出", "Output")))
+            throw new Exception("Graph output title");
         await Step("node-start", Port(("parameters", edited)), new(14, 10), () => graphMoved && gesture != null);
         await Step("node-end", graphScroll, new(415, 399), () => gesture == null);
         if (!nodePositions.ContainsKey((graph.Clip, edited)) || !graph.Edges.Contains(wire))
@@ -2753,6 +2760,7 @@ internal sealed partial class Workspace
             UpdateLayout();
             if (TitleField("pos_in") != initialPosition) throw new Exception("Undo position X");
             Console.WriteLine("INSPECTOR_COMPONENTS_OK");
+            VerifyTitleMotion(id, block.Id);
         }
         var clipButton = timeline.GetVisualDescendants().OfType<Button>().Single(b =>
             b.Parent is Canvas && b.Content is TextBlock && b.Width > 100);
@@ -2818,7 +2826,8 @@ internal sealed partial class Workspace
             throw new Exception($"Missing caption {status.Text} {sequenceViewer.Presented} pos={sequenceViewer.Position} blocks={timeline.BlockCount} start={captionStart.Text} text={captionText.Text}");
         long before = EditHistory.Position;
         Insert(1, "6", "2", "Conflict");
-        if (captionText.Text != "Conflict" || EditHistory.Position != before) throw new Exception("Draft lost");
+        if (Track(1).Cues.Count != 3 || EditHistory.Position != before + 1) throw new Exception("Subtitle overwrite");
+        Click(undo);
         Click(Find(0, Labels.Lock));
         if (!Track(0).Locked || Find(0, Labels.InsertCaption).IsEnabled || Find(0, Labels.ApplyPosition).IsEnabled)
             throw new Exception("Caption lock");
@@ -2858,10 +2867,12 @@ internal sealed partial class Workspace
             .Single(b => b.Content is TextBlock { Text: "中文" }));
         if (sequenceViewer.Position != 0) throw new Exception("Caption selection moved the playhead");
         sequenceViewer.Seek(5);
-        Click(right.GetVisualDescendants().OfType<Button>().Single(b => b.Content as string == Labels.UsePlayhead));
+        captionTiming.Playhead.IsChecked = true;
         if (captionStart.Text != "5") throw new Exception("Caption playhead");
         Button EditButton(string label) => cueEditor.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content, label));
         var original = Track(0).Cues.Single();
+        VerifyCueTimeline(id, original);
+        UpdateLayout();
         effectKind.SelectedIndex = 3;
         FilterEffects();
         if (!captionButtons.All(b => b.IsEnabled && b.IsVisible) || audioTitle.IsVisible || videoTitle.IsVisible)

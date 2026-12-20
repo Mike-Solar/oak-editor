@@ -12,15 +12,26 @@ internal sealed partial class Workspace
     private Button importCaptions = null!;
     private readonly StackPanel captionRows = new() { Spacing = 12 };
     private readonly TextBox captionText = new() { AcceptsReturn = true, MinHeight = 72, TextWrapping = TextWrapping.Wrap };
-    private readonly TextBox captionStart = new() { Text = "0", Width = 110 };
-    private readonly TextBox captionLength = new() { Text = "60", Width = 110 };
+    private CaptionTiming captionTiming = null!;
+    private CaptionField captionStart => captionTiming.Start;
+    private CaptionField captionLength => captionTiming.Duration;
+    private (ulong Id, Rational Rate)? captionSequence;
 
     private readonly StackPanel cueEditor = new() { Spacing = 4 };
     private TextBox cueText = null!;
-    private TextBox cueStart = null!;
-    private TextBox cueLength = null!;
+    private CaptionTiming cueTiming = null!;
+    private CaptionField cueStart => cueTiming.Start;
+    private CaptionField cueLength => cueTiming.Duration;
 
     private CaptionCue? originalCue;
+
+    // Resolve the overlap and the move in one immutable snapshot, so undo
+    // also restores every cue shortened or split by the edit.
+    private void EditCues(ulong sequence, Captions before, Func<Captions, Captions> edit) => Try(() =>
+    {
+        if (selected?.Id != sequence) throw new InvalidOperationException(Labels.Select);
+        Change(() => document.ReplaceCaptions(sequence, before, edit(before)));
+    });
 
     private void EnsureCueApplied()
     {
@@ -54,8 +65,8 @@ internal sealed partial class Workspace
         cueEditor.IsEnabled = !track.Locked;
         FilterEffects();
         cueText = new() { AcceptsReturn = true, TextWrapping = TextWrapping.Wrap };
-        cueStart = new() { Width = 110 };
-        cueLength = new() { Width = 110 };
+        cueTiming = new(() => sequenceViewer.Position, "cue");
+        cueTiming.Reset(seq.FrameRate);
         cueText.Text = cue.Text;
         cueStart.Text = cue.Start.ToString();
         cueLength.Text = (cue.End - cue.Start).ToString();
@@ -67,19 +78,20 @@ internal sealed partial class Workspace
         var update = ActionButton(Labels.UpdateCaption, () =>
         {
             var (start, end, text) = CaptionInput(seq, cueStart, cueLength, cueText);
-            Commit(before.Revise(index, id, start, end, text), true);
+            var timed = start == cue.Start && end == cue.End ? before : before.OverwriteCue(id, index, start, end);
+            Commit(text == cue.Text ? timed : timed.Revise(index, id, start, end, text), true);
             sequenceViewer.Seek(start);
         });
         var delete = ActionButton(Labels.DeleteCaption, () => Commit(before.Remove(index, id)));
         cueEditor.Children.Add(Field($"S{index + 1}  ·  {track.Name}", cueText));
-        cueEditor.Children.Add(Row(Field(Labels.StartFrame, cueStart), Field(Labels.FrameCount, cueLength)));
+        cueEditor.Children.Add(cueTiming);
         cueEditor.Children.Add(StyleButton(seq, before, index, id));
         cueEditor.Children.Add(Row(update, delete, ActionButton(Labels.Discard, CloseCue)));
         cueText.BringIntoView();
         cueText.Focus();
     }
 
-    private static (long Start, long End, string Text) CaptionInput(Sequence seq, TextBox first, TextBox duration, TextBox value)
+    private static (long Start, long End, string Text) CaptionInput(Sequence seq, CaptionField first, CaptionField duration, TextBox value)
     {
         if (!long.TryParse(first.Text, out long start) || start < 0 ||
             !long.TryParse(duration.Text, out long length) || length <= 0 ||
@@ -92,6 +104,7 @@ internal sealed partial class Workspace
 
     private Control BuildCaptions()
     {
+        captionTiming = new(() => sequenceViewer.Position, "caption");
         addCaptionTrack = ActionButton(Labels.AddCaptionTrack, AddCaptionTrack);
         importCaptions = ActionButton(Labels.ImportCaptions, () => Pick(Operation.ImportCaptions));
         return ListPanel(new StackPanel
@@ -102,8 +115,7 @@ internal sealed partial class Workspace
                 importCaptions,
                 cueEditor,
                 Field(Labels.Captions, captionText),
-                Row(Field(Labels.StartFrame, captionStart), Field(Labels.FrameCount, captionLength)),
-                ActionButton(Labels.UsePlayhead, () => captionStart.Text = sequenceViewer.Position.ToString()),
+                captionTiming,
                 captionRows
             }
         });
@@ -138,7 +150,12 @@ internal sealed partial class Workspace
         var pending = layoutReaders.ToDictionary(p => p.Key, p => p.Value());
         layoutReaders.Clear();
         captionRows.Children.Clear();
-        if (sequence is not { } seq || captions == null) return;
+        if (sequence is not { } seq || captions == null) { captionSequence = null; return; }
+        if (captionSequence is not { } previous || previous.Id != seq.Id || !previous.Rate.Equals(seq.FrameRate))
+        {
+            captionSequence = (seq.Id, seq.FrameRate);
+            captionTiming.Reset(seq.FrameRate);
+        }
         for (int i = 0; i < captions.Tracks.Count; i++)
         {
             int index = i;
@@ -213,11 +230,17 @@ internal sealed partial class Workspace
             var insert = ActionButton(Labels.InsertCaption, () =>
             {
                 var (start, end, text) = CaptionInput(seq, captionStart, captionLength, captionText);
-                Commit(captions.Insert(index, start, end, text));
+                Commit(captions.OverwriteInsert(index, start, end, text));
                 sequenceViewer.Seek(start);
-                captionStart.Text = end.ToString();
+                if (captionTiming.Custom.IsChecked == true) captionStart.Populate(end);
                 captionText.Clear();
             });
+            insert.Background = Panels.Primary;
+            insert.Foreground = Panels.PrimaryText;
+            insert.FontWeight = FontWeight.SemiBold;
+            insert.MinHeight = 38;
+            insert.HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Stretch;
+            insert.HorizontalContentAlignment = Avalonia.Layout.HorizontalAlignment.Center;
             insert.IsEnabled = move.IsEnabled = !track.Locked;
             var export = ActionButton(Labels.ExportCaptions, () => Pick(Operation.ExportCaptions, track.Id), Labels.SubtitleExport);
             export.IsEnabled = track.Cues.Count > 0;
@@ -235,7 +258,7 @@ internal sealed partial class Workspace
                 Children =
                 {
                     new TextBlock { Text = $"S{i + 1}   {track.Name}   ·   {track.Language}", FontWeight = FontWeight.Bold },
-                    Row(visible, toggleLock, insert), details, Row(anchor, move), Row(StyleButton(seq, captions, index, null), discard), detach, export
+                    insert, Row(visible, toggleLock), details, Row(anchor, move), Row(StyleButton(seq, captions, index, null), discard), detach, export
                 }
             });
         }

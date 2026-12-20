@@ -45,7 +45,7 @@ int main(int argc, char **argv) {
     if (wl_display_roundtrip(display) < 0) return 5;
     const char *steps[] = {"target", "ruler", "cut", "wheel", "vertical", "undo",
                            "select", "extend", "delete", "undelete", "reselect", "reextend", "box-start", "box-end", "drag", "drop", "restore",
-                           "cancel-drag", "escape", "single", "overlap", "reject",
+                           "cancel-drag", "escape", "single", "overlap", "overwrite",
                            "trim-head", "trim-drop", "trim-undo", "trim-tail", "trim-end", "tail-undo",
                            "effect-drag", "effect-drop", "graph-drag", "graph-drop",
                            "parameter-jump", "node-start", "node-end", "wire-cut", "wire-output", "wire-input", "wire-undo",
@@ -73,7 +73,7 @@ int main(int argc, char **argv) {
             usleep(60000);
             org_kde_kwin_fake_input_button(input, BTN_LEFT, WL_POINTER_BUTTON_STATE_RELEASED);
         } else if (!strcmp(step, "media-select") || !strcmp(step, "media-end") || !strcmp(step, "box-end") || !strcmp(step, "node-end") || !strcmp(step, "wire-input") ||
-                   !strcmp(step, "drop") || !strcmp(step, "reject") ||
+                   !strcmp(step, "drop") || !strcmp(step, "overwrite") ||
                    !strcmp(step, "graph-drop") || !strcmp(step, "effect-drop") ||
                    !strcmp(step, "trim-drop") || !strcmp(step, "trim-end")) {
             if (!strcmp(step, "drop")) {

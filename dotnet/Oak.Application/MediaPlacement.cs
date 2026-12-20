@@ -24,6 +24,7 @@ public sealed partial class ProjectDocument
             throw new InvalidOperationException("Choose an unlocked audio or video track");
         var sources = Sources.ToDictionary(s => s.Id);
         var edits = new List<Action>();
+        var destinations = new List<(ulong, long, long)>();
         foreach (var (item, offset, length) in items)
         {
             if (!sources.TryGetValue(item.Id, out var live) || live != item || length <= 0 || offset < 0 ||
@@ -36,11 +37,7 @@ public sealed partial class ProjectDocument
                 var lane = tracks.FirstOrDefault(t => t.Media == media && t.Index == target.Index)
                     ?? tracks.FirstOrDefault(t => t.Media == media && t.Index == 0);
                 if (lane == null || lane.Locked) throw new InvalidOperationException("Missing or locked track");
-                if (lane.Blocks.Any(b => (Int128)b.Start.Numerator * seq.FrameRate.Numerator <
-                    (Int128)end * seq.FrameRate.Denominator * b.Start.Denominator &&
-                    (Int128)b.End.Numerator * seq.FrameRate.Numerator >
-                    (Int128)first * seq.FrameRate.Denominator * b.End.Denominator))
-                    throw new InvalidOperationException("Drop would overwrite an existing clip");
+                destinations.Add((lane.Id, first, end));
                 return (nuint)lane.Index;
             }
             var video = item.Width > 0 ? Lane(TrackMedia.Video) : 0;
@@ -58,7 +55,11 @@ public sealed partial class ProjectDocument
         Change(() =>
         {
             session.BeginEditGroup("Place media");
-            try { foreach (var edit in edits) edit(); }
+            try
+            {
+                session.ClearOverwrites(seq.Id, destinations);
+                foreach (var edit in edits) edit();
+            }
             catch { session.FinishEditGroup(false); throw; }
             session.FinishEditGroup(true);
         });

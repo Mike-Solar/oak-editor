@@ -1,5 +1,6 @@
 using System.Globalization;
 using Avalonia;
+using Oak.Application;
 using Avalonia.Controls;
 using Avalonia.Media;
 using Quercus;
@@ -12,7 +13,7 @@ internal sealed partial class Workspace
         {
             EnsureApplied();
             if (sequence.Id != selected?.Id) throw new InvalidOperationException(Labels.Select);
-            var dialog = CaptionStyleDialog(before.Style(track, cue), cue.HasValue, style =>
+            var dialog = CaptionStyleDialog(before.Style(track, cue), sequence.Height, cue.HasValue, style =>
             {
                 var next = before.SetStyle(track, cue, style);
                 Change(() => document.ReplaceCaptions(sequence.Id, before, next));
@@ -25,7 +26,7 @@ internal sealed partial class Workspace
         return button;
     }
 
-    private static Window CaptionStyleDialog(CaptionStyle current, bool local, Action<CaptionStyle?> commit)
+    private static Window CaptionStyleDialog(CaptionStyle current, int height, bool local, Action<CaptionStyle?> commit)
     {
         var language = Labels.StyleFields;
         var culture = CultureInfo.InvariantCulture;
@@ -38,8 +39,30 @@ internal sealed partial class Workspace
         TextBox Box(string value, string id) => new() { Text = value, Tag = id, Width = 182 };
         TextBox Number(double value, string id) => Box(value.ToString("R", culture), id);
         double Read(TextBox value) => double.Parse(value.Text ?? "", NumberStyles.Float, culture);
-        var font = Box(current.Font, "font");
-        var size = Number(current.Size, "size");
+        var families = CaptionTypography.Families(FontManager.Current.SystemFonts.Select(f => f.Name), current.Font);
+        var defaultName = Labels.Translate("captions.fontDefault", Local("默认字体", "Default font"));
+        var missing = Labels.Translate("captions.fontMissing", Local("未安装", "Not installed"));
+        var font = new ComboBox
+        {
+            Tag = "font", Width = 182,
+            ItemsSource = families.Select(f => f.Name.Length == 0 ? defaultName :
+                f.Missing ? $"{f.Name} ({missing})" : f.Name).ToArray(),
+            SelectedIndex = Array.FindIndex(families, f => f.Name == current.Font)
+        };
+        var fontLabel = Labels.Translate("captions.font", language[0]);
+        var sizeLabel = Labels.Translate("captions.fontPoints", Local("字号（pt）", "Size (pt)"));
+        var sizeCulture = CultureInfo.CurrentCulture;
+        var size = Box(CaptionTypography.Points(current.Size, height, sizeCulture), "size");
+        Avalonia.Automation.AutomationProperties.SetName(font, fontLabel);
+        Avalonia.Automation.AutomationProperties.SetName(size, sizeLabel);
+        double ReadSize()
+        {
+            if (CaptionTypography.TryFraction(size.Text, current.Size, height, sizeCulture, out double fraction))
+                return fraction;
+            size.Focus();
+            throw new ArgumentException(Labels.Translate("captions.fontPointsInvalid",
+                Local("字号须大于零且不能超过画面高度", "Size must be positive and fit the frame height")));
+        }
         var weight = Box(current.Weight.ToString(culture), "weight");
         var italic = new CheckBox { Content = language[3], IsChecked = current.Italic };
         var underline = new CheckBox { Content = language[4], IsChecked = current.Underline };
@@ -65,7 +88,7 @@ internal sealed partial class Workspace
         }
         var apply = Submit(Labels.Apply, () => current with
         {
-            Font = font.Text ?? "", Size = Read(size), Weight = int.Parse(weight.Text ?? "", culture),
+            Font = font.SelectedIndex < 0 ? current.Font : families[font.SelectedIndex].Name, Size = ReadSize(), Weight = int.Parse(weight.Text ?? "", culture),
             Italic = italic.IsChecked == true, Underline = underline.IsChecked == true,
             Color = color.Text ?? "", Background = background.Text ?? "", Stroke = Read(stroke),
             StrokeColor = strokeColor.Text ?? "", Glow = Read(glow), Bypass = bypass.IsChecked == true,
@@ -83,7 +106,7 @@ internal sealed partial class Workspace
                 Spacing = 10, Margin = new Thickness(16),
                 Children =
                 {
-                    Row(Field(language[0], font), Field(language[1], size)),
+                    Row(Field(fontLabel, font), Field(sizeLabel, size)),
                     Row(Field(language[2], weight), italic, underline),
                     Row(Field(language[5], color), Field(language[6], background)),
                     Row(Field(language[7], stroke), Field(language[8], strokeColor)),

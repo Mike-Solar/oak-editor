@@ -168,7 +168,7 @@ public sealed unsafe partial class EditorSession
                 var block = plan.Moving.Single(b => b.Id == position.Clip);
                 long frame = checked((long)Math.Round((double)position.Start.Numerator / position.Start.Denominator *
                     rate.Numerator / rate.Denominator, MidpointRounding.AwayFromZero));
-                plan.Apply(this, frame - block.Start);
+                plan.ApplySyncMove(this, frame - block.Start);
             }
         }
         catch { FinishEditGroup(false); throw; }

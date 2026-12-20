@@ -1,6 +1,6 @@
 namespace Quercus;
 
-/// <summary>Non-overwriting moves on the sequence frame grid.</summary>
+/// <summary>Overwrite moves on the sequence frame grid.</summary>
 public sealed class ClipMove
 {
     public readonly record struct Span(ulong Id, ulong Track, long Start, long End, bool Locked, bool IsClip);
@@ -92,7 +92,7 @@ public sealed class ClipMove
                 foreach (var other in blocks)
                 {
                     if (other.Start >= b.End + shift) break;
-                    if (other.End > b.Start + shift) return false;
+                    if (other.End > b.Start + shift && (other.Locked || !other.IsClip)) return false;
                 }
             }
             return true;
@@ -141,13 +141,33 @@ public sealed class ClipMove
             throw new InvalidOperationException("Timeline changed or occupied");
     }
 
+    // Automated sync already owns a transaction and must never destroy neighbours.
+    internal void ApplySyncMove(EditorSession session, long delta)
+    {
+        if (delta == 0) return;
+        Validate(session);
+        if (Preview(delta, 0, 0) != delta || moving.Any(b => occupied.TryGetValue(b.Track, out var blocks) &&
+            blocks.Any(other => other.Start < b.End + delta && other.End > b.Start + delta)))
+            throw new InvalidOperationException("Sync destination occupied");
+        session.CommitMove(moving[0], moving.Skip(1).Select(b => b.Id).ToArray(), delta);
+    }
+
     public void Apply(EditorSession session, long delta, Transfer? transfer = null)
     {
         if (delta == 0 && transfer == null) return;
         Validate(session);
         if (Preview(delta, 0, 0, transfer) != delta) throw new InvalidOperationException("Destination occupied");
         var first = transfer is { } target ? moving.Single(b => b.Id == target.Clip) with { Track = target.Track } : moving[0];
-        session.CommitMove(first, moving.Where(b => b.Id != first.Id).Select(b => b.Id).ToArray(), delta);
+        var destinations = moving.Select(b => (b.Id == first.Id ? first.Track : b.Track, b.Start + delta, b.End + delta));
+        session.SelectSequence(sequence);
+        session.BeginEditGroup("Move clips");
+        try
+        {
+            session.ClearOverwrites(sequence, destinations, ids);
+            session.CommitMove(first, moving.Where(b => b.Id != first.Id).Select(b => b.Id).ToArray(), delta);
+        }
+        catch { session.FinishEditGroup(false); throw; }
+        session.FinishEditGroup(true);
     }
 }
 

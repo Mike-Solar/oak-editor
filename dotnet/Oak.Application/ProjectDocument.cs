@@ -113,10 +113,10 @@ public sealed partial class ProjectDocument : IDisposable
         Change(() => session.PlaceTestTone(sequence, start, path));
 
     public void PlaceGenerator(ulong sequence, ulong? track, long start, long end, VideoGenerator generator) =>
-        Change(() => session.PlaceGenerator(sequence, track, start, end, generator));
+        Change(() => session.PlaceGenerator(sequence, track, start, end, generator, overwrite: true));
 
     public void PlaceTitle(ulong sequence, ulong? track, long start, long end, string value) =>
-        Change(() => session.PlaceTitle(sequence, track, start, end, value));
+        Change(() => session.PlaceTitle(sequence, track, start, end, value, overwrite: true));
 
     public (ulong Node, string Text)? Title(EffectGraph graph) => session.Title(graph);
     public void ReviseTitle(EffectGraph graph, string original, string value) =>

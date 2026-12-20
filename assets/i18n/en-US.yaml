@@ -48,7 +48,7 @@
 "menu.edit.select_all": "Select All"
 "menu.edit.deselect_all": "Deselect All"
 "menu.edit.select_after_playhead": "Select After Playhead"
-"menu.edit.insert": "Insert"
+"menu.edit.insert": "Ripple insert"
 "menu.edit.overwrite": "Overwrite"
 "menu.edit.ripple_to_in": "Ripple to In"
 "menu.edit.ripple_to_out": "Ripple to Out"
@@ -398,6 +398,8 @@
 "node.text3.input.pos_in": "Position"
 "node.text3.input.size_in": "Size"
 "node.text3.input.plain_text_in": "Text"
+"node.text3.input.caption_motion_in": "Caption motion"
+"node.text3.input.caption_duration_in": "Animation duration (s)"
 "node.text3.input.text_in": "Text"
 "node.text3.input.font_family_in": "Font Family"
 "node.text3.input.font_size_in": "Font Size"
@@ -1228,6 +1230,10 @@
 "captions.style": "Style"
 
 "captions.font": "Font"
+"captions.fontDefault": "Default font"
+"captions.fontMissing": "Not installed"
+"captions.fontPoints": "Size (pt)"
+"captions.fontPointsInvalid": "Size must be positive and fit the frame height"
 
 "captions.size": "Size %"
 

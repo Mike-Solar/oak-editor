@@ -353,8 +353,8 @@ internal sealed partial class Workspace
         Add(view, "menu.view.show_all", "显示完整时间轴", "Toggle show all", timeline.ToggleFit, "OemBackslash");
         Add(view, "menu.view.increase_track_height", "增大轨道高度", "Increase track height", () => timeline.ResizeTracks(18));
         Add(view, "menu.view.decrease_track_height", "减小轨道高度", "Decrease track height", () => timeline.ResizeTracks(-18));
-        Add(edit, "menu.edit.insert", "插入", "Insert", () => EditSource(true), "OemComma");
-        Add(edit, "menu.edit.overwrite", "覆盖", "Overwrite", () => EditSource(false), "OemPeriod");
+        Add(edit, "menu.edit.insert", "波纹插入", "Ripple insert", () => EditSource(true), "OemComma");
+        Add(edit, "menu.edit.overwrite", "覆盖插入", "Overwrite insert", () => EditSource(false), "OemPeriod");
         Add(edit, "menu.edit.ripple_to_in", "波纹修剪入点", "Ripple to in", () => PrecisionAtPlayhead(true, false), "Q");
         Add(edit, "menu.edit.ripple_to_out", "波纹修剪出点", "Ripple to out", () => PrecisionAtPlayhead(false, false), "W");
         Add(edit, "menu.edit.edit_to_in", "滚动入点", "Roll to in", () => PrecisionAtPlayhead(true, true), "Ctrl+Alt+Q");
