@@ -51,9 +51,22 @@ internal sealed partial class Workspace
             new TextBlock { Text = Local("仅影响之后生成的代理。自定义宽高必须为偶数。", "Applies to future proxies. Custom dimensions must be even.") } } };
         var keyboard = KeyboardPreferences();
         var devices = AudioPreferences();
+        var depth = new ComboBox { Tag = "display-depth",
+            ItemsSource = new[] { T("preferences.bit_depth.10bit", "10 位", "10-bit"),
+                T("preferences.bit_depth.8bit", "8 位", "8-bit") },
+            SelectedIndex = WindowBackend.SdrOnly || preferences.DisplayBits == 8 ? 1 : 0,
+            IsEnabled = !WindowBackend.SdrOnly };
+        var render = new TabItem { Header = T("preferences.section.render", "渲染", "Rendering"),
+            Content = new StackPanel { Spacing = 10, Margin = new Thickness(12), Children = {
+                Field(T("preferences.bit_depth.label", "显示位深", "Display bit depth"), depth),
+                new TextBlock { TextWrapping = Avalonia.Media.TextWrapping.Wrap, Text = WindowBackend.SdrOnly
+                    ? Local("当前桌面后端仅支持 8 位 SDR。", "This desktop backend only supports 8-bit SDR.")
+                    : Local("10 位模式根据画面和设备选择 HDR 或 SDR。8 位兼容模式将 HDR 映射到 SDR。设置在重启后生效。",
+                        "10-bit mode follows the frame and display. 8-bit compatibility mode maps HDR to SDR. Restart to apply.") }
+            } } };
         var tabs = new TabControl { Items = {
             new TabItem { Header = T("preferences.section.general", "常规", "General"), Content = general },
-            new TabItem { Header = T("preferences.section.proxy", "代理", "Proxy"), Content = proxy }, keyboard.Tab, devices.Tab },
+            new TabItem { Header = T("preferences.section.proxy", "代理", "Proxy"), Content = proxy }, keyboard.Tab, devices.Tab, render },
             SelectedIndex = proxies ? 1 : 0 };
         var save = new Button { Content = Labels.Apply };
         var cancel = new Button { Content = Local("取消", "Cancel"), IsCancel = true };
@@ -72,7 +85,8 @@ internal sealed partial class Workspace
                     ? (int)n : throw new ArgumentException(Local("请输入整数", "Enter whole numbers"));
                 var next = new EditorPreferences(codes[language.SelectedIndex], Read(w), Read(h), 1 << size.SelectedIndex,
                     Read(crf), audio.IsChecked == true, use.IsChecked == true, grid.IsChecked == true, preferences.Light,
-                    devices.Output(), devices.Input(), checkUpdates.IsChecked == true);
+                    devices.Output(), devices.Input(), checkUpdates.IsChecked == true,
+                    WindowBackend.SdrOnly ? preferences.DisplayBits : depth.SelectedIndex == 1 ? 8 : 10);
                 if (App.Smoke) next.Validate();
                 else next.Save(SettingsFile);
                 keyboard.Apply();

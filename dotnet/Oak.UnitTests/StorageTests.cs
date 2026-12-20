@@ -196,11 +196,13 @@ public sealed class StorageTests : IDisposable
         var json = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(file))!.AsObject();
         json.Remove("inputDevice");
         json.Remove("checkUpdates");
+        json.Remove("displayBits");
         json.Remove("outputDevice");
         File.WriteAllText(file, json.ToJsonString());
         Assert.Equal(settings, EditorPreferences.Read(file));
-        settings = settings with { InputDevice = "麦克风", OutputDevice = "Monitor 🎧", CheckUpdates = false };
+        settings = settings with { InputDevice = "麦克风", OutputDevice = "Monitor 🎧", CheckUpdates = false, DisplayBits = 8 };
         settings.Save(file);
+        Assert.Throws<ArgumentException>(() => (settings with { DisplayBits = 12 }).Save(file));
         Assert.Throws<ArgumentException>(() => (settings with { InputDevice = "bad\0" }).Save(file));
         Assert.Throws<ArgumentException>(() => (settings with { OutputDevice = "bad\0" }).Save(file));
         Assert.Throws<ArgumentException>(() => (settings with { Width = 721 }).Save(file));

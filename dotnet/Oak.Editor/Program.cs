@@ -110,6 +110,9 @@ internal sealed class App : Avalonia.Application
         {
             foreach (var failure in OakPaths.Current.Migrate()) Console.Error.WriteLine(failure);
             Defaults = Workspace.ReadDefaults();
+            // Swapchain format is fixed at surface creation. Keep all panels
+            // on one startup policy even after a preference change.
+            SdrPreview |= Defaults.DisplayBits == 8;
             RequestedThemeVariant = Defaults.Light ? ThemeVariant.Light : ThemeVariant.Dark;
         }
         Labels.Packs = new LanguagePacks(smoke ? [] : LanguagePacks.Directories(), Defaults.Language);

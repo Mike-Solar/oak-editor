@@ -201,6 +201,12 @@ internal sealed partial class Workspace
         tabs.SelectedIndex = 2;
         prefs.UpdateLayout();
         await VerifyShortcutEditor(prefs);
+        tabs.SelectedIndex = 4;
+        prefs.UpdateLayout();
+        var bitDepth = prefs.GetVisualDescendants().OfType<ComboBox>().Single(b => Equals(b.Tag, "display-depth"));
+        if (bitDepth.IsEnabled == WindowBackend.SdrOnly || bitDepth.SelectedIndex != (WindowBackend.SdrOnly ? 1 : 0))
+            throw new Exception("Preview depth not matched to backend");
+        bitDepth.SelectedIndex = 1;
         tabs.SelectedIndex = 3;
         prefs.UpdateLayout();
         var devices = prefs.GetVisualDescendants().OfType<ComboBox>()
@@ -225,6 +231,7 @@ internal sealed partial class Workspace
         numbers[0].Value = 1280;
         savePrefs.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
         if (prefs.IsVisible) throw new Exception("Valid proxy defaults rejected");
+        if (preferences.DisplayBits != (WindowBackend.SdrOnly ? 10 : 8)) throw new Exception("Bit depth not saved");
         var requested = new List<Operation>();
         chooseFile = op => { requested.Add(op); return Task.FromResult<string?>(null); };
         SendKey(this, Key.O);

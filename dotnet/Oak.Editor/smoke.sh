@@ -102,6 +102,8 @@ for input in "${cases[@]}"; do
         grep -x BOTH_VIEWERS_PRESENTED artifacts/viewers.log
         if [[ ${OAK_TEST_ALTERNATE_LOCALE:-} == 1 ]]; then
             test "$(grep -cx PREVIEW_SIGNAL=SDR artifacts/viewers.log)" -ge 2
+            grep -Eq "^Vulkan .* depth=8 pq=0$" artifacts/viewers.log
+            if grep -E "^Vulkan .* depth=" artifacts/viewers.log | grep -v " depth=8 pq=0$"; then exit 1; fi
             if grep -x PREVIEW_SIGNAL=HDR10 artifacts/viewers.log; then exit 1; fi
             echo SDR_PREVIEW_OK
         fi
