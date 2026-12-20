@@ -10,3 +10,10 @@ cc -O2 -std=c11 -fPIC -shared -Iartifacts artifacts/presentation-time.c -Wall -W
 cc -O2 -std=c11 -Iartifacts artifacts/presentation-time.c -Wall -Wextra -Werror feedback-test.c \
     $(pkg-config --cflags --libs vulkan libplacebo wayland-client) -o artifacts/feedback-test
 artifacts/feedback-test
+
+# Opt-in hardware gate. Exit 77 (unsupported device) must fail a required run.
+if [ "${OAK_TEST_VK_SHARE:-0}" = 1 ]; then
+    cc -O2 -std=c11 -Wall -Wextra -Werror vk-share-test.c \
+        $(pkg-config --cflags --libs vulkan) -o artifacts/vk-share-test
+    timeout 30 artifacts/vk-share-test
+fi

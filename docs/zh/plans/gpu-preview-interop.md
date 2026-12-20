@@ -77,3 +77,4 @@ Quercus [c89a3ed](https://github.com/OakVideoEditorCommunity/quercus-engine/tree
 * P0 至 P2 已接入编解码转换计数、CUDA 导入同步、GPU 显示变换和部分软件解码平面上传。P010 高位对齐与平面 10 位低位对齐分别按真实码值归一化。不能导入的帧仍允许在素材入口走软件转换。硬解样本的零下载、零 swscale 计数只覆盖导入段。
 * OpenFX 的 CPU 和 OpenGL 分别协商位深。真实 GL 测试查询 RGBA32F、RGBA16F、RGBA16 和 RGBA8 的内部存储，并对照 F32 读回结果。只有 F32 可使用共享 GL 工作纹理。输出按插件声明的色彩空间转换回工作空间。隔离进程两端拒绝非 F32、非四通道、错误行距和不完整帧。共享内存布局校验无法独自证明像素色域，仍需数值测试。
 * Oak 仍通过 F32 预览 ABI 取回已完成显示变换的像素，再交给上屏桥。P3 的全图缓存检查、P4 的生产端与呈现端直通、P5 的隔离进程共享和硬编码交付尚未验收。禁止由局部计数推断整条播放链已零拷贝。
+* P4 首个独立实验可用 `OAK_TEST_VK_SHARE=1 ./dotnet/Oak.WaylandProbe/build-gpu.sh` 复测。已在同一物理设备上创建两个 Vulkan 逻辑设备，通过 OPAQUE_FD 共享三张 5×3 RGBA32F 图像及双向二进制信号量。两轮复用共六帧，负数、高于 1 和 0.50012 的样本逐点精确匹配。启用 Khronos 验证层未报错。消费者读回只用于比对。实验逐帧等待，不代表真实并发、取消、重建或 libplacebo 交付已通过。
