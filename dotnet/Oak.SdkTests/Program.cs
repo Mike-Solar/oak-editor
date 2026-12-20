@@ -2,6 +2,7 @@ using Oak.Application;
 using Quercus;
 using System.Runtime.InteropServices;
 
+if (args is ["--rust-mix-parity", var mixFolder]) { RustParity.Run(mixFolder, true); return; }
 if (args is ["--rust-parity", var parityFolder]) { RustParity.Run(parityFolder); return; }
 if (args is ["--exchange", var sourceFile, var exchangeFile]) { ExchangeChecks.Run(sourceFile, exchangeFile); return; }
 if (args is ["--prores-ramp", var rampSource, var rampFile]) { ExportChecks.Ramp(rampSource, rampFile); return; }

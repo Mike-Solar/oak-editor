@@ -4,7 +4,7 @@ using System.Runtime.InteropServices;
 // Compare working RGB before the editor's display transform with oak-cli PPM.
 internal static class RustParity
 {
-    public static unsafe void Run(string directory)
+    public static unsafe void Run(string directory, bool mixEdits = false)
     {
         string file = Path.Combine(directory, "剪辑.ove");
         try
@@ -15,6 +15,16 @@ internal static class RustParity
                 edit.SelectSequence(seq);
                 edit.PlaceLinked(edit.Import(Path.Combine(directory, "red.mkv")), 3, 15);
                 edit.PlaceLinked(edit.Import(Path.Combine(directory, "blue.mkv")), 15, 30);
+                if (mixEdits)
+                {
+                    var clips = edit.Tracks(seq).Single(t => t.Media == TrackMedia.Audio && t.Index == 0)
+                        .Blocks.Where(b => b.IsClip).ToArray();
+                    AudioChain Lane(int i) => edit.AudioEffects(seq, clips[i].Id);
+                    edit.ClipGainKey(Lane(0), new(1, 10), .25, CurveMode.Hold);
+                    edit.ClipGainKey(Lane(0), new(3, 10), .75, CurveMode.Hold);
+                    edit.SetClipPan(Lane(1), 1);
+                    edit.SetClipFades(Lane(1), new(1, 10), new(1, 10));
+                }
                 using var stream = File.Open(file, FileMode.CreateNew, FileAccess.Write);
                 stream.Write(edit.CaptureOve());
             }
