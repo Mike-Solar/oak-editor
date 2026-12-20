@@ -63,9 +63,10 @@ use gpui_kit::{
 
 use super::engine::input_flags::{ARRAY, HIDDEN};
 use super::engine::{
-	AppEngine, EffectEntry, EffectValue as NodeValue, EffectValueType as ValueType, EngineGateway,
-	ExportEvent, ExportSession, LibraryProject, Monitor, MulticamState, NodeLibraryEntry, Project,
-	ScopeData, Sequence, VideoFormat, WizardFootage, WizardSyncOffset,
+	AppEngine, AudioBusEdit, ClipAudioCommit, EffectEntry, EffectValue as NodeValue,
+	EffectValueType as ValueType, EngineGateway, ExportEvent, ExportSession, LibraryProject,
+	Monitor, MulticamState, NodeLibraryEntry, Project, ScopeData, Sequence, SidechainTrackOption,
+	VideoFormat, WizardFootage, WizardSyncOffset,
 };
 use super::nodegraph::GraphEndpoint;
 use super::transport::TransportState;
@@ -264,6 +265,7 @@ impl ClipData for MockClip {
 /// A track on the demo timeline (snapshot handed to the timeline widget).
 #[derive(Debug, Clone)]
 pub struct MockTrack {
+	track_id: u64,
 	kind: TrackKind,
 	name: SharedString,
 	height: Pixels,
@@ -495,6 +497,10 @@ pub struct MockEngine {
 	pub program_clock: Entity<MockClock>,
 	/// The timeline tracks.
 	tracks: Vec<MockTrack>,
+	/// Id allocator for mock tracks (always non-zero).
+	next_track_id: u64,
+	/// Per-clip audio mix state and effect chain in demo/test mode.
+	clip_audio_states: HashMap<u64, quercus_engine_rs::editor::ClipAudioState>,
 	selected_clips: Vec<ClipId>,
 	/// The effect stack cards.
 	effects: Vec<MockEffect>,
@@ -896,8 +902,11 @@ impl MockEngine {
 			source_clock: cx.new(|_cx| MockClock::new(rate)),
 			program_clock: cx.new(|_cx| MockClock::new(rate)),
 			selected_clips: vec![],
+			next_track_id: 5,
+			clip_audio_states: HashMap::new(),
 			tracks: vec![
 				MockTrack {
+					track_id: 1,
 					kind: TrackKind::Video,
 					name: "V2 视频轨道1".into(),
 					height: px(64.0),
@@ -908,6 +917,7 @@ impl MockEngine {
 					clips: vec![clip(10, 120, 300, 0, "标题.mov", video(0.55))],
 				},
 				MockTrack {
+					track_id: 2,
 					kind: TrackKind::Video,
 					name: "V1 视频轨道0".into(),
 					height: px(64.0),
@@ -921,6 +931,7 @@ impl MockEngine {
 					],
 				},
 				MockTrack {
+					track_id: 3,
 					kind: TrackKind::Audio,
 					name: "A1 音频轨道0".into(),
 					height: px(48.0),
@@ -931,6 +942,7 @@ impl MockEngine {
 					clips: vec![clip(13, 0, 600, 0, "对白.wav", audio(0.05))],
 				},
 				MockTrack {
+					track_id: 4,
 					kind: TrackKind::Audio,
 					name: "A2 音频轨道1".into(),
 					height: px(48.0),
@@ -1346,7 +1358,10 @@ impl MockEngine {
 			TrackKind::Audio => (format!("A{} 音频轨道{}", index / 2 + 1, index), px(48.0)),
 			TrackKind::Subtitle => (format!("S{} 字幕轨道", index + 1), px(32.0)),
 		};
+		let track_id = self.next_track_id;
+		self.next_track_id += 1;
 		self.tracks.push(MockTrack {
+			track_id,
 			kind,
 			name: name.into(),
 			height,
@@ -1357,6 +1372,40 @@ impl MockEngine {
 			clips: Vec::new(),
 		});
 		cx.notify();
+	}
+
+	/// Stable mock track id at display `index`, if present.
+	#[cfg(test)]
+	pub(crate) fn mock_track_id(&self, index: usize) -> Option<u64> {
+		self.tracks.get(index).map(|track| track.track_id)
+	}
+
+	fn clip_track_info(&self, clip: u64) -> Option<(u64, bool)> {
+		self.tracks.iter().find_map(|track| {
+			track
+				.clips
+				.iter()
+				.any(|c| c.id.0 == clip)
+				.then_some((track.track_id, track.locked))
+		})
+	}
+
+	fn ensure_clip_audio_mut(
+		&mut self,
+		clip: u64,
+	) -> Result<&mut quercus_engine_rs::editor::ClipAudioState, String> {
+		let Some((_, locked)) = self.clip_track_info(clip) else {
+			return Err("Missing or locked audio clip".into());
+		};
+		if locked {
+			return Err("Missing or locked audio clip".into());
+		}
+		Ok(self.clip_audio_states.entry(clip).or_insert_with(|| {
+			quercus_engine_rs::editor::ClipAudioState {
+				gain: 1.0,
+				..Default::default()
+			}
+		}))
 	}
 
 	/// Position of `clip` in the display list as `(track_index, clip_index)`,
@@ -3556,6 +3605,298 @@ impl AppEngine for MockEngine {
 		}
 		cx.notify();
 		Ok(1)
+	}
+
+	fn clip_audio(&self, clip: u64) -> Option<quercus_engine_rs::editor::ClipAudioState> {
+		self.clip_track_info(clip)?;
+		Some(
+			self.clip_audio_states
+				.get(&clip)
+				.cloned()
+				.unwrap_or_else(|| quercus_engine_rs::editor::ClipAudioState {
+					gain: 1.0,
+					..Default::default()
+				}),
+		)
+	}
+
+	fn clip_sidechain_track_options(&self, clip: u64) -> Vec<SidechainTrackOption> {
+		let Some((own_track_id, _)) = self.clip_track_info(clip) else {
+			return Vec::new();
+		};
+		self.tracks
+			.iter()
+			.filter(|t| t.kind == TrackKind::Audio && t.track_id != own_track_id)
+			.map(|t| SidechainTrackOption {
+				track_id: t.track_id,
+				label: t.name.to_string(),
+			})
+			.collect()
+	}
+
+	fn set_clip_audio_gain(
+		&mut self,
+		clips: &[u64],
+		gain: f64,
+		cx: &mut Context<Self>,
+	) -> Result<(), String> {
+		if !gain.is_finite() {
+			return Err("invalid clip gain".into());
+		}
+		for &clip in clips {
+			self.ensure_clip_audio_mut(clip)?.gain = gain;
+		}
+		cx.notify();
+		Ok(())
+	}
+
+	fn set_clip_audio_pan(
+		&mut self,
+		clips: &[u64],
+		pan: f64,
+		cx: &mut Context<Self>,
+	) -> Result<(), String> {
+		if !pan.is_finite() {
+			return Err("invalid clip pan".into());
+		}
+		for &clip in clips {
+			self.ensure_clip_audio_mut(clip)?.pan = pan;
+		}
+		cx.notify();
+		Ok(())
+	}
+
+	fn set_clip_audio_fade(
+		&mut self,
+		clips: &[u64],
+		fade_in: (i64, i64),
+		fade_out: (i64, i64),
+		cx: &mut Context<Self>,
+	) -> Result<(), String> {
+		if fade_in.1 <= 0 || fade_out.1 <= 0 {
+			return Err("invalid fade duration".into());
+		}
+		for &clip in clips {
+			let state = self.ensure_clip_audio_mut(clip)?;
+			state.fade_in = quercus_engine_rs::types::Rational::new(fade_in.0, fade_in.1);
+			state.fade_out = quercus_engine_rs::types::Rational::new(fade_out.0, fade_out.1);
+		}
+		cx.notify();
+		Ok(())
+	}
+
+	fn add_clip_audio_effect(
+		&mut self,
+		clips: &[u64],
+		type_id: &str,
+		cx: &mut Context<Self>,
+	) -> Result<(), String> {
+		let trimmed = type_id.trim();
+		if trimmed.is_empty() {
+			return Err("effect type id must not be empty".into());
+		}
+		for &clip in clips {
+			self.ensure_clip_audio_mut(clip)?.effects.push(
+				quercus_engine_rs::editor::ClipAudioEffect {
+					type_id: trimmed.to_string(),
+					enabled: true,
+					volume: None,
+					pan: None,
+					params: Vec::new(),
+					sidechain_track: None,
+				},
+			);
+		}
+		cx.notify();
+		Ok(())
+	}
+
+	fn remove_clip_audio_effect(
+		&mut self,
+		clip: u64,
+		index: usize,
+		cx: &mut Context<Self>,
+	) -> Result<(), String> {
+		let state = self.ensure_clip_audio_mut(clip)?;
+		if index >= state.effects.len() {
+			return Err("audio effect index out of range".into());
+		}
+		state.effects.remove(index);
+		cx.notify();
+		Ok(())
+	}
+
+	fn set_clip_audio_effect_enabled(
+		&mut self,
+		clip: u64,
+		index: usize,
+		enabled: bool,
+		cx: &mut Context<Self>,
+	) -> Result<(), String> {
+		let state = self.ensure_clip_audio_mut(clip)?;
+		let effect = state
+			.effects
+			.get_mut(index)
+			.ok_or_else(|| "audio effect index out of range".to_string())?;
+		effect.enabled = enabled;
+		cx.notify();
+		Ok(())
+	}
+
+	fn set_clip_audio_effect_param(
+		&mut self,
+		clip: u64,
+		index: usize,
+		input: &str,
+		value: f64,
+		cx: &mut Context<Self>,
+	) -> Result<(), String> {
+		if input.trim().is_empty() || !value.is_finite() {
+			return Err("invalid audio effect parameter".into());
+		}
+		let state = self.ensure_clip_audio_mut(clip)?;
+		let effect = state
+			.effects
+			.get_mut(index)
+			.ok_or_else(|| "audio effect index out of range".to_string())?;
+		if let Some((_, existing)) = effect.params.iter_mut().find(|(id, _)| id == input) {
+			*existing = value;
+		} else {
+			effect.params.push((input.to_string(), value));
+		}
+		match input {
+			"volume_in" => effect.volume = Some(value),
+			"panning_in" => effect.pan = Some(value),
+			_ => {}
+		}
+		cx.notify();
+		Ok(())
+	}
+
+	fn set_clip_audio_effect_sidechain_track(
+		&mut self,
+		clip: u64,
+		index: usize,
+		sidechain_track: Option<u64>,
+		cx: &mut Context<Self>,
+	) -> Result<(), String> {
+		let Some((own_track_id, locked)) = self.clip_track_info(clip) else {
+			return Err("Missing or locked audio clip".into());
+		};
+		if locked {
+			return Err("Missing or locked audio clip".into());
+		}
+		let validated = match sidechain_track {
+			None => None,
+			Some(0) => return Err("sidechain target is invalid".into()),
+			Some(target) => {
+				if target == own_track_id {
+					return Err("sidechain track cannot reference its own track".into());
+				}
+				let target_track = self
+					.tracks
+					.iter()
+					.find(|t| t.track_id == target)
+					.ok_or_else(|| "sidechain target is not a track".to_string())?;
+				if target_track.kind != TrackKind::Audio {
+					return Err("sidechain target must be an audio track".into());
+				}
+				Some(quercus_engine_rs::node::NodeId::from_raw(target))
+			}
+		};
+		let state = self.ensure_clip_audio_mut(clip)?;
+		let effect = state
+			.effects
+			.get_mut(index)
+			.ok_or_else(|| "audio effect index out of range".to_string())?;
+		if validated.is_some() && effect.type_id != "org.olivevideoeditor.Olive.ducking" {
+			return Err("explicit sidechain routing is only supported on Ducking effects".into());
+		}
+		effect.sidechain_track = validated;
+		cx.notify();
+		Ok(())
+	}
+
+	fn commit_audio_properties(
+		&mut self,
+		clip_edits: Option<&ClipAudioCommit>,
+		bus_edits: &[AudioBusEdit],
+		cx: &mut Context<Self>,
+	) -> Result<(), String> {
+		let clip_edits = clip_edits.filter(|clip| !clip.is_empty());
+		if clip_edits.is_none() && bus_edits.is_empty() {
+			return Ok(());
+		}
+		let snapshot = self.clip_audio_states.clone();
+		let outcome = (|| -> Result<(), String> {
+			if let Some(clip) = clip_edits {
+				if let Some(gain) = clip.gain {
+					self.set_clip_audio_gain(&[clip.clip], gain, cx)?;
+				}
+				if let Some(pan) = clip.pan {
+					self.set_clip_audio_pan(&[clip.clip], pan, cx)?;
+				}
+				if let Some((fade_in, fade_out)) = clip.fade {
+					self.set_clip_audio_fade(
+						&[clip.clip],
+						((fade_in * 1000.0) as i64, 1000),
+						((fade_out * 1000.0) as i64, 1000),
+						cx,
+					)?;
+				}
+				for (index, params) in &clip.updates {
+					for (input, value) in params {
+						self.set_clip_audio_effect_param(clip.clip, *index, input, *value, cx)?;
+					}
+				}
+				for &(index, sidechain_track) in &clip.sidechain_updates {
+					self.set_clip_audio_effect_sidechain_track(
+						clip.clip,
+						index,
+						sidechain_track,
+						cx,
+					)?;
+				}
+				for index in &clip.enable_indices {
+					self.set_clip_audio_effect_enabled(clip.clip, *index, true, cx)?;
+				}
+				for index in clip.removals.iter().rev() {
+					self.remove_clip_audio_effect(clip.clip, *index, cx)?;
+				}
+				for (offset, (type_id, params)) in clip.additions.iter().enumerate() {
+					self.add_clip_audio_effect(&[clip.clip], type_id, cx)?;
+					for (input, value) in params {
+						self.set_clip_audio_effect_param(
+							clip.clip,
+							clip.final_len + offset,
+							input,
+							*value,
+							cx,
+						)?;
+					}
+				}
+				for &(offset, sidechain_track) in &clip.addition_sidechains {
+					if offset >= clip.additions.len() {
+						return Err("invalid sidechain effect index".into());
+					}
+					self.set_clip_audio_effect_sidechain_track(
+						clip.clip,
+						clip.final_len + offset,
+						Some(sidechain_track),
+						cx,
+					)?;
+				}
+			}
+			if !bus_edits.is_empty() {
+				self.edit_audio_bus_effects(bus_edits, cx)?;
+			}
+			Ok(())
+		})();
+		if outcome.is_err() {
+			self.clip_audio_states = snapshot;
+			cx.notify();
+		}
+		outcome
 	}
 
 	fn backend_name(&self) -> &'static str {

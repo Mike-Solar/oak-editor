@@ -569,24 +569,15 @@ impl<E: AppEngine> OakApp<E> {
 					}
 				}
 				modal_ids::AUDIO_PROPERTIES => {
-					if let ModalState::AudioProperties { content, .. } = &self.modal {
+					if let ModalState::AudioProperties { content, clip, .. } = &self.modal {
 						let content = content.clone();
+						let clip = *clip;
 						if *button == 1 {
 							let loudness = self
 								.engine
 								.update(cx, |engine, _cx| engine.measure_loudness());
 							content.update(cx, |dialog, cx| dialog.set_loudness(loudness, cx));
 						} else if *button == 0 {
-							let Some(clip) = self
-								.timeline
-								.read(cx)
-								.selection()
-								.iter()
-								.next()
-								.map(|clip| clip.0)
-							else {
-								return;
-							};
 							let clip_commit = content.read(cx).clip_audio_commit(clip, cx);
 							let bus_edits = content.read(cx).bus_effect_edits(cx);
 							let result = self.engine.update(cx, |engine, cx| {

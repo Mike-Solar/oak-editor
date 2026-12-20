@@ -375,6 +375,236 @@ async fn audio_properties_gain_only_preserves_duplicate_and_bypassed_clip_effect
 	});
 }
 
+#[gpui_kit::test]
+async fn audio_properties_ducking_sidechain_ui_round_trips_multi_select_and_clear(
+	cx: &mut TestAppContext,
+) {
+	use crate::oakui::component::ComboBoxEvent;
+	use crate::widgets::project_explorer::ProjectDataSource;
+	use crate::widgets::timeline::TrackKind;
+
+	struct UndoClearGuard;
+	impl Drop for UndoClearGuard {
+		fn drop(&mut self) {
+			quercus_engine_rs::node::undo_clear();
+		}
+	}
+
+	let _lock = crate::oakui::graphops::test_lock();
+	let _undo_guard = UndoClearGuard;
+	let dir = tempfile::tempdir().unwrap();
+	let wav = dir.path().join("duck_ui.wav");
+	{
+		const RATE: u32 = 48_000;
+		const FRAMES: u32 = 4_800;
+		let mut pcm = Vec::with_capacity(FRAMES as usize * 4);
+		for i in 0..FRAMES {
+			let s = ((i as f32 * 440.0 * std::f32::consts::TAU / RATE as f32).sin()
+				* 0.4 * i16::MAX as f32) as i16;
+			pcm.extend_from_slice(&s.to_le_bytes());
+			pcm.extend_from_slice(&s.to_le_bytes());
+		}
+		let mut data = Vec::new();
+		data.extend_from_slice(b"RIFF");
+		data.extend_from_slice(&(36 + pcm.len() as u32).to_le_bytes());
+		data.extend_from_slice(b"WAVEfmt ");
+		data.extend_from_slice(&16u32.to_le_bytes());
+		data.extend_from_slice(&1u16.to_le_bytes());
+		data.extend_from_slice(&2u16.to_le_bytes());
+		data.extend_from_slice(&RATE.to_le_bytes());
+		data.extend_from_slice(&(RATE * 4).to_le_bytes());
+		data.extend_from_slice(&4u16.to_le_bytes());
+		data.extend_from_slice(&16u16.to_le_bytes());
+		data.extend_from_slice(b"data");
+		data.extend_from_slice(&(pcm.len() as u32).to_le_bytes());
+		data.extend_from_slice(&pcm);
+		std::fs::write(&wav, data).unwrap();
+	}
+
+	cx.update(|cx| {
+		gpui_kit::init(cx);
+		cx.init_colors();
+	});
+	let window = cx.open_window(size(px(1000.0), px(4000.0)), |window, cx| {
+		OakApp::<RealEngine>::new(window, None, cx)
+	});
+	let root = window.root(cx).unwrap();
+	let engine = cx.read(|cx| root.read(cx).engine.clone());
+
+	let (clip_a1, clip_a2, a2_track_id, a3_track_id, initial_clip_a2, initial_history) =
+		cx.update(|cx| {
+			engine.update(cx, |engine, cx| {
+				engine.new_project(cx);
+				engine.add_track(TrackKind::Audio, cx);
+				let audio_displays: Vec<usize> = (0..engine.track_count())
+					.filter(|&i| engine.track(i).unwrap().kind() == TrackKind::Audio)
+					.collect();
+				assert_eq!(audio_displays.len(), 3);
+				let a1_display = audio_displays[0];
+				let a2_display = audio_displays[1];
+				let a3_display = audio_displays[2];
+				let a2_track_id = engine.track_key(a2_display).1;
+				let a3_track_id = engine.track_key(a3_display).1;
+
+				engine.import_footage(wav.clone(), cx).unwrap();
+				let footage_id = engine
+					.roots()
+					.into_iter()
+					.find(|item| item.name.as_ref() == "duck_ui.wav")
+					.unwrap()
+					.id;
+				engine.drop_footage(footage_id, TrackKind::Audio, a1_display, Frame::ZERO, cx);
+				engine.drop_footage(footage_id, TrackKind::Audio, a2_display, Frame::ZERO, cx);
+				let clip_a1 = engine.track(a1_display).unwrap().clips()[0].id();
+				let clip_a2 = engine.track(a2_display).unwrap().clips()[0].id();
+				let initial_clip_a2 = engine.clip_audio(clip_a2.0).unwrap();
+				(
+					clip_a1,
+					clip_a2,
+					a2_track_id,
+					a3_track_id,
+					initial_clip_a2,
+					engine.history_index(),
+				)
+			})
+		});
+	assert!(
+		clip_a1 < clip_a2,
+		"first selected clip in BTreeSet should be clip_a1"
+	);
+
+	// 1. Multi-select clip_a1 and clip_a2, open Audio Properties, verify options
+	//    exclude A1 and list A2 & A3, enable Ducking + choose A2, click OK.
+	cx.update(|cx| {
+		root.update(cx, |app, cx| {
+			app.timeline.update(cx, |timeline, cx| {
+				timeline.state.select(clip_a1);
+				timeline.state.toggle(clip_a2);
+				cx.notify();
+			});
+			app.dispatch_action_id(ActionId::AudioProperties, cx);
+		})
+	});
+	let mut visual = VisualTestContext::from_window(window.into(), cx);
+	let dialog_content = visual.read(|cx| match &root.read(cx).modal {
+		ModalState::AudioProperties { content, clip, .. } => {
+			assert_eq!(*clip, clip_a1.0);
+			content.clone()
+		}
+		_ => panic!("expected AudioProperties modal"),
+	});
+	assert_eq!(
+		visual.read(|cx| dialog_content.read(cx).ducking_sidechain_track(cx)),
+		None
+	);
+	let opts = visual.read(|cx| dialog_content.read(cx).ducking_sidechain_options(cx));
+	assert_eq!(
+		opts.iter().map(|(id, _)| *id).collect::<Vec<_>>(),
+		vec![None, Some(a2_track_id), Some(a3_track_id)]
+	);
+	visual.update(|_window, cx| {
+		let combo = dialog_content
+			.read(cx)
+			.ducking_sidechain_combo()
+			.unwrap()
+			.clone();
+		combo.update(cx, |_combo, cx| {
+			cx.emit(ComboBoxEvent::Selected { value: 1 });
+		});
+	});
+	assert_eq!(
+		visual.read(|cx| dialog_content.read(cx).ducking_sidechain_track(cx)),
+		Some(a2_track_id)
+	);
+	for (selector, checkbox) in [
+		("clip-effect-enable-ducking", true),
+		("dialog-button-0", false),
+	] {
+		visual.update(|window, cx| window.draw(cx).clear(cx));
+		let bounds = visual
+			.debug_bounds(selector)
+			.unwrap_or_else(|| panic!("Missing {selector}"));
+		let mut point = bounds.center();
+		if checkbox {
+			point.x = bounds.origin.x + px(8.0);
+		}
+		visual.simulate_click(point, gpui_kit::Modifiers::none());
+	}
+	assert!(visual.read(|cx| root.read(cx).modal.modal_entity().is_none()));
+
+	cx.update(|cx| {
+		let e = engine.read(cx);
+		let state_a1 = e.clip_audio(clip_a1.0).unwrap();
+		assert_eq!(state_a1.effects.len(), 1);
+		assert_eq!(
+			state_a1.effects[0].type_id,
+			"org.olivevideoeditor.Olive.ducking"
+		);
+		assert_eq!(
+			state_a1.effects[0].sidechain_track,
+			Some(quercus_engine_rs::node::NodeId::from_raw(a2_track_id))
+		);
+		assert_eq!(
+			e.clip_audio(clip_a2.0),
+			Some(initial_clip_a2.clone()),
+			"other multi-selected clip must stay untouched"
+		);
+		assert_eq!(e.history_index(), initial_history + 1);
+	});
+
+	// 2. Reopen Audio Properties -> verify A2 is pre-selected, clear back to Auto
+	//    (None), click OK, and verify undo/redo.
+	cx.update(|cx| {
+		root.update(cx, |app, cx| {
+			app.dispatch_action_id(ActionId::AudioProperties, cx);
+		})
+	});
+	let dialog_content = visual.read(|cx| match &root.read(cx).modal {
+		ModalState::AudioProperties { content, .. } => content.clone(),
+		_ => panic!("expected AudioProperties modal"),
+	});
+	assert_eq!(
+		visual.read(|cx| dialog_content.read(cx).ducking_sidechain_track(cx)),
+		Some(a2_track_id)
+	);
+	visual.update(|_window, cx| {
+		let combo = dialog_content
+			.read(cx)
+			.ducking_sidechain_combo()
+			.unwrap()
+			.clone();
+		combo.update(cx, |_combo, cx| {
+			cx.emit(ComboBoxEvent::Selected { value: 0 });
+		});
+	});
+	visual.update(|window, cx| window.draw(cx).clear(cx));
+	let ok = visual.debug_bounds("dialog-button-0").unwrap();
+	visual.simulate_click(ok.center(), gpui_kit::Modifiers::none());
+	assert!(visual.read(|cx| root.read(cx).modal.modal_entity().is_none()));
+
+	cx.update(|cx| {
+		engine.update(cx, |engine, cx| {
+			assert_eq!(
+				engine.clip_audio(clip_a1.0).unwrap().effects[0].sidechain_track,
+				None
+			);
+			assert_eq!(engine.history_index(), initial_history + 2);
+
+			engine.undo(cx);
+			assert_eq!(
+				engine.clip_audio(clip_a1.0).unwrap().effects[0].sidechain_track,
+				Some(quercus_engine_rs::node::NodeId::from_raw(a2_track_id))
+			);
+			engine.redo(cx);
+			assert_eq!(
+				engine.clip_audio(clip_a1.0).unwrap().effects[0].sidechain_track,
+				None
+			);
+			engine.close_project(cx);
+		})
+	});
+}
+
 /// The 视图/View menu carries a 语言/Language submenu whose items are
 /// labeled in their own language and whose checkmark follows the active
 /// language — and the whole menu bar flips language with `i18n`.

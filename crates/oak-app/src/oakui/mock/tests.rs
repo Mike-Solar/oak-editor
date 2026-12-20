@@ -1497,3 +1497,110 @@ async fn drop_add_and_legacy_export_paths(cx: &mut TestAppContext) {
 		});
 	});
 }
+
+#[gpui_kit::test]
+async fn mock_engine_ducking_sidechain_options_commit_and_validation(cx: &mut TestAppContext) {
+	use crate::oakui::engine::ClipAudioCommit;
+	use quercus_engine_rs::node::NodeId as EngineNodeId;
+
+	cx.update(|app| {
+		let engine = demo_engine(app);
+		engine.update(app, |e, cx| {
+			// Demo tracks: 0=V2 (id 1), 1=V1 (id 2), 2=A1 (id 3, clip 13), 3=A2 (id 4, clip 14).
+			let v1_id = e.mock_track_id(1).unwrap();
+			let a1_id = e.mock_track_id(2).unwrap();
+			let a2_id = e.mock_track_id(3).unwrap();
+
+			// Clip 13 lives on A1 -> only A2 is offered (excludes V1, V2, and self A1).
+			let options_a1 = e.clip_sidechain_track_options(13);
+			assert_eq!(options_a1.len(), 1);
+			assert_eq!(options_a1[0].track_id, a2_id);
+
+			// Add a third audio track A3 -> A1 clip now sees A2 and A3.
+			e.add_track(TrackKind::Audio, cx);
+			let a3_id = e.mock_track_id(4).unwrap();
+			let options_a1 = e.clip_sidechain_track_options(13);
+			assert_eq!(
+				options_a1.iter().map(|o| o.track_id).collect::<Vec<_>>(),
+				vec![a2_id, a3_id]
+			);
+
+			// Commit adding Ducking with sidechain A2.
+			let add_commit = ClipAudioCommit {
+				clip: 13,
+				gain: Some(1.25),
+				final_len: 0,
+				additions: vec![(
+					"org.olivevideoeditor.Olive.ducking".into(),
+					vec![("amount_db".into(), -15.0)],
+				)],
+				addition_sidechains: vec![(0, a2_id)],
+				..Default::default()
+			};
+			e.commit_audio_properties(Some(&add_commit), &[], cx)
+				.unwrap();
+			let state = e.clip_audio(13).unwrap();
+			assert_eq!(state.gain, 1.25);
+			assert_eq!(state.effects.len(), 1);
+			assert_eq!(
+				state.effects[0].sidechain_track,
+				Some(EngineNodeId::from_raw(a2_id))
+			);
+
+			// Switch sidechain to A3, then clear back to None.
+			let switch_commit = ClipAudioCommit {
+				clip: 13,
+				sidechain_updates: vec![(0, Some(a3_id))],
+				final_len: 1,
+				..Default::default()
+			};
+			e.commit_audio_properties(Some(&switch_commit), &[], cx)
+				.unwrap();
+			assert_eq!(
+				e.clip_audio(13).unwrap().effects[0].sidechain_track,
+				Some(EngineNodeId::from_raw(a3_id))
+			);
+
+			let clear_commit = ClipAudioCommit {
+				clip: 13,
+				sidechain_updates: vec![(0, None)],
+				final_len: 1,
+				..Default::default()
+			};
+			e.commit_audio_properties(Some(&clear_commit), &[], cx)
+				.unwrap();
+			assert_eq!(e.clip_audio(13).unwrap().effects[0].sidechain_track, None);
+
+			// Invalid targets (self track A1, video track V1, unknown track 99999)
+			// must fail and roll back concurrent gain changes atomically.
+			let before = e.clip_audio(13).unwrap();
+			for bad_target in [a1_id, v1_id, 99_999, 0] {
+				let bad_commit = ClipAudioCommit {
+					clip: 13,
+					gain: Some(2.5),
+					sidechain_updates: vec![(0, Some(bad_target))],
+					final_len: 1,
+					..Default::default()
+				};
+				assert!(
+					e.commit_audio_properties(Some(&bad_commit), &[], cx)
+						.is_err(),
+					"bad sidechain target {bad_target} must be rejected"
+				);
+				assert_eq!(
+					e.clip_audio(13).unwrap(),
+					before,
+					"failed commit for {bad_target} must roll back gain"
+				);
+			}
+
+			// Setting explicit sidechain on a non-Ducking effect is rejected.
+			e.add_clip_audio_effect(&[13], "org.olivevideoeditor.Olive.volume", cx)
+				.unwrap();
+			assert!(
+				e.set_clip_audio_effect_sidechain_track(13, 1, Some(a2_id), cx)
+					.is_err()
+			);
+		});
+	});
+}

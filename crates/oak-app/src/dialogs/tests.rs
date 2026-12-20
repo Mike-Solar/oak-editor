@@ -2891,7 +2891,7 @@ async fn master_bus_controls_stage_chain_edits(cx: &mut gpui_kit::TestAppContext
 		},
 	];
 	let window = cx.open_window(gpui_kit::size(px(640.0), px(800.0)), |window, cx| {
-		AudioPropertiesContent::new(&Default::default(), &before, window, cx)
+		AudioPropertiesContent::new(&Default::default(), &before, &[], window, cx)
 	});
 	let content = window.root(cx).unwrap();
 	let mut visual = gpui_kit::VisualTestContext::from_window(window.into(), cx);
@@ -3056,7 +3056,7 @@ async fn clip_audio_controls_preserve_untouched_effects_and_stage_only_edits(
 		..Default::default()
 	};
 	let window = cx.open_window(gpui_kit::size(px(640.0), px(4000.0)), |window, cx| {
-		AudioPropertiesContent::new(&all_bypassed, &[], window, cx)
+		AudioPropertiesContent::new(&all_bypassed, &[], &[], window, cx)
 	});
 	let content = window.root(cx).unwrap();
 	let mut visual = gpui_kit::VisualTestContext::from_window(window.into(), cx);
@@ -3120,7 +3120,7 @@ async fn clip_audio_controls_preserve_untouched_effects_and_stage_only_edits(
 		..Default::default()
 	};
 	let window = cx.open_window(gpui_kit::size(px(640.0), px(4000.0)), |window, cx| {
-		AudioPropertiesContent::new(&mixed_chain, &[], window, cx)
+		AudioPropertiesContent::new(&mixed_chain, &[], &[], window, cx)
 	});
 	let content = window.root(cx).unwrap();
 	let mut visual = gpui_kit::VisualTestContext::from_window(window.into(), cx);
@@ -3171,7 +3171,7 @@ async fn clip_audio_controls_preserve_untouched_effects_and_stage_only_edits(
 		..Default::default()
 	};
 	let window = cx.open_window(gpui_kit::size(px(640.0), px(4000.0)), |window, cx| {
-		AudioPropertiesContent::new(&two_bypassed, &[], window, cx)
+		AudioPropertiesContent::new(&two_bypassed, &[], &[], window, cx)
 	});
 	let content = window.root(cx).unwrap();
 	let mut visual = gpui_kit::VisualTestContext::from_window(window.into(), cx);
@@ -3180,6 +3180,233 @@ async fn clip_audio_controls_preserve_untouched_effects_and_stage_only_edits(
 		visual.read(|cx| content.read(cx).clip_audio_commit(11, cx)),
 		Some(ClipAudioCommit {
 			clip: 11,
+			enable_indices: vec![0],
+			final_len: 2,
+			..Default::default()
+		})
+	);
+}
+
+#[gpui_kit::test]
+async fn clip_ducking_sidechain_picker_stages_routing_clears_and_handles_stale_tracks(
+	cx: &mut gpui_kit::TestAppContext,
+) {
+	use crate::oakui::engine::{ClipAudioCommit, SidechainTrackOption};
+	use quercus_engine_rs::editor::{ClipAudioEffect, ClipAudioState};
+	use quercus_engine_rs::node::NodeId;
+
+	cx.update(|cx| {
+		gpui_kit::init(cx);
+		cx.init_colors();
+	});
+
+	let tracks = vec![
+		SidechainTrackOption {
+			track_id: 201,
+			label: "A2 · Dialogue".into(),
+		},
+		SidechainTrackOption {
+			track_id: 202,
+			label: "A3".into(),
+		},
+	];
+
+	let click_checkbox = |visual: &mut gpui_kit::VisualTestContext, selector| {
+		visual.update(|window, cx| window.draw(cx).clear(cx));
+		let bounds = visual
+			.debug_bounds(selector)
+			.unwrap_or_else(|| panic!("Missing {selector}"));
+		let mut point = bounds.center();
+		point.x = bounds.origin.x + px(8.0);
+		visual.simulate_click(point, gpui_kit::Modifiers::none());
+	};
+
+	// 1. Fresh clip (no Ducking): defaults to Auto (None), lists selectable tracks,
+	//    and enabling Ducking + picking A2 stages both addition and addition_sidechains.
+	let window = cx.open_window(gpui_kit::size(px(640.0), px(4000.0)), |window, cx| {
+		AudioPropertiesContent::new(&ClipAudioState::default(), &[], &tracks, window, cx)
+	});
+	let content = window.root(cx).unwrap();
+	let mut visual = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+	assert_eq!(
+		visual.read(|cx| content.read(cx).ducking_sidechain_track(cx)),
+		None
+	);
+	let options = visual.read(|cx| content.read(cx).ducking_sidechain_options(cx));
+	assert_eq!(options.len(), 3);
+	assert_eq!(options[0].0, None);
+	assert_eq!(options[1], (Some(201), "A2 · Dialogue".into()));
+	assert_eq!(options[2], (Some(202), "A3".into()));
+
+	// Picking a sidechain track while Ducking stays unchecked does not stage an edit.
+	visual.update(|_window, cx| {
+		let combo = content.read(cx).ducking_sidechain_combo().unwrap().clone();
+		combo.update(cx, |_combo, cx| {
+			cx.emit(ComboBoxEvent::Selected { value: 1 });
+		});
+	});
+	assert_eq!(
+		visual.read(|cx| content.read(cx).ducking_sidechain_track(cx)),
+		Some(201)
+	);
+	assert_eq!(
+		visual.read(|cx| content.read(cx).clip_audio_commit(10, cx)),
+		None
+	);
+
+	// Checking Ducking now stages the new Ducking effect with sidechain track 201.
+	click_checkbox(&mut visual, "clip-effect-enable-ducking");
+	assert_eq!(
+		visual.read(|cx| content.read(cx).clip_audio_commit(10, cx)),
+		Some(ClipAudioCommit {
+			clip: 10,
+			final_len: 0,
+			additions: vec![(
+				"org.olivevideoeditor.Olive.ducking".into(),
+				vec![
+					("threshold_db".into(), -30.0),
+					("amount_db".into(), -12.0),
+					("attack_ms".into(), 50.0),
+					("release_ms".into(), 300.0),
+				],
+			)],
+			addition_sidechains: vec![(0, 201)],
+			..Default::default()
+		})
+	);
+
+	// 2. Existing enabled Ducking with explicit sidechain 201 pre-selects A2,
+	//    allows switching to A3 (202), and clearing back to Auto (None).
+	let existing_duck = ClipAudioState {
+		gain: 1.0,
+		effects: vec![
+			ClipAudioEffect {
+				type_id: "org.olivevideoeditor.Olive.volume".into(),
+				enabled: false,
+				volume: Some(0.5),
+				pan: None,
+				params: vec![("volume_in".into(), 0.5)],
+				sidechain_track: None,
+			},
+			ClipAudioEffect {
+				type_id: "org.olivevideoeditor.Olive.ducking".into(),
+				enabled: true,
+				volume: None,
+				pan: None,
+				params: vec![("amount_db".into(), -15.0)],
+				sidechain_track: Some(NodeId::from_raw(201)),
+			},
+		],
+		..Default::default()
+	};
+	let window = cx.open_window(gpui_kit::size(px(640.0), px(4000.0)), |window, cx| {
+		AudioPropertiesContent::new(&existing_duck, &[], &tracks, window, cx)
+	});
+	let content = window.root(cx).unwrap();
+	let mut visual = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+	assert_eq!(
+		visual.read(|cx| content.read(cx).ducking_sidechain_track(cx)),
+		Some(201)
+	);
+	assert_eq!(
+		visual.read(|cx| content.read(cx).clip_audio_commit(12, cx)),
+		None
+	);
+
+	// Switch to A3 (index 2 -> track 202).
+	visual.update(|_window, cx| {
+		let combo = content.read(cx).ducking_sidechain_combo().unwrap().clone();
+		combo.update(cx, |_combo, cx| {
+			cx.emit(ComboBoxEvent::Selected { value: 2 });
+		});
+	});
+	assert_eq!(
+		visual.read(|cx| content.read(cx).clip_audio_commit(12, cx)),
+		Some(ClipAudioCommit {
+			clip: 12,
+			sidechain_updates: vec![(1, Some(202))],
+			final_len: 2,
+			..Default::default()
+		})
+	);
+
+	// Clear back to Auto (Legacy Mix) (index 0 -> None).
+	visual.update(|_window, cx| {
+		let combo = content.read(cx).ducking_sidechain_combo().unwrap().clone();
+		combo.update(cx, |_combo, cx| {
+			cx.emit(ComboBoxEvent::Selected { value: 0 });
+		});
+	});
+	assert_eq!(
+		visual.read(|cx| content.read(cx).ducking_sidechain_track(cx)),
+		None
+	);
+	assert_eq!(
+		visual.read(|cx| content.read(cx).clip_audio_commit(12, cx)),
+		Some(ClipAudioCommit {
+			clip: 12,
+			sidechain_updates: vec![(1, None)],
+			final_len: 2,
+			..Default::default()
+		})
+	);
+
+	// 3. Stale/unavailable historical sidechain track (999) is safely shown,
+	//    does not emit spurious edits on unrelated gain changes, and can be
+	//    cleared back to Auto or re-routed to a valid track without panicking.
+	let stale_duck = ClipAudioState {
+		gain: 1.0,
+		effects: vec![
+			ClipAudioEffect {
+				type_id: "org.olivevideoeditor.Olive.ducking".into(),
+				enabled: false,
+				volume: None,
+				pan: None,
+				params: vec![("amount_db".into(), -9.0)],
+				sidechain_track: Some(NodeId::from_raw(999)),
+			},
+			ClipAudioEffect {
+				type_id: "org.olivevideoeditor.Olive.ducking".into(),
+				enabled: false,
+				volume: None,
+				pan: None,
+				params: vec![("amount_db".into(), -6.0)],
+				sidechain_track: None,
+			},
+		],
+		..Default::default()
+	};
+	let window = cx.open_window(gpui_kit::size(px(640.0), px(4000.0)), |window, cx| {
+		AudioPropertiesContent::new(&stale_duck, &[], &tracks, window, cx)
+	});
+	let content = window.root(cx).unwrap();
+	let mut visual = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+	let stale_options = visual.read(|cx| content.read(cx).ducking_sidechain_options(cx));
+	assert_eq!(stale_options.len(), 4);
+	assert_eq!(stale_options[3].0, Some(999));
+	assert!(stale_options[3].1.contains("#999"));
+	assert_eq!(
+		visual.read(|cx| content.read(cx).ducking_sidechain_track(cx)),
+		Some(999)
+	);
+	assert_eq!(
+		visual.read(|cx| content.read(cx).clip_audio_commit(15, cx)),
+		None
+	);
+
+	// Re-enabling bypassed Ducking + clearing stale track to Auto targets index 0 only.
+	click_checkbox(&mut visual, "clip-effect-enable-ducking");
+	visual.update(|_window, cx| {
+		let combo = content.read(cx).ducking_sidechain_combo().unwrap().clone();
+		combo.update(cx, |_combo, cx| {
+			cx.emit(ComboBoxEvent::Selected { value: 0 });
+		});
+	});
+	assert_eq!(
+		visual.read(|cx| content.read(cx).clip_audio_commit(15, cx)),
+		Some(ClipAudioCommit {
+			clip: 15,
+			sidechain_updates: vec![(0, None)],
 			enable_indices: vec![0],
 			final_len: 2,
 			..Default::default()

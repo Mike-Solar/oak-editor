@@ -2,7 +2,7 @@
 //! sequence's master-bus effect chain form.
 
 use super::*;
-use crate::oakui::engine::{AudioBusEdit, ClipAudioCommit};
+use crate::oakui::engine::{AudioBusEdit, ClipAudioCommit, SidechainTrackOption};
 use quercus_engine_rs::editor::{
 	AudioBusEffect, ClipAudioEffect, ClipAudioState, LoudnessMeasurement,
 };
@@ -535,11 +535,87 @@ pub(crate) const CLIP_EFFECTS: &[ClipEffectSpec] = &[
 	},
 ];
 
+const DUCKING_EFFECT_TYPE_ID: &str = "org.olivevideoeditor.Olive.ducking";
+const DUCKING_SIDECHAIN_CONTROL: usize = 123;
+
 struct ClipParamField {
 	input: &'static str,
 	label: &'static str,
 	initial: f64,
 	field: Entity<SpinBox>,
+}
+
+struct ClipSidechainField {
+	initial: Option<u64>,
+	values: Vec<Option<u64>>,
+	combo: Entity<ComboBox>,
+}
+
+impl ClipSidechainField {
+	fn new(
+		initial: Option<u64>,
+		tracks: &[SidechainTrackOption],
+		window: &mut Window,
+		cx: &mut Context<AudioPropertiesContent>,
+	) -> Self {
+		let initial = initial.filter(|&id| id != 0);
+		let mut values = vec![None];
+		let mut options = vec![ComboBoxOption::new(
+			0,
+			i18n::tr("audio.props.duck_sidechain_auto"),
+		)];
+		for track in tracks {
+			if track.track_id == 0 || values.contains(&Some(track.track_id)) {
+				continue;
+			}
+			let index = values.len();
+			values.push(Some(track.track_id));
+			options.push(ComboBoxOption::new(index, track.label.clone()));
+		}
+		let selected = match initial {
+			None => 0,
+			Some(id) => match values.iter().position(|&v| v == Some(id)) {
+				Some(index) => index,
+				None => {
+					let index = values.len();
+					values.push(Some(id));
+					options.push(ComboBoxOption::new(
+						index,
+						format!(
+							"{} (#{id})",
+							i18n::tr("audio.props.duck_sidechain_unavailable")
+						),
+					));
+					index
+				}
+			},
+		};
+		let combo = cx.new(|cx| ComboBox::new(DUCKING_SIDECHAIN_CONTROL, options, window, cx));
+		combo.update(cx, |combo, cx| combo.set_selected(Some(selected), cx));
+		let option_count = values.len();
+		cx.subscribe(&combo, move |_this, combo, event: &ComboBoxEvent, cx| {
+			let ComboBoxEvent::Selected { value } = *event;
+			if value < option_count {
+				combo.update(cx, |combo, cx| {
+					if combo.selected() != Some(value) {
+						combo.set_selected(Some(value), cx);
+					}
+				});
+			}
+			cx.notify();
+		})
+		.detach();
+		Self {
+			initial,
+			values,
+			combo,
+		}
+	}
+
+	fn selected_track(&self, cx: &App) -> Option<u64> {
+		let index = self.combo.read(cx).selected()?;
+		self.values.get(index).copied().flatten()
+	}
 }
 
 struct ClipEffectSection {
@@ -548,12 +624,14 @@ struct ClipEffectSection {
 	initial_checked: bool,
 	enabled: Entity<CheckBox>,
 	params: Vec<ClipParamField>,
+	sidechain: Option<ClipSidechainField>,
 }
 
 impl ClipEffectSection {
 	fn new(
 		spec: &ClipEffectSpec,
 		effects: &[ClipAudioEffect],
+		sidechain_tracks: &[SidechainTrackOption],
 		window: &mut Window,
 		cx: &mut Context<AudioPropertiesContent>,
 	) -> Self {
@@ -612,12 +690,19 @@ impl ClipEffectSection {
 				}
 			})
 			.collect();
+		let sidechain = (spec.id == DUCKING_EFFECT_TYPE_ID).then(|| {
+			let initial_track = initial
+				.and_then(|effect| effect.sidechain_track)
+				.map(|id| id.raw());
+			ClipSidechainField::new(initial_track, sidechain_tracks, window, cx)
+		});
 		Self {
 			type_id: spec.id,
 			initial_index,
 			initial_checked,
 			enabled,
 			params,
+			sidechain,
 		}
 	}
 }
@@ -642,12 +727,15 @@ impl AudioPropertiesContent {
 	/// `50.0`/release `300.0`).
 	///
 	/// `bus` seeds the ordered master-bus controls with their stored enabled
-	/// states and parameters. All edits stay in the dialog until confirmation,
-	/// and untouched clip effects (including bypassed or duplicate instances)
-	/// remain intact on commit.
+	/// states and parameters, and `sidechain_tracks` lists the sequence's
+	/// selectable audio tracks for explicit Clip Ducking sidechain routing
+	/// (excluding the clip's own track). All edits stay in the dialog until
+	/// confirmation, and untouched clip effects (including bypassed or duplicate
+	/// instances) remain intact on commit.
 	pub fn new(
 		audio: &ClipAudioState,
 		bus: &[AudioBusEffect],
+		sidechain_tracks: &[SidechainTrackOption],
 		window: &mut Window,
 		cx: &mut Context<Self>,
 	) -> Self {
@@ -717,7 +805,7 @@ impl AudioPropertiesContent {
 		});
 		let clip_effects = CLIP_EFFECTS
 			.iter()
-			.map(|spec| ClipEffectSection::new(spec, &audio.effects, window, cx))
+			.map(|spec| ClipEffectSection::new(spec, &audio.effects, sidechain_tracks, window, cx))
 			.collect();
 		let bus_effects = bus
 			.iter()
@@ -787,9 +875,11 @@ impl AudioPropertiesContent {
 			.then_some((fade_in, fade_out));
 
 		let mut updates = Vec::new();
+		let mut sidechain_updates = Vec::new();
 		let mut enable_indices = Vec::new();
 		let mut removals = Vec::new();
 		let mut additions = Vec::new();
+		let mut addition_sidechains = Vec::new();
 
 		for section in &self.clip_effects {
 			let checked = section.enabled.read(cx).state() == CheckState::Checked;
@@ -801,6 +891,10 @@ impl AudioPropertiesContent {
 					(value != param.initial).then(|| (param.input.to_string(), value))
 				})
 				.collect();
+			let sidechain_change = section.sidechain.as_ref().and_then(|sidechain| {
+				let current = sidechain.selected_track(cx);
+				(current != sidechain.initial).then_some(current)
+			});
 			match (section.initial_index, section.initial_checked, checked) {
 				(Some(index), true, false) => {
 					removals.push(index);
@@ -810,10 +904,16 @@ impl AudioPropertiesContent {
 					if !changed_params.is_empty() {
 						updates.push((index, changed_params));
 					}
+					if let Some(track) = sidechain_change {
+						sidechain_updates.push((index, track));
+					}
 				}
 				(Some(index), _, _) => {
 					if !changed_params.is_empty() {
 						updates.push((index, changed_params));
+					}
+					if let Some(track) = sidechain_change {
+						sidechain_updates.push((index, track));
 					}
 				}
 				(None, _, true) => {
@@ -827,7 +927,15 @@ impl AudioPropertiesContent {
 							)
 						})
 						.collect();
+					let addition_offset = additions.len();
 					additions.push((section.type_id.to_string(), params));
+					if let Some(track_id) = section
+						.sidechain
+						.as_ref()
+						.and_then(|sidechain| sidechain.selected_track(cx))
+					{
+						addition_sidechains.push((addition_offset, track_id));
+					}
 				}
 				(None, _, false) => {}
 			}
@@ -842,12 +950,57 @@ impl AudioPropertiesContent {
 			pan,
 			fade,
 			updates,
+			sidechain_updates,
 			enable_indices,
 			removals,
 			final_len,
 			additions,
+			addition_sidechains,
 		};
 		(!commit.is_empty()).then_some(commit)
+	}
+
+	/// Returns the currently selected Clip Ducking sidechain source track id
+	/// (`None` means `Auto (Legacy Mix)`).
+	pub fn ducking_sidechain_track(&self, cx: &App) -> Option<u64> {
+		self.clip_effects
+			.iter()
+			.find_map(|section| section.sidechain.as_ref())
+			.and_then(|sidechain| sidechain.selected_track(cx))
+	}
+
+	/// Returns the Clip Ducking sidechain picker's `(track_id, label)` entries
+	/// in display order (for tests).
+	#[cfg(test)]
+	pub(crate) fn ducking_sidechain_options(&self, cx: &App) -> Vec<(Option<u64>, String)> {
+		let Some(sidechain) = self
+			.clip_effects
+			.iter()
+			.find_map(|section| section.sidechain.as_ref())
+		else {
+			return Vec::new();
+		};
+		let combo = sidechain.combo.read(cx);
+		sidechain
+			.values
+			.iter()
+			.enumerate()
+			.map(|(index, &track)| {
+				(
+					track,
+					combo.option_label(index).unwrap_or_default().to_string(),
+				)
+			})
+			.collect()
+	}
+
+	/// Returns the Clip Ducking sidechain combo box entity (for tests).
+	#[cfg(test)]
+	pub(crate) fn ducking_sidechain_combo(&self) -> Option<&Entity<ComboBox>> {
+		self.clip_effects
+			.iter()
+			.find_map(|section| section.sidechain.as_ref())
+			.map(|sidechain| &sidechain.combo)
 	}
 
 	/// Collects the currently checked clip audio effect sections.
@@ -1066,6 +1219,17 @@ impl Render for AudioPropertiesContent {
 							.debug_selector(move || format!("clip-effect-enable-{short_name}"))
 							.child(section.enabled.clone()),
 					)
+					.when_some(section.sidechain.as_ref(), |col, sidechain| {
+						col.child(form_row(
+							&colors,
+							i18n::tr("audio.props.duck_sidechain").into(),
+							div()
+								.debug_selector(move || {
+									format!("clip-effect-sidechain-{short_name}")
+								})
+								.child(sidechain.combo.clone()),
+						))
+					})
 					.children(section.params.iter().map(|param| {
 						let input = param.input;
 						form_row(

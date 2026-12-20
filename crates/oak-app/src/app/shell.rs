@@ -199,6 +199,7 @@ pub(crate) enum ModalState<E: AppEngine> {
 	AudioProperties {
 		modal: Entity<Modal>,
 		content: Entity<crate::dialogs::AudioPropertiesContent>,
+		clip: u64,
 	},
 	/// The project-explorer rename dialog (right-click → 重命名): the
 	/// content's field is prefilled with the entry's current name.
