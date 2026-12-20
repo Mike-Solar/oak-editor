@@ -29,7 +29,7 @@ internal sealed partial class Viewer : DockPanel
     }
     private readonly PreviewTransport transport;
     private bool hasAudio, hasVideo;
-    private readonly ScopeView scope = new();
+    private readonly ScopeView scope = new() { Background = Brushes.Black };
     private readonly ComboBox views = new() { ItemsSource = Labels.Views, SelectedIndex = 0 };
     private readonly ComboBox zoom = new() { ItemsSource = new[] { Labels.Translate("viewer.context.zoom_fit", "Fit"), "1:1" }, SelectedIndex = 0 };
     internal int ScopeSamples => scope.Samples;
@@ -161,9 +161,11 @@ internal sealed partial class Viewer : DockPanel
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             IsVisible = false
         };
+        // Paint only the surround. Neither fit nor native zoom may inset
+        // the video plane: a border would change its pixel mapping.
         var screen = new Border
         {
-            Background = Brushes.Black,
+            Background = fixedGrid ? Brushes.Black : Brush.Parse("#333333"),
             Child = new Grid { Children = { fit, native, scope } }
         };
         if (!fixedGrid)
@@ -227,6 +229,7 @@ internal sealed partial class Viewer : DockPanel
         play.IsEnabled = false;
         request?.Cancel();
         DropRegion();
+        ClearPlaybackBuffers();
         Volatile.Write(ref presented, 0);
         request = null;
         sourceRange = null;
@@ -389,15 +392,24 @@ internal sealed partial class Viewer : DockPanel
         Pending = DrawAsync(document, id, request);
     }
 
+    // Only presenters that can track all readers opt into buffer reuse.
+    partial void RentPlaybackBuffer(ref float[]? buffer);
+    partial void ReturnPlaybackBuffer(float[] buffer);
+    partial void ClearPlaybackBuffers();
+    partial void RememberPlaybackBuffer(DisplayFrame frame);
+
     private async Task DrawAsync(ProjectDocument project, ulong id, CancellationTokenSource cancel)
     {
+        float[]? buffer = null;
         try
         {
             // Finish the editor command and project queries before the worker takes the project lock.
             if (EditorSession.OpenFxEnabled) await Task.Yield();
             cancel.Token.ThrowIfCancellationRequested();
             var time = new Rational(checked(position * rate.Denominator), rate.Numerator);
-            var frame = await Preview(project, id, time, cancel.Token);
+            bool reuse = transport.Active == this && region == null;
+            if (reuse) RentPlaybackBuffer(ref buffer);
+            var frame = await Preview(project, id, time, cancel.Token, buffer);
             cancel.Token.ThrowIfCancellationRequested();
             if (views.SelectedIndex > 0)
             {
@@ -407,6 +419,7 @@ internal sealed partial class Viewer : DockPanel
                 return;
             }
             Volatile.Write(ref image, new Picture(tag, PreviewSurface.Exact(frame, width, height)));
+            if (reuse && buffer == null) RememberPlaybackBuffer(frame);
             plane.IsVisible = true;
             plane.RequestFrame();
         }
@@ -425,6 +438,7 @@ internal sealed partial class Viewer : DockPanel
         }
         finally
         {
+            if (buffer != null && document == project) ReturnPlaybackBuffer(buffer);
             if (request == cancel) request = null;
             cancel.Dispose();
         }

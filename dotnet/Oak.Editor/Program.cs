@@ -233,7 +233,6 @@ internal sealed partial class Workspace : Window
 
     private readonly string recovery = Path.Combine(WorkspaceState, "recovery");
     private readonly TextBlock status = new() { TextWrapping = Avalonia.Media.TextWrapping.Wrap };
-    private readonly StackPanel body = new() { Spacing = 14 };
     private readonly PreviewTransport transport = new();
     private readonly Viewer sourceViewer, sequenceViewer;
 
@@ -318,21 +317,10 @@ internal sealed partial class Workspace : Window
         exportPanel.Content = exportRows;
         DockPanel.SetDock(exportPanel, Dock.Bottom);
         shell.Children.Add(exportPanel);
-        shellBody.Children.Add(new ScrollViewer { Content = body, Margin = new Thickness(24) });
         shell.Children.Add(shellBody);
         Content = shell;
-        body.Children.Add(new TextBlock { Text = "Oak", FontSize = 32 });
-        body.Children.Add(Row(ActionButton(Labels.NewProject, () => opening = NewProject(), "Ctrl+N"),
-            ActionButton(Labels.Open, () => Pick(Operation.Open), "Ctrl+O"),
-            ActionButton(Labels.Library, () => Pick(Operation.Library), "Ctrl+L"),
-            ActionButton(Labels.Translate("manager.default_database", Local("使用默认库", "Use default")),
-                () => opening = RestoreLibrary(useDefault: true))));
-        body.Children.Add(ActionButton(Local("连接 PostgreSQL 项目库", "Connect PostgreSQL library"), ConnectPostgres));
-        if (!EditorSession.OpenFxEnabled) body.Children.Add(launchPlugins = PluginButton());
         BuildProjectHub();
-        body.Children.Add(projectHub);
-        body.Children.Add(projects);
-        body.Children.Add(recoveries);
+        shellBody.Children.Add(ManagerLayout());
         RefreshRecoveries();
         timer.Tick += (_, _) => Try(() =>
         {
@@ -878,10 +866,10 @@ internal sealed partial class Workspace : Window
             {
                 int index = i;
                 var entry = result.Projects[i];
-                var button = ActionButton($"{entry.Name}    {entry.Uuid}", () => opening = OpenLive(result, target, index));
+                var button = ActionButton(entry.Name, () => opening = OpenLive(result, target, index));
 
                 button.ContextMenu = LibraryMenu(button, target, entry, result, index);
-                AddProjectHubRow(button, entry);
+                AddProjectHubRow(button, entry, result.Modified[index]);
             }
             CompleteProjectHub();
             status.Text = result.Projects.Count == 0 ? Labels.Empty : string.Empty;

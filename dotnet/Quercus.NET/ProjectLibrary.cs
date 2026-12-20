@@ -65,6 +65,15 @@ public sealed unsafe partial class EditorSession
     /// <summary>The storage backend may migrate the file. List only an isolated working copy.</summary>
     public static IReadOnlyList<LibraryEntry> ListLibraryCopy(string path, CancellationToken cancel = default)
     {
+        var rows = ListLibraryRows(path, cancel);
+        var entries = new List<LibraryEntry>(rows.Count);
+        foreach (var row in rows) entries.Add(row.Entry);
+        return entries.AsReadOnly();
+    }
+
+    public static IReadOnlyList<(LibraryEntry Entry, long? Modified)> ListLibraryRows(
+        string path, CancellationToken cancel = default)
+    {
         cancel.ThrowIfCancellationRequested();
         if (!IsLibraryRoot(path)) throw new InvalidDataException("Expected an existing Quercus library");
         var uri = LibraryUri(path);
@@ -83,14 +92,23 @@ public sealed unsafe partial class EditorSession
             }
             cancel.ThrowIfCancellationRequested();
             using var json = System.Text.Json.JsonDocument.Parse(buffer.AsMemory(0, size));
-            var entries = new List<LibraryEntry>();
+            var entries = new List<(LibraryEntry Entry, long? Modified)>();
             foreach (var row in json.RootElement.EnumerateArray())
             {
                 cancel.ThrowIfCancellationRequested();
                 var uuid = row.GetProperty("uuid").GetString();
                 var name = row.GetProperty("name").GetString();
                 if (string.IsNullOrEmpty(uuid) || name == null) throw new InvalidDataException("Invalid library entry");
-                entries.Add(new(uuid, name));
+                long? modified = null;
+                if (row.TryGetProperty("modified_at", out var stamp) &&
+                    stamp.ValueKind != System.Text.Json.JsonValueKind.Null)
+                {
+                    if (stamp.ValueKind != System.Text.Json.JsonValueKind.Number ||
+                        !stamp.TryGetInt64(out var seconds))
+                        throw new InvalidDataException("Invalid library entry");
+                    modified = seconds;
+                }
+                entries.Add((new(uuid, name), modified));
             }
             return entries.AsReadOnly();
         }

@@ -37,62 +37,32 @@ internal sealed partial class Workspace
             .ToArray();
         var bands = ThreeWayColorIds.Select(id =>
             fields.FirstOrDefault(field => field.Id == id && field.Kind == ParameterKind.Color)).ToArray();
-        var wheels = new Dictionary<string, ColorWheelControl>();
-        StackPanel? wheelRow = null;
-        if (bands.All(field => field != null))
-        {
-            wheelRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12 };
-            foreach (var band in bands)
-            {
-                var field = band!;
-                string translated = Labels.ParameterName(node.Type, field.Id, field.Label);
-                string caption = field.Element < 0 ? translated : $"{translated} [{field.Element}]";
-                var wheel = new ColorWheelControl(ColorValue(field.Value, new(.5, .5, .5, 1)))
-                {
-                    IsEnabled = !view.Locked
-                };
-                AutomationProperties.SetName(wheel, caption);
-                ToolTip.SetTip(wheel, $"{caption} · {Labels.Translate("avalonia.DoubleClickToReset",
-                    Labels.Chinese ? "双击重置" : "Double-click to reset")}");
-                wheels.Add(field.Id, wheel);
-                wheelRow.Children.Add(new StackPanel
-                {
-                    Spacing = 4,
-                    Children =
-                    {
-                        wheel,
-                        new TextBlock { Text = caption, HorizontalAlignment = HorizontalAlignment.Center }
-                    }
-                });
-            }
-        }
+        string[] wheelIds = bands.All(field => field != null) ? ThreeWayColorIds : [];
 
-        bool wheelsAdded = false;
         foreach (var field in fields)
         {
-            bool isWheel = wheels.TryGetValue(field.Id, out var wheel);
-            if (isWheel && !wheelsAdded)
-            {
-                group.Children.Add(wheelRow!);
-                wheelsAdded = true;
-            }
             string translated = Labels.ParameterName(node.Type, field.Id, field.Label);
             string label = field.Element < 0 ? translated : $"{translated} [{field.Element}]";
             bool numeric = field.Kind is ParameterKind.Integer or ParameterKind.Float;
-            var box = new TextBox
+            int componentCount = field.Kind switch
             {
-                Text = numeric ? PassiveNumber(field.Value) : field.Value,
-                Width = numeric ? 88 : 172, Tag = field.Id, IsEnabled = !view.Locked
+                ParameterKind.Vector2 => 2,
+                ParameterKind.Vector3 => 3,
+                ParameterKind.Vector4 => 4,
+                _ => 0
             };
-            var check = new CheckBox { IsChecked = field.Value == "1", IsEnabled = !view.Locked };
-            var choice = new ComboBox { ItemsSource = field.Options, Width = 172, IsEnabled = !view.Locked };
-            if (field.Kind == ParameterKind.Combo && int.TryParse(field.Value, out int index) &&
-                index >= 0 && index < field.Options.Count) choice.SelectedIndex = index;
-
+            string[]? components = componentCount > 0 ? SplitComponents(field.Value, componentCount) : null;
+            var componentBoxes = new List<TextBox>();
+            TextBox? box = null;
             Slider? slider = null;
+            CheckBox? check = null;
+            ComboBox? choice = null;
             ParameterColorPicker? picker = null;
-            Control? typed = null;
+            ColorWheelControl? wheel = null;
+            Control editor;
+            Control focusTarget;
             string hint = label;
+
             if (numeric)
             {
                 bool integer = field.Kind == ParameterKind.Integer;
@@ -100,6 +70,11 @@ internal sealed partial class Workspace
                 double? minimum = field.Minimum is { Count: > 0 } min ? min[0] : null;
                 double? maximum = field.Maximum is { Count: > 0 } max ? max[0] : null;
                 var range = InspectorNumericMath.Range(value, minimum, maximum, integer);
+                box = new TextBox
+                {
+                    Text = PassiveNumber(field.Value), Width = 88, MinHeight = 32,
+                    VerticalAlignment = VerticalAlignment.Center, Tag = field.Id, IsEnabled = !view.Locked
+                };
                 slider = new Slider
                 {
                     Minimum = range.Minimum, Maximum = range.Maximum,
@@ -107,34 +82,117 @@ internal sealed partial class Workspace
                     SmallChange = range.Step, LargeChange = range.Step * 10,
                     TickFrequency = range.Step, IsSnapToTickEnabled = integer,
                     HorizontalAlignment = HorizontalAlignment.Stretch,
-                    VerticalAlignment = VerticalAlignment.Center, MinHeight = 32,
-                    IsEnabled = !view.Locked
+                    VerticalAlignment = VerticalAlignment.Center, MinWidth = 0, MinHeight = 32,
+                    IsEnabled = !view.Locked, Tag = field.Id
                 };
-                box.MinHeight = 32;
-                box.VerticalAlignment = VerticalAlignment.Center;
-                typed = slider;
                 hint = $"{label} [{CompactNumber(range.Minimum)}, {CompactNumber(range.Maximum)}]";
+                var numericRow = new Grid
+                {
+                    ColumnDefinitions = new("*,Auto"), ColumnSpacing = 8, MinWidth = 0, MinHeight = 32,
+                    HorizontalAlignment = HorizontalAlignment.Stretch
+                };
+                Grid.SetColumn(box, 1);
+                numericRow.Children.Add(slider);
+                numericRow.Children.Add(box);
+                editor = numericRow;
+                focusTarget = box;
             }
-            else if (field.Kind == ParameterKind.Color && !isWheel)
+            else if (components != null)
+            {
+                bool size = componentCount == 2 && field.Id.Contains("size", StringComparison.OrdinalIgnoreCase);
+                string[] names = size ? [Labels.Width, Labels.Height] : ["X", "Y", "Z", "W"];
+                var vectorEditor = new WrapPanel
+                {
+                    Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Left
+                };
+                for (int i = 0; i < componentCount; i++)
+                {
+                    string componentName = names[i];
+                    var componentBox = new TextBox
+                    {
+                        Text = components[i], Width = 72, MinWidth = 0, Tag = $"{field.Id}:{i}",
+                        HorizontalAlignment = HorizontalAlignment.Left, IsEnabled = !view.Locked
+                    };
+                    AutomationProperties.SetName(componentBox, $"{label} · {componentName}");
+                    ToolTip.SetTip(componentBox, $"{label} · {componentName}");
+                    componentBoxes.Add(componentBox);
+                    vectorEditor.Children.Add(new StackPanel
+                    {
+                        Width = 76, Spacing = 2, Margin = new Thickness(0, 0, 6, 6),
+                        Children =
+                        {
+                            new TextBlock { Text = componentName, TextWrapping = TextWrapping.Wrap },
+                            componentBox
+                        }
+                    });
+                }
+                editor = vectorEditor;
+                focusTarget = componentBoxes[0];
+            }
+            else if (field.Kind == ParameterKind.Boolean)
+            {
+                check = new CheckBox
+                {
+                    IsChecked = field.Value == "1", IsEnabled = !view.Locked,
+                    HorizontalAlignment = HorizontalAlignment.Left, Tag = field.Id
+                };
+                editor = check;
+                focusTarget = check;
+            }
+            else if (field.Kind == ParameterKind.Combo && field.Options.Count != 0)
+            {
+                choice = new ComboBox
+                {
+                    ItemsSource = field.Options, MinWidth = 0, IsEnabled = !view.Locked,
+                    HorizontalAlignment = HorizontalAlignment.Stretch, Tag = field.Id
+                };
+                if (int.TryParse(field.Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int index) &&
+                    index >= 0 && index < field.Options.Count) choice.SelectedIndex = index;
+                editor = choice;
+                focusTarget = choice;
+            }
+            else if (field.Kind == ParameterKind.Color && wheelIds.Contains(field.Id))
+            {
+                wheel = new ColorWheelControl(ColorValue(field.Value, new(.5, .5, .5, 1)))
+                {
+                    IsEnabled = !view.Locked, HorizontalAlignment = HorizontalAlignment.Left, Tag = field.Id
+                };
+                hint = $"{label} · {Labels.Translate("avalonia.DoubleClickToReset",
+                    Labels.Chinese ? "双击重置" : "Double-click to reset")}";
+                editor = wheel;
+                focusTarget = wheel;
+            }
+            else if (field.Kind == ParameterKind.Color)
             {
                 picker = new ParameterColorPicker(ColorValue(field.Value, new(0, 0, 0, 1)))
                 {
-                    IsEnabled = !view.Locked
+                    IsEnabled = !view.Locked, HorizontalAlignment = HorizontalAlignment.Left, Tag = field.Id
                 };
-                typed = picker;
+                editor = picker;
+                focusTarget = picker.SwatchButton;
             }
-            else if (field.Kind == ParameterKind.Boolean) typed = check;
-            else if (field.Kind == ParameterKind.Combo && field.Options.Count > 0) typed = choice;
+            else
+            {
+                box = new TextBox
+                {
+                    Text = field.Value, MinWidth = 0, Tag = field.Id, IsEnabled = !view.Locked,
+                    HorizontalAlignment = HorizontalAlignment.Stretch
+                };
+                editor = box;
+                focusTarget = box;
+            }
 
             string current = field.Value;
-            string Value() => current;
             string committed = field.Value;
             bool syncing = false, gesturing = false, writing = false;
+            string Value() => current;
+
             void SyncVisual(string text)
             {
-                if (field.Kind == ParameterKind.Boolean) check.IsChecked = text == "1";
-                if (field.Kind == ParameterKind.Combo && int.TryParse(text, out int selected) &&
-                    selected >= 0 && selected < field.Options.Count) choice.SelectedIndex = selected;
+                if (check != null) check.IsChecked = text == "1";
+                if (choice != null && int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture,
+                        out int selected) && selected >= 0 && selected < field.Options.Count)
+                    choice.SelectedIndex = selected;
                 if (slider != null && TryNumber(text, out double number))
                     slider.Value = Math.Clamp(number, slider.Minimum, slider.Maximum);
                 if (picker != null && InspectorColorMath.TryParseColor(text, out var picked))
@@ -142,17 +200,25 @@ internal sealed partial class Workspace
                 if (wheel != null && InspectorColorMath.TryParseColor(text, out var turned))
                     wheel.Value = InspectorColorMath.Clamp(turned);
             }
+
             void SetText(string text)
             {
                 current = text;
                 syncing = true;
                 try
                 {
-                    box.Text = numeric && !box.IsFocused ? PassiveNumber(text) : text;
+                    if (box != null) box.Text = numeric && !box.IsFocused ? PassiveNumber(text) : text;
+                    if (components != null)
+                    {
+                        string[] values = SplitComponents(text, components.Length);
+                        Array.Copy(values, components, components.Length);
+                        for (int i = 0; i < componentBoxes.Count; i++) componentBoxes[i].Text = components[i];
+                    }
                     SyncVisual(text);
                 }
                 finally { syncing = false; }
             }
+
             void Commit()
             {
                 string text = Value();
@@ -168,6 +234,7 @@ internal sealed partial class Workspace
                 }
                 finally { writing = false; }
             }
+
             void BeginGesture()
             {
                 if (syncing || gesturing || view.Locked || field.Keys.Count != 0) return;
@@ -179,6 +246,7 @@ internal sealed partial class Workspace
                     gesturing = true;
                 });
             }
+
             void ValueChanged()
             {
                 if (!gesturing) { Commit(); return; }
@@ -192,12 +260,14 @@ internal sealed partial class Workspace
                     catch { EndGesture(false); throw; }
                 });
             }
+
             void EndGesture(bool commit)
             {
                 if (!gesturing) return;
                 gesturing = false;
                 Try(() => Finish(commit));
             }
+
             void Finish(bool commit)
             {
                 try { document.EndParameterGesture(commit); }
@@ -219,52 +289,80 @@ internal sealed partial class Workspace
                     sequenceViewer.Redraw();
                 }
             }
+
             void SetColor(RgbaColor color)
             {
                 if (syncing || view.Locked) return;
                 SetText(InspectorColorMath.FormatColor(color));
                 ValueChanged();
             }
-            // Capture the exact edit synchronously. A deferred TextChanged would also
-            // fire after formatting and replace the stored value with the rounded label.
-            box.TextChanging += (_, _) =>
+
+            void WireTextEditor(TextBox edit, bool numericEdit, int component)
             {
-                if (syncing) return;
-                current = box.Text ?? "";
-                syncing = true;
-                try { SyncVisual(current); }
-                finally { syncing = false; }
-            };
-            box.GotFocus += (_, _) =>
+                // Capture the exact edit synchronously. A deferred TextChanged would also
+                // fire after formatting and replace the stored value with the rounded label.
+                edit.TextChanging += (_, _) =>
+                {
+                    if (syncing) return;
+                    if (component >= 0)
+                    {
+                        components![component] = edit.Text ?? "";
+                        current = string.Join(" ", components);
+                        return;
+                    }
+                    current = edit.Text ?? "";
+                    syncing = true;
+                    try { SyncVisual(current); }
+                    finally { syncing = false; }
+                };
+                edit.GotFocus += (_, _) =>
+                {
+                    if (!numericEdit || syncing) return;
+                    syncing = true;
+                    try { edit.Text = current; }
+                    finally { syncing = false; }
+                };
+                edit.KeyDown += (_, e) =>
+                {
+                    if (e.Key == Key.Enter)
+                    {
+                        Commit();
+                        e.Handled = true;
+                    }
+                    else if (e.Key == Key.Escape)
+                    {
+                        SetText(committed);
+                        e.Handled = true;
+                    }
+                };
+                edit.LostFocus += (_, _) =>
+                {
+                    Commit();
+                    if (numericEdit) SetText(current);
+                };
+            }
+
+            if (box != null) WireTextEditor(box, numeric, -1);
+            for (int i = 0; i < componentBoxes.Count; i++) WireTextEditor(componentBoxes[i], false, i);
+
+            if (check != null)
             {
-                if (!numeric || syncing) return;
-                syncing = true;
-                try { box.Text = current; }
-                finally { syncing = false; }
-            };
-            box.KeyDown += (_, e) =>
+                check.IsCheckedChanged += (_, _) =>
+                {
+                    if (syncing || view.Locked) return;
+                    SetText(check.IsChecked == true ? "1" : "0");
+                    Commit();
+                };
+            }
+            if (choice != null)
             {
-                if (e.Key != Key.Enter) return;
-                Commit();
-                e.Handled = true;
-            };
-            box.LostFocus += (_, _) =>
-            {
-                Commit();
-                if (numeric) SetText(current);
-            };
-            check.IsCheckedChanged += (_, _) =>
-            {
-                if (syncing || view.Locked) return;
-                SetText(check.IsChecked == true ? "1" : "0");
-                Commit();
-            };
-            choice.SelectionChanged += (_, _) =>
-            {
-                if (syncing || view.Locked || choice.SelectedIndex < 0) return;
-                SetText(choice.SelectedIndex.ToString(CultureInfo.InvariantCulture));
-                Commit();
-            };
+                choice.SelectionChanged += (_, _) =>
+                {
+                    if (syncing || view.Locked || choice.SelectedIndex < 0) return;
+                    SetText(choice.SelectedIndex.ToString(CultureInfo.InvariantCulture));
+                    Commit();
+                };
+            }
             if (slider != null)
             {
                 IPointer? pointer = null;
@@ -320,40 +418,59 @@ internal sealed partial class Workspace
                 wheel.GestureEnded += EndGesture;
             }
 
-            AutomationProperties.SetName(box, label);
-            ToolTip.SetTip(box, hint);
-            if (typed != null) AutomationProperties.SetName(typed, label);
-            if (picker != null) AutomationProperties.SetName(picker.SwatchButton, $"{label} color picker");
-            parameterTargets.TryAdd(node.Id, box);
+            // Vector inputs carry their own axis names, including the first focus target.
+            if (components == null)
+            {
+                AutomationProperties.SetName(focusTarget, label);
+                ToolTip.SetTip(focusTarget, hint);
+            }
             if (slider != null)
             {
-                var numericRow = new Grid { ColumnDefinitions = new("*,Auto"), MinHeight = 32 };
-                slider.Margin = new Thickness(0, 0, 8, 0);
-                Grid.SetColumn(box, 1);
-                numericRow.Children.Add(slider);
-                numericRow.Children.Add(box);
-                group.Children.Add(new StackPanel
-                {
-                    Spacing = 4,
-                    Children =
-                    {
-                        new TextBlock { Text = label, TextWrapping = TextWrapping.Wrap },
-                        numericRow
-                    }
-                });
+                AutomationProperties.SetName(slider, label);
+                ToolTip.SetTip(slider, hint);
             }
-            else
+            if (picker != null)
             {
-                var editor = new StackPanel { Spacing = 5 };
-                if (typed != null) editor.Children.Add(typed);
-                editor.Children.Add(box);
-                group.Children.Add(Field(label, editor));
+                string pickerName = Labels.Translate("parameter.color_picker",
+                    Labels.Chinese ? $"{label} 颜色选择器" : $"{label} color picker");
+                AutomationProperties.SetName(picker.SwatchButton, pickerName);
             }
+            parameterTargets.TryAdd(node.Id, focusTarget);
+
+            var editorColumn = new StackPanel
+            {
+                Spacing = 4, MinWidth = 0, HorizontalAlignment = HorizontalAlignment.Stretch
+            };
+            editorColumn.Children.Add(editor);
+            var caption = new TextBlock
+            {
+                Text = label, Width = 100, TextWrapping = TextWrapping.Wrap,
+                TextAlignment = TextAlignment.Left, HorizontalAlignment = HorizontalAlignment.Left,
+                VerticalAlignment = VerticalAlignment.Top
+            };
+            var row = new Grid
+            {
+                ColumnDefinitions = new("100,*"), ColumnSpacing = 8, MinWidth = 0,
+                HorizontalAlignment = HorizontalAlignment.Stretch
+            };
+            Grid.SetColumn(editorColumn, 1);
+            row.Children.Add(caption);
+            row.Children.Add(editorColumn);
+            group.Children.Add(row);
+
             if (!field.Animatable) continue;
             AddKeys(field.Keys, view.Locked, Labels.MediaTime, key => SetText(key.Value),
                 (time, mode) => Change(() => document.SetParameter(view, node.Id, field, Value(), time, mode)),
-                time => Change(() => document.RemoveKey(view, node.Id, field, time)), group, collapseEmpty: true);
+                time => Change(() => document.RemoveKey(view, node.Id, field, time)), editorColumn, collapseEmpty: true);
         }
+    }
+
+    private static string[] SplitComponents(string text, int count)
+    {
+        string[] source = text.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        string[] result = new string[count];
+        for (int i = 0; i < count; i++) result[i] = i < source.Length ? source[i] : "0";
+        return result;
     }
 
     private static bool TryNumber(string text, out double value) =>

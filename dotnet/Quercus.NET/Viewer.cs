@@ -44,12 +44,24 @@ public sealed unsafe partial class EditorSession
     public Task<DisplayFrame> RenderAsync(ulong viewer, Rational time, int width, int height,
         CancellationToken cancel = default) => RenderAsync(viewer, null, time, width, height, cancel);
 
+    /// <summary>Render into a tightly packed caller-owned buffer. The caller must
+    /// give the worker exclusive access through completion, and must not reuse
+    /// the buffer while any consumer retains the returned frame.</summary>
+    public Task<DisplayFrame> RenderIntoAsync(ulong viewer, Rational time, int width, int height,
+        float[] destination, CancellationToken cancel = default)
+    {
+        ArgumentNullException.ThrowIfNull(destination);
+        if (width <= 0 || height <= 0 || (long)width * height != destination.LongLength / 4 ||
+            destination.Length % 4 != 0) throw new ArgumentException("Invalid RGBA buffer", nameof(destination));
+        return RenderAsync(viewer, null, time, width, height, cancel, destination: destination);
+    }
+
     public Task<DisplayFrame> RenderAngleAsync(Multicam camera, Angle angle, Rational time,
         int width, int height, CancellationToken cancel = default, bool forcePq = false) =>
         RenderAsync(camera.SourceSequence, angle.Track, time, width, height, cancel, forcePq: forcePq);
 
     private Task<DisplayFrame> RenderAsync(ulong viewer, ulong? track, Rational time, int width, int height,
-        CancellationToken cancel, bool thumbnail = false, bool forcePq = false)
+        CancellationToken cancel, bool thumbnail = false, bool forcePq = false, float[]? destination = null)
     {
         CheckAccess();
         if (Native.node_id_is_valid(viewer) == 0 || time.Denominator <= 0 || time.Numerator < 0)
@@ -83,7 +95,7 @@ public sealed unsafe partial class EditorSession
                     bool pq = false;
                     // The native success contract initializes all RGBA components. Failed or
                     // cancelled frames never leave this method. Skip a full-frame zero fill.
-                    var pixels = GC.AllocateUninitializedArray<float>(checked(width * height * 4));
+                    var pixels = destination ?? GC.AllocateUninitializedArray<float>(checked(width * height * 4));
                     fixed (float* data = pixels)
                     {
                         var render = new OpenFxRender.Scope(OpenFxEnabled);

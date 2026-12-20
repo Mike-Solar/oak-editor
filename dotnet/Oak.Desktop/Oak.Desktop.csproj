@@ -11,6 +11,7 @@
     <NuGetLockFilePath Condition="'$(RuntimeIdentifier)' == 'win-x64' Or '$(RuntimeIdentifier)' == 'osx-arm64'">packages.$(RuntimeIdentifier).lock.json</NuGetLockFilePath>
   </PropertyGroup>
   <ItemGroup>
+    <EmbeddedResource Include="../../assets/app-icon.png" LogicalName="Oak.Manager.Icon" />
     <ProjectReference Include="../Oak.Application/Oak.Application.csproj" />
     <PackageReference Include="Avalonia.Skia" Version="12.2.2" />
     <PackageReference Include="Avalonia.Themes.Fluent" Version="12.2.2" />

@@ -2,6 +2,7 @@ using Oak.Application;
 using Quercus;
 using System.Runtime.InteropServices;
 
+if (args is ["--bench-preview", var clipPath]) { PreviewBenchmark.Run(clipPath); return; }
 if (args is ["--icc-adobe", var adobe]) { DisplayChecks.Run(adobe); return; }
 if (args is ["--rust-mix-parity", var mixFolder]) { RustParity.Run(mixFolder, true); return; }
 if (args is ["--rust-parity", var parityFolder]) { RustParity.Run(parityFolder); return; }
@@ -167,6 +168,12 @@ try
     if (FrameTime.Count(item.Length, item.Rate) != 3) throw new Exception("Missing MKV duration");
     if (item.Width != 64 || item.Height != 32 || item.Id != media) throw new Exception("Viewer media");
     var firstSource = session.RenderAsync(media, new(0, 1), 64, 32).GetAwaiter().GetResult();
+    var scratch = new float[64 * 32 * 4];
+    var direct = session.RenderIntoAsync(media, new(0, 1), 64, 32, scratch).GetAwaiter().GetResult();
+    if (!direct.Pixels.Equals(new ReadOnlyMemory<float>(scratch)) || !scratch.AsSpan().SequenceEqual(firstSource.Pixels.Span))
+        throw new Exception("Direct preview buffer mismatch");
+    Expect<ArgumentException>(() => session.RenderIntoAsync(media, new(0, 1), 64, 32, new float[3]));
+    Expect<OperationCanceledException>(() => session.RenderIntoAsync(media, new(0, 1), 64, 32, scratch, new(true)));
     var second = session.RenderAsync(media, new(1, 30), 64, 32).GetAwaiter().GetResult();
     Console.WriteLine($"Viewer samples {firstSource.Pixels.Span[0]} {second.Pixels.Span[0]} PQ={firstSource.IsPq}");
     if (!firstSource.IsPq || Math.Round(firstSource.Pixels.Span[0] * 1023) != 80 ||

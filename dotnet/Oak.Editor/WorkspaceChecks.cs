@@ -1281,7 +1281,7 @@ internal sealed partial class Workspace
         restored.SwitchProject(false);
         var manager = (Workspace)desktop.MainWindow!;
         if (!restored.windowClosed || manager.document != null || manager.windowClosed) throw new Exception("Close project");
-        if (manager.recoveries.Children.OfType<Button>().Any(b => b.Content?.ToString()?.Contains(checkpoint) == true))
+        if (manager.recoveries.Children.OfType<Button>().Any(b => Equals(b.Tag, checkpoint)))
             throw new Exception("Stale recovery entry");
         var fresh = Path.Combine(Path.GetDirectoryName(path)!, "startup.db");
         EditorSession.CreateEmptyLibrary(fresh);
@@ -2228,6 +2228,50 @@ internal sealed partial class Workspace
         UpdateLayout();
         if (!effectStack.GetVisualDescendants().OfType<TextBox>().Any(b => Equals(b.Tag, "font_size_in")))
             throw new Exception("No text style controls");
+        {
+            TextBox Component(string tag) =>
+                effectStack.GetVisualDescendants().OfType<TextBox>().Single(b => Equals(b.Tag, tag));
+            string TitleField(string name)
+            {
+                var view = document.Graph(id, block.Id);
+                var title = document.Title(view) ?? throw new Exception("Missing title");
+                return document.Parameters(view, title.Node).Single(f => f.Id == name).Value;
+            }
+
+            var x = Component("pos_in:0");
+            var y = Component("pos_in:1");
+            var width = Component("size_in:0");
+            var height = Component("size_in:1");
+            string initialPosition = TitleField("pos_in"), initialSize = TitleField("size_in");
+            string originalY = y.Text!;
+            if ($"{x.Text} {y.Text}" != initialPosition || $"{width.Text} {height.Text}" != initialSize)
+                throw new Exception($"Title component mismatch: {x.Text} {y.Text} / {width.Text} {height.Text} vs {initialPosition} / {initialSize}");
+            var inputs = effectStack.GetVisualDescendants().OfType<Control>().ToArray();
+            var toggle = inputs.OfType<CheckBox>().Single(b => Equals(b.Tag, "outline_enabled_in"));
+            var color = inputs.OfType<ParameterColorPicker>().Single(b => Equals(b.Tag, "outline_color_in"));
+            if (inputs.OfType<TextBox>().Any(b =>
+                    b.Tag is "pos_in" or "size_in" or "outline_enabled_in" or "outline_color_in"))
+                throw new Exception("Duplicate raw title control");
+
+            double Left(Control control) => control.TranslatePoint(default, effectStack)!.Value.X;
+            if (Left(x) <= 0 || Math.Abs(Left(x) - Left(width)) > 1 || Math.Abs(Left(y) - Left(height)) > 1 ||
+                Math.Abs(Left(x) - Left(toggle)) > 1 || Math.Abs(Left(x) - Left(color)) > 1)
+                throw new Exception("Title component inputs are not aligned");
+            x.Text = "-3.25";
+            SendKey(x, Key.Enter, KeyModifiers.None);
+            UpdateLayout();
+            if (TitleField("pos_in") != $"-3.25 {originalY}") throw new Exception("Position X edit");
+            y = Component("pos_in:1");
+            y.Text = "12.5";
+            SendKey(y, Key.Enter, KeyModifiers.None);
+            if (TitleField("pos_in") != "-3.25 12.5") throw new Exception("Position Y edit changed X");
+            Click(undo);
+            if (TitleField("pos_in") != $"-3.25 {originalY}") throw new Exception("Undo position Y");
+            Click(undo);
+            UpdateLayout();
+            if (TitleField("pos_in") != initialPosition) throw new Exception("Undo position X");
+            Console.WriteLine("INSPECTOR_COMPONENTS_OK");
+        }
         var clipButton = timeline.GetVisualDescendants().OfType<Button>().Single(b =>
             b.Parent is Canvas && b.Content is TextBlock && b.Width > 100);
         using var pointer = new Pointer(4, PointerType.Mouse, true);
@@ -2784,9 +2828,17 @@ internal sealed partial class Workspace
             RowMenu(5);
             await (opening ?? throw new Exception("Details not requested"));
             var details = (Button)projects.Children[library.Projects.ToList().FindIndex(p => p.Uuid == rowId) + 1];
-            if (details.Content is not string text || !text.StartsWith("Snapshot", StringComparison.Ordinal) ||
+            var item = projectRows.Single(row => row.Button == details);
+            if (item.Summary is not string text || !item.Name.StartsWith("Snapshot", StringComparison.Ordinal) ||
                 !text.Contains("00:00:00") || !text.Contains(Labels.Translate("manager.col.tracks", "Tracks")))
                 throw new Exception($"Missing project stats {status.Text}");
+            UpdateLayout();
+            if (projectRows.Any(row => row.Button.GetVisualDescendants().OfType<TextBlock>()
+                .Any(t => t.Text?.Contains(row.Uuid) == true) || ToolTip.GetTip(row.Button)?.ToString()?.Contains(row.Uuid) == true))
+                throw new Exception("Project UUID shown");
+            if (item.Modified == null || !item.Button.GetVisualDescendants().OfType<TextBlock>()
+                .Any(t => t.Text == DateTimeOffset.FromUnixTimeSeconds(item.Modified.Value).ToLocalTime().ToString("yyyy-MM-dd  HH:mm")))
+                throw new Exception("Missing modification time");
             // Exercise visible actions after a reorder and a filter. The
             // snapshot index no longer coincides with the visual row.
             static void PressHub(Button b) => b.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
@@ -2896,7 +2948,7 @@ internal sealed partial class Workspace
         }
         await RestoreLibrary();
         if (projects.Children.Count != 2 || projects.Children[1] is not Button button ||
-            button.Content is not string label || !label.StartsWith("项目 🎬", StringComparison.Ordinal))
+            AutomationProperties.GetName(button) is not string label || !label.StartsWith("项目 🎬", StringComparison.Ordinal))
             throw new Exception("Library entry missing");
         ((MenuItem)button.ContextMenu!.Items[4]!).RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(MenuItem.ClickEvent));
         await (opening ?? throw new Exception("Independent copy did not start loading"));
@@ -3324,8 +3376,7 @@ internal sealed partial class Workspace
         if (targetLibrary is not { Remote: true } target) throw new Exception("Cannot list PostgreSQL library " + status.Text);
         string title = $"测试 🎬 {Guid.NewGuid():N}";
         await WriteLibrary(target.Path, "new", title);
-        var button = projects.Children.OfType<Button>().SingleOrDefault(b => b.Content is string text &&
-            text.StartsWith(title, StringComparison.Ordinal)) ?? throw new Exception("Missing PostgreSQL row " + status.Text);
+        var button = projects.Children.OfType<Button>().SingleOrDefault(b => AutomationProperties.GetName(b) == title) ?? throw new Exception("Missing PostgreSQL row " + status.Text);
         async Task InvokeRow(int index)
         {
             ((MenuItem)button.ContextMenu!.Items[index]!).RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(MenuItem.ClickEvent));
@@ -3337,14 +3388,14 @@ internal sealed partial class Workspace
         var remove = confirm.GetVisualDescendants().OfType<Button>().Single(b => !b.IsCancel);
         remove.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
         await opening!;
-        if (projects.Children.OfType<Button>().Any(b => b.Content is string name && name.StartsWith(title, StringComparison.Ordinal))
+        if (projects.Children.OfType<Button>().Any(b => AutomationProperties.GetName(b) == title)
             || !Directory.EnumerateFiles(Path.Combine(WorkspaceState, "library-backups"), "*.ove").Any())
             throw new Exception("Confirmed deletion did not back up and refresh");
         await WriteLibrary(target.Path, "new", title);
-        button = projects.Children.OfType<Button>().Single(b => b.Content is string text && text.StartsWith(title, StringComparison.Ordinal));
+        button = projects.Children.OfType<Button>().Single(b => AutomationProperties.GetName(b) == title);
         await InvokeRow(5);
-        if (button.Content is not string details || !details.Contains('\n')) throw new Exception("Remote details missing");
-        string uuid = details.Split('\n')[0].Split(' ')[^1];
+        if (projectRows.Single(r => r.Button == button).Summary is not string details || !details.Contains('\n')) throw new Exception("Remote details missing");
+        string uuid = (string)button.Tag!;
         var token = await RemoteRead(target, "head", uuid, r => new LibraryRevision(uuid, r.ReadInt64(), r.ReadInt64()));
         var competitor = Guid.NewGuid();
         await LeaseRequest(target, token, competitor, "acquire");
@@ -3407,7 +3458,9 @@ internal sealed partial class Workspace
         catch (IOException) { }
         await WriteLibrary(target.Path, "delete", revision.Uuid, expected: renamed, confirmed: liveRevision);
         var backup = Directory.GetFiles(Path.Combine(WorkspaceState, "library-backups"), "*.ove")
-            .Single(f => status.Text?.Contains(f) == true);
+            .Single(f => f == lastLibraryBackup);
+        if (status.Text?.Contains(revision.Uuid) == true || status.Text?.Contains(Path.GetFileName(backup)) == true)
+            throw new Exception("Raw library identifiers shown in manager status");
         using var restored = EditorSession.RestoreOve(await File.ReadAllBytesAsync(backup));
         if (restored.VideoSequences().Count != 1) throw new Exception("Missing remote delete backup");
         Console.WriteLine("POSTGRES_LIBRARY_OK");
@@ -3424,8 +3477,8 @@ internal sealed partial class Workspace
         var original = library!.Revision(0);
         if (testClose)
         {
-            var create = projects.Children[0].GetVisualDescendants().OfType<Button>().FirstOrDefault();
-            if (create == null) { UpdateLayout(); create = projects.Children[0].GetVisualDescendants().OfType<Button>().First(); }
+            UpdateLayout();
+            var create = shellBody.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Tag, "manager-create"));
             create.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
             var prompt = OwnedWindows.Single();
             prompt.UpdateLayout();
@@ -3632,7 +3685,13 @@ internal sealed partial class Viewer
 
     internal void VerifyFpsMenu(bool sequence)
     {
-        var items = Children.OfType<Border>().Single(b => b.ContextMenu != null).ContextMenu!.Items.OfType<MenuItem>().Where(i => i.ToggleType == MenuItemToggleType.CheckBox).ToArray();
+        var screen = Children.OfType<Border>().Single(b => b.ContextMenu != null);
+        if (screen.Background is not Avalonia.Media.ISolidColorBrush matte ||
+            matte.Color != Avalonia.Media.Color.FromRgb(51, 51, 51) ||
+            screen.Padding != default || screen.BorderThickness != default ||
+            scope.Background != Avalonia.Media.Brushes.Black)
+            throw new Exception("Viewer surround must be neutral and preserve the viewport");
+        var items = screen.ContextMenu!.Items.OfType<MenuItem>().Where(i => i.ToggleType == MenuItemToggleType.CheckBox).ToArray();
         if (!sequence && items.Length == 0) return;
         if (!sequence || items.Length != 1 || fpsDisplay.IsVisible) throw new Exception("Unexpected FPS menu");
         foreach (bool enabled in new[] { true, false })

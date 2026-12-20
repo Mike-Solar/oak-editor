@@ -71,7 +71,7 @@ internal sealed partial class Viewer
         previous?.Dispose();
     }
 
-    private async Task<DisplayFrame> Preview(ProjectDocument project, ulong id, Rational time, CancellationToken cancel)
+    private async Task<DisplayFrame> Preview(ProjectDocument project, ulong id, Rational time, CancellationToken cancel, float[]? buffer)
     {
         if (region != null && region.Revision != project.Revision) DropRegion();
         if (region is { } source && source.Read(position, cancel) is { } read)
@@ -91,7 +91,9 @@ internal sealed partial class Viewer
                 report(e.Message);
             }
         }
-        return await project.RenderAsync(id, time, width, height, cancel);
+        return buffer == null
+            ? await project.RenderAsync(id, time, width, height, cancel)
+            : await project.RenderIntoAsync(id, time, width, height, buffer, cancel);
     }
 
     internal long CacheBytes(long frames) => SequenceStorage.Bytes(frames, width, height);

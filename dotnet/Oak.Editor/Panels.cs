@@ -495,7 +495,13 @@ internal sealed partial class Workspace
         AcceptEffects(captions, captionsOnly: true);
         right = new Panels((Labels.Inspector, inspectorScroll), (Labels.History, ListPanel(historyPanel)),
             (Labels.Captions, captions), (Labels.Ai, BuildAssistant()), (Labels.Properties, ListPanel(properties)));
-        var top = new Grid { ColumnDefinitions = new("22*,51*,27*"), ColumnSpacing = 4 };
+        // Colour the existing gaps so even two edge-to-edge black frames
+        // have distinct panel boundaries, without shrinking either viewport.
+        var top = new Grid
+        {
+            ColumnDefinitions = new("22*,51*,27*"), ColumnSpacing = 4,
+            Background = Brush.Parse("#545454")
+        };
         Grid.SetColumn(monitors, 1);
         Grid.SetColumn(right, 2);
         top.Children.Add(left);

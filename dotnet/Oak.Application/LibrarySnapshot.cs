@@ -10,6 +10,7 @@ public sealed partial class LibrarySnapshot : IDisposable
     private readonly string copy;
     private bool disposed, listed;
     public IReadOnlyList<LibraryEntry> Projects { get; }
+    public IReadOnlyList<long?> Modified { get; }
 
     private LibrarySnapshot(string path, CancellationToken cancel, IProgress<int>? remainingPages)
     {
@@ -23,7 +24,16 @@ public sealed partial class LibrarySnapshot : IDisposable
             Backup(absolute, copy, cancel, remainingPages);
             cancel.ThrowIfCancellationRequested();
             listed = true;
-            Projects = EditorSession.ListLibraryCopy(copy, cancel);
+            var rows = EditorSession.ListLibraryRows(copy, cancel);
+            var projects = new List<LibraryEntry>(rows.Count);
+            var modified = new List<long?>(rows.Count);
+            foreach (var row in rows)
+            {
+                projects.Add(row.Entry);
+                modified.Add(row.Modified);
+            }
+            Projects = projects.AsReadOnly();
+            Modified = modified.AsReadOnly();
         }
         catch
         {

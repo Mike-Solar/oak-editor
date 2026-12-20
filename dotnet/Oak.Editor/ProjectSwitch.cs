@@ -12,8 +12,35 @@ internal sealed partial class Workspace
     private void RefreshRecoveries() => Try(() =>
     {
         recoveries.Children.Clear();
+        string FormatSize(long bytes)
+        {
+            string[] units = ["B", "KiB", "MiB", "GiB"];
+            double value = bytes;
+            var unit = 0;
+            while (value >= 1024 && unit < units.Length - 1) { value /= 1024; unit++; }
+            return $"{value.ToString(unit == 0 ? "0" : "0.#")} {units[unit]}";
+        }
+        var items = new List<(Guid Id, DateTime Modified, long Size)>();
         foreach (var id in RecoveryJournal.Find(recovery))
-            recoveries.Children.Add(ActionButton($"{Labels.Recover}   {id:N}", () => Begin(RecoveryJournal.Recover(recovery, id))));
+        {
+            try
+            {
+                var info = new FileInfo(Path.Combine(recovery, $"oak-recovery-{id:N}.ove"));
+                if (info.Exists) items.Add((id, info.LastWriteTimeUtc, info.Length));
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+        }
+        foreach (var (id, modified, size) in items.OrderByDescending(item => item.Modified).ThenByDescending(item => item.Id))
+        {
+            var when = modified.ToLocalTime().ToString(Local("yyyy-MM-dd HH:mm", "MMM d, yyyy HH:mm"));
+            var button = ActionButton($"{when}   {FormatSize(size)}",
+                () => Begin(RecoveryJournal.Recover(recovery, id)));
+            ToolTip.SetTip(button, $"{Labels.Recover} · {when}");
+            button.Tag = id.ToString("N");
+            button.FontSize = 11;
+            recoveries.Children.Add(button);
+        }
+        recoverySection.IsVisible = items.Count != 0;
     });
 
     private string? openedOve;

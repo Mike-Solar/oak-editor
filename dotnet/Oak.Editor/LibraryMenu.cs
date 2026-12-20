@@ -47,7 +47,7 @@ internal sealed partial class Workspace
                     Children = {
                         new TextBlock { TextWrapping = TextWrapping.Wrap, Text = Label("delete.confirm",
                             "Delete “{name}” from the library? This cannot be undone.").Replace("{name}", entry.Name) },
-                        new TextBlock { TextWrapping = TextWrapping.Wrap, Text = target.Path + "\n" + entry.Uuid },
+                        new TextBlock { TextWrapping = TextWrapping.Wrap, Text = SafeLibraryDisplay(target.Path) },
                         Row(cancel, remove) } } }
             };
             cancel.Click += (_, _) => prompt.Close();
@@ -97,14 +97,15 @@ internal sealed partial class Workspace
                 : await RemoteRead(target, "details", row.Uuid, r =>
                     new LibraryDetails(r.ReadInt64(), r.ReadInt64(), r.ReadInt32(), r.ReadInt32(), r.ReadInt32()));
             string Column(string key, string fallback) => Labels.Translate("manager.col." + key, fallback);
-            var modified = info.ModifiedSeconds is >= 0 and <= 253402300799
-                ? DateTimeOffset.FromUnixTimeSeconds(info.ModifiedSeconds).ToLocalTime().ToString("g") : "—";
             long seconds = Math.Max(0, info.DurationMilliseconds) / 1000;
             string duration = $"{seconds / 3600:D2}:{seconds / 60 % 60:D2}:{seconds % 60:D2}";
-            button.Content = $"{row.Name}    {row.Uuid}\n" +
-                $"{Column("modified", "Modified")}  {modified}    {Column("duration", "Duration")}  {duration}\n" +
+            var summary =
+                $"{Column("duration", "Duration")}  {duration}\n" +
                 $"{Column("tracks", "Tracks")}  {info.Tracks}    {Column("clips", "Clips")}  {info.Clips}    " +
                 $"{Column("footage", "Footage")}  {info.Footage}";
+            var item = projectRows.Single(r => r.Button == button);
+            item.Summary = summary;
+            RenderProject(item);
             status.Text = previous;
         }
         catch (Exception error) { status.Text = error.Message; }

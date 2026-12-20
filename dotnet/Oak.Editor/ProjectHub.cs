@@ -10,14 +10,16 @@ using Quercus;
 
 internal sealed partial class Workspace
 {
-    private sealed record ProjectHubRow(Button Button, string Name, string Uuid);
+    private sealed record ProjectHubRow(Button Button, string Name, string Uuid, long? Modified)
+    {
+        internal string? Summary { get; set; }
+    }
 
     private const int DuplicateProjectAction = 0;
     private const int RenameProjectAction = 1;
     private const int DeleteProjectAction = 3;
     private readonly List<ProjectHubRow> projectRows = [];
     private readonly List<ProjectHubRow> visibleProjectRows = [];
-    private readonly List<Control> projectAccessories = [];
     private Control? projectHeader;
     private ProjectHubRow? selectedProject;
     private Control projectHub = null!;
@@ -48,28 +50,27 @@ internal sealed partial class Workspace
 
     private void BuildProjectHub()
     {
-        string title = ManagerText("title", Local("项目管理器", "Project manager"));
-        string search = ManagerText("search", Local("搜索项目名称或 UUID", "Search project name or UUID"));
+        string search = ManagerText("search", Local("搜索项目名称", "Search projects"));
         string sort = ManagerText("sort", Local("排序", "Sort"));
         activeLibrary = new TextBlock
         {
-            TextWrapping = TextWrapping.Wrap,
+            TextWrapping = TextWrapping.NoWrap,
             TextTrimming = TextTrimming.CharacterEllipsis,
             VerticalAlignment = VerticalAlignment.Center,
-            Foreground = Brushes.Silver
+            Foreground = HubMuted
         };
         projectSelection = new TextBlock { TextWrapping = TextWrapping.Wrap };
         projectCount = new TextBlock
         {
-            Foreground = Brushes.Silver,
+            Foreground = HubMuted,
             TextWrapping = TextWrapping.Wrap,
             Margin = new Thickness(12, 0, 0, 0)
         };
-        projectSearch = new TextBox { Tag = "project-search", Width = 250, PlaceholderText = search };
+        projectSearch = new TextBox { Tag = "project-search", MinWidth = 100, Width = 260, HorizontalAlignment = HorizontalAlignment.Right, PlaceholderText = search };
         projectSort = new ComboBox
         {
             Tag = "project-sort",
-            MinWidth = 170,
+            Width = 146,
             ItemsSource = new[]
             {
                 ManagerText("sort.recent", Local("最近修改", "Recently modified")),
@@ -95,47 +96,17 @@ internal sealed partial class Workspace
         ToolTip.SetTip(projectRename, Local("F2 重命名", "F2 to rename"));
         ToolTip.SetTip(projectDelete, Local("Delete 删除，需确认", "Delete to remove after confirmation"));
 
-        var tools = new WrapPanel
-        {
-            Children =
-            {
-                projectSearch,
-                new TextBlock { Text = sort, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 4, 0) },
-                projectSort, projectListMode, projectGridMode
-            }
-        };
-        var actions = new WrapPanel { Children = { projectOpen, projectRename, projectDuplicate, projectDelete } };
-        var headerTitle = new TextBlock
-        {
-            Text = title,
-            FontSize = 16,
-            FontWeight = FontWeight.SemiBold,
-            VerticalAlignment = VerticalAlignment.Center
-        };
-        var header = new Grid
-        {
-            ColumnDefinitions = new ColumnDefinitions("Auto,*"),
-            ColumnSpacing = 10,
-            Children = { headerTitle, activeLibrary }
-        };
-        Grid.SetColumn(activeLibrary, 1);
-        var summary = new WrapPanel { Children = { projectSelection, projectCount } };
-        var content = new StackPanel
-        {
-            Spacing = 6,
-            Children =
-            {
-                header, tools, actions, summary
-            }
-        };
-        projectHub = new Border
-        {
-            Background = Panels.Surface,
-            CornerRadius = new CornerRadius(4),
-            Padding = new Thickness(8),
-            Child = content,
-            IsVisible = false
-        };
+        projectListMode.Content = HubIcon("M0,1 H4 V5 H0 Z M6,1 H20 V5 H6 Z M0,8 H4 V12 H0 Z M6,8 H20 V12 H6 Z M0,15 H4 V19 H0 Z M6,15 H20 V19 H6 Z");
+        projectGridMode.Content = HubIcon("M0,0 H8 V8 H0 Z M11,0 H19 V8 H11 Z M0,11 H8 V19 H0 Z M11,11 H19 V19 H11 Z");
+        ToolTip.SetTip(projectListMode, Local("列表视图", "List view"));
+        ToolTip.SetTip(projectGridMode, Local("网格视图", "Grid view"));
+        ToolTip.SetTip(projectSort, sort);
+        projectCount.VerticalAlignment = VerticalAlignment.Center;
+        projectCount.Margin = default;
+        projectCount.TextWrapping = TextWrapping.NoWrap;
+        projectCount.TextTrimming = TextTrimming.CharacterEllipsis;
+        projectHub = HubLineup("*,Auto,Auto,Auto,Auto", projectCount, projectSearch, projectSort, projectListMode, projectGridMode);
+        projectHub.IsVisible = false;
         projectSearch.TextChanged += (_, _) => Try(ApplyProjectView);
         projectSort.SelectionChanged += (_, _) => Try(ApplyProjectView);
     }
@@ -145,7 +116,10 @@ internal sealed partial class Workspace
         projectHeader = header;
         string label = Local("当前项目库", "Active library");
         string display = SafeLibraryDisplay(path);
-        activeLibrary.Text = display.Length == 0 ? label : label + ": " + display;
+        activeLibrary.Text = display.Length == 0 ? label : targetLibrary?.Remote == true ? Local("远程项目库", "Remote library") : Path.GetFileName(display);
+        ToolTip.SetTip(activeLibrary, display);
+        activeLibrary.Foreground = HubBlue;
+        managerImport.IsEnabled = true;
         projectHub.IsVisible = true;
     }
 
@@ -169,31 +143,37 @@ internal sealed partial class Workspace
         return Regex.Replace(safe, @"(?i)(://[^/@\s]+):[^@\s]+@", "$1:***@");
     }
 
-    private void AddProjectHubAccessory(Control accessory) => projectAccessories.Add(accessory);
+    private void AddProjectHubAccessory(Control accessory) => managerAccessories.Children.Add(accessory);
 
-    private void AddProjectHubRow(Button button, LibraryEntry entry)
+    private void AddProjectHubRow(Button button, LibraryEntry entry, long? modified)
     {
-        var row = new ProjectHubRow(button, entry.Name, entry.Uuid);
+        var row = new ProjectHubRow(button, entry.Name, entry.Uuid, modified);
         projectRows.Add(row);
         button.Tag = entry.Uuid;
         button.MinHeight = 36;
         button.Padding = new Thickness(10, 6);
         button.HorizontalAlignment = HorizontalAlignment.Stretch;
-        button.HorizontalContentAlignment = HorizontalAlignment.Left;
+        button.HorizontalContentAlignment = HorizontalAlignment.Stretch;
+        button.BorderThickness = new Thickness(1);
+        button.CornerRadius = new CornerRadius(5);
+        RenderProject(row);
         AutomationProperties.SetName(button, entry.Name);
-        ToolTip.SetTip(button, $"{entry.Name}\n{entry.Uuid}\n{Local("Enter 或双击打开", "Enter or double-click to open")}");
+        ToolTip.SetTip(button, $"{entry.Name}\n{Local("Enter 或双击打开", "Enter or double-click to open")}");
         button.GotFocus += (_, _) => SelectProject(row);
         // Use the system double-click threshold. Consume pointer presses
         // before Button can turn the first release into an Open command.
         button.AddHandler(PointerPressedEvent, (_, e) =>
         {
+            if (e.Source is Button nested && nested != button) return;
+            if (e.Source is Visual visual && visual != button &&
+                Avalonia.VisualTree.VisualExtensions.GetVisualAncestors(visual).TakeWhile(v => v != button).Any(v => v is Button)) return;
             SelectProject(row);
             if (!e.GetCurrentPoint(button).Properties.IsLeftButtonPressed) return;
             e.Handled = true;
             button.Focus(NavigationMethod.Pointer);
             if (e.ClickCount == 2) Try(() => OpenProject(row));
         }, RoutingStrategies.Tunnel);
-        button.AddHandler(KeyDownEvent, (_, e) => Try(() => ProjectRowKeyDown(row, e)), RoutingStrategies.Tunnel);
+        button.AddHandler(KeyDownEvent, (_, e) => { if (e.Source == button) Try(() => ProjectRowKeyDown(row, e)); }, RoutingStrategies.Tunnel);
     }
 
     private void CompleteProjectHub() => ApplyProjectView();
@@ -202,20 +182,26 @@ internal sealed partial class Workspace
     {
         projectRows.Clear();
         visibleProjectRows.Clear();
-        projectAccessories.Clear();
+        managerAccessories.Children.Clear();
+        managerImport.IsEnabled = false;
         selectedProject = null;
         projectHeader = null;
         projects.Children.Clear();
         projects.LeadingRows = 1;
         projectHub.IsVisible = false;
         activeLibrary.Text = "";
+        ToolTip.SetTip(activeLibrary, null);
+        managerEmpty.IsVisible = true;
+        managerEmpty.Text = Local("打开项目库或新建项目", "Open a library or create a project");
         projectCount.Text = "";
         UpdateProjectSelection();
     }
 
     private void SetProjectLayout(bool grid)
     {
+        if (projectGridLayout == grid) return;
         projectGridLayout = grid;
+        foreach (var row in projectRows) RenderProject(row);
         ApplyProjectView();
     }
 
@@ -238,20 +224,19 @@ internal sealed partial class Workspace
         visibleProjectRows.AddRange(rows);
 
         projects.Children.Clear();
-        projects.LeadingRows = 1 + projectAccessories.Count;
+        projects.LeadingRows = 1;
+        columnLabels.IsVisible = !projectGridLayout;
+        managerEmpty.IsVisible = visibleProjectRows.Count == 0;
+        managerEmpty.Text = query.Length == 0 ? Local("项目库为空", "No projects yet") : Local("没有匹配的项目", "No matching projects");
         projects.Children.Add(projectHeader);
-        foreach (var accessory in projectAccessories) projects.Children.Add(accessory);
         foreach (var row in visibleProjectRows) projects.Children.Add(row.Button);
         projects.SetGrid(projectGridLayout);
         if (selectedProject == null || !visibleProjectRows.Contains(selectedProject))
             selectedProject = visibleProjectRows.FirstOrDefault();
         UpdateProjectSelection();
 
-        projectCount.Text = Local("显示 {visible} / {total} 个项目", "{visible} of {total} projects")
-            .Replace("{visible}", visibleProjectRows.Count.ToString())
-            .Replace("{total}", projectRows.Count.ToString());
-        if (visibleProjectRows.Count == 0 && projectRows.Count != 0)
-            projectCount.Text += " · " + ManagerText("no_match", Local("没有匹配的项目", "No matching projects"));
+        projectCount.Text = query.Length == 0 ? Local($"{projectRows.Count} 个项目", $"{projectRows.Count} projects")
+            : $"{visibleProjectRows.Count} / {projectRows.Count}";
     }
 
     private void SelectProject(ProjectHubRow row)
@@ -264,7 +249,11 @@ internal sealed partial class Workspace
     private void UpdateProjectSelection()
     {
         foreach (var row in projectRows)
-            row.Button.Background = ReferenceEquals(row, selectedProject) ? Panels.Accent : Brushes.Transparent;
+        {
+            bool chosen = ReferenceEquals(row, selectedProject);
+            row.Button.Background = chosen ? HubInk("#253B55", "#DFEDFF") : HubInk("#21242B", "#F0F3F8");
+            row.Button.BorderBrush = chosen ? HubInk("#569DEB", "#2670B7") : Brushes.Transparent;
+        }
         if (selectedProject == null)
             projectSelection.Text = Local("未选择项目", "No project selected");
         else
@@ -276,8 +265,8 @@ internal sealed partial class Workspace
         }
         bool enabled = selectedProject != null && projects.Children.Contains(selectedProject.Button);
         projectOpen.IsEnabled = projectRename.IsEnabled = projectDuplicate.IsEnabled = projectDelete.IsEnabled = enabled;
-        projectListMode.Background = projectGridLayout ? Panels.Surface : Panels.Accent;
-        projectGridMode.Background = projectGridLayout ? Panels.Accent : Panels.Surface;
+        projectListMode.Background = projectGridLayout ? Brushes.Transparent : Panels.Accent;
+        projectGridMode.Background = projectGridLayout ? Panels.Accent : Brushes.Transparent;
     }
 
     private void OpenProject(ProjectHubRow? row)
@@ -349,7 +338,7 @@ internal sealed partial class Workspace
 internal sealed class ProjectHubPanel : Panel
 {
     private const double TileWidth = 220;
-    private const double TileHeight = 72;
+    private readonly List<double> lineHeights = [];
     private const double Gap = 6;
     private bool grid;
 
@@ -378,9 +367,17 @@ internal sealed class ProjectHubPanel : Panel
         if (grid)
         {
             Columns = Math.Max(1, (int)((width + Gap) / (TileWidth + Gap)));
-            foreach (var row in rows) row.Measure(new Size(TileWidth, TileHeight));
-            int lines = (rows.Length + Columns - 1) / Columns;
-            height += lines * (TileHeight + Gap);
+            // Detail strings wrap differently by locale. Size each line by
+            // its tallest tile, rather than clipping the final metadata line.
+            lineHeights.Clear();
+            double tileWidth = (width - (Columns - 1) * Gap) / Columns;
+            for (int i = 0; i < rows.Length; i++)
+            {
+                rows[i].Measure(new Size(tileWidth, double.PositiveInfinity));
+                if (i % Columns == 0) lineHeights.Add(0);
+                lineHeights[^1] = Math.Max(lineHeights[^1], rows[i].DesiredSize.Height);
+            }
+            height += lineHeights.Sum() + lineHeights.Count * Gap;
         }
         else
         {
@@ -409,12 +406,13 @@ internal sealed class ProjectHubPanel : Panel
         var rows = Children.Skip(leading).Where(child => child.IsVisible).ToArray();
         if (grid)
         {
-            Columns = Math.Max(1, (int)((width + Gap) / (TileWidth + Gap)));
+            double tileWidth = Math.Max(0, (width - (Columns - 1) * Gap) / Columns);
             for (int i = 0; i < rows.Length; i++)
             {
-                double x = i % Columns * (TileWidth + Gap);
-                double rowY = y + i / Columns * (TileHeight + Gap);
-                rows[i].Arrange(new Rect(x, rowY, TileWidth, TileHeight));
+                int column = i % Columns;
+                double lineHeight = lineHeights[i / Columns];
+                rows[i].Arrange(new Rect(column * (tileWidth + Gap), y, tileWidth, lineHeight));
+                if (column == Columns - 1) y += lineHeight + Gap;
             }
         }
         else

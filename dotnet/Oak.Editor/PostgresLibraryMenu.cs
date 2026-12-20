@@ -127,9 +127,14 @@ internal sealed partial class Workspace
         }
         else if (action == "list")
         {
-            var rows = EditorSession.ListLibraryCopy(path);
+            var rows = EditorSession.ListLibraryRows(path);
             output.Write(rows.Count);
-            foreach (var entry in rows) { output.Write(entry.Uuid); output.Write(entry.Name); }
+            foreach (var (entry, modified) in rows)
+            {
+                output.Write(entry.Uuid);
+                output.Write(entry.Name);
+                output.Write(modified ?? -1);
+            }
         }
         else
         {
@@ -151,17 +156,17 @@ internal sealed partial class Workspace
     {
         status.Text = Labels.Reading;
         var list = await RemoteRead(target, "list", "", r =>
-            Enumerable.Range(0, r.ReadInt32()).Select(_ => new LibraryEntry(r.ReadString(), r.ReadString())).ToList());
+            Enumerable.Range(0, r.ReadInt32()).Select(_ => (new LibraryEntry(r.ReadString(), r.ReadString()), r.ReadInt64())).ToList());
         ReleaseLibrary();
         if (targetLibrary != target) targetLibrary?.Dispose();
         targetLibrary = target;
         BeginProjectHub(LibraryHeader(target.Path), target.Path);
         AddProjectHubAccessory(ActionButton(Local("刷新项目库", "Refresh library"), () => opening = ConnectRemote(target)));
-        foreach (var entry in list)
+        foreach (var (entry, modified) in list)
         {
-            var button = ActionButton($"{entry.Name}    {entry.Uuid}", () => opening = OpenRemote(target, entry, true));
+            var button = ActionButton(entry.Name, () => opening = OpenRemote(target, entry, true));
             button.ContextMenu = LibraryMenu(button, target, entry);
-            AddProjectHubRow(button, entry);
+            AddProjectHubRow(button, entry, modified);
         }
         CompleteProjectHub();
         status.Text = list.Count == 0 ? Labels.Empty : string.Empty;

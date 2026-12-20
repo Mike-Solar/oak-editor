@@ -1,3 +1,4 @@
+using Quercus;
 using System.Runtime.InteropServices;
 using Avalonia;
 using Avalonia.Threading;
@@ -17,6 +18,47 @@ internal sealed partial class Viewer
 {
     private readonly WaylandSubsurfaceControl plane;
     private WaylandSubsurfaceControl CreatePlane() => new((d, s) => new Presenter(this, d, s));
+
+    // The UI owns the candidate list. The compositor can hold a frame across
+    // GetBufferSize and Draw (even when the window is being reparented).
+    // Never recycle such a frame, the UI image, or the last successful upload.
+    private readonly HashSet<Presenter> presenters = new();
+    private readonly List<float[]> candidates = new(2);
+
+    partial void ClearPlaybackBuffers() => candidates.Clear();
+    partial void ReturnPlaybackBuffer(float[] buffer)
+    {
+        if (candidates.Count < 2 && buffer.Length == (long)width * height * 4)
+            candidates.Add(buffer);
+    }
+
+    partial void RentPlaybackBuffer(ref float[]? buffer)
+    {
+        int count = checked(width * height * 4);
+        candidates.RemoveAll(array => array.Length != count);
+        lock (presenters)
+        {
+            for (int i = 0; i < candidates.Count; i++)
+            {
+                var array = candidates[i];
+                bool Uses(Picture? p) => p != null && p.Frame.Pixels.Equals(new ReadOnlyMemory<float>(array));
+                if (Uses(image) || Uses(eyedropperSnapshot) || presenters.Any(p => Uses(p.Drawing)) ||
+                    Uses(Volatile.Read(ref shown))) continue;
+                candidates.RemoveAt(i);
+                buffer = array;
+                return;
+            }
+        }
+        // A miss uses RenderAsync. It allocates on the worker after acquiring
+        // the render lock, so cancelled requests never queue large arrays.
+    }
+
+    partial void RememberPlaybackBuffer(DisplayFrame frame)
+    {
+        if (MemoryMarshal.TryGetArray(frame.Pixels, out var segment) &&
+            segment.Array is { } array && array.Length == segment.Count)
+            ReturnPlaybackBuffer(array);
+    }
 
     private sealed partial class Presenter : IWaylandSubsurfaceRenderer
     {
@@ -42,18 +84,29 @@ internal sealed partial class Viewer
             if (handle == 0) throw new InvalidOperationException("Vulkan preview unavailable");
         }
 
-        private Picture? drawing;
+        public Picture? Drawing { get; private set; }
         public PixelSize GetBufferSize(PixelSize suggestedSize)
         {
             // Keep viewport crop and upload dimensions from the exact same UI frame.
-            drawing = Volatile.Read(ref owner.image);
-            return drawing is { } p ? new(p.Frame.Width, p.Frame.Height) : new(W, H);
+            lock (owner.presenters)
+            {
+                owner.presenters.Add(this);
+                Drawing = Volatile.Read(ref owner.image);
+            }
+            return Drawing is { } p ? new(p.Frame.Width, p.Frame.Height) : new(W, H);
         }
         public bool CommitsSurface => true;
         public unsafe void Draw(PixelSize size)
         {
-            var picture = drawing;
-            drawing = null;
+            var picture = Drawing;
+            try { Upload(picture); }
+            finally
+            {
+                lock (owner.presenters) Drawing = null;
+            }
+        }
+        private unsafe void Upload(Picture? picture)
+        {
             if (picture == null) return;
             var frame = picture.Frame;
             fixed (float* p = frame.Pixels.Span)
@@ -76,6 +129,7 @@ internal sealed partial class Viewer
         }
         public void Dispose()
         {
+            lock (owner.presenters) owner.presenters.Remove(this);
             retry.Dispose();
             Volatile.Write(ref owner.shown, null);
             Volatile.Write(ref owner.presented, 0);

@@ -177,17 +177,9 @@ internal sealed partial class Workspace
 
     private Control LibraryHeader(string path)
     {
-        var name = Local("在此库中新建项目", "New project in this library");
-        var create = ActionButton(name, () => AskValue(name, "", title =>
-            opening = NewProject(title, path)));
-        var import = ActionButton(Local("导入 OVE 副本", "Import OVE copy"), () => opening = ImportLibrary(path));
         contention = new();
-        return new StackPanel { Spacing = 6, Children = {
-            new TextBlock { Text = path, TextWrapping = Avalonia.Media.TextWrapping.Wrap },
-            new TextBlock { Text = Local("新建、导入、复制、重命名和删除会写入此数据库，可能升级其格式。项目默认以自动保存方式打开；可从行菜单打开独立副本。",
-                "Creating, importing, duplicating, renaming or deleting writes to this database and may upgrade its format. Projects open with autosave; use the row menu for an independent copy."),
-                TextWrapping = Avalonia.Media.TextWrapping.Wrap },
-            Row(create, import), contention } };
+        columnLabels = ManagerColumns();
+        return new StackPanel { Spacing = 6, Children = { contention, columnLabels } };
     }
 
     private async Task NewProject(string? name = null, string? libraryPath = null)
@@ -224,8 +216,11 @@ internal sealed partial class Workspace
         catch (Exception error) { status.Text = error.Message; }
     }
 
-    // A write cannot be retried or cancelled once handed to Quercus. Report
-    // an already-committed UUID even when refreshing the SQLite snapshot fails.
+    // The status should distinguish a committed write from a failed refresh.
+    // Keep internal row identifiers and random backup names out of the UI.
+    private string? lastLibraryBackup;
+    private string LibraryBackupFolder => Path.Combine(WorkspaceState, "library-backups");
+
     private async Task<string?> WriteLibrary(string path, string action, string value, byte[]? snapshot = null, string? name = null, string? expected = null, LibraryRevision? confirmed = null)
     {
         if (picking || windowClosed || targetLibrary is not { } target || path != target.Path) return null;
@@ -236,10 +231,10 @@ internal sealed partial class Workspace
         {
             status.Text = Local("正在写入项目库", "Writing to library");
             using var lease = !target.Remote && action is "delete" or "rename" ? LibraryLease.Acquire(WorkspaceState, target, value) : null;
-            var backup = target.Remote ? "" : await target.BackupAsync(Path.Combine(WorkspaceState, "library-backups"));
+            var backup = target.Remote ? "" : await target.BackupAsync(LibraryBackupFolder);
             if (target.Remote && action == "delete")
             {
-                string folder = Path.Combine(WorkspaceState, "library-backups");
+                string folder = LibraryBackupFolder;
                 Directory.CreateDirectory(folder);
                 backup = Path.Combine(folder, Guid.NewGuid().ToString("N") + ".ove");
                 name = backup;
@@ -258,12 +253,14 @@ internal sealed partial class Workspace
                         throw new IOException(Local("刷新已取消，请重新打开项目库。", "Refresh cancelled. Reopen the library."));
                 }
             }
-            status.Text = $"{Labels.Saved}   {path}   {id}   ·   {backup}";
+            lastLibraryBackup = string.IsNullOrEmpty(backup) ? null : backup;
+            status.Text = lastLibraryBackup == null ? Labels.Saved :
+                Local("已保存，备份可在备份文件夹中查看", "Saved · Backup available in the backups folder");
             return id;
         }
         catch (Exception error)
         {
-            status.Text = id == null ? error.Message : $"{Labels.Saved}   {id}   {error.Message}";
+            status.Text = id == null ? error.Message : $"{Labels.Saved} · {error.Message}";
             return null;
         }
         finally { picking = false; menu.IsEnabled = shellBody.IsEnabled = true; }

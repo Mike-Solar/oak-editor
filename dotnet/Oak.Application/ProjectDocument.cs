@@ -81,6 +81,9 @@ public sealed partial class ProjectDocument : IDisposable
     public IReadOnlyList<Footage> Sources => session.MediaItems();
     public IReadOnlyList<TimelineTrack> Tracks(ulong sequence) => session.Tracks(sequence);
     public Rational Length(ulong sequence) => session.SequenceLength(sequence);
+    public Task<DisplayFrame> RenderIntoAsync(ulong id, Rational time, int width, int height, float[] buffer, CancellationToken cancel) =>
+        Track(session.RenderIntoAsync(id, time, width, height, buffer, cancel));
+
     public Task<DisplayFrame> RenderAsync(ulong id, Rational time, int width, int height, CancellationToken cancel) =>
         Track(session.RenderAsync(id, time, width, height, cancel));
 
