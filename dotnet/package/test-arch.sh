@@ -15,6 +15,7 @@ work=$(mktemp -d "$cache/oak-package.XXXXXXXX")
 trap 'rm -rf -- "$work"' EXIT
 root="$work/root"
 mkdir -p "$root" "$work/editor/artifacts" "$work/home"
+bash ./check-arch.sh "$package"
 bsdtar -xf "$package" -C "$root"
 app=oak-editor-nativeaot
 bin="$root/usr/lib/$app"

@@ -6,12 +6,14 @@
 
 ```bash
 export AVALONIA_LICENSE=/path/to/Avalonia/licence.md
-out=$(mktemp -d /var/tmp/oak-preview.XXXXXXXX)
-./package/arch.sh Oak.Editor "$out"
+out=$(mktemp -d "${TMPDIR:-$HOME}/oak-preview.XXXXXXXX")
+(umask 077 && ./package/arch.sh Oak.Editor "$out")
 (cd "$out" && sha256sum -c *.sha256)
 ./package/test-arch.sh "$out"/*.pkg.tar.zst 'Oak.SdkTests/artifacts/解码 🎬.mkv'
 ```
 
 独立包名和启动命令均为 `oak-editor-nativeaot`。使用 Wayland，恢复目录为 `$XDG_DATA_HOME/oak-nativeaot/recovery`，未设置 XDG_DATA_HOME 时使用用户本地数据目录。程序不注册文件关联。旧版和预览版之间用 OVE 副本交换工程，并保留各自的数据库备份。预览包不含共享 .NET 运行时和 SDK，调试符号保留在构建目录中。
+
+打包和解包测试都会检查归档内的目录权限、所有者和启动链接。也可以单独运行 `bash package/check-arch.sh "$out"/*.pkg.tar.zst`。即使构建环境使用 `umask 077`，包里的 `usr/bin/` 等共享目录也必须是 `root:root 0755`。
 
 仅对自己刚构建的可信包运行测试。测试将包解压到临时目录，在无网络、隐藏 /home 和系统 .NET 目录的环境中用独立 KWin 运行窗口回归。主机仍提供系统库和图形驱动。此流程不调用安装或卸载命令。发布前仍需验证干净系统安装、升级、回退、依赖许可证清单和发行签名。

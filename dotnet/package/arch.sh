@@ -48,19 +48,6 @@ cd "$work"
 export PKGDEST="$out" BUILDDIR="$work" PKGEXT=.pkg.tar.zst
 makepkg --noconfirm --nosign
 package=$(makepkg --packagelist)
-if ! bsdtar -tvf "$package" | awk -v app="$app" '
-    $9 ~ /^usr(\/|$)/ {
-        if ($3 != "root" || $4 != "root") bad=1
-        if ($1 ~ /^d/ && $1 != "drwxr-xr-x") bad=1
-        if ($1 == "lrwxrwxrwx" && $9 == "usr/bin/" app) {
-            links++
-            if ($10 != "->" || $11 != "../lib/" app "/Oak.Editor") bad=1
-        }
-    }
-    END { if (links != 1) bad=1; exit bad }
-'; then
-    echo "invalid package archive metadata" >&2
-    exit 1
-fi
+bash "$base/check-arch.sh" "$package"
 pacman -Qip "$package"
 (cd "$out" && sha256sum "$(basename "$package")" >"$(basename "$package").sha256")
