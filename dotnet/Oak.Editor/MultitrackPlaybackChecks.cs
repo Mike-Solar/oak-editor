@@ -40,6 +40,7 @@ internal sealed partial class Workspace
         long advanced = sequenceViewer.Position - start;
         Console.WriteLine(FormattableString.Invariant($"LIVE tracks={tracks} frames={frames} seconds={elapsed.Elapsed.TotalSeconds:F3} fps={frames / elapsed.Elapsed.TotalSeconds:F2} playhead={advanced}"));
         if (transport.Active != sequenceViewer || frames <= 0 || advanced <= 0) throw new Exception("Playback stalled");
+        Console.WriteLine($"LOOKAHEAD peak={sequenceViewer.PeakLookahead}");
         if (dualAv) Console.WriteLine($"DUAL_AV underruns={transport.Underruns}");
         sequenceViewer.Pause();
         await sequenceViewer.Pending;
@@ -72,7 +73,7 @@ internal sealed partial class Viewer
 {
     internal void VerifyStoppedPixels()
     {
-        if (transport.Active == this || upcoming.Count != 0 || !Displayed || NeedsCpuPreview ||
+        if (transport.Active == this || upcoming.Count != 0 || tail != null || !Displayed || NeedsCpuPreview ||
             image?.Frame.Pixels.Length != 3840 * 2160 * 4)
             throw new Exception("Stopped AV preview retained speculative frames or lost its CPU pixels");
     }

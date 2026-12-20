@@ -96,6 +96,19 @@ internal sealed partial class TimelineView
             Check("initial", tracks);
             Scroll(108, "scrolled", tracks);
 
+            var firstClip = view.clipButtons[1];
+            var copied = tracks.Select(t => t with { Blocks = t.Blocks.Select(b => b with { }).ToArray() }).ToArray();
+            view.Load(null, copied, new(60, 1));
+            if (!ReferenceEquals(view.clipButtons[1], firstClip))
+                throw new Exception("Equivalent timeline snapshot rebuilt clip controls");
+            Check("reused rows", copied);
+            var renamed = copied.ToArray();
+            renamed[0] = copied[0] with { Blocks = [copied[0].Blocks[0] with { Name = "changed" }] };
+            view.Load(null, renamed, new(60, 1));
+            if (ReferenceEquals(view.clipButtons[1], firstClip) ||
+                view.clipButtons[1].Content is not TextBlock { Text: "changed" })
+                throw new Exception("Timeline retained a stale clip label");
+
             view.Load(null, remaining, new(60, 1));
             host.UpdateLayout();
             if (view.scroll.Extent.Height > view.scroll.Viewport.Height)

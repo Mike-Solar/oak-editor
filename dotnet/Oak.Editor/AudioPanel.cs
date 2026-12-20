@@ -24,7 +24,7 @@ internal sealed partial class Workspace
             {
                 double v = double.Parse(box.Text ?? "", NumberStyles.Float, CultureInfo.InvariantCulture);
                 range.Validate(v);
-                Change(() => write(v));
+                ChangeAudio(() => write(v));
             }, label);
             apply.IsEnabled = enabled;
             panel.Children.Add(Field(label, Row(box, apply)));
@@ -43,8 +43,8 @@ internal sealed partial class Workspace
             {
                 double v = double.Parse(gain.Text ?? "", NumberStyles.Float, CultureInfo.InvariantCulture);
                 AudioChain.ClipGain.Validate(v);
-                Change(() => document.ClipGainKey(chain, time, v, mode));
-            }, time => Change(() => document.ClipGainKey(chain, time, null)), panel);
+                ChangeAudio(() => document.ClipGainKey(chain, time, v, mode));
+            }, time => ChangeAudio(() => document.ClipGainKey(chain, time, null)), panel);
         Number(Labels.ClipPan, chain.Pan, AudioChain.ClipPan, v => document.SetClipPan(chain, v), true);
 
         TextBox Fade(string label, Rational value)
@@ -61,7 +61,7 @@ internal sealed partial class Workspace
         {
             var a = FadeTime.Parse(fadeIn.Text);
             var b = FadeTime.Parse(fadeOut.Text);
-            Change(() => document.SetClipFades(chain, a, b));
+            ChangeAudio(() => document.SetClipFades(chain, a, b));
         }, Labels.ApplyFades));
         return panel;
     }
@@ -79,12 +79,12 @@ internal sealed partial class Workspace
             StackPanel Actions()
             {
                 var toggle = ActionButton(effect.Enabled ? "●" : "○",
-                    () => Change(() => document.EnableAudio(chain, index, !effect.Enabled)),
+                    () => ChangeAudio(() => document.EnableAudio(chain, index, !effect.Enabled)),
                     effect.Enabled ? Labels.Bypass : Labels.Activate);
-                var delete = ActionButton("×", () => Change(() => document.RemoveAudio(chain, index)), Labels.DeleteEffect);
+                var delete = ActionButton("×", () => ChangeAudio(() => document.RemoveAudio(chain, index)), Labels.DeleteEffect);
                 Button Move(string text, int to, string hint)
                 {
-                    var button = ActionButton(text, () => Change(() => document.MoveAudio(chain, index, to)), hint);
+                    var button = ActionButton(text, () => ChangeAudio(() => document.MoveAudio(chain, index, to)), hint);
                     button.IsEnabled = to >= 0 && to < chain.Effects.Count;
                     return button;
                 }
@@ -123,7 +123,7 @@ internal sealed partial class Workspace
                     if (committing || audioChain != chain || chain.Locked || effect.Keys.Count > 0 ||
                         value == effect.Values[control.Id]) return;
                     committing = true;
-                    try { Change(() => document.SetAudioValue(chain, index, control.Id, value)); }
+                    try { ChangeAudio(() => document.SetAudioValue(chain, index, control.Id, value)); }
                     finally { committing = false; }
                 }
                 void CommitText()
@@ -160,8 +160,8 @@ internal sealed partial class Workspace
                         (time, mode) =>
                         {
                             var value = Value();
-                            Change(() => document.AudioKey(chain, index, time, value, mode));
-                        }, time => Change(() => document.AudioKey(chain, index, time, null)));
+                            ChangeAudio(() => document.AudioKey(chain, index, time, value, mode));
+                        }, time => ChangeAudio(() => document.AudioKey(chain, index, time, null)));
             }
         }
         DrawAudioNodeCanvas(chain);

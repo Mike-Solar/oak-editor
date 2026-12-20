@@ -12,7 +12,7 @@ public static class PreviewSurface
     public static int PrefetchDepth(int width, int height)
     {
         Dimensions(width, height, nameof(width));
-        return (int)Math.Clamp((384L << 20) / (16L * width * height), 1, 3);
+        return (int)Math.Clamp((1350L << 20) / (16L * width * height), 1, 10);
     }
 
     // The FHD envelope rotates with portrait footage. No window, playback

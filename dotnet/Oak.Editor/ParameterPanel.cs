@@ -219,6 +219,10 @@ internal sealed partial class Workspace
                 finally { syncing = false; }
             }
 
+            // A footage parameter may change the actual media binding.
+            var refresh = node.Role == GraphRole.Effect ? RefreshScope.VideoEffect : RefreshScope.Project;
+            void EditParameter(Action edit) => Change(edit, scope: refresh);
+
             void Commit()
             {
                 string text = Value();
@@ -226,7 +230,7 @@ internal sealed partial class Workspace
                 writing = true;
                 try
                 {
-                    Try(() => Change(() =>
+                    Try(() => EditParameter(() =>
                     {
                         document.SetParameter(view, node.Id, field, text);
                         committed = text;
@@ -281,7 +285,7 @@ internal sealed partial class Workspace
                 {
                     committed = Value();
                     status.Text = Labels.Changed;
-                    Refresh();
+                    RefreshInspectorEdit(refresh);
                 }
                 else
                 {
@@ -460,8 +464,8 @@ internal sealed partial class Workspace
 
             if (!field.Animatable) continue;
             AddKeys(field.Keys, view.Locked, Labels.MediaTime, key => SetText(key.Value),
-                (time, mode) => Change(() => document.SetParameter(view, node.Id, field, Value(), time, mode)),
-                time => Change(() => document.RemoveKey(view, node.Id, field, time)), editorColumn, collapseEmpty: true);
+                (time, mode) => EditParameter(() => document.SetParameter(view, node.Id, field, Value(), time, mode)),
+                time => EditParameter(() => document.RemoveKey(view, node.Id, field, time)), editorColumn, collapseEmpty: true);
         }
     }
 

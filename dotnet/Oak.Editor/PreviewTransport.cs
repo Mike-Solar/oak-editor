@@ -116,6 +116,7 @@ internal sealed class PreviewTransport : IDisposable
                 output ??= new AudioThread();
                 // Ignore idle-stream underruns before the first push. Resolve a
                 // saved USB interface on each play, but not on each loop.
+                viewer.PrimePlayback(document, id);
                 var initial = await output.Exchange(block, true, configured ? null : App.Defaults, token);
                 token.ThrowIfCancellationRequested();
                 configured = true;
@@ -123,6 +124,7 @@ internal sealed class PreviewTransport : IDisposable
                 levels.Append(cursor, block);
                 cursor += first;
             }
+            else viewer.PrimePlayback(document, id);
             var elapsed = Stopwatch.StartNew();
             long lastSample = -1;
             var progress = Stopwatch.StartNew();

@@ -318,7 +318,7 @@ internal sealed partial class Workspace
         void Audio(string key, string zh, string en, Action<AudioChain> run) => Add(sequence, "menu.sequence.audio_" + key, zh, en, () =>
         {
             var chain = audioChain ?? throw new InvalidOperationException(Local("请先选择音频片段", "Select an audio clip"));
-            Change(() => run(chain));
+            ChangeAudio(() => run(chain));
         });
         foreach (int gain in new[] { 50, 100, 200 })
             Audio($"gain_{gain}", $"增益 {gain}%", $"Gain {gain}%", chain => document.SetClipGain(chain, gain / 100d));

@@ -648,7 +648,9 @@ internal sealed partial class Workspace
         timeline.CommitMove += (plan, delta, transfer) => Try(() => Change(() => document.Move(plan, delta, transfer)));
         timeline.MoveError += message => status.Text = message;
         timeline.SwitchTrack += (track, control, value) =>
-            Try(() => Change(() => document.SetTrack(track, control, value)));
+            Try(() => Change(() => document.SetTrack(track, control, value),
+                scope: control != TrackSwitch.Locked && timeline.IsAudioTrack(track)
+                    ? RefreshScope.AudioSwitch : RefreshScope.Project));
         sequenceViewer.PositionChanged += _ => editBoundary = null;
         sequenceViewer.PositionChanged += timeline.MoveTo;
         sequenceViewer.PositionChanged += frame =>

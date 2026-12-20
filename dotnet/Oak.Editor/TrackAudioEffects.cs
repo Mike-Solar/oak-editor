@@ -312,7 +312,7 @@ internal sealed partial class Workspace
         }
         var chains = audio.Select(track => document.TrackAudioEffects(sequence.Id, track.Id)).ToArray();
         var dialog = new TrackAudioEffectsDialog(tracks, chains, preferredTrack,
-            changes => Change(() => document.CommitTrackAudioEffects(changes)));
+            changes => ChangeAudio(() => document.CommitTrackAudioEffects(changes)));
         _ = dialog.ShowDialog(this);
         return dialog;
     }

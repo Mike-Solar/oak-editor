@@ -26,6 +26,8 @@ internal sealed partial class Workspace
     private Button listMode = null!, gridMode = null!;
     private bool gridMedia = App.Defaults.Grid, loadingBins;
     private ulong? chosenMedia;
+    private ProjectDocument? drawnDocument;
+    private ulong? drawnSequence;
     private IReadOnlyList<Sequence> binSequences = [];
     private IReadOnlyList<Footage> binSources = [];
     private sealed record Folder(ulong? Id, string Name)
@@ -80,9 +82,25 @@ internal sealed partial class Workspace
 
     private void ReloadBrowser(IReadOnlyList<Sequence> sequences, IReadOnlyList<Footage> sources)
     {
+        var nextEntries = document.BinEntries;
+        // Timeline edits change the document revision without changing the bin.
+        // Keep the live buttons, menus, scroll position and pending poster jobs.
+        // Compare full values in display order because handlers capture records.
+        if (ReferenceEquals(drawnDocument, document) && drawnSequence == selection &&
+            binSequences.SequenceEqual(sequences) && binSources.SequenceEqual(sources) &&
+            entries.SequenceEqual(nextEntries))
+        {
+            browserProjectName.Text = document.ProjectName;
+            // Restoring journal history clears selection outside the browser.
+            if (chosenMedia.HasValue && !mediaSelection.Contains(chosenMedia.Value))
+                RefreshSelection();
+            else
+                UpdateProxyButtons();
+            return;
+        }
         binSequences = sequences;
         binSources = sources;
-        entries = document.BinEntries;
+        entries = nextEntries;
         var previous = (bins.SelectedItem as Folder)?.Id;
         var folders = new List<Folder> { new(null, Labels.AllMedia) };
         var paths = new Dictionary<ulong, string>();
@@ -194,6 +212,8 @@ internal sealed partial class Workspace
         mediaSelection.IntersectWith(mediaButtons.Keys);
         RefreshSelection();
         RefreshPosters();
+        drawnDocument = document;
+        drawnSequence = selection;
     }
 
     private Button MediaEntry(string name, string icon, string info, Action select, Footage? source = null, bool selected = false)
@@ -381,6 +401,7 @@ internal sealed partial class Workspace
 
     private void StopBrowser()
     {
+        drawnDocument = null;
         posterRequest?.Cancel();
         foreach (var (_, image) in posters)
         {

@@ -48,6 +48,7 @@ internal sealed partial class TimelineView : DockPanel
         this.project = document;
         this.seek = seek;
         InitializeDrag();
+        DetachedFromVisualTree += (_, _) => revalidateSources?.Stop();
         lanes.AddHandler(PointerPressedEvent, (_, _) => Focus(), Avalonia.Interactivity.RoutingStrategies.Tunnel);
         var tools = new StackPanel
         {
@@ -199,9 +200,89 @@ internal sealed partial class TimelineView : DockPanel
     internal double Head => Canvas.GetLeft(playhead);
     internal int BlockCount => lanes.Children.Count - 5;
 
+    internal bool IsAudioTrack(ulong id) => snapshot.Any(t => t.Id == id && t.Media == TrackMedia.Audio);
+
+    internal void RefreshSwitches(IReadOnlyList<TimelineTrack> tracks)
+    {
+        for (int i = 0; i < tracks.Count; i++)
+        {
+            var track = tracks[i];
+            if (snapshot[i].Muted == track.Muted && snapshot[i].Solo == track.Solo) continue;
+            int row = trackRows.IndexOf(track.Id);
+            if (row >= 0)
+                names.Children[row + 1] = Header(track, (track.Media == TrackMedia.Audio ? "A" : "V") + (track.Index + 1));
+        }
+        snapshot = tracks;
+    }
+
+    private double renderedScale, renderedRowHeight;
+    private (Rational Start, Rational End)? renderedArea;
+    private IReadOnlyList<(Rational Time, string Label)> renderedMarkers = [];
+    private Avalonia.Threading.DispatcherTimer? revalidateSources;
+
+    // SDK snapshots allocate fresh lists for every edit. Compare the values that
+    // drive clip geometry, labels, controls and source overlays, not list identity.
+    private bool SameRows(IReadOnlyList<TimelineTrack> tracks, Captions? next)
+    {
+        if (snapshot.Count != tracks.Count || (captions == null) != (next == null)) return false;
+        for (int i = 0; i < tracks.Count; i++)
+        {
+            var a = snapshot[i];
+            var b = tracks[i];
+            if (a.Id != b.Id || a.Media != b.Media || a.Index != b.Index || a.Locked != b.Locked ||
+                !a.Blocks.SequenceEqual(b.Blocks)) return false;
+        }
+        if (captions != null && next != null)
+        {
+            if (captions.Tracks.Count != next.Tracks.Count) return false;
+            for (int i = 0; i < next.Tracks.Count; i++)
+            {
+                var a = captions.Tracks[i];
+                var b = next.Tracks[i];
+                if (a.Id != b.Id || a.Visible != b.Visible || !a.Cues.SequenceEqual(b.Cues)) return false;
+            }
+        }
+        return true;
+    }
+
+    // A source may have been replaced in place without any change to its
+    // path. Let the existing asynchronous caches check file stamps once after
+    // a burst of edits. Keep valid images and waveforms visible in the meantime.
+    private void RevalidateSources()
+    {
+        if (revalidateSources == null)
+        {
+            var timer = new Avalonia.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(180) };
+            revalidateSources = timer;
+            timer.Tick += (_, _) =>
+            {
+                timer.Stop();
+                Thumbnails.Refresh();
+                Waves.Refresh();
+            };
+        }
+        revalidateSources.Start();
+    }
+
     public void Load(Sequence? sequence, IReadOnlyList<TimelineTrack> tracks, Rational length, Captions? captions = null)
     {
         CancelDrag();
+        revalidateSources?.Stop();
+        var area = sequence is { } activeArea ? project.WorkArea(activeArea.Id) : null;
+        IReadOnlyList<(Rational Time, string Label)> markers =
+            sequence is { } activeMarkers ? project.Markers(activeMarkers.Id) : [];
+        if (renderedScale == pixelsPerSecond && renderedRowHeight == RowHeight &&
+            loaded == sequence && duration.Equals(length) && renderedArea.Equals(area) &&
+            renderedMarkers.SequenceEqual(markers) && SameRows(tracks, captions))
+        {
+            RefreshSwitches(tracks);
+            this.captions = captions;
+            // Link membership is not part of TimelineBlock.
+            RefreshLinkMenu();
+            RevalidateSources();
+            return;
+        }
+        renderedScale = 0; // A failed partial rebuild cannot serve as a baseline.
         // Lane and header buttons are rebuilt. Keep keyboard ownership on
         // the persistent timeline without scrolling a clip into view.
         if (lanes.IsKeyboardFocusWithin || names.IsKeyboardFocusWithin) Focus();
@@ -305,14 +386,14 @@ internal sealed partial class TimelineView : DockPanel
         }
         if (sequence is { } active)
         {
-            if (project.WorkArea(active.Id) is { } range)
+            if (area is { } range)
             {
                 var band = new Border { Height = 4, Width = Math.Max(1, X(range.End) - X(range.Start)),
                     Background = Panels.Accent, IsHitTestVisible = false };
                 Canvas.SetLeft(band, X(range.Start));
                 ruler.Children.Add(band);
             }
-            foreach (var marker in project.Markers(active.Id))
+            foreach (var marker in markers)
             {
                 var flag = new TextBlock { Text = "▼", FontSize = 11, Foreground = Brushes.Gold };
                 ToolTip.SetTip(flag, marker.Label);
@@ -343,5 +424,9 @@ internal sealed partial class TimelineView : DockPanel
         lanes.Children.Add(playhead);
         MoveTo(frame);
         RefreshRulerTheme();
+        renderedScale = pixelsPerSecond;
+        renderedRowHeight = RowHeight;
+        renderedArea = area;
+        renderedMarkers = markers;
     }
 }

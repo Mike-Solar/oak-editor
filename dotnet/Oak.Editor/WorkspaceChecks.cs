@@ -906,6 +906,7 @@ internal sealed partial class Workspace
         for (int i = 0; i < 100 && posters.Single().Image.Source == null; i++) await Task.Delay(30);
         if (rows is not WrapPanel || posters.Single().Image.Source == null || mediaActions.Children.Count != 3)
             throw new Exception("Project thumbnail or selection");
+        VerifyBrowserReuse();
         mediaSearch.Text = "no matching media";
         await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
         if (rows.Children.Count != 0 || posters.Count != 0) throw new Exception("Project filter");
@@ -1917,8 +1918,13 @@ internal sealed partial class Workspace
         Console.WriteLine("AUDIO_PANEL_OK");
         VerifyLoudnessScope();
         await VerifyLinkMenu(seq.Id);
+        var programFrame = sequenceViewer.RequestedTag;
+        var lane = timeline.GetVisualDescendants().OfType<Button>()
+            .First(b => b.Content is TextBlock text && text.Text == First(video).Blocks.Single().Name);
         Toggle("A1", Labels.Mute, false);
         Toggle("A1", Labels.Solo, false);
+        if (sequenceViewer.RequestedTag != programFrame || !lane.IsAttachedToVisualTree())
+            throw new Exception("Audio switch recreated the timeline or requested a video frame");
         Toggle("V1", Labels.VideoOutput, true);
         if (!First(audio).Muted || !First(audio).Solo || !First(video).Muted)
             throw new Exception("Track switches");

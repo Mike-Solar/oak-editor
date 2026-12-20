@@ -4,11 +4,20 @@ using Quercus;
 internal sealed partial class Viewer
 {
     // The dispatcher owns this queue. Only the clock can publish an image.
-    // Keep at most 384 MiB of speculative display pixels (three UHD F32
-    // surfaces). Larger rasters retain the original single-frame policy.
+    // Keep at most ten 4K F32 surfaces, reducing depth for larger rasters.
+    // Never lower the requested resolution to extend the queue.
     private sealed record Upcoming(long Position, long Revision, CancellationTokenSource Cancel, Task<DisplayFrame> Work);
     private readonly Queue<Upcoming> upcoming = new();
     private Upcoming? tail;
+    internal int PeakLookahead { get; private set; }
+
+    internal void PrimePlayback(ProjectDocument project, ulong id)
+    {
+        PeakLookahead = 0;
+        if (hasVideo && sharedPreview && views.SelectedIndex == 0 &&
+            Environment.TickCount64 >= retrySharedAt && upcoming.Count == 0)
+            QueueUpcoming(project, id);
+    }
 
     private void DiscardUpcoming()
     {
@@ -63,6 +72,7 @@ internal sealed partial class Viewer
             var item = new Upcoming(current + 1, project.Revision, cancel,
                 project.RenderSharedAsync(id, time, width, height, cancel.Token));
             upcoming.Enqueue(item);
+            PeakLookahead = Math.Max(PeakLookahead, upcoming.Count);
             tail = item;
             if (upcoming.Count < capacity) _ = Refill(item);
         }

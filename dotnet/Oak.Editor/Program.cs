@@ -637,11 +637,13 @@ internal sealed partial class Workspace : Window
         redoItem.IsEnabled = redo.IsEnabled = CanRedo;
         var sequences = document.Sequences;
         selection ??= sequences.FirstOrDefault().Name != null ? sequences[0].Id : null;
-        Fill(sequences.FirstOrDefault(seq => seq.Id == selection) is { Name: not null } found ? found : null, keepSequenceFields);
+        // Collect SDK data before starting the preview worker. Its render
+        // holds the project lock and can block UI-thread reads for a full seek.
         var sources = document.Sources;
         if (!sources.Any(item => item.Id == sourceViewer.Id)) sourceViewer.Clear();
-        ReloadBrowser(sequences, sources);
         UpdateHistory();
+        Fill(sequences.FirstOrDefault(seq => seq.Id == selection) is { Name: not null } found ? found : null,
+            keepSequenceFields, () => ReloadBrowser(sequences, sources));
     }
 
     private void ShowSource(Footage item)
@@ -665,7 +667,7 @@ internal sealed partial class Workspace : Window
 
     private static readonly Sequence DefaultFormat = new(0, Labels.SequenceName, 1920, 1080, new Rational(30, 1));
 
-    private void Fill(Sequence? value, bool keepSequenceFields = false)
+    private void Fill(Sequence? value, bool keepSequenceFields = false, Action? beforePreview = null)
     {
         ResetCameras();
         if (selected?.Id != value?.Id)
@@ -694,6 +696,7 @@ internal sealed partial class Workspace : Window
             sequenceInformation.AddSequence(seq, FrameTime.Count(length, seq.FrameRate), tracks, captions!, document.Settings);
         }
         timeline.Load(value, tracks, length, captions);
+        beforePreview?.Invoke();
         if (value.HasValue)
             sequenceViewer.Load(document, seq.Id, seq.Width, seq.Height, seq.FrameRate, length, true, SequenceProxy(seq, tracks));
         else sequenceViewer.Clear();
@@ -765,7 +768,37 @@ internal sealed partial class Workspace : Window
             throw new InvalidOperationException(Labels.Pending);
     }
 
-    private void Change(Action command, bool fromForm = false, bool fromCue = false, bool fromLayout = false)
+    // These edits leave the bin, sequence geometry and clip arrangement
+    // unchanged. All routes still use the same command and journal hooks.
+    private enum RefreshScope { Project, Mixer, AudioSwitch, VideoEffect }
+
+    private void ChangeAudio(Action command) => Change(command, scope: RefreshScope.Mixer);
+    private void ChangeVideoEffect(Action command) => Change(command, scope: RefreshScope.VideoEffect);
+
+    private void RefreshInspectorEdit(RefreshScope scope)
+    {
+        if (scope == RefreshScope.Project || selected is not { } sequence)
+        {
+            Refresh();
+            return;
+        }
+        undoItem.IsEnabled = undo.IsEnabled = CanUndo;
+        redoItem.IsEnabled = redo.IsEnabled = CanRedo;
+        if (scope == RefreshScope.AudioSwitch) timeline.RefreshSwitches(document.Tracks(sequence.Id));
+        // Graph commands carry the native history position, even when the
+        // inspector shows a clip on an unrelated track.
+        if (inspectedClip.HasValue) RefreshGraph();
+        UpdateHistory();
+        if (scope == RefreshScope.VideoEffect)
+        {
+            sequenceViewer.DropRegion();
+            sequenceViewer.Redraw();
+            ScheduleCameras();
+        }
+    }
+
+    private void Change(Action command, bool fromForm = false, bool fromCue = false, bool fromLayout = false,
+        RefreshScope scope = RefreshScope.Project)
     {
         if (!fromCue) EnsureCueApplied();
         if (!fromLayout && !fromCue) EnsureLayoutApplied();
@@ -779,7 +812,8 @@ internal sealed partial class Workspace : Window
             throw;
         }
         status.Text = Labels.Changed;
-        Refresh(keepSequenceFields: fromCue || fromLayout);
+        if (fromCue || fromLayout) Refresh(keepSequenceFields: true);
+        else RefreshInspectorEdit(scope);
     }
 
     private Sequence Format() => new(selected?.Id ?? 0, title.Text?.Trim() ?? "",

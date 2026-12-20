@@ -158,7 +158,7 @@ internal sealed partial class Workspace
         int index = view.Effects.ToList().IndexOf(node.Id);
         Button Action(string glyph, string hint, EditOperation op, int destination = 0)
         {
-            var b = ActionButton(glyph, () => Change(() =>
+            var b = ActionButton(glyph, () => ChangeVideoEffect(() =>
                 document.ChangeEffect(view, node.Id, op, destination, !node.Enabled)), hint);
             Avalonia.Automation.AutomationProperties.SetName(b, hint);
             b.IsEnabled = !view.Locked && (op == EditOperation.EffectSetEnabled ||
@@ -432,11 +432,11 @@ internal sealed partial class Workspace
                 if (audio)
                 {
                     if (audioChain is not { Locked: false } chain) throw new InvalidOperationException(Labels.ChooseClip);
-                    Change(() => document.AppendAudio(chain, type.Id));
+                    ChangeAudio(() => document.AppendAudio(chain, type.Id));
                     return;
                 }
                 if (graph is not { Locked: false } view) throw new InvalidOperationException(Labels.ChooseClip);
-                Change(() => document.InsertEffect(view, type.Id));
+                ChangeVideoEffect(() => document.InsertEffect(view, type.Id));
             }
             var button = ActionButton(Labels.EffectName(type.Id, type.Name), Insert, Labels.AddEffect);
             button.Tag = type.Id;

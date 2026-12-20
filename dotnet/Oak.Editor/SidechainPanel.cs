@@ -23,7 +23,7 @@ internal sealed partial class Workspace
         {
             int choice = picker.SelectedIndex;
             if (choice < 0 || choice >= choices.Length || choice == current || audioChain != chain || chain.Locked) return;
-            Try(() => Change(() => document.SetSidechain(chain, index, choices[choice].Id)));
+            Try(() => ChangeAudio(() => document.SetSidechain(chain, index, choices[choice].Id)));
             if (audioChain == chain) picker.SelectedIndex = current;
         };
         return Field(Labels.Sidechain, picker);

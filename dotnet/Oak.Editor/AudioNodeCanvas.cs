@@ -60,14 +60,14 @@ internal sealed partial class Workspace
         var toggle = Action(effect.Enabled ? "●" : "○", effect.Enabled ? Labels.Bypass : Labels.Activate, () =>
         {
             audioSelection = (chain.Clip, index);
-            Change(() => document.EnableAudio(chain, index, !effect.Enabled));
+            ChangeAudio(() => document.EnableAudio(chain, index, !effect.Enabled));
         });
         Button Move(string glyph, int destination, string hint)
         {
             var button = Action(glyph, hint, () =>
             {
                 audioSelection = (chain.Clip, destination);
-                Change(() => document.MoveAudio(chain, index, destination));
+                ChangeAudio(() => document.MoveAudio(chain, index, destination));
             });
             button.IsEnabled = destination >= 0 && destination < chain.Effects.Count;
             return button;
@@ -76,7 +76,7 @@ internal sealed partial class Workspace
             Action("×", Labels.DeleteEffect, () =>
             {
                 audioSelection = (chain.Clip, index);
-                Change(() => document.RemoveAudio(chain, index));
+                ChangeAudio(() => document.RemoveAudio(chain, index));
             }));
         actions.IsEnabled = !chain.Locked;
         return actions;

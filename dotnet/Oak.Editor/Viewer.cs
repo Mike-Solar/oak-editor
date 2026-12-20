@@ -289,7 +289,22 @@ internal sealed partial class Viewer : DockPanel
     public void Load(ProjectDocument project, ulong id, int w, int h, Rational fps, Rational length, bool audio, (int, int)? proxy = null)
     {
         long initial = id == Id ? position : 0;
-        Clear();
+        // Hiding a Wayland child destroys its presenter and Vulkan device.
+        // Keep the last picture visible until the replacement arrives for
+        // this same viewer. A different source still clears immediately.
+        if (ReferenceEquals(document, project) && Id == id && hasVideo &&
+            w > 0 && h > 0 && fps.Numerator > 0 && fps.Denominator > 0)
+        {
+            transport.Stop(this);
+            DiscardUpcoming();
+            EndEyedropper();
+            EndOverlay();
+            request?.Cancel();
+            DropRegion();
+            sourceRange = null;
+            ResetPresentationFps();
+        }
+        else Clear();
         hasAudio = audio;
         hasVideo = w > 0 && h > 0;
         if ((!hasVideo && !audio) || fps.Numerator <= 0 || fps.Denominator <= 0) return;
