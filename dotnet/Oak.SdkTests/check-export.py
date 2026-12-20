@@ -35,6 +35,15 @@ if sys.argv[2:] == ["--exchange"]:
     sys.exit(0)
 
 
+# Source frames 6..17. Both streams start at zero in the delivered file.
+for suffix, expected in [("-cut.mp4", {"video", "audio"}), ("-mute.mp4", {"video"})]:
+    streams = probe(str(base) + suffix)
+    assert set(streams) == expected
+    assert int(streams["video"]["nb_frames"]) == 12
+    for stream in streams.values():
+        assert abs(float(stream["start_time"])) < .001, stream
+        assert abs(float(stream["duration"]) - .4) < .025, stream
+
 # Read native luma values before RGB conversion. Sample one point per
 # constant block so compression artifacts at edges do not inflate the count.
 ramp = array.array("H", decode(str(base) + "-ramp.mov", "-an", "-frames:v", "1",
@@ -56,6 +65,12 @@ assert streams["video"]["avg_frame_rate"] == "30/1"
 for track in (streams["audio"], probe(audio)["audio"]):
     assert track["sample_rate"] == "48000" and track["channels"] == 2
 frame = 640 * 360 * 3
+# The caption ends at source frame 15, nine frames after the in point.
+cut = decode(str(base) + "-cut.mp4", "-an", "-pix_fmt", "rgb24", "-f", "rawvideo")
+assert len(cut) == 12 * frame
+for i in range(12):
+    green = cut[i * frame + 1:(i + 1) * frame:3]
+    assert (sum(g > 180 for g in green) > 60) == (i < 9), ("caption timing", i)
 master = str(base) + ".mov"
 mov = probe(master)
 assert mov["video"]["codec_name"] == "prores"

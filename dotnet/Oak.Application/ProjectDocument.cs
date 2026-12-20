@@ -66,16 +66,17 @@ public sealed partial class ProjectDocument : IDisposable
     }
 
     public Task ExportAsync(ulong id, string path, ExportPreset preset, IProgress<double> progress, CancellationToken cancel,
-        bool burnCaptions = true, VideoQuality? quality = null)
+        bool burnCaptions = true, VideoQuality? quality = null, ExportSettings? settings = null, Task? start = null)
     {
         ObjectDisposedException.ThrowIf(disposed, this);
         if (exchange is { IsCompleted: false }) throw new InvalidOperationException("Export already running");
-        var work = session.ExportAsync(id, path, preset, burnCaptions, progress, cancel, quality);
-        // The new tail awaits every previous snapshot, including cancelled jobs.
+        var work = session.ExportAsync(id, path, preset, burnCaptions, progress, cancel, quality, settings, start);
+        // Cancellation may complete out of order. Keep all snapshots in the disposal fence.
         if (export != null) workers.Remove(export);
         workers.RemoveAll(static t => t.IsCompleted);
-        workers.Add(work);
-        return export = work;
+        export = export is { IsCompleted: false } ? Task.WhenAll(export, work) : work;
+        workers.Add(export);
+        return work;
     }
 
     public bool PreviewPending => workers.Any(t => t != generating && t != export && !t.IsCompleted);

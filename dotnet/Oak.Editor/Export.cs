@@ -20,11 +20,11 @@ internal sealed partial class Workspace
         _ => throw new ArgumentOutOfRangeException(nameof(op))
     };
 
-    private async Task<string?> ChooseExport(Operation operation)
+    private async Task<string?> ChooseExport(Operation operation, Window? owner = null)
     {
         var (preset, _, title) = Profile(operation);
         string ext = EditorSession.ExportExtension(preset)[1..];
-        using var file = await StorageProvider.SaveFilePickerAsync(new()
+        using var file = await (owner ?? this).StorageProvider.SaveFilePickerAsync(new()
         {
             Title = title, DefaultExtension = ext,
             FileTypeChoices = [new FilePickerFileType(title) { Patterns = [$"*.{ext}"] }]
@@ -39,57 +39,134 @@ internal sealed partial class Workspace
         return Export(sequence, path, preset, captions, null);
     }
 
-    private async Task Export(ulong sequence, string path, ExportPreset preset, bool burnCaptions, VideoQuality? quality)
+    private enum ExportState { Waiting, Running, Stopping, Completed, Cancelled, Failed }
+
+    // UI state is dispatcher-owned. Only the gate, cancellation token and
+    // progress callback cross into the encoder's serial snapshot queue.
+    private sealed class ExportJob(string path, Sequence sequence, ExportPreset preset, bool captions,
+        VideoQuality? quality, ExportSettings settings, Rational duration)
     {
-        using var cancel = new CancellationTokenSource();
+        public string Path { get; } = path;
+        public string SequenceName { get; } = sequence.Name;
+        public string VideoInfo { get; } = $"{sequence.Width} × {sequence.Height} · {(double)sequence.FrameRate.Numerator / sequence.FrameRate.Denominator:0.###} fps";
+        public ExportPreset Preset { get; } = preset;
+        public bool Captions { get; } = captions;
+        public VideoQuality? Quality { get; } = quality;
+        public ExportSettings Settings { get; } = settings;
+        public Rational Duration { get; } = duration;
+        public DateTime Created { get; } = DateTime.Now;
+        public DateTime? Started { get; set; }
+        public DateTime? Finished { get; set; }
+        public double Progress { get; set; }
+        public string? Error { get; set; }
+        public ExportState State { get; set; }
+        public bool Done => Finished.HasValue;
+        public TaskCompletionSource Gate { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public CancellationTokenSource Cancel { get; } = new();
+    }
+
+    private readonly List<ExportJob> exportHistory = [];
+
+    private void StartQueue()
+    {
+        foreach (var job in exportHistory)
+            if (job.State == ExportState.Waiting) job.Gate.TrySetResult();
+        UpdateExportQueue();
+    }
+
+    private void CancelJob(ExportJob job)
+    {
+        if (job.Done || job.State == ExportState.Stopping) return;
+        job.State = ExportState.Stopping;
+        job.Cancel.Cancel();
+        UpdateExportQueue();
+    }
+
+    private void RemoveJob(ExportJob job)
+    {
+        if (job.Done) exportHistory.Remove(job);
+        UpdateExportQueue();
+    }
+
+    private async Task Export(ulong sequence, string path, ExportPreset preset, bool burnCaptions,
+        VideoQuality? quality, ExportSettings? settings = null, bool queueOnly = false)
+    {
         string name = Path.GetFileName(path);
-        var row = ActionButton($"{Labels.CancelExport} · {name}", cancel.Cancel);
+        settings ??= new();
+        ExportJob job;
+        try
+        {
+            job = new(path, document.Sequences.Single(s => s.Id == sequence), preset, burnCaptions,
+                quality, settings, settings.Duration(document.Length(sequence)));
+        }
+        catch (Exception error) { status.Text = $"{name} · {error.Message}"; return; }
+
+        using var cancel = job.Cancel;
+        var row = ActionButton($"{Labels.ExportWaiting} · {name} · {Labels.CancelExport}", () => CancelJob(job));
         ToolTip.SetTip(row, path);
-        row.Click += (_, _) =>
+        var detail = ActionButton(Local("导出详情", "Export details"), () => ShowExportQueue(job));
+        var strip = new StackPanel { Orientation = Avalonia.Layout.Orientation.Horizontal, Spacing = 6,
+            Children = { detail, row } };
+        using var registration = cancel.Token.Register(() =>
         {
             row.IsEnabled = false;
             row.Content = $"{Labels.ExportStopping} · {name}";
-        };
-        if (exports.Count > 0) row.Content = $"{Labels.ExportWaiting} · {name} · {Labels.CancelExport}";
+        });
         try
         {
             var progress = new Progress<double>(value =>
             {
-                if (!windowClosed && exports.ContainsKey(row) && !cancel.IsCancellationRequested)
-                    row.Content = $"{Labels.CancelExport} · {name} · {value:P0}";
+                if (windowClosed || job.Done || cancel.IsCancellationRequested) return;
+                job.Started ??= DateTime.Now;
+                job.State = ExportState.Running;
+                job.Progress = value;
+                row.Content = $"{Labels.CancelExport} · {name} · {value:P0}";
+                UpdateExportQueue();
             });
             var work = document.ExportAsync(sequence, path, preset, progress, cancel.Token,
-                burnCaptions: burnCaptions, quality: quality);
+                burnCaptions, quality, settings, job.Gate.Task);
             exports.Add(row, cancel);
-            exportRows.Children.Add(row);
+            exportHistory.Add(job);
+            exportRows.Children.Add(strip);
             exportPanel.IsVisible = true;
+            // Once enqueued, always await the worker, even if the desktop
+            // refuses to open a new window. Never orphan a held snapshot.
+            if (queueOnly)
+            {
+                try { ShowExportQueue(job); }
+                catch (Exception error)
+                {
+                    cancel.Cancel();
+                    try { await work; } catch (OperationCanceledException) { }
+                    throw new InvalidOperationException(error.Message, error);
+                }
+            }
+            else StartQueue();
             await work;
+            job.State = ExportState.Completed;
+            job.Progress = 1;
             if (!windowClosed) status.Text = $"{Labels.Exported}   {path}";
         }
-        catch (OperationCanceledException) { if (!windowClosed) status.Text = $"{Labels.Cancelled}   {path}"; }
+        catch (OperationCanceledException)
+        {
+            job.State = ExportState.Cancelled;
+            if (!windowClosed) status.Text = $"{Labels.Cancelled}   {path}";
+        }
         catch (Exception error)
         {
-            if (windowClosed) return;
-            status.Text = $"{name} · {error.Message}";
-            if (exports.ContainsKey(row))
-            {
-                Button notice = null!;
-                notice = ActionButton($"×   {status.Text}", () =>
-                {
-                    exportRows.Children.Remove(notice);
-                    exportPanel.IsVisible = exportRows.Children.Count > 0;
-                });
-                ToolTip.SetTip(notice, status.Text);
-                exportRows.Children.Add(notice);
-            }
+            job.State = ExportState.Failed;
+            job.Error = error.Message;
+            if (!windowClosed) status.Text = $"{name} · {error.Message}";
         }
         finally
         {
+            job.Finished = DateTime.Now;
             exports.Remove(row);
             if (!windowClosed)
             {
-                exportRows.Children.Remove(row);
+                exportRows.Children.Remove(strip);
                 exportPanel.IsVisible = exportRows.Children.Count > 0;
+                UpdateExportQueue();
             }
         }
     }

@@ -4,6 +4,8 @@ using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Controls.Primitives;
+using Oak.Application;
 using Quercus;
 
 internal sealed partial class Workspace
@@ -28,154 +30,280 @@ internal sealed partial class Workspace
         sequenceViewer.EndOverlay();
         ulong sequence = seq.Id;
 
-        var format = new ComboBox
+        var length = document.Length(sequence);
+        var area = document.WorkArea(sequence);
+        var dialog = new Window
         {
-            ItemsSource = new[] { "H.264", "ProRes", "WAV" },
-            SelectedIndex = 0,
-            HorizontalAlignment = HorizontalAlignment.Stretch,
-            Tag = "export-format",
-            Name = "export-format",
-        };
-        AutomationProperties.SetName(format, Local("格式", "Format"));
-
-        var captions = new CheckBox
-        {
-            Content = Local("烧录可见字幕", "Burn visible captions"),
-            IsChecked = true,
-            Tag = "export-captions",
-            Name = "export-captions",
-        };
-        bool captionsWanted = true;
-        captions.IsCheckedChanged += (_, _) =>
-        {
-            if (captions.IsEnabled) captionsWanted = captions.IsChecked == true;
+            Title = Local("导出序列", "Export sequence"),
+            Width = 1080, Height = 720, MinWidth = 740, MinHeight = 440,
+            Background = Panels.Surface, CanResize = true,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
         };
 
-        var mode = new ComboBox
+        static ComboBox Options(string tag, int index, params string[] items) => new()
         {
-            ItemsSource = new[]
-            {
-                Local("恒定质量（CRF）", "Constant Rate Factor (CRF)"),
-                "CQP",
-                Local("目标码率", "Target Bit Rate"),
-                Local("目标文件大小", "Target File Size"),
-            },
-            SelectedIndex = 0,
-            HorizontalAlignment = HorizontalAlignment.Stretch,
-            Tag = "export-quality-mode",
-            Name = "export-quality-mode",
+            Tag = tag, Name = tag, ItemsSource = items, SelectedIndex = index,
+            HorizontalAlignment = HorizontalAlignment.Stretch
         };
-        AutomationProperties.SetName(mode, Local("质量模式", "Quality mode"));
+        var destination = new TextBox { Tag = "export-path" };
+        AutomationProperties.SetName(destination, Local("输出文件", "Output file"));
+        var browse = new Button { Tag = "export-browse", Content = Local("浏览…", "Browse…") };
+        var fileRow = new Grid { ColumnDefinitions = new("*,Auto"), ColumnSpacing = 6 };
+        Grid.SetColumn(browse, 1);
+        fileRow.Children.Add(destination);
+        fileRow.Children.Add(browse);
 
-        var value = new TextBox
+        var presets = Options("export-preset", 1, Local("自定义", "Custom"),
+            Local("高质量 · H.264", "High quality · H.264"),
+            Local("小文件 · H.264", "Compact · H.264"),
+            Local("母版 · ProRes 422", "Master · ProRes 422"),
+            Local("仅音频 · WAV", "Audio only · WAV"));
+        var format = Options("export-format", 0, "H.264 (MP4)", "ProRes 422 (MOV)", "WAV");
+        var range = Options("export-range", 0, Local("整个序列", "Entire sequence"), Local("入点至出点", "In to Out"));
+        if (area.HasValue)
         {
-            Text = "18",
-            Width = 140,
-            HorizontalAlignment = HorizontalAlignment.Left,
-            Tag = "export-quality-value",
-            Name = "export-quality-value",
-        };
-        var qualityLabel = new TextBlock { Text = Local("CRF（0–51）", "CRF (0–51)") };
-        AutomationProperties.SetName(value, qualityLabel.Text);
-        var qualityField = new StackPanel { Spacing = 5, Children = { qualityLabel, value } };
+            // Marks can outlive the last clip after a trim.
+            try { _ = new ExportSettings(Range: area).Duration(length); }
+            catch (ArgumentOutOfRangeException) { area = null; }
+        }
+        range.IsEnabled = area.HasValue;
+        var mode = Options("export-quality-mode", 0, Local("恒定质量（CRF）", "Constant quality (CRF)"),
+            "CQP", Local("目标码率", "Target bit rate"), Local("目标文件大小", "Target file size"));
+        var value = new TextBox { Text = "18", Tag = "export-quality-value", Name = "export-quality-value",
+            Width = 110, HorizontalAlignment = HorizontalAlignment.Left };
+        var captions = new CheckBox { Content = Local("烧录可见字幕", "Burn visible captions"),
+            IsChecked = true, Tag = "export-captions", Name = "export-captions" };
+        var audio = new CheckBox { Content = Local("导出音频", "Export audio"), IsChecked = true, Tag = "export-audio" };
+        int[] rates = [128, 192, 256, 320];
+        var aac = Options("export-aac", 1, rates.Select(rate => $"{rate} kbps").ToArray());
+        var summary = new TextBlock { Tag = "export-summary", TextWrapping = TextWrapping.Wrap };
+        var error = new TextBlock { Foreground = Brushes.OrangeRed, TextWrapping = TextWrapping.Wrap,
+            VerticalAlignment = VerticalAlignment.Center };
+
+        var qualityLabel = ExportLabel("");
         var qualityPanel = new StackPanel
         {
-            Spacing = 8,
-            Children = { Field(Local("质量模式", "Quality mode"), mode), qualityField },
+            Spacing = 6, Children =
+            {
+                ExportField(ExportLabel(Local("质量模式", "Quality mode")), mode),
+                ExportField(qualityLabel, value),
+            }
         };
-
-        string[] qualityValues = ["18", "18", "16", "700"];
-        int qualityMode = 0;
-        bool updating = false;
-        void UpdateQualityLabel()
+        string videoSpecs = $"{seq.Width} × {seq.Height}  ·  {(double)seq.FrameRate.Numerator / seq.FrameRate.Denominator:0.###} fps";
+        var videoSection = ExportSection(Local("视频", "Video"),
+            ExportField(ExportLabel(Local("匹配序列", "Match source")), new TextBlock { Text = videoSpecs, TextWrapping = TextWrapping.Wrap }),
+            qualityPanel);
+        var audioSpecs = new TextBlock { TextWrapping = TextWrapping.Wrap };
+        var rateRow = ExportField(ExportLabel(Local("AAC 码率", "AAC bit rate")), aac);
+        var audioSection = ExportSection(Local("音频", "Audio"), audio,
+            ExportField(ExportLabel(Local("编码", "Codec")), audioSpecs), rateRow);
+        var captionSection = ExportSection(Local("字幕", "Captions"), captions);
+        var output = ExportSection(Local("输出", "Output"),
+            ExportField(ExportLabel(Local("文件", "File")), fileRow),
+            ExportField(ExportLabel(Local("预设", "Preset")), presets),
+            ExportField(ExportLabel(Local("格式", "Format")), format),
+            ExportField(ExportLabel(Local("范围", "Range")), range));
+        var settingsScroll = new ScrollViewer
         {
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            Content = new StackPanel { Margin = new Thickness(14), Spacing = 12,
+                Children = { output, videoSection, audioSection, captionSection } }
+        };
+        var preview = ExportPreview(dialog, seq, format, captions);
+        var monitor = new Grid { RowDefinitions = new("*,Auto") };
+        var details = ExportSection(Local("输出摘要", "Output summary"), summary);
+        details.Margin = new Thickness(16, 0, 16, 14);
+        Grid.SetRow(details, 1);
+        monitor.Children.Add(preview);
+        monitor.Children.Add(details);
+        var split = new Grid { ColumnDefinitions = new("4*,Auto,6*") };
+        split.ColumnDefinitions[0].MinWidth = 360;
+        split.ColumnDefinitions[2].MinWidth = 300;
+        var divider = NewSplitter(GridResizeDirection.Columns);
+        Grid.SetColumn(divider, 1);
+        monitor.MinHeight = 480;
+        var previewScroll = new ScrollViewer { Content = monitor, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
+        previewScroll.SizeChanged += (_, e) => monitor.Height = Math.Max(monitor.MinHeight, e.NewSize.Height);
+        Grid.SetColumn(previewScroll, 2);
+        split.Children.Add(settingsScroll);
+        split.Children.Add(divider);
+        split.Children.Add(previewScroll);
+
+        var apply = new Button { Content = Local("导出", "Export"), IsDefault = true, Tag = "export-confirm",
+            Background = Panels.Primary, Foreground = Panels.PrimaryText };
+        var enqueue = new Button { Content = Local("添加到队列", "Add to queue"), Tag = "export-queue" };
+        var cancel = new Button { Content = Labels.Discard, IsCancel = true, Tag = "export-cancel" };
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { enqueue, cancel, apply } };
+        foreach (var button in buttons.Children.OfType<Button>())
+        {
+            button.MinWidth = 90;
+            button.Padding = new Thickness(14, 7);
+            button.HorizontalContentAlignment = HorizontalAlignment.Center;
+        }
+        var footer = new Grid { ColumnDefinitions = new("*,Auto"), ColumnSpacing = 16, Margin = new Thickness(16, 12) };
+        Grid.SetColumn(buttons, 1);
+        footer.Children.Add(error);
+        footer.Children.Add(buttons);
+        var root = new Grid { RowDefinitions = new("*,Auto") };
+        Grid.SetRow(footer, 1);
+        root.Children.Add(split);
+        root.Children.Add(footer);
+        dialog.Content = root;
+
+        ExportPreset ProfileForFormat() => format.SelectedIndex switch
+        {
+            0 => ExportPreset.H264, 1 => ExportPreset.ProRes, 2 => ExportPreset.Wave,
+            _ => throw new InvalidOperationException(Local("请选择导出格式。", "Select an export format."))
+        };
+        ExportSettings Settings() => new(format.SelectedIndex == 2 || audio.IsChecked == true,
+            rates[aac.SelectedIndex], range.SelectedIndex == 1 ? area : null);
+        string Time(Rational time) => Timecode.Format(FrameTime.Count(time, seq.FrameRate), seq.FrameRate);
+        int qualityMode = 0;
+        void UpdateSummary()
+        {
+            var settings = Settings();
+            if (length.Numerator <= 0 || length.Denominator <= 0)
+            {
+                summary.Text = Local("序列为空。", "Empty sequence.");
+                apply.IsEnabled = enqueue.IsEnabled = browse.IsEnabled = false;
+                return;
+            }
+            var lines = new List<string>();
+            if (settings.Range is { } span) lines.Add($"{Time(span.Start)} – {Time(span.End)}");
+            lines.Add($"{Labels.Duration}  {Time(settings.Duration(length))}");
+            if (format.SelectedIndex != 2)
+            {
+                string codec = format.SelectedIndex == 0 ? "H.264" : "ProRes 422";
+                string quality = format.SelectedIndex == 0 ? qualityMode switch
+                {
+                    0 => $"  ·  CRF {value.Text}",
+                    1 => $"  ·  CQP {value.Text}",
+                    2 => $"  ·  {value.Text} Mbps",
+                    _ => $"  ·  {value.Text} MiB",
+                } : "";
+                lines.Add($"{codec}  ·  {videoSpecs}{quality}");
+                lines.Add(captions.IsChecked == true ? Local("烧录可见字幕", "Burn visible captions") : Local("不烧录字幕", "No captions"));
+            }
+            lines.Add(settings.IncludeAudio ? audioSpecs.Text + (format.SelectedIndex == 0 ? $"  ·  {settings.AacKbps} kbps" : "")
+                : Local("无音频", "No audio"));
+            summary.Text = string.Join(Environment.NewLine, lines);
+        }
+
+        // Retain independent quality values and audio/caption choices while toggling formats.
+        string[] qualityValues = ["18", "18", "16", "700"];
+        bool updating = false, captionsWanted = true, audioWanted = true;
+        string? previousExtension = null;
+        destination.TextChanging += (_, _) => ToolTip.SetTip(destination, destination.Text);
+        void Refresh()
+        {
+            updating = true;
+            var profile = ProfileForFormat();
+            bool wave = profile == ExportPreset.Wave;
+            bool h264 = profile == ExportPreset.H264;
+            string ext = EditorSession.ExportExtension(profile);
+            destination.PlaceholderText = seq.Name + ext;
+            if (previousExtension != null && previousExtension != ext && destination.Text is { Length: > 0 } path &&
+                string.Equals(Path.GetExtension(path), previousExtension, StringComparison.OrdinalIgnoreCase))
+                destination.Text = Path.ChangeExtension(path, ext);
+            previousExtension = ext;
+            videoSection.IsVisible = captionSection.IsVisible = !wave;
+            qualityPanel.IsVisible = h264;
+            captions.IsEnabled = audio.IsEnabled = !wave;
+            captions.IsChecked = !wave && captionsWanted;
+            audio.IsChecked = wave || audioWanted;
+            audioSpecs.Text = (h264 ? "AAC" : "PCM") + Local("  ·  48 kHz  ·  立体声", "  ·  48 kHz  ·  Stereo");
+            audioSpecs.IsEnabled = audio.IsChecked == true;
+            aac.IsEnabled = rateRow.IsVisible = h264 && audioWanted;
             qualityLabel.Text = qualityMode switch
             {
                 0 => Local("CRF（0–51）", "CRF (0–51)"),
                 1 => Local("CQP（0–51）", "CQP (0–51)"),
-                2 => Local("目标比特率 (Mbps)：", "Target Bit Rate (Mbps):"),
-                _ => Local("目标文件大小 (MiB)：", "Target File Size (MiB):"),
+                2 => Local("码率 (Mbps)", "Rate (Mbps)"),
+                _ => Local("大小 (MiB)", "Size (MiB)"),
             };
             AutomationProperties.SetName(value, qualityLabel.Text);
+            error.Text = null;
+            UpdateSummary();
+            updating = false;
         }
-        mode.SelectionChanged += (_, _) =>
+        void Customize()
         {
             if (updating) return;
-            int next = mode.SelectedIndex;
-            if (next < 0 || next >= QualityModes.Length || next == qualityMode) return;
-            qualityValues[qualityMode] = value.Text ?? "";
-            qualityMode = next;
-            updating = true;
-            value.Text = qualityValues[qualityMode];
-            updating = false;
-            UpdateQualityLabel();
-        };
-        value.TextChanged += (_, _) =>
-        {
-            if (!updating) qualityValues[qualityMode] = value.Text ?? "";
-        };
-
-        void UpdateFormat()
-        {
-            bool wave = format.SelectedIndex == 2;
-            if (wave)
-            {
-                captions.IsEnabled = false;
-                captions.IsChecked = false;
-            }
-            else
-            {
-                captions.IsEnabled = true;
-                captions.IsChecked = captionsWanted;
-            }
-            bool h264 = format.SelectedIndex == 0;
-            qualityPanel.IsVisible = h264;
-            qualityPanel.IsEnabled = h264;
+            presets.SelectedIndex = 0;
+            Refresh();
         }
-        format.SelectionChanged += (_, _) => UpdateFormat();
-        UpdateFormat();
-        UpdateQualityLabel();
-
-        var error = new TextBlock { Foreground = Brushes.OrangeRed, TextWrapping = TextWrapping.Wrap };
-        var apply = new Button { Content = Labels.Apply, IsDefault = true, Tag = "export-confirm" };
-        var cancel = new Button { Content = Labels.Discard, IsCancel = true, Tag = "export-cancel" };
-        var dialog = new Window
+        presets.SelectionChanged += (_, _) =>
         {
-            Title = Local("导出序列", "Export sequence"),
-            Width = 460,
-            SizeToContent = SizeToContent.Height,
-            WindowStartupLocation = WindowStartupLocation.CenterOwner,
-            Content = new ScrollViewer
+            if (updating || presets.SelectedIndex <= 0) return;
+            updating = true;
+            int index = presets.SelectedIndex;
+            format.SelectedIndex = index <= 2 ? 0 : index - 2;
+            audioWanted = true;
+            if (index <= 2)
             {
-                Content = new StackPanel
-                {
-                    Margin = new Thickness(16),
-                    Spacing = 10,
-                    Children =
-                    {
-                        Field(Local("格式", "Format"), format),
-                        captions,
-                        qualityPanel,
-                        error,
-                        Row(apply, cancel),
-                    },
-                },
-            },
+                aac.SelectedIndex = 1;
+                mode.SelectedIndex = qualityMode = 0;
+                value.Text = qualityValues[0] = index == 1 ? "18" : "23";
+            }
+            Refresh();
         };
-        cancel.Click += (_, _) => dialog.Close();
-        apply.Click += (_, _) =>
+        format.SelectionChanged += (_, _) => Customize();
+        range.SelectionChanged += (_, _) => UpdateSummary();
+        audio.IsCheckedChanged += (_, _) =>
         {
-            ExportPreset preset = format.SelectedIndex switch
-            {
-                0 => ExportPreset.H264,
-                1 => ExportPreset.ProRes,
-                2 => ExportPreset.Wave,
-                _ => throw new InvalidOperationException(Local("请选择导出格式。", "Select an export format.")),
-            };
-            bool burn = preset != ExportPreset.Wave && captions.IsChecked == true;
-            VideoQuality? quality = null;
+            if (updating) return;
+            audioWanted = audio.IsChecked == true;
+            Customize();
+        };
+        aac.SelectionChanged += (_, _) => Customize();
+        captions.IsCheckedChanged += (_, _) =>
+        {
+            if (updating) return;
+            captionsWanted = captions.IsChecked == true;
+            UpdateSummary();
+        };
+        mode.SelectionChanged += (_, _) =>
+        {
+            int next = mode.SelectedIndex;
+            if (updating || next < 0 || next >= QualityModes.Length) return;
+            updating = true;
+            qualityMode = next;
+            value.Text = qualityValues[next];
+            updating = false;
+            Customize();
+        };
+        value.TextChanging += (_, _) =>
+        {
+            if (updating) return;
+            qualityValues[qualityMode] = value.Text ?? "";
+            Customize();
+        };
+        Refresh();
+
+        browse.Click += async (_, _) =>
+        {
+            browse.IsEnabled = apply.IsEnabled = enqueue.IsEnabled = false;
             try
             {
+                var operation = ExportOperation(ProfileForFormat(), captions.IsChecked == true);
+                var path = chooseFile == ChooseFile ? await ChooseExport(operation, dialog) : await chooseFile(operation);
+                if (path != null)
+                {
+                    destination.Text = path;
+                    error.Text = null;
+                }
+            }
+            catch (Exception ex) { error.Text = ex.Message; }
+            finally { browse.IsEnabled = apply.IsEnabled = enqueue.IsEnabled = true; }
+        };
+        void Submit(bool queueOnly)
+        {
+            try
+            {
+                var preset = ProfileForFormat();
+                var settings = Settings();
+                bool burn = preset != ExportPreset.Wave && captions.IsChecked == true;
+                VideoQuality? quality = null;
                 if (preset == ExportPreset.H264)
                 {
                     int index = mode.SelectedIndex;
@@ -185,41 +313,86 @@ internal sealed partial class Workspace
                     if (!double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out double amount) &&
                         !double.TryParse(text, NumberStyles.Float, CultureInfo.CurrentCulture, out amount))
                         throw new ArgumentException(Local("请输入有效的质量数值。", "Enter a valid quality value."));
-                    var requested = new VideoQuality(QualityModes[index], amount);
-                    VideoQuality.Resolve(preset, requested, document.Length(sequence));
-                    quality = requested;
+                    quality = new VideoQuality(QualityModes[index], amount);
+                    VideoQuality.Resolve(preset, quality, settings.Duration(length), settings.IncludeAudio ? settings.AacKbps * 1000 : 0);
                 }
+                string? target = null;
+                if (!string.IsNullOrWhiteSpace(destination.Text))
+                {
+                    string file = destination.Text;
+                    if (!Path.IsPathFullyQualified(file))
+                        throw new IOException(Local("请输入完整路径或浏览选择文件。", "Enter an absolute path or browse for a file."));
+                    string ext = EditorSession.ExportExtension(preset);
+                    if (Path.EndsInDirectorySeparator(file) || Directory.Exists(file))
+                        throw new IOException(Local("请指定文件名。", "Specify a file name."));
+                    if (!Path.HasExtension(file)) file += ext;
+                    target = Path.GetFullPath(file);
+                    if (!string.Equals(Path.GetExtension(target), ext, StringComparison.OrdinalIgnoreCase))
+                        throw new IOException(Local($"文件扩展名应为 {ext}", $"Expected file extension {ext}"));
+                    if (!Directory.Exists(Path.GetDirectoryName(target)))
+                        throw new IOException(Local("输出文件夹不存在。", "Output folder does not exist."));
+                    if (File.Exists(target) || Directory.Exists(target))
+                        throw new IOException(Local("文件已存在，请选择其他文件名。", "File already exists. Choose another name."));
+                }
+                dialog.Close();
+                _ = StartSequenceExport(sequence, preset, burn, quality, settings, target, queueOnly);
             }
-            catch (Exception ex)
-            {
-                error.Text = ex.Message;
-                return;
-            }
-            dialog.Close();
-            _ = StartSequenceExport(sequence, preset, burn, quality);
-        };
-        dialog.Opened += (_, _) => value.Focus();
+            catch (Exception ex) { error.Text = ex.Message; }
+        }
+        cancel.Click += (_, _) => dialog.Close();
+        apply.Click += (_, _) => Submit(false);
+        enqueue.Click += (_, _) => Submit(true);
         _ = dialog.ShowDialog(this);
     }
 
-    private async Task StartSequenceExport(ulong sequence, ExportPreset preset, bool burnCaptions, VideoQuality? quality)
+    private static TextBlock ExportLabel(string text) => new()
+    {
+        Text = text, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center,
+        Foreground = Panels.Muted
+    };
+
+    private static Grid ExportField(TextBlock label, Control field)
+    {
+        var row = new Grid { ColumnDefinitions = new("106,*"), ColumnSpacing = 8 };
+        AutomationProperties.SetName(field, label.Text ?? "");
+        Grid.SetColumn(field, 1);
+        row.Children.Add(label);
+        row.Children.Add(field);
+        return row;
+    }
+
+    private static Border ExportSection(string title, params Control[] fields)
+    {
+        var stack = new StackPanel { Spacing = 7 };
+        stack.Children.Add(new TextBlock { Text = title, FontWeight = FontWeight.SemiBold, Margin = new Thickness(0, 0, 0, 3) });
+        foreach (var field in fields) stack.Children.Add(field);
+        return new Border
+        {
+            Background = App.Defaults.Light ? Brushes.White : Panels.Header,
+            Padding = new Thickness(14, 12), CornerRadius = new CornerRadius(6), Child = stack
+        };
+    }
+
+    private static Operation ExportOperation(ExportPreset preset, bool burnCaptions) => preset switch
+    {
+        ExportPreset.H264 => burnCaptions ? Operation.Video : Operation.CleanVideo,
+        ExportPreset.ProRes => Operation.ProRes,
+        ExportPreset.Wave => Operation.Wave,
+        _ => throw new ArgumentOutOfRangeException(nameof(preset)),
+    };
+
+    private async Task StartSequenceExport(ulong sequence, ExportPreset preset, bool burnCaptions,
+        VideoQuality? quality, ExportSettings settings, string? target, bool queueOnly)
     {
         if (picking) return;
         picking = true;
         menu.IsEnabled = shellBody.IsEnabled = false;
         try
         {
-            Operation operation = preset switch
-            {
-                ExportPreset.H264 => burnCaptions ? Operation.Video : Operation.CleanVideo,
-                ExportPreset.ProRes => Operation.ProRes,
-                ExportPreset.Wave => Operation.Wave,
-                _ => throw new ArgumentOutOfRangeException(nameof(preset)),
-            };
-            string? path = await chooseFile(operation);
+            string? path = target ?? await chooseFile(ExportOperation(preset, burnCaptions));
             if (path == null) return;
             while (document.PreviewPending) await Task.Delay(40);
-            _ = Export(sequence, path, preset, burnCaptions, quality);
+            _ = Export(sequence, path, preset, burnCaptions, quality, settings, queueOnly: queueOnly);
         }
         catch (Exception error)
         {

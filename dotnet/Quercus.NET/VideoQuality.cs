@@ -20,8 +20,9 @@ public readonly record struct VideoQuality(VideoQualityMode Mode, double Value)
     /// <summary>Resolves the requested quality into the native rate-control mode
     /// (0 = bitrate, 1 = CRF, 2 = CQP), quality value, and bitrate in bit/s.</summary>
     public static (int RateControl, int Quality, long BitRate) Resolve(
-        ExportPreset preset, VideoQuality? quality, Rational duration)
+        ExportPreset preset, VideoQuality? quality, Rational duration, long audioBitRate = AudioBitRate)
     {
+        if (audioBitRate < 0) throw new ArgumentOutOfRangeException(nameof(audioBitRate));
         if (quality is null)
         {
             return preset switch
@@ -68,7 +69,7 @@ public readonly record struct VideoQuality(VideoQualityMode Mode, double Value)
                 var target = ToRational(value);
                 BigInteger numerator = target.Numerator * BitsPerMebibyte * duration.Denominator;
                 BigInteger denominator = target.Denominator * duration.Numerator;
-                numerator -= AudioBitRate * denominator;
+                numerator -= audioBitRate * denominator;
                 if (numerator <= 0)
                     throw new ArgumentOutOfRangeException(nameof(quality), value,
                         "Target size does not leave a positive video bitrate after audio");

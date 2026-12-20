@@ -15,7 +15,7 @@ public sealed unsafe partial class EditorSession
     private readonly ExportQueue exports = new();
 
     public Task ExportAsync(ulong id, string destination, ExportPreset preset, bool captions,
-        IProgress<double>? progress = null, CancellationToken cancel = default, VideoQuality? quality = null)
+        IProgress<double>? progress = null, CancellationToken cancel = default, VideoQuality? quality = null, ExportSettings? settings = null, Task? start = null)
     {
         CheckAccess();
         cancel.ThrowIfCancellationRequested();
@@ -32,7 +32,12 @@ public sealed unsafe partial class EditorSession
         if (length.Numerator <= 0 || length.Denominator <= 0) throw new InvalidOperationException("Empty sequence");
         if (video && ((sequence.Width | sequence.Height) & 1) != 0)
             throw new InvalidOperationException("Video export requires even dimensions");
-        var qualitySettings = VideoQuality.Resolve(preset, quality, length);
+        settings ??= new();
+        if (!video && !settings.IncludeAudio || settings.AacKbps is not (128 or 192 or 256 or 320))
+            throw new ArgumentOutOfRangeException(nameof(settings));
+        var duration = settings.Duration(length);
+        int audioRate = settings.IncludeAudio ? settings.AacKbps * 1000 : 0;
+        var qualitySettings = VideoQuality.Resolve(preset, quality, duration, audioRate);
         var options = new EncodingParams
         {
             format = proRes ? 4 : video ? 2 : 7, video_enabled = video ? (byte)1 : (byte)0,
@@ -41,12 +46,20 @@ public sealed unsafe partial class EditorSession
             video_time_base_den = checked((int)sequence.FrameRate.Numerator),
             // U10 asks the GPU pack pass for a 16-bit container. Quercus
             // chooses YUV422P10LE as the ProRes encoder input.
-            video_pixel_format = proRes ? 1 : 0, audio_enabled = 1, audio_codec = preset == ExportPreset.H264 ? 12 : 13,
-            audio_sample_rate = 48000, audio_channel_layout = 3, audio_bit_rate = 192000,
-            export_length_num = checked((int)length.Numerator), export_length_den = checked((int)length.Denominator),
+            video_pixel_format = proRes ? 1 : 0, audio_enabled = settings.IncludeAudio ? (byte)1 : (byte)0, audio_codec = preset == ExportPreset.H264 ? 12 : 13,
+            audio_sample_rate = 48000, audio_channel_layout = 3, audio_bit_rate = audioRate,
+            export_length_num = checked((int)duration.Numerator), export_length_den = checked((int)duration.Denominator),
             video_bit_rate = qualitySettings.BitRate, video_rate_control = qualitySettings.RateControl,
             video_quality = qualitySettings.Quality
         };
+        if (settings.Range is { } range)
+        {
+            options.has_custom_range = 1;
+            options.custom_range_in_num = checked((int)range.Start.Numerator);
+            options.custom_range_in_den = checked((int)range.Start.Denominator);
+            options.custom_range_out_num = checked((int)range.End.Numerator);
+            options.custom_range_out_den = checked((int)range.End.Denominator);
+        }
         byte[]? frozen = null;
         if (video)
         {
@@ -62,12 +75,15 @@ public sealed unsafe partial class EditorSession
                 using (snapshot)
                 {
                     cancel.ThrowIfCancellationRequested();
+                    // The queue has already awaited the start signal. Propagate
+                    // faulted or cancelled signals inside the snapshot lifetime.
+                    start?.GetAwaiter().GetResult();
                     using var lease = new OpenFxRender.Lease(cancel);
                     cancel.ThrowIfCancellationRequested();
                     WriteNew(path, file => Encode(snapshot, id, file, options, frozen, progress, cancel), cancel);
                 }
             };
-        });
+        }, start, cancel);
     }
 
     private static void WriteNew(string path, Action<string> write, CancellationToken cancel)

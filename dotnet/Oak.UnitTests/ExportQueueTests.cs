@@ -67,4 +67,51 @@ public sealed class ExportQueueTests
         await Task.WhenAll(jobs);
         await queue.Enqueue("excess", Freeze);
     }
+
+    [Fact]
+    public async Task HeldSnapshotWaitsForStartAndCancellationReleasesIt()
+    {
+        var queue = new ExportQueue();
+        var start = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var stop = new CancellationTokenSource();
+        bool released = false;
+        var pending = queue.Enqueue("held", () => () =>
+        {
+            released = true;
+            stop.Token.ThrowIfCancellationRequested();
+        }, start.Task, stop.Token);
+        Assert.False(pending.IsCompleted);
+        stop.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pending.WaitAsync(TimeSpan.FromSeconds(5)));
+        Assert.True(released);
+        Assert.False(start.Task.IsCompleted);
+        int value = 1;
+        int output = 0;
+        var next = queue.Enqueue("held", () =>
+        {
+            int snapshot = value;
+            return () => output = snapshot;
+        }, start.Task);
+        value = 2;
+        Assert.False(next.IsCompleted);
+        start.SetResult();
+        await next.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(1, output);
+    }
+
+    [Fact]
+    public async Task CancelBehindHeldJobDoesNotReleaseLaterEncoders()
+    {
+        var queue = new ExportQueue();
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var first = queue.Enqueue("first", () => () => { }, gate.Task);
+        using var stop = new CancellationTokenSource();
+        var second = queue.Enqueue("second", () => stop.Token.ThrowIfCancellationRequested, null, stop.Token);
+        stop.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => second.WaitAsync(TimeSpan.FromSeconds(5)));
+        var last = queue.Enqueue("last", () => () => Assert.True(first.IsCompletedSuccessfully));
+        Assert.False(first.IsCompleted);
+        gate.SetResult();
+        await last.WaitAsync(TimeSpan.FromSeconds(5));
+    }
 }

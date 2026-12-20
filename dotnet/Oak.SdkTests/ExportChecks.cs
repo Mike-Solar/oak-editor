@@ -62,6 +62,11 @@ internal static class ExportChecks
             session.ExportAsync(sequence, destination + "-clean.mp4", ExportPreset.H264, false).GetAwaiter().GetResult();
             Expect<ArgumentException>(() => session.ExportAsync(sequence, video, ExportPreset.ProRes, true));
             session.ExportAsync(sequence, destination + ".mov", ExportPreset.ProRes, true).GetAwaiter().GetResult();
+            var cut = new ExportSettings(AacKbps: 256, Range: (new Rational(1, 5), new Rational(3, 5)));
+            session.ExportAsync(sequence, destination + "-cut.mp4", ExportPreset.H264, true,
+                settings: cut).GetAwaiter().GetResult();
+            session.ExportAsync(sequence, destination + "-mute.mp4", ExportPreset.H264, false,
+                settings: cut with { IncludeAudio = false }).GetAwaiter().GetResult();
             var work = session.ExportAsync(sequence, video, ExportPreset.H264, true);
             session.ReplaceCaptions(sequence, captions, original);
             work.GetAwaiter().GetResult();

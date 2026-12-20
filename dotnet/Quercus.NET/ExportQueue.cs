@@ -8,7 +8,7 @@ internal sealed class ExportQueue
         ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
     private Task tail = Task.CompletedTask;
 
-    internal Task Enqueue(string path, Func<Action> freeze)
+    internal Task Enqueue(string path, Func<Action> freeze, Task? start = null, CancellationToken cancel = default)
     {
         foreach (string key in pending.Where(p => p.Value.IsCompleted).Select(p => p.Key).ToArray())
             pending.Remove(key);
@@ -16,13 +16,19 @@ internal sealed class ExportQueue
         if (pending.Count >= Limit) throw new InvalidOperationException("Export queue full");
         var encode = freeze();
         var previous = tail;
-        tail = Task.Run(async () =>
+        var work = Task.Run(async () =>
         {
-            // Even a cancelled job must take its turn and release its snapshot.
-            await previous.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            await previous.WaitAsync(cancel).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            // Hold the frozen snapshot without occupying a worker thread. A
+            // cancelled job still enters its encode delegate to release ownership.
+            if (start != null)
+                await start.WaitAsync(cancel).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
             encode();
         });
-        pending.Add(path, tail);
-        return tail;
+        // A cancelled waiter can release its snapshot immediately. Later jobs
+        // must still respect all earlier encoders, even if this one finished first.
+        tail = previous.IsCompleted ? work : Task.WhenAll(previous, work);
+        pending.Add(path, work);
+        return work;
     }
 }

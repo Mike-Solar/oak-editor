@@ -4055,8 +4055,10 @@ internal sealed partial class Workspace
                 throw new Exception("Clean export captions default");
             captions.IsChecked = false;
             Press(Tagged<Button>(dialog, "export-confirm"));
-            await Until(() => !dialog.IsVisible && !picking && exports.Count == 3, "Queue missing snapshot");
-            if (exports.Count != 3) throw new Exception("Queue missing snapshot");
+            await Until(() => !dialog.IsVisible && !picking && exportHistory.Last().Path == clean,
+                "Queue missing snapshot");
+            if (!exportHistory.TakeLast(3).Select(j => j.Path).SequenceEqual([video, audio, clean]))
+                throw new Exception("Wrong snapshot order");
             await Wait();
             if (File.Exists(audio) || new FileInfo(video).Length == 0) throw new Exception("Isolated cancellation");
             if (!requested.SequenceEqual([Operation.Video, Operation.Wave, Operation.CleanVideo]))
@@ -4117,6 +4119,61 @@ internal sealed partial class Workspace
                 throw new Exception("Repeated wave operation");
             if (status.Text!.Contains(Labels.Exported) || folder.EnumerateFileSystemInfos().Count() != 4)
                 throw new Exception("Overwrote or leaked files");
+            Change(() => document.WorkArea(id, new Rational(1, 5), new Rational(3, 5), true));
+            string segment = Path.Combine(folder.FullName, "segment.mp4");
+            dialog = await OpenSequenceDialog();
+            var slider = Tagged<Slider>(dialog, "export-preview-slider");
+            long initialFrame = sequenceViewer.Position;
+            slider.Value = 5;
+            await Until(() => Tagged<Image>(dialog, "export-preview-image").Source != null, "No export preview");
+            if (sequenceViewer.Position != initialFrame) throw new Exception("Export preview moved playhead");
+            var marks = Tagged<ComboBox>(dialog, "export-range");
+            if (!marks.IsEnabled) throw new Exception("Missing marked range");
+            marks.SelectedIndex = 1;
+            Tagged<ComboBox>(dialog, "export-preset").SelectedIndex = 2;
+            Tagged<CheckBox>(dialog, "export-audio").IsChecked = false;
+            if (Tagged<ComboBox>(dialog, "export-aac").IsEnabled ||
+                Tagged<TextBox>(dialog, "export-quality-value").Text != "23")
+                throw new Exception("Export preset or audio settings");
+            Tagged<TextBox>(dialog, "export-path").Text = segment;
+            Press(Tagged<Button>(dialog, "export-queue"));
+            await Until(() => !picking && exports.Count == 1, "Job not queued");
+            var queued = exportHistory.Last();
+            var queueWindow = OwnedWindows.Single(w => Equals(w.Tag, "export-queue-window"));
+            queueWindow.UpdateLayout();
+            if (queued.State != ExportState.Waiting || queued.Settings.IncludeAudio ||
+                !queued.Duration.Equals(new Rational(2, 5)) || File.Exists(segment))
+                throw new Exception("Job started before queue confirmation or lost settings");
+            queueWindow.Close();
+            var queueMenu = ((MenuItem)menu.Items[0]!).Items.OfType<MenuItem>()
+                .Single(item => Equals(item.Header, Local("导出队列…", "Export queue…")));
+            queueMenu.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(MenuItem.ClickEvent));
+            queueWindow = OwnedWindows.Single(w => Equals(w.Tag, "export-queue-window"));
+            queueWindow.UpdateLayout();
+            Press(Tagged<Button>(queueWindow, "export-queue-start"));
+            await Wait();
+            if (queued.State != ExportState.Completed || queued.Progress != 1 ||
+                !queued.Done || !File.Exists(segment)) throw new Exception($"Queue export {queued.Error}");
+            ShowExportQueue(queued);
+            Press(Tagged<Button>(queueWindow, "export-queue-remove"));
+            if (exportHistory.Contains(queued) || !File.Exists(segment)) throw new Exception("Remove job");
+            // A new file appearing after enqueue must not be overwritten.
+            string conflict = Path.Combine(folder.FullName, "occupied.mp4");
+            var held = Export(id, conflict, ExportPreset.H264, true, null, queueOnly: true);
+            var failed = exportHistory.Last();
+            File.WriteAllText(conflict, "keep");
+            StartQueue();
+            await held;
+            if (failed.State != ExportState.Failed || string.IsNullOrEmpty(failed.Error) ||
+                File.ReadAllText(conflict) != "keep") throw new Exception("Export conflict handling");
+            var cancelled = Export(id, Path.Combine(folder.FullName, "cancel.mp4"), ExportPreset.H264,
+                true, null, queueOnly: true);
+            var waiting = exportHistory.Last();
+            Press(Tagged<Button>(queueWindow, "export-queue-cancel"));
+            await cancelled.WaitAsync(TimeSpan.FromSeconds(5));
+            if (waiting.State != ExportState.Cancelled || File.Exists(waiting.Path))
+                throw new Exception("Cancel queued job");
+            queueWindow.Close();
             Console.WriteLine("EXPORT_UI_OK");
         }
         finally { chooseFile = ChooseFile; folder.Delete(true); }

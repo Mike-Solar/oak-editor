@@ -15,7 +15,7 @@
 | --- | --- |
 | NewProject、OpenProject、OpenFromLibrary、ProjectManager、NewSequence、NewFolder | 文件菜单和启动页。项目使用独立进程，项目库支持 SQLite 和 PostgreSQL。单击 SQLite 或 PostgreSQL 项目默认取得写锁并自动保存，右键可打开独立副本。新建项目默认放入当前或默认项目库，支持复制、显式导入 OVE 和将当前编辑另存为新项目。启动页可切回默认库，缺失时显式初始化，遇到残留恢复文件会停止。项目库右键可按需显示修改时间、时长、轨道、剪辑和素材数量，也可导出当前快照到新 OVE 文件、重命名库内名称或确认删除。本地库在重命名和删除前备份数据库，删除时同时检查 UUID、原名称、行 ID 和修订号。按项目取得 90 秒数据库写锁并备份，每 20 秒续租，编辑后排队写入项目库，Ctrl+S 和关闭时等待保存完成。持锁重命名校验租约、原名称及修订号，不改变历史游标。数据库校验 UUID、行 ID 和日志修订号，冲突时停止写回并保留本地修改。保留显式导出与另存 OVE；另存为 OVE 后解除关联。锁冲突时可重试或打开独立副本。PostgreSQL 需 Quercus `06f7150` 或更新版本。远程库支持带锁编辑、导入、复制、详情、导出、重命名和删除，跨机验收待完成。详见[协作锁设计](collaboration-locks-v0.6.md)。 |
 | SaveProject、SaveProjectAs、ClearOpenRecent、CloseProject、Exit、Revert | 可保存新副本、继续保存该副本、清空最近项目、关闭窗口。F12 还原已打开的 OVE 或最近保存的副本。关闭项目后在同一进程重建工作区，返回管理器；退出则关闭进程。 |
-| Import、ImportSubtitles、ExportSubtitles、Export、ProjectProperties | 可导入素材和字幕。“文件 → 导出”分为序列、时间线和字幕。Ctrl+M 打开序列导出对话框，可选 H.264、ProRes 或 WAV。H.264 支持 CRF、CQP、目标码率和目标大小。OTIO 和 FCPXML 仅交换基础剪辑。 |
+| Import、ImportSubtitles、ExportSubtitles、Export、ProjectProperties | 可导入素材和字幕。“文件 → 导出”分为序列、时间线和字幕。Ctrl+M 打开序列导出对话框，可选 H.264、ProRes 或 WAV。可独立拖动 SDR 预览，选择完整序列或入出点、烧录字幕、关闭音频。H.264 支持 CRF、CQP、目标码率、目标大小及 AAC 码率。“添加到队列”冻结当前快照，“导出”启动整个队列。“文件 → 导出队列”可查看进度、设置和失败原因，支持取消和移除记录。最多同时保留八项未完成任务，按顺序编码。记录仅在当前窗口会话内保留。OTIO 和 FCPXML 仅交换基础剪辑。 |
 | CaptionTracks、ConvertText、SubtitleProperties | 有字幕面板和轨道样式。可将选中的无特效静态文字批量转到新建或已有字幕轨，原片段停用，可撤销。字幕导入支持选择已有轨或新建轨、按播放头偏移、预览目标轨和重叠分轨。 |
 | Undo、Redo、Cut、Copy、Paste、PasteInsert、Duplicate、Rename、Delete、RippleDelete | 编辑菜单和键盘操作。联动音视频剪辑作为一次历史操作。 |
 | SplitAtPlayhead、SpeedDuration、DefaultTransition、LinkUnlink、EnableDisable、Nest | Ctrl+K 默认切割播放头处所有未锁定的音视频轨，可在轨头取消目标。同步切割的链接片段按切点两侧分别保留链接。右键菜单按选区显示链接或取消链接，单选、混合链接状态及锁定片段禁用。Ctrl+R 与 Rust 一样接受倍数或百分比，两版均无按时长反推速度的独立输入。 |
@@ -40,7 +40,7 @@
 - 序列查看器右键菜单可切换帧率显示。优先统计呈现反馈，缺少反馈时统计已交付帧，悬停可查看来源。
 - 颜色选择器可从素材和序列查看器取色。取色读取当前预览帧，按帧的 sRGB 或 BT.2020 PQ 编码转换回线性 ACEScg。PQ 参考白为 203 尼特。按 Esc 取消，点击有效像素提交一次修改。
 - OpenFX 按插件声明的分组路径逐层展开。搜索时展开匹配项，清空搜索后恢复折叠状态。插件分组与渲染上下文分别读取。
-- Linux 原生 Wayland 播放可预取下一帧，通过 Vulkan 共享显示图像，导入失败时回退到 CPU。暂停取色仍需可读像素。详见 [GPU 帧交付方案](gpu-preview-interop.md)。四轨 4K30 或两轨 4K60 持续播放仍待验收，需同时记录实际呈现帧数、帧间隔和丢帧。
+- Linux 原生 Wayland 播放最多预取十帧，通过 Vulkan 共享显示图像，导入失败时回退到 CPU。暂停取色仍需可读像素。详见 [GPU 帧交付方案](gpu-preview-interop.md)。四轨 4K30 或两轨 4K60 持续播放仍待验收，需同时记录实际呈现帧数、帧间隔和丢帧。
 
 ## Rust 基线之后的增量
 

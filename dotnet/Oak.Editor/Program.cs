@@ -480,6 +480,7 @@ internal sealed partial class Workspace : Window
             exportMenu.Items.Add(Item(Local("时间线…", "Timeline…"), TimelineExportDialog));
             exportMenu.Items.Add(BindCommand("exportsubtitles", exportSubtitleMenu));
             file.Items.Add(exportMenu);
+            file.Items.Add(Item(Local("导出队列…", "Export queue…"), () => ShowExportQueue()));
             file.Items.Add(Item(Local("保存", "Save"), () => Pick(Operation.Save, current: true), "Ctrl+S"));
             revertItem.IsEnabled = RevertPath != null;
             file.Items.Add(revertItem);
