@@ -20,7 +20,7 @@ public sealed unsafe partial class EditorSession
     {
         byte[] uri = LibraryUri(copy), key = Utf8.GetBytes(uuid);
         long row = 0;
-        if (!IsLibrary(copy)) throw new InvalidDataException("Missing project library");
+        if (!IsLibraryRoot(copy)) throw new InvalidDataException("Missing project library");
         fixed (byte* root = uri, id = key)
         {
             long seq = Native.storage_library_revision(root, (nuint)uri.Length, id, (nuint)key.Length, &row);
@@ -46,7 +46,7 @@ public sealed unsafe partial class EditorSession
         if (expected.Row <= 0 || expected.Sequence < 0 || !Guid.TryParse(expected.Uuid, out _))
             throw new ArgumentException("Invalid library revision");
         byte[] uri = LibraryUri(path), key = Utf8.GetBytes(expected.Uuid);
-        if (!IsLibrary(path)) throw new InvalidDataException("Missing project library");
+        if (!IsLibraryRoot(path)) throw new InvalidDataException("Missing project library");
         lock (renderLock)
         fixed (byte* root = uri, id = key, writer = token)
         {

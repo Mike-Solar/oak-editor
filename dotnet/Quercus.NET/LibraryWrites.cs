@@ -54,7 +54,7 @@ public sealed unsafe partial class EditorSession
         ArgumentException.ThrowIfNullOrWhiteSpace(value);
         if (value.Contains('\0')) throw new ArgumentException("Invalid project value");
         byte[] uri = LibraryUri(path);
-        if (!IsLibrary(path)) throw new InvalidDataException("Expected an existing Quercus library");
+        if (!IsLibraryRoot(path)) throw new InvalidDataException("Expected an existing Quercus library");
         byte[] text = Utf8.GetBytes(value);
         // A retry on a short buffer would create a second row. The current
         // storage contract returns one textual UUID, never a size probe.

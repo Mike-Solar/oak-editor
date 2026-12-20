@@ -2,15 +2,15 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Media;
 using Oak.Application;
+using Quercus;
 
 internal sealed partial class Workspace
 {
     // Bind commands to this snapshot and file identity, not to the same row
     // number in a library selected after a modal prompt has opened.
-    private ContextMenu LibraryMenu(LibrarySnapshot snapshot, LibraryTarget target, int index)
+    private ContextMenu LibraryMenu(Button button, LibraryTarget target, LibraryEntry entry, LibrarySnapshot? snapshot = null, int index = -1)
     {
-        var entry = snapshot.Projects[index];
-        bool Current() => library == snapshot && targetLibrary == target && document == null && !picking;
+        bool Current() => projects.Children.Contains(button) && library == snapshot && targetLibrary == target && document == null && !picking;
         string Label(string key, string fallback) => Labels.Translate("manager." + key, fallback);
         void Rename()
         {
@@ -21,9 +21,22 @@ internal sealed partial class Workspace
                     opening = WriteLibrary(target.Path, "rename", entry.Uuid, name: name, expected: entry.Name);
             });
         }
-        void Delete()
+        async Task ConfirmDelete()
         {
             if (!Current()) return;
+            // Pin the exact version before showing the prompt. Another
+            // workstation can save and release its lease during confirmation.
+            LibraryRevision confirmed;
+            picking = true;
+            menu.IsEnabled = shellBody.IsEnabled = false;
+            try
+            {
+                confirmed = snapshot != null ? await Task.Run(() => snapshot.Revision(index)) :
+                    await RemoteRead(target, "head", entry.Uuid, r => new LibraryRevision(entry.Uuid, r.ReadInt64(), r.ReadInt64()));
+            }
+            catch (Exception error) { status.Text = error.Message; return; }
+            finally { picking = false; menu.IsEnabled = shellBody.IsEnabled = true; }
+            if (!Current() || windowClosed) return;
             var cancel = new Button { Content = Local("取消", "Cancel"), IsCancel = true, IsDefault = true };
             var remove = new Button { Content = Label("delete", "Delete") };
             var prompt = new Window
@@ -41,7 +54,7 @@ internal sealed partial class Workspace
             remove.Click += (_, _) =>
             {
                 prompt.Close();
-                if (Current()) opening = WriteLibrary(target.Path, "delete", entry.Uuid, expected: entry.Name);
+                if (Current()) opening = WriteLibrary(target.Path, "delete", entry.Uuid, expected: entry.Name, confirmed: confirmed);
             };
             _ = prompt.ShowDialog(this);
             cancel.Focus();
@@ -54,22 +67,22 @@ internal sealed partial class Workspace
             Item(Label("rename", "Rename…"), Rename),
             Item(Label("export", "Export…"), () =>
             {
-                if (Current()) opening = ExportLibraryRow(snapshot, index);
+                if (Current()) opening = ExportLibraryRow(snapshot, index, target, entry);
             }),
-            Item(Label("delete", "Delete"), Delete),
+            Item(Label("delete", "Delete"), () => opening = ConfirmDelete()),
             Item(Local("打开并自动保存到此库", "Open with autosave to this library"), () =>
             {
-                if (Current()) opening = OpenLive(snapshot, target, index);
+                if (Current()) opening = snapshot == null ? OpenRemote(target, entry, true) : OpenLive(snapshot, target, index);
             }),
             Item(Local("显示项目详情", "Show project details"), () =>
             {
-                if (Current()) opening = ShowDetails(snapshot, index);
+                if (Current()) opening = ShowDetails(snapshot, index, target, entry, button);
             }) } };
     }
 
     // Deriving stats can replay the project journal. Do this only for a
     // requested row, off the UI thread and while its snapshot is pinned.
-    private async Task ShowDetails(LibrarySnapshot snapshot, int index)
+    private async Task ShowDetails(LibrarySnapshot? snapshot, int index, LibraryTarget target, LibraryEntry row, Button button)
     {
         picking = true;
         menu.IsEnabled = shellBody.IsEnabled = false;
@@ -77,9 +90,9 @@ internal sealed partial class Workspace
         status.Text = Local("正在读取项目详情…", "Reading project details…");
         try
         {
-            var info = await Task.Run(() => snapshot.Details(index));
-            var row = snapshot.Projects[index];
-            var button = (Button)projects.Children[index + 1];
+            var info = snapshot != null ? await Task.Run(() => snapshot.Details(index))
+                : await RemoteRead(target, "details", row.Uuid, r =>
+                    new LibraryDetails(r.ReadInt64(), r.ReadInt64(), r.ReadInt32(), r.ReadInt32(), r.ReadInt32()));
             string Column(string key, string fallback) => Labels.Translate("manager.col." + key, fallback);
             var modified = info.ModifiedSeconds is >= 0 and <= 253402300799
                 ? DateTimeOffset.FromUnixTimeSeconds(info.ModifiedSeconds).ToLocalTime().ToString("g") : "—";
@@ -95,7 +108,7 @@ internal sealed partial class Workspace
         finally { picking = false; menu.IsEnabled = shellBody.IsEnabled = true; }
     }
 
-    private async Task ExportLibraryRow(LibrarySnapshot snapshot, int index)
+    private async Task ExportLibraryRow(LibrarySnapshot? snapshot, int index, LibraryTarget target, LibraryEntry entry)
     {
         picking = true;
         menu.IsEnabled = shellBody.IsEnabled = false;
@@ -103,7 +116,8 @@ internal sealed partial class Workspace
         {
             var path = await chooseFile(Operation.Save);
             if (path == null) return;
-            await Task.Run(() => snapshot.ExportProject(index, path));
+            if (snapshot != null) await Task.Run(() => snapshot.ExportProject(index, path));
+            else await ApplyRow(target, "export", entry.Uuid, null, path, null);
             status.Text = $"{Labels.Saved}   {path}";
         }
         catch (Exception error) { status.Text = error.Message; }

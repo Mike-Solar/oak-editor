@@ -12,7 +12,7 @@ public sealed unsafe partial class EditorSession
     {
         if (session == Guid.Empty || owner.Length == 0 || owner.Any(char.IsControl) || Utf8.GetByteCount(owner) > 256)
             throw new ArgumentException("Invalid session or display name");
-        if (!IsLibrary(path)) throw new InvalidDataException("Missing project library");
+        if (!IsLibraryRoot(path)) throw new InvalidDataException("Missing project library");
         byte[] uri = LibraryUri(path), key = Utf8.GetBytes(expected.Uuid), token = Utf8.GetBytes(session.ToString("N"));
         byte[] label = Utf8.GetBytes(owner), output = new byte[257];
         long seconds;

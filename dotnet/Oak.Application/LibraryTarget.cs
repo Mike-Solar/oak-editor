@@ -6,7 +6,25 @@ namespace Oak.Application;
 /// after we detach the editing session and close the temporary read copy.</summary>
 public sealed class LibraryTarget : IDisposable
 {
-    private readonly SafeFileHandle original;
+    private readonly SafeFileHandle? original;
+    public bool Remote => original == null;
+    private readonly string? endpoint;
+    private bool disposed;
+
+    // Display only a redacted label. The full connection is sent down an
+    // anonymous pipe to a short-lived worker, never a command-line argument.
+    public void WriteLocation(BinaryWriter stream)
+    {
+        ObjectDisposedException.ThrowIf(disposed, this);
+        stream.Write(endpoint ?? Path);
+    }
+
+    public LibraryTarget(PostgresLibrary connection)
+    {
+        endpoint = connection.EngineUri;
+        Path = connection.ToString();
+    }
+
     public string Path { get; }
 
     public LibraryTarget(string path)
@@ -15,7 +33,7 @@ public sealed class LibraryTarget : IDisposable
         original = ProjectFileIdentity.Pin(Path);
     }
 
-    public (ulong Volume, ulong File) Identity => ProjectFileIdentity.Id(original);
+    public (ulong Volume, ulong File) Identity => original == null ? default : ProjectFileIdentity.Id(original);
 
     public static void VerifyExpected(string path, (ulong Volume, ulong File) expected)
     {
@@ -26,6 +44,8 @@ public sealed class LibraryTarget : IDisposable
 
     public void Verify()
     {
+        ObjectDisposedException.ThrowIf(disposed, this);
+        if (original == null) return;
         using var current = ProjectFileIdentity.Pin(Path);
         if (!ProjectFileIdentity.Same(original, current))
             throw new IOException("The library was replaced. Open it again before writing.");
@@ -33,6 +53,7 @@ public sealed class LibraryTarget : IDisposable
 
     public async Task<string> BackupAsync(string root)
     {
+        if (Remote) throw new InvalidOperationException("Use a project backup for a remote library");
         Verify();
         Directory.CreateDirectory(root);
         string file = System.IO.Path.Combine(root, $"{DateTime.UtcNow:yyyyMMdd-HHmmss}-{Guid.NewGuid():N}.db");
@@ -46,5 +67,9 @@ public sealed class LibraryTarget : IDisposable
         return file;
     }
 
-    public void Dispose() => original.Dispose();
+    public void Dispose()
+    {
+        disposed = true;
+        original?.Dispose();
+    }
 }

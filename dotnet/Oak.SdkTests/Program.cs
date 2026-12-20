@@ -304,6 +304,12 @@ unsafe
             LibraryTarget.VerifyExpected(path, expected);
             // Simulate A being replaced by a valid B during OVE staging.
             string replacement = target.BackupAsync(dirCopy.FullName).GetAwaiter().GetResult();
+            using (var header = File.OpenRead(replacement))
+            {
+                header.Position = 18;
+                if (header.ReadByte() != 1 || header.ReadByte() != 1)
+                    throw new Exception("Backup still requires WAL");
+            }
             Expect<IOException>(() => EditorSession.CopyToLibrary(replacement, unsaved.CaptureOve(), "Wrong library",
                 () => LibraryTarget.VerifyExpected(replacement, expected)));
             using var unchanged = LibrarySnapshot.CreateAsync(replacement).GetAwaiter().GetResult();

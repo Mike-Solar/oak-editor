@@ -20,7 +20,16 @@ internal sealed partial class Workspace
             var expected = (input.ReadUInt64(), input.ReadUInt64());
             // Deserialization and OVE staging can take seconds. Check the
             // original volume/file pair after both, at the native boundary.
-            void Verify() => LibraryTarget.VerifyExpected(path, expected);
+            bool remote = path.StartsWith("quercusdb+pg://", StringComparison.Ordinal);
+            void Verify()
+            {
+                if (!remote) LibraryTarget.VerifyExpected(path, expected);
+            }
+            if (remote && action is "list" or "read" or "head" or "details" or "export")
+            {
+                WriteRemoteResult(path, action, value, input.ReadString());
+                return 0;
+            }
             if (action is "commit" or "acquire" or "renew" or "release")
             {
                 var revision = new LibraryRevision(value, input.ReadInt64(), input.ReadInt64());
@@ -47,7 +56,7 @@ internal sealed partial class Workspace
             string id = action switch
             {
                 "rename" => EditorSession.RenameLibraryEntry(path, new(value, input.ReadString()), input.ReadString(), Verify),
-                "delete" => EditorSession.DeleteLibraryEntry(path, new(value, input.ReadString()), Verify),
+                "delete" => DeleteVersion(path, value, input, remote, Verify),
                 "new" => EditorSession.CreateLibraryEntry(path, value, Verify),
                 "duplicate" => EditorSession.DuplicateLibraryEntry(path, value, Verify),
                 "import" => EditorSession.ImportLibraryEntry(path, value, Verify),
@@ -60,17 +69,27 @@ internal sealed partial class Workspace
         catch (Exception error) { Console.Error.WriteLine(error.Message); return 1; }
     }
 
-    private async Task<string> ApplyRow(LibraryTarget target, string action, string value, byte[]? snapshot, string? name, string? expected, LibraryRevision? revision = null, Guid? session = null)
+    private static string DeleteVersion(string path, string uuid, BinaryReader input, bool remote, Action verify)
+    {
+        string expected = input.ReadString();
+        var confirmed = new LibraryRevision(uuid, input.ReadInt64(), input.ReadInt64());
+        if (remote) BackupRemote(path, confirmed, input.ReadString());
+        verify();
+        return EditorSession.DeleteLibraryVersion(path, confirmed, expected);
+    }
+
+    private async Task<string> ApplyRow(LibraryTarget target, string action, string value, byte[]? snapshot, string? name, string? expected, LibraryRevision? revision = null, Guid? session = null, LibraryRevision? confirmed = null)
     {
         target.Verify();
         var start = EditorProcess();
         start.ArgumentList.Add("--library-add");
-        if (EditorSession.OpenFxEnabled && action is "commit" or "copy" or "import")
+        if (EditorSession.OpenFxEnabled && action is "commit" or "copy" or "import" or "read" or "details" or "export")
             start.ArgumentList.Add("--ofx");
         start.RedirectStandardInput = start.RedirectStandardOutput = start.RedirectStandardError = true;
         using var process = System.Diagnostics.Process.Start(start) ?? throw new IOException(Labels.NoData);
         var result = process.StandardOutput.ReadToEndAsync();
         var error = process.StandardError.ReadToEndAsync();
+        bool reading = action is "list" or "read" or "head" or "details" or "export";
         bool managing = action is "acquire" or "renew" or "release";
         using var deadline = new CancellationTokenSource(managing ? TimeSpan.FromSeconds(8) : TimeSpan.FromMinutes(2));
         // Cancellation of a blocked OS pipe write is not guaranteed. A
@@ -87,15 +106,22 @@ internal sealed partial class Workspace
             {
                 using var header = new MemoryStream();
                 using var writer = new BinaryWriter(header);
-                writer.Write(target.Path);
+                target.WriteLocation(writer);
                 writer.Write(action);
                 writer.Write(value);
                 writer.Write(preferences.SnapshotSeconds);
                 var identity = target.Identity;
                 writer.Write(identity.Volume);
                 writer.Write(identity.File);
+                if (reading) writer.Write(name ?? throw new InvalidDataException());
                 if (action is "rename" or "delete") writer.Write(expected ?? throw new InvalidDataException());
-                if (action == "rename") writer.Write(name ?? throw new InvalidDataException());
+                if (action == "delete")
+                {
+                    if (confirmed is not { } tokenToDelete || tokenToDelete.Uuid != value) throw new InvalidDataException();
+                    writer.Write(tokenToDelete.Row);
+                    writer.Write(tokenToDelete.Sequence);
+                }
+                if (action == "rename" || (target.Remote && action == "delete")) writer.Write(name ?? throw new InvalidDataException());
                 if (revision is { } token)
                 {
                     writer.Write(token.Row);
@@ -123,6 +149,9 @@ internal sealed partial class Workspace
             }
             throw new IOException(Local("写入结果未知，请重新打开项目库。", "Write outcome unknown. Reopen the library."), failure);
         }
+        if (target.Remote && process.ExitCode != 0)
+            throw new IOException(Local("PostgreSQL 操作失败，请检查连接、权限或项目版本。", "PostgreSQL operation failed. Check the connection, permissions and project version."));
+        if (reading && process.ExitCode == 0 && id == "0") return id;
         if (managing && process.ExitCode == 0 && id.Split('/', 2) is [var left, var encoded] && long.TryParse(left, out var seconds))
         {
             string holder = System.Text.Encoding.UTF8.GetString(Convert.FromBase64String(encoded));
@@ -134,7 +163,8 @@ internal sealed partial class Workspace
         if (process.ExitCode != 0 || (managing && id != "0") || (revision.HasValue
             ? !long.TryParse(id, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out _)
             : !Guid.TryParse(id, out _)))
-            throw new IOException(Local("请刷新项目库以核实写入结果。", "Refresh the library to check the write result. ") + await error);
+            throw new IOException(Local("请刷新项目库以核实写入结果。", "Refresh the library to check the write result. ") +
+                (target.Remote ? "" : await error));
         return id;
     }
 
@@ -169,7 +199,7 @@ internal sealed partial class Workspace
 
     // A write cannot be retried or cancelled once handed to Quercus. Report
     // an already-committed UUID even when refreshing the SQLite snapshot fails.
-    private async Task WriteLibrary(string path, string action, string value, byte[]? snapshot = null, string? name = null, string? expected = null)
+    private async Task WriteLibrary(string path, string action, string value, byte[]? snapshot = null, string? name = null, string? expected = null, LibraryRevision? confirmed = null)
     {
         if (picking || windowClosed || targetLibrary is not { } target || path != target.Path) return;
         picking = true;
@@ -178,18 +208,26 @@ internal sealed partial class Workspace
         try
         {
             status.Text = Local("正在写入项目库", "Writing to library");
-            using var lease = action is "delete" or "rename" ? LibraryLease.Acquire(WorkspaceState, target, value) : null;
-            var backup = await target.BackupAsync(Path.Combine(WorkspaceState, "library-backups"));
+            using var lease = !target.Remote && action is "delete" or "rename" ? LibraryLease.Acquire(WorkspaceState, target, value) : null;
+            var backup = target.Remote ? "" : await target.BackupAsync(Path.Combine(WorkspaceState, "library-backups"));
+            if (target.Remote && action == "delete")
+            {
+                string folder = Path.Combine(WorkspaceState, "library-backups");
+                Directory.CreateDirectory(folder);
+                backup = Path.Combine(folder, Guid.NewGuid().ToString("N") + ".ove");
+                name = backup;
+            }
             // Once a write starts its outcome may be unknown even on IPC
             // failure. Never leave an obsolete snapshot open for more edits.
             if (document == null) ReleaseLibrary();
-            try { id = await ApplyRow(target, action, value, snapshot, name, expected); }
+            try { id = await ApplyRow(target, action, value, snapshot, name, expected, confirmed: confirmed); }
             finally
             {
                 if (document == null)
                 {
-                    await LoadLibrary(path);
-                    if (library == null)
+                    if (target.Remote) await RefreshRemote(target);
+                    else await LoadLibrary(path);
+                    if (!target.Remote && library == null)
                         throw new IOException(Local("刷新已取消，请重新打开项目库。", "Refresh cancelled. Reopen the library."));
                 }
             }

@@ -20,6 +20,12 @@ public sealed unsafe partial class EditorSession
     public static string DeleteLibraryEntry(string path, LibraryEntry entry, Action? verify = null) =>
         UpdateEntry(path, entry.Uuid, Expected(entry), Native.storage_library_delete_if_named, verify);
 
+    /// <summary>Delete exactly the confirmed and backed-up version, even
+    /// when another workstation edits or replaces the project during backup.</summary>
+    public static string DeleteLibraryVersion(string path, LibraryRevision revision, string expectedName) =>
+        UpdateEntry(path, revision.Uuid, Utf8.GetBytes(expectedName), (uri, length, key, size, expected, count) =>
+            Native.storage_library_delete_at(uri, length, key, size, expected, count, revision.Row, revision.Sequence), null);
+
     private static byte[] Expected(LibraryEntry entry)
     {
         ArgumentNullException.ThrowIfNull(entry.Name);
@@ -56,7 +62,7 @@ public sealed unsafe partial class EditorSession
     {
         if (!Guid.TryParse(uuid, out _) || uuid.Contains('\0')) throw new ArgumentException("Invalid project identifier");
         byte[] uri = LibraryUri(path), id = Utf8.GetBytes(uuid);
-        if (!IsLibrary(path)) throw new InvalidDataException("Expected an existing Quercus library");
+        if (!IsLibraryRoot(path)) throw new InvalidDataException("Expected an existing Quercus library");
         verify?.Invoke();
         // Even an empty existing display name requires a non-null pointer.
         fixed (byte* root = uri, key = id, data = value.Length == 0 ? new byte[1] : value)

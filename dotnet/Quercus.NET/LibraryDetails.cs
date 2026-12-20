@@ -58,7 +58,7 @@ public sealed unsafe partial class EditorSession
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(uuid);
         var uri = LibraryUri(path);
-        if (!IsLibrary(path)) throw new InvalidDataException("Expected a Quercus library copy");
+        if (!IsLibraryRoot(path)) throw new InvalidDataException("Expected a Quercus library copy");
         var id = Utf8.GetBytes(uuid);
         // Fixed numeric fields fit in one call. Avoid replaying just to query size.
         var data = new byte[512];

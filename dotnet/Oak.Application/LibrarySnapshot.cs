@@ -99,6 +99,11 @@ public sealed partial class LibrarySnapshot : IDisposable
                 }
                 finally { finished = sqlite3_backup_finish(backup); }
                 if (result != Done || finished != 0) throw new IOException($"SQLite backup failed ({result}, {finished})");
+                // A standalone backup must reopen read-only even on systems
+                // that cannot create WAL sidecars for read-only connections.
+                // Never change the source library's journal mode.
+                result = sqlite3_exec(dest, "PRAGMA main.journal_mode=DELETE", 0, 0, 0);
+                if (result != 0) throw new IOException($"Cannot finalize standalone backup ({result})");
             }
             finally { sqlite3_close_v2(dest); }
         }
@@ -107,6 +112,8 @@ public sealed partial class LibrarySnapshot : IDisposable
 
     [LibraryImport("sqlite3", StringMarshalling = StringMarshalling.Utf8)]
     private static partial int sqlite3_open_v2(string path, out nint db, int flags, nint vfs);
+    [LibraryImport("sqlite3", StringMarshalling = StringMarshalling.Utf8)]
+    private static partial int sqlite3_exec(nint db, string sql, nint callback, nint data, nint error);
     [LibraryImport("sqlite3")]
     private static partial int sqlite3_close_v2(nint db);
     [LibraryImport("sqlite3", StringMarshalling = StringMarshalling.Utf8)]

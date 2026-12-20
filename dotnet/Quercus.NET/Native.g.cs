@@ -808,6 +808,8 @@ internal static unsafe partial class Native
     internal static partial int storage_library_rename_if_named(byte* uri, nuint uri_len, byte* uuid, nuint uuid_len, byte* expected, nuint expected_len, byte* new_name, nuint new_name_len);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_storage_library_delete_if_named")]
     internal static partial int storage_library_delete_if_named(byte* uri, nuint uri_len, byte* uuid, nuint uuid_len, byte* expected, nuint expected_len);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_storage_library_delete_at")]
+    internal static partial int storage_library_delete_at(byte* uri, nuint uri_len, byte* uuid, nuint uuid_len, byte* expected, nuint expected_len, long row, long sequence);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_storage_library_export")]
     internal static partial int storage_library_export(byte* uri, nuint uri_len, byte* uuid, nuint uuid_len, byte* file_uri, nuint file_uri_len);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_project_release")]

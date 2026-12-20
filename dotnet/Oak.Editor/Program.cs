@@ -157,6 +157,7 @@ internal sealed class App : Avalonia.Application
                     else if (media == "ofx") await window.VerifyOpenFx();
                     else if (media == "input") await window.VerifyInput();
                     else if (media == "recover") window.VerifyRecovery();
+                    else if (media == "postgres") await window.VerifyRemoteLibrary();
                     else if (media == "library") await window.VerifyLibrary();
                     else if (media is "library-live" or "library-close")
                     {
@@ -265,6 +266,7 @@ internal sealed partial class Workspace : Window
             ActionButton(Labels.Library, () => Pick(Operation.Library), "Ctrl+L"),
             ActionButton(Labels.Translate("manager.default_database", Local("使用默认库", "Use default")),
                 () => opening = RestoreLibrary(useDefault: true))));
+        body.Children.Add(ActionButton(Local("连接 PostgreSQL 项目库", "Connect PostgreSQL library"), ConnectPostgres));
         if (!EditorSession.OpenFxEnabled) body.Children.Add(launchPlugins = PluginButton());
         body.Children.Add(projects);
         body.Children.Add(recoveries);
@@ -763,7 +765,7 @@ internal sealed partial class Workspace : Window
                 var entry = result.Projects[i];
                 var button = ActionButton($"{entry.Name}    {entry.Uuid}", () => opening = OpenEntry(result, index));
 
-                button.ContextMenu = LibraryMenu(result, target, index);
+                button.ContextMenu = LibraryMenu(button, target, entry, result, index);
                 projects.Children.Add(button);
             }
             status.Text = result.Projects.Count == 0 ? Labels.Empty : Labels.WorkingCopy;

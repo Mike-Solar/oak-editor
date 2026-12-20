@@ -2862,6 +2862,127 @@ internal sealed partial class Workspace
 
 internal sealed partial class Workspace
 {
+    internal async Task VerifyRemoteLibrary()
+    {
+        Console.WriteLine($"UI_LANG={System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName}");
+        string address = Environment.GetEnvironmentVariable("OAK_TEST_PG_URL") ?? throw new Exception("Missing isolated test library");
+        Environment.SetEnvironmentVariable("OAK_TEST_PG_URL", null);
+        string? trusted = Environment.GetEnvironmentVariable("PGSSLROOTCERT");
+        if (trusted != null)
+        {
+            // A connection without the private CA must fail, without leaking
+            // the input through the native worker's diagnostic stream.
+            try
+            {
+                Environment.SetEnvironmentVariable("PGSSLROOTCERT", Path.Combine(WorkspaceState, "no-such-ca.crt"));
+                await ConnectRemote(new LibraryTarget(PostgresLibrary.Parse(address)));
+                if (targetLibrary != null || status.Text?.Contains(address) == true)
+                    throw new Exception("TLS verification or redaction failed");
+            }
+            finally { Environment.SetEnvironmentVariable("PGSSLROOTCERT", trusted); }
+        }
+        ConnectPostgres();
+        var dialog = OwnedWindows.Single();
+        dialog.UpdateLayout();
+        var field = dialog.GetVisualDescendants().OfType<TextBox>().Single();
+        var connect = dialog.GetVisualDescendants().OfType<Button>().Single(b => b.IsDefault);
+        if (field.PasswordChar == '\0') throw new Exception("Unmasked server address");
+        field.Text = "invalid";
+        connect.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        if (!dialog.IsVisible) throw new Exception("Invalid address accepted");
+        field.Text = address;
+        connect.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        await opening!;
+        if (targetLibrary is not { Remote: true } target) throw new Exception("Cannot list PostgreSQL library " + status.Text);
+        string title = $"测试 🎬 {Guid.NewGuid():N}";
+        await WriteLibrary(target.Path, "new", title);
+        var button = projects.Children.OfType<Button>().SingleOrDefault(b => b.Content is string text &&
+            text.StartsWith(title, StringComparison.Ordinal)) ?? throw new Exception("Missing PostgreSQL row " + status.Text);
+        async Task InvokeRow(int index)
+        {
+            ((MenuItem)button.ContextMenu!.Items[index]!).RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(MenuItem.ClickEvent));
+            await opening!;
+        }
+        await InvokeRow(3);
+        var confirm = OwnedWindows.Single();
+        confirm.UpdateLayout();
+        var remove = confirm.GetVisualDescendants().OfType<Button>().Single(b => !b.IsCancel);
+        remove.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        await opening!;
+        if (projects.Children.OfType<Button>().Any(b => b.Content is string name && name.StartsWith(title, StringComparison.Ordinal))
+            || !Directory.EnumerateFiles(Path.Combine(WorkspaceState, "library-backups"), "*.ove").Any())
+            throw new Exception("Confirmed deletion did not back up and refresh");
+        await WriteLibrary(target.Path, "new", title);
+        button = projects.Children.OfType<Button>().Single(b => b.Content is string text && text.StartsWith(title, StringComparison.Ordinal));
+        await InvokeRow(5);
+        if (button.Content is not string details || !details.Contains('\n')) throw new Exception("Remote details missing");
+        string uuid = details.Split('\n')[0].Split(' ')[^1];
+        var token = await RemoteRead(target, "head", uuid, r => new LibraryRevision(uuid, r.ReadInt64(), r.ReadInt64()));
+        var competitor = Guid.NewGuid();
+        await LeaseRequest(target, token, competitor, "acquire");
+        await InvokeRow(4);
+        if (contention.Content is not StackPanel choices || document != null) throw new Exception("Missing remote retry");
+        await LeaseRequest(target, token, competitor, "release");
+        ((Button)choices.Children[0]).RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        await opening!;
+        if (!HasWriterLease || document == null) throw new Exception("Remote open failed " + status.Text);
+        var revision = liveRevision;
+        var other = Guid.NewGuid();
+        try
+        {
+            await LeaseRequest(target, revision, other, "acquire");
+            throw new Exception("Duplicate remote lease");
+        }
+        catch (LibraryBusy) { }
+        Create();
+        if (!await SaveLive() || document.Dirty || liveRevision.Sequence <= revision.Sequence)
+            throw new Exception("Remote commit failed " + status.Text);
+        await RenewWriter(target, liveRevision, writerSession);
+        if (!HasWriterLease) throw new Exception("Remote renewal failed");
+        DetachLibrary();
+        await LeaseRequest(target, liveRevision, other, "acquire");
+        await LeaseRequest(target, liveRevision, other, "release");
+        byte[] bytes = await RemoteRead(target, "read", revision.Uuid, r =>
+        {
+            if (r.ReadInt64() != revision.Row || r.ReadInt64() != liveRevision.Sequence) throw new Exception("Remote row changed");
+            return r.ReadBytes(checked((int)(r.BaseStream.Length - r.BaseStream.Position)));
+        });
+        using var saved = EditorSession.RestoreOve(bytes);
+        if (saved.VideoSequences().Count != 1 || target.Path.Contains('@') || status.Text?.Contains(address) == true)
+            throw new Exception("PostgreSQL library round trip");
+        if (bytes.AsSpan().IndexOf("quercusdb+pg://"u8) >= 0) throw new Exception("Embedded connection string");
+        string export = Path.Combine(WorkspaceState, Guid.NewGuid().ToString("N") + ".ove");
+        await ApplyRow(target, "export", revision.Uuid, null, export, null);
+        using var exported = EditorSession.RestoreOve(await File.ReadAllBytesAsync(export));
+        if (exported.VideoSequences().Count != 1) throw new Exception("Bad remote export");
+        try
+        {
+            await ApplyRow(target, "delete", revision.Uuid, null, export + ".old.ove", title, confirmed: revision);
+            throw new Exception("Deleted a newer revision");
+        }
+        catch (IOException) { }
+        string renamed = title + " 2";
+        await ApplyRow(target, "rename", revision.Uuid, null, renamed, title);
+        try
+        {
+            await ApplyRow(target, "delete", revision.Uuid, null, export + ".stale.ove", title, confirmed: liveRevision);
+            throw new Exception("Deleted a renamed project");
+        }
+        catch (IOException) { }
+        try
+        {
+            await ApplyRow(target, "delete", revision.Uuid, null, export, renamed, confirmed: liveRevision);
+            throw new Exception("Deleted despite failed backup");
+        }
+        catch (IOException) { }
+        await WriteLibrary(target.Path, "delete", revision.Uuid, expected: renamed, confirmed: liveRevision);
+        var backup = Directory.GetFiles(Path.Combine(WorkspaceState, "library-backups"), "*.ove")
+            .Single(f => status.Text?.Contains(f) == true);
+        using var restored = EditorSession.RestoreOve(await File.ReadAllBytesAsync(backup));
+        if (restored.VideoSequences().Count != 1) throw new Exception("Missing remote delete backup");
+        Console.WriteLine("POSTGRES_LIBRARY_OK");
+    }
+
     internal async Task VerifyLiveLibrary(bool testClose)
     {
         Console.WriteLine($"UI_LANG={System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName}");

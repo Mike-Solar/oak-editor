@@ -47,7 +47,10 @@ test -S "$runtime/$WAYLAND_DISPLAY"
 export OAK_CAMERA_LEFT="$1" OAK_CAMERA_RIGHT="$(dirname "$1")/other.mkv"
 export OAK_LINKED_MEDIA="$(dirname "$1")/tone.mkv"
 cases=(welcome "$1" recover library library-live cameras captions captions-zh tracks export exchange assistant)
-if [[ ${OAK_TEST_ALTERNATE_LOCALE:-} != 1 ]]; then cases+=(library-close); fi
+if [[ ${OAK_TEST_ALTERNATE_LOCALE:-} != 1 ]]; then
+    cases+=(library-close)
+    if [[ -n ${OAK_TEST_PG_URL:-} ]]; then cases+=(postgres); fi
+fi
 if [[ ${OAK_TEST_OPP:-} == 1 ]]; then
     cases+=(extension extension-edit)
     export OAK_TEST_MANIFEST="$runtime/plugin.toml"
@@ -120,6 +123,7 @@ for input in "${cases[@]}"; do
     if [[ $input == extension ]]; then grep -x EXTENSION_OK artifacts/editor.log; fi
     if [[ $input == ofx ]]; then grep -x OPENFX_UI_OK artifacts/editor.log; fi
     if [[ $input == ofx && ${OAK_TEST_OVERLAY:-} == 1 ]]; then grep -x OVERLAY_UI_OK artifacts/editor.log; fi
+    if [[ $input == postgres ]]; then grep -x POSTGRES_LIBRARY_OK artifacts/editor.log; fi
     if [[ $input == library-close ]]; then grep -x LIBRARY_CLOSE_OK artifacts/editor.log; fi
     if [[ $input == library-live ]]; then grep -x LIBRARY_LIVE_OK artifacts/editor.log; fi
     if [[ $input == tracks ]]; then grep -x AUDIO_PANEL_OK artifacts/editor.log; grep -x PROXY_CONTROLS_OK artifacts/editor.log; grep -x TRACKS_OK artifacts/editor.log; fi

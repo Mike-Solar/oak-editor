@@ -10,8 +10,16 @@ public sealed unsafe partial class EditorSession
             return Native.storage_is_sqlite_library(p, (nuint)bytes.Length) != 0;
     }
 
+    // Remote library access is explicit. A local picker path is always
+    // absolute and must still pass the SQLite schema probe.
+    internal static bool IsPostgres(string value) =>
+        value.StartsWith("quercusdb+pg://", StringComparison.Ordinal);
+
+    internal static bool IsLibraryRoot(string value) => IsPostgres(value) || IsLibrary(value);
+
     internal static byte[] LibraryUri(string path)
     {
+        if (IsPostgres(path)) return Utf8.GetBytes(path);
         var absolute = Path.GetFullPath(path);
         if (absolute.Contains('?')) throw new ArgumentException("Ambiguous library path", nameof(path));
         return Utf8.GetBytes("quercusdb+sqlite://" + absolute);
@@ -25,7 +33,7 @@ public sealed unsafe partial class EditorSession
         if (uuid.IndexOfAny(['?', '&', '#', '\0']) >= 0)
             throw new ArgumentException("Ambiguous project identifier", nameof(uuid));
         var uri = LibraryUri(path);
-        if (!IsLibrary(path)) throw new InvalidDataException("Expected an existing Quercus library");
+        if (!IsLibraryRoot(path)) throw new InvalidDataException("Expected an existing Quercus library");
         var id = Utf8.GetBytes(uuid);
         int status = 0;
         fixed (byte* root = uri, row = id)
@@ -45,6 +53,7 @@ public sealed unsafe partial class EditorSession
     /// Close all associated projects first. Never call this on a live library.</summary>
     public static void CloseLibraryCopy(string path)
     {
+        if (IsPostgres(path)) throw new ArgumentException("Expected a local SQLite copy");
         var uri = LibraryUri(path);
         fixed (byte* root = uri)
         {
@@ -57,7 +66,7 @@ public sealed unsafe partial class EditorSession
     public static IReadOnlyList<LibraryEntry> ListLibraryCopy(string path, CancellationToken cancel = default)
     {
         cancel.ThrowIfCancellationRequested();
-        if (!IsLibrary(path)) throw new InvalidDataException("Expected an existing Quercus library");
+        if (!IsLibraryRoot(path)) throw new InvalidDataException("Expected an existing Quercus library");
         var uri = LibraryUri(path);
         var buffer = new byte[65536];
         for (int attempt = 0; attempt < 3; attempt++)

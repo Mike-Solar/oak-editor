@@ -69,8 +69,13 @@ internal sealed partial class Workspace
             string backup;
             try
             {
-                backup = await target.BackupAsync(Path.Combine(WorkspaceState, "library-backups"));
-                var data = await Task.Run(() => latest.ReadProject(row));
+                var prepared = await LibraryLease.PrepareAsync(async () =>
+                {
+                    string file = await target.BackupAsync(Path.Combine(WorkspaceState, "library-backups"));
+                    return (file, data: await Task.Run(() => latest.ReadProject(row)));
+                }, () => LeaseRequest(target, token, session, "renew"), TimeSpan.FromSeconds(20));
+                backup = prepared.file;
+                var data = prepared.data;
                 target.Verify();
                 await LeaseRequest(target, token, session, "renew");
                 Begin(EditorSession.RestoreOve(data));
@@ -80,27 +85,31 @@ internal sealed partial class Workspace
                 await ReleaseWriter(target, token, session);
                 throw;
             }
-            writerSession = session;
-            nextHeartbeat = Environment.TickCount64 + 20_000;
-            liveRevision = token;
-            Title = Labels.WindowTitle + Local(" · 项目库自动保存 · ", " · Library autosave · ") + entry.Name;
-            status.Text = Local("已开启项目库自动保存", "Library autosave enabled") + $" · {entry.Name} · {backup}";
+            StartWriter(entry, token, session);
+            status.Text += $" · {backup}";
         }
         catch (LibraryBusy error)
         {
             status.Text = error.Message;
-            contention.Content = Row(
-                ActionButton(Labels.Translate("manager.lease.retry", Local("重试", "Retry")), () =>
-                {
-                    if (library == snapshot) opening = OpenLive(snapshot, target, index);
-                }),
-                ActionButton(Labels.Translate("manager.lease.copy", Local("打开独立副本", "Open independent copy")), () =>
-                {
-                    if (library == snapshot) opening = OpenEntry(snapshot, index);
-                }));
+            contention.Content = WriterChoices(
+                () => { if (library == snapshot) opening = OpenLive(snapshot, target, index); },
+                () => { if (library == snapshot) opening = OpenEntry(snapshot, index); });
         }
         catch (Exception error) { status.Text = error.Message; }
         finally { picking = false; menu.IsEnabled = shellBody.IsEnabled = true; }
+    }
+
+    private Avalonia.Controls.StackPanel WriterChoices(Action retry, Action copy) => Row(
+        ActionButton(Labels.Translate("manager.lease.retry", Local("重试", "Retry")), retry),
+        ActionButton(Labels.Translate("manager.lease.copy", Local("打开独立副本", "Open independent copy")), copy));
+
+    private void StartWriter(LibraryEntry entry, LibraryRevision token, Guid session)
+    {
+        writerSession = session;
+        nextHeartbeat = Environment.TickCount64 + 20_000;
+        liveRevision = token;
+        Title = Labels.WindowTitle + Local(" · 项目库自动保存 · ", " · Library autosave · ") + entry.Name;
+        status.Text = Local("已开启项目库自动保存", "Library autosave enabled") + $" · {entry.Name}";
     }
 
     private void DetachLibrary()
