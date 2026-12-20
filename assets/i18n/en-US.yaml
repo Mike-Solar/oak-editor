@@ -1358,3 +1358,4 @@
 "captions.defaultStream": "Default"
 
 "captions.muxHint": "Embed with Matroska (.mkv), H.264 and FFmpeg. Players may show one language without positioning. Burn for fixed placement."
+"avalonia.AiNodes": "Share built-in node and OpenFX plugin lists for this question"

@@ -508,6 +508,13 @@ try
         var dropLane = doc.Tracks(id).First(t => t.Media == TrackMedia.Video).Id;
         var sourceItem = doc.Sources.Single();
         long revision = doc.Revision;
+        var proposal = new EditProposal(placement, TrackMedia.Video, 99, null, null, 0);
+        Expect<InvalidOperationException>(() => doc.ApplyProposal(proposal, revision - 1));
+        Expect<InvalidOperationException>(() => doc.ApplyProposal(proposal with { Sequence = placement with { Id = 0 } }, revision));
+        Expect<InvalidOperationException>(() => doc.ApplyProposal(proposal, revision));
+        Expect<InvalidOperationException>(() => doc.ApplyProposal(proposal with { Track = dropLane, Clip = 1 }, revision));
+        Expect<InvalidOperationException>(() => doc.ExecuteExtensionEdit(proposal));
+        Expect<ArgumentException>(() => doc.AssistantRead("not-a-tool"));
         Expect<ArgumentOutOfRangeException>(() => doc.PlaceMedia(placement, dropLane, 0, []));
         Expect<ArgumentOutOfRangeException>(() => doc.PlaceMedia(placement, dropLane, -1, [(sourceItem, 0, 1)]));
         foreach (var invalid in new[] { sourceItem with { Id = ulong.MaxValue }, sourceItem with { Path = "relinked" } })

@@ -73,6 +73,7 @@ public sealed class AssistantTests
     [Theory]
     [InlineData(Assistant.Overview)]
     [InlineData(Assistant.Media)]
+    [InlineData(Assistant.Nodes)]
     public async Task GrantsExactlyOneRead(string name)
     {
         int round = 0;
@@ -81,19 +82,21 @@ public sealed class AssistantTests
             var tool = Assert.Single(data["tools"]!.AsArray())!["function"]!;
             Assert.Equal(name, tool["name"]!.GetValue<string>());
             Assert.False(tool["parameters"]!["additionalProperties"]!.GetValue<bool>());
+            if (name == Assistant.Nodes) Assert.Empty(tool["parameters"]!["properties"]!.AsObject());
             if (round++ == 0) return Calls(name);
             var messages = data["messages"]!.AsArray();
             Assert.Equal("a", messages[2]!["tool_call_id"]!.GetValue<string>());
             Assert.Equal(name, messages[2]!["content"]!.GetValue<string>());
             return Text;
         }));
-        Assert.Equal("回复", await client.AskAsync("test", name == Assistant.Overview, name == Assistant.Media, n => n, default));
+        Assert.Equal("回复", await client.AskAsync("test", name == Assistant.Overview, name == Assistant.Media, n => n, default, nodes: name == Assistant.Nodes));
         Assert.Equal(2, round);
     }
 
     [Theory]
     [InlineData(Assistant.Overview)]
     [InlineData(Assistant.Media)]
+    [InlineData(Assistant.Nodes)]
     [InlineData("timeline.add_track")]
     public async Task RefusesUnadvertisedCalls(string name)
     {
@@ -112,6 +115,27 @@ public sealed class AssistantTests
     {
         using var client = Open(new(_ => response));
         await Assert.ThrowsAnyAsync<JsonException>(() => client.AskAsync("test", false, false, _ => "", default));
+    }
+
+    [Theory]
+    [InlineData("null")]
+    [InlineData("{}")]
+    [InlineData("""{"id":"","type":"function"}""")]
+    [InlineData("""{"id":"1","type":"function","function":null}""")]
+    [InlineData("""{"id":"1","type":"function","function":{"name":"node.list_types"}}""")]
+    [InlineData("""{"id":"1","type":"function","function":{"name":"node.list_types","arguments":"[]"}}""")]
+    [InlineData("""{"id":"1","type":"other","function":{"name":"node.list_types","arguments":"{}"}}""")]
+    public async Task MalformedCatalogRequestsDoNotSendAResult(string call)
+    {
+        int requests = 0;
+        using var client = Open(new(_ =>
+        {
+            requests++;
+            return """{"choices":[{"message":{"tool_calls":[CALL]}}]}""".Replace("CALL", call);
+        }));
+        await Assert.ThrowsAsync<JsonException>(() =>
+            client.AskAsync("list", false, false, _ => "catalog", default, nodes: true));
+        Assert.Equal(1, requests);
     }
 
     [Fact]

@@ -92,6 +92,30 @@ public sealed unsafe partial class EditorSession
         return Utf8.GetString(bytes, 0, count);
     }
 
+    /// <summary>Read the complete registered catalog as the Rust host does.
+    /// The video stack picker has a narrower list that excludes structural
+    /// nodes, transitions and types that require multiple inputs.</summary>
+    public static IReadOnlyList<(string Id, string Label, string Category)> NodeTypes()
+    {
+        string[] categories = ["Output", "Effect", "Generator", "Input", "Math", "Color",
+            "Distort", "Filter", "Keying", "OpenFx", "Timeline", "Group"];
+        var types = new List<(string, string, string)>();
+        int count = Native.effect_factory_count();
+        for (int i = 0; i < count; i++)
+        {
+            int ordinal = Native.effect_factory_category_at(i);
+            types.Add((GraphText((p, n) => Native.effect_factory_type_id_at(i, p, n)),
+                GraphText((p, n) => Native.effect_factory_name_at(i, p, n)),
+                (uint)ordinal < categories.Length ? categories[ordinal] : ""));
+        }
+        count = Native.effect_factory_dynamic_count();
+        for (int i = 0; i < count; i++)
+            types.Add((GraphText((p, n) => Native.effect_factory_dynamic_type_id_at(i, p, n)),
+                GraphText((p, n) => Native.effect_factory_dynamic_name_at(i, p, n)),
+                GraphText((p, n) => Native.effect_factory_dynamic_sub_category_at(i, p, n))));
+        return types;
+    }
+
     private static Lazy<IReadOnlyList<EffectType>> videoEffects = new(ReadVideoEffects);
 
     public static IReadOnlyList<EffectType> VideoEffects() => videoEffects.Value;

@@ -8,6 +8,7 @@ namespace Oak.Application;
 public sealed class Assistant : IDisposable
 {
     public const string Overview = "project.get_overview";
+    public const string Nodes = "node.list_types";
     public const string Media = "media.list_footage";
     private readonly HttpClient client;
     private readonly string model;
@@ -42,6 +43,13 @@ public sealed class Assistant : IDisposable
         using var input = typeof(Assistant).Assembly.GetManifestResourceStream(name)!;
         var schema = JsonNode.Parse(input)!.AsObject();
         string description = schema["description"]!.GetValue<string>();
+        if (name == Nodes)
+        {
+            // The Rust host returns the complete catalog. Do not advertise
+            // the optional instance inspection fields as available here.
+            description = "List registered built-in and OpenFX node types, labels and categories.";
+            schema["properties"] = new JsonObject();
+        }
         if (name == EditProposal.Add)
         {
             description = "Propose appending one audio or video track to the active sequence. Omit index and sequence. Only one proposal per question. The user must confirm it.";
@@ -61,7 +69,7 @@ public sealed class Assistant : IDisposable
 
     // Each user message gets a fresh context and its own explicit sharing grants.
     public async Task<string> AskAsync(string prompt, bool overview, bool media,
-        Func<string, string> read, CancellationToken cancel, Action<string, JsonObject>? propose = null)
+        Func<string, string> read, CancellationToken cancel, Action<string, JsonObject>? propose = null, bool nodes = false)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(prompt);
         if (prompt.Length > 8192) throw new ArgumentException("Prompt too long");
@@ -70,12 +78,14 @@ public sealed class Assistant : IDisposable
         // An import or edit during a later round must not expand its scope.
         var snapshot = new Dictionary<string, string>();
         if (overview) snapshot.Add(Overview, read(Overview));
+        if (nodes) snapshot.Add(Nodes, read(Nodes));
         if (media) snapshot.Add(Media, read(Media));
         var messages = new JsonArray(new JsonObject { ["role"] = "user", ["content"] = prompt });
         var body = new JsonObject { ["model"] = model, ["messages"] = messages };
         var tools = new JsonArray();
         if (overview) tools.Add((JsonNode)Tool(Overview));
         if (media) tools.Add((JsonNode)Tool(Media));
+        if (nodes) tools.Add((JsonNode)Tool(Nodes));
         bool proposed = false;
         if (propose != null && overview)
         {
@@ -143,6 +153,13 @@ public sealed partial class ProjectDocument
         JsonNode result;
         if (name == Assistant.Media)
             result = MediaList()["footage"]!.DeepClone();
+        else if (name == Assistant.Nodes)
+        {
+            var catalog = new JsonArray();
+            foreach (var type in Quercus.EditorSession.NodeTypes())
+                catalog.Add(new JsonObject { ["type_id"] = type.Id, ["label"] = type.Label, ["category"] = type.Category });
+            result = catalog;
+        }
         else if (name == Assistant.Overview)
         {
             var sequences = new JsonArray();

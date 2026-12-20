@@ -1358,3 +1358,4 @@
 "captions.defaultStream": "По умолчанию"
 
 "captions.muxHint": "Matroska (.mkv), H.264 и FFmpeg. Плеер может показать один язык. Для точной позиции используйте прожиг."
+"avalonia.AiNodes": "Отправить список встроенных узлов и плагинов OpenFX для этого вопроса"

@@ -1358,3 +1358,4 @@
 "captions.defaultStream": "Standard"
 
 "captions.muxHint": "Matroska (.mkv), H.264 und FFmpeg. Player zeigen evtl. nur eine Sprache. Für feste Position einbrennen."
+"avalonia.AiNodes": "Liste der integrierten Knoten und OpenFX-Plug-ins für diese Frage freigeben"

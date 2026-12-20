@@ -1604,6 +1604,31 @@ internal sealed partial class Workspace
         timeline.ApplyTool(inside, true);
         if (timeline.FrameAt(960) != originalFrame) throw new Exception("Restore zoom");
         timeline.SelectTool(Key.V);
+        if (timeline.ApplyTool(inside, false) || timeline.SelectTool(Key.F12))
+            throw new Exception("Pointer intercepted by a different tool");
+        if (!timeline.Focus()) throw new Exception("Missing timeline keyboard focus");
+        double ClipHeight() => canvas.Children.OfType<Button>().First(b => b.Content is TextBlock).Height;
+        double originalHeight = ClipHeight();
+        foreach (var (plus, minus) in new[] { (Key.Add, Key.Subtract), (Key.OemPlus, Key.OemMinus) })
+        {
+            if (!TimelineKey(plus, KeyModifiers.Shift) || timeline.FrameAt(960) >= originalFrame ||
+                !TimelineKey(minus, KeyModifiers.None) || timeline.FrameAt(960) != originalFrame)
+                throw new Exception("Timeline keyboard zoom");
+            if (!TimelineKey(plus, KeyModifiers.Control) || ClipHeight() != originalHeight + 18 ||
+                !TimelineKey(minus, KeyModifiers.Control) || ClipHeight() != originalHeight)
+                throw new Exception("Timeline keyboard track height");
+        }
+        if (!TimelineKey(Key.S, KeyModifiers.None) || !TimelineKey(Key.S, KeyModifiers.None) ||
+            TimelineKey(Key.F12, KeyModifiers.Alt) || EditHistory.Position != before || sequenceViewer.Position != 10)
+            throw new Exception("Timeline commands changed the edit");
+        timeline.SelectTool(Key.D);
+        if (!timeline.ApplyTool(new Point(10000, inside.Y), true) || timeline.SelectedClipCount != 1)
+            throw new Exception("Whole track select beyond clip");
+        timeline.SelectClips(false);
+        timeline.SelectTool(Key.C);
+        if (!timeline.ApplyTool(new Point(10000, inside.Y), false) || EditHistory.Position != before)
+            throw new Exception("Razor on empty area");
+        timeline.SelectTool(Key.V);
         Toggle("V1", Labels.Target, false);
         right.Select(4);
         UpdateLayout();
@@ -2546,17 +2571,22 @@ internal sealed partial class Workspace
             Count++;
             if (Count == 1)
             {
-                if (json["tools"]!.AsArray().Count != 2) throw new Exception("Missing tools");
+                if (json["tools"]!.AsArray().Count != 3) throw new Exception("Missing tools");
                 return new HttpResponseMessage { Content = new StringContent("""
                     {"choices":[{"message":{"tool_calls":[
                       {"id":"1","type":"function","function":{"name":"project.get_overview","arguments":"{}"}},
-                      {"id":"2","type":"function","function":{"name":"media.list_footage","arguments":"{}"}}
+                      {"id":"2","type":"function","function":{"name":"media.list_footage","arguments":"{}"}},
+                      {"id":"3","type":"function","function":{"name":"node.list_types","arguments":"{}"}}
                     ]}}]}
                     """) };
             }
             if (Count == 2)
             {
                 var messages = json["messages"]!.AsArray();
+                var types = System.Text.Json.Nodes.JsonNode.Parse(messages[4]!["content"]!.GetValue<string>())!["result"]!.AsArray();
+                if (!types.Any(t => t!["category"]!.GetValue<string>() == "Color") ||
+                    types.Any(t => t!.AsObject().Count != 3 || t["type_id"] == null || t["label"] == null))
+                    throw new Exception("Assistant node catalog");
                 var overview = System.Text.Json.Nodes.JsonNode.Parse(messages[2]!["content"]!.GetValue<string>())!;
                 var media = System.Text.Json.Nodes.JsonNode.Parse(messages[3]!["content"]!.GetValue<string>())!;
                 if (!media["ok"]!.GetValue<bool>() || !overview["ok"]!.GetValue<bool>()) throw new Exception("Tool envelope");
@@ -2608,10 +2638,10 @@ internal sealed partial class Workspace
         Click();
         if (fixture.Count != 0) throw new Exception("Empty prompt");
         question.Text = "剪辑";
-        shareProject.IsChecked = shareMedia.IsChecked = true;
+        shareProject.IsChecked = shareMedia.IsChecked = shareNodes.IsChecked = true;
         Click();
         for (int i = 0; i < 100 && assistantCancel != null; i++) await Task.Delay(25);
-        if (answer.Text != "测试回复" || shareProject.IsChecked == true || shareMedia.IsChecked == true)
+        if (answer.Text != "测试回复" || shareProject.IsChecked == true || shareMedia.IsChecked == true || shareNodes.IsChecked == true)
             throw new Exception($"Assistant result {answer.Text}");
         Click();
         if (fixture.Count != 3 || question.IsEnabled) throw new Exception("Missing request");

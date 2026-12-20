@@ -10,6 +10,11 @@ internal static class OpenFxChecks
             var items = EditorSession.VideoEffects();
             const string plugin = "org.quercus.test-plugin";
             var type = items.Single(t => t.Id == plugin);
+            var registered = EditorSession.NodeTypes();
+            if (!registered.Any(t => t.Id == plugin && type.Name == $"OFX · {t.Label} ({t.Category})") ||
+                !registered.Any(t => t.Id == plugin + ".metadata.generator") ||
+                !registered.Any(t => t.Id == plugin + ".metadata.transition"))
+                throw new Exception("Node catalog omitted registered OFX contexts");
             if (items.Any(t => t.Id == plugin + ".metadata.generator" || t.Id == plugin + ".metadata.transition"))
                 throw new Exception("Non-filter OFX contexts in video stack");
             try { EditorSession.EnableOpenFx(worker); throw new Exception("Second host"); }

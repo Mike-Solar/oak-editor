@@ -31,6 +31,10 @@ public class EditProposalTests
     [InlineData("""{"clip":"42","time":{"num":-1,"den":1}}""")]
     [InlineData("""{"clip":"42","time":{"num":1}}""")]
     [InlineData("""{"clip":"42","time":12,"extra":1}""")]
+    [InlineData("""{"clip":null,"time":12}""")]
+    [InlineData("""{"clip":"42","time":{"num":null,"den":1}}""")]
+    [InlineData("""{"clip":"42","time":{"num":1,"den":null}}""")]
+    [InlineData("""{"clip":"42","time":null}""")]
     [InlineData("""{"clip":"43","time":12}""")]
     public void CannotCutOutsideTheNamedClip(string json) =>
         Assert.Throws<InvalidDataException>(() => Resolve(json));
@@ -56,6 +60,9 @@ public class EditProposalTests
     }
 
     [Theory]
+    [InlineData("""{"type":"video","sequence":null}""")]
+    [InlineData("""{"type":"video","index":null}""")]
+    [InlineData("""{"type":null}""")]
     [InlineData("""{"type":"subtitle"}""")]
     [InlineData("""{"type":"video","index":0}""")]
     [InlineData("""{"type":"audio","sequence":"10"}""")]

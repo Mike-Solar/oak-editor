@@ -1358,3 +1358,4 @@
 "captions.defaultStream": "既定"
 
 "captions.muxHint": "Matroska (.mkv)、H.264、FFmpeg が必要。表示は一言語のみの場合があります。位置固定は焼き込み。"
+"avalonia.AiNodes": "この質問に限り、組み込みノードと OpenFX プラグインの一覧を共有"

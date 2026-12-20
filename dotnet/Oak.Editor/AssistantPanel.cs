@@ -14,6 +14,9 @@ internal sealed partial class Workspace
     private readonly SelectableTextBlock answer = new() { TextWrapping = TextWrapping.Wrap };
     private readonly CheckBox shareProject = new() { Content = new TextBlock { Text = Labels.AiProject, TextWrapping = TextWrapping.Wrap } };
     private readonly CheckBox shareMedia = new() { Content = new TextBlock { Text = Labels.AiMedia, TextWrapping = TextWrapping.Wrap } };
+    private readonly CheckBox shareNodes = new() { Content = new TextBlock { Text = Labels.Translate("avalonia.AiNodes",
+        Local("本次允许发送内置节点和 OpenFX 插件清单", "Share built-in node and OpenFX plugin lists for this question")),
+        TextWrapping = TextWrapping.Wrap } };
     private readonly CheckBox allowEdit = new() { Content = new TextBlock { Text = Labels.AiEdits, TextWrapping = TextWrapping.Wrap }, IsEnabled = false };
     private readonly StackPanel suggestion = new() { Spacing = 6 };
     private Button sendQuestion = null!;
@@ -43,7 +46,7 @@ internal sealed partial class Workspace
             Content = new StackPanel
             {
                 Margin = new Avalonia.Thickness(12), Spacing = 10,
-                Children = { target, question, shareProject, shareMedia, allowEdit, sendQuestion, suggestion, answer }
+                Children = { target, question, shareProject, shareMedia, shareNodes, allowEdit, sendQuestion, suggestion, answer }
             }
         };
     }
@@ -74,11 +77,11 @@ internal sealed partial class Workspace
         if (string.IsNullOrWhiteSpace(question.Text)) { question.Focus(); return; }
         using var stop = new CancellationTokenSource();
         assistantCancel = stop;
-        bool overview = shareProject.IsChecked == true, media = shareMedia.IsChecked == true;
+        bool overview = shareProject.IsChecked == true, media = shareMedia.IsChecked == true, nodes = shareNodes.IsChecked == true;
         suggestion.Children.Clear();
         bool propose = overview && allowEdit.IsChecked == true;
-        shareProject.IsChecked = shareMedia.IsChecked = false;
-        shareProject.IsEnabled = shareMedia.IsEnabled = question.IsEnabled = false;
+        shareProject.IsChecked = shareMedia.IsChecked = shareNodes.IsChecked = false;
+        shareProject.IsEnabled = shareMedia.IsEnabled = shareNodes.IsEnabled = question.IsEnabled = false;
         sendQuestion.Content = Labels.AiCancel;
         answer.Text = Labels.AiBusy;
         try
@@ -95,7 +98,7 @@ internal sealed partial class Workspace
                 var tracks = document.Tracks(seq.Id);
                 resolve = (name, args) => plan = EditProposal.Resolve(seq, tracks, name, args);
             }
-            var text = await service.AskAsync(question.Text, overview, media, document.AssistantRead, stop.Token, resolve);
+            var text = await service.AskAsync(question.Text, overview, media, document.AssistantRead, stop.Token, resolve, nodes);
             if (!windowClosed && !stop.IsCancellationRequested && plan != null)
                 ShowSuggestion(plan, revision, selectionAtSend);
             if (!windowClosed) answer.Text = stop.IsCancellationRequested ? Labels.Cancelled : text;
@@ -112,7 +115,7 @@ internal sealed partial class Workspace
             if (!windowClosed)
             {
                 sendQuestion.Content = Labels.Ask;
-                shareProject.IsEnabled = shareMedia.IsEnabled = question.IsEnabled = true;
+                shareProject.IsEnabled = shareMedia.IsEnabled = shareNodes.IsEnabled = question.IsEnabled = true;
             }
         }
     }
