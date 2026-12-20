@@ -2,7 +2,7 @@ using Quercus;
 
 internal sealed partial class Workspace
 {
-    private static string LastLibrary => Path.Combine(Oak.Application.OakPaths.Current.State, "last-library");
+    private static string LastLibrary => Path.Combine(WorkspaceState, "last-library");
 
     private static void RememberLibrary(string path)
     {
@@ -60,13 +60,24 @@ internal sealed partial class Workspace
         return start;
     }
 
-    internal async Task RestoreLibrary()
+    internal async Task RestoreLibrary(bool useDefault = false)
     {
         if (picking || document != null) return;
         picking = true;
         menu.IsEnabled = shellBody.IsEnabled = false;
         try
         {
+            if (useDefault)
+            {
+                // An explicit reset ignores both the last picker choice and
+                // Rust's SqlitePath override. Leave engine preferences intact.
+                string fileName = Environment.GetEnvironmentVariable("QUERCUS_CONFIG_DIR") is { Length: > 0 } root
+                    ? Path.Combine(root, "library.db") : Oak.Application.OakPaths.Current.Library;
+                if (!Path.IsPathFullyQualified(fileName)) throw new IOException(Labels.LocalOnly);
+                if (!File.Exists(fileName)) await Task.Run(() => EditorSession.CreateEmptyLibrary(fileName));
+                await LoadLibrary(fileName);
+                return;
+            }
             try
             {
                 if (File.Exists(LastLibrary) && await TryLoad(Oak.Application.OakPaths.Current.ResolveRemembered(File.ReadAllText(LastLibrary)))) return;

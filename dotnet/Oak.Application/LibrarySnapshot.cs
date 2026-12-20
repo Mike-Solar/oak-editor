@@ -45,6 +45,18 @@ public sealed partial class LibrarySnapshot : IDisposable
         return source.CaptureOve();
     }
 
+    public LibraryDetails Details(int index)
+    {
+        ObjectDisposedException.ThrowIf(disposed, this);
+        return EditorSession.ReadLibraryDetails(copy, Projects[index].Uuid);
+    }
+
+    public LibraryRevision Revision(int index)
+    {
+        ObjectDisposedException.ThrowIf(disposed, this);
+        return EditorSession.ReadLibraryRevision(copy, Projects[index].Uuid);
+    }
+
     public void ExportProject(int index, string path)
     {
         ObjectDisposedException.ThrowIf(disposed, this);

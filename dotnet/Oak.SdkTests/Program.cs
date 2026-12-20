@@ -322,6 +322,35 @@ unsafe
             if (reopenedCopy.VideoSequences().Single().Name != "未保存序列") throw new Exception("Library lost sequence");
         }
         Console.WriteLine("PASS: explicit SQLite library, Unicode path, invalid schema and missing row");
+        // Exercise the actual revision guard in-process too. IPC tests also
+        // cover launching a fresh writer, whose branches are invisible here.
+        Expect<InvalidDataException>(() => EditorSession.ReadLibraryRevision(absent, inserted));
+        Expect<IOException>(() => EditorSession.ReadLibraryRevision(path, "missing"));
+        Expect<IOException>(() => EditorSession.ReadLibraryDetails(path, "missing"));
+        Expect<InvalidDataException>(() => EditorSession.ReadLibraryDetails(absent, inserted));
+        var token = EditorSession.ReadLibraryRevision(path, inserted);
+        var info = EditorSession.ReadLibraryDetails(path, inserted);
+        if (info is not { Tracks: 4, Clips: 0, Footage: 0, DurationMilliseconds: 0, ModifiedSeconds: > 0 })
+            throw new Exception($"Wrong library metadata {info}");
+        using var edit = EditorSession.OpenLibraryProject(path, inserted);
+        edit.CreateSequence("Second");
+        foreach (var invalid in new[] { token with { Row = 0 }, token with { Sequence = -1 }, token with { Uuid = "not a UUID" } })
+            Expect<ArgumentException>(() => edit.CommitLibrary(path, invalid, () => { }));
+        Expect<InvalidDataException>(() => edit.CommitLibrary(absent, token, () => { }));
+        Expect<IOException>(() => edit.CommitLibrary(path, token, () => throw new IOException()));
+        EditorSession.ConfigureSnapshotInterval(0);
+        var committed = edit.CommitLibrary(path, token, () => { });
+        if (committed <= token.Sequence || EditorSession.ReadLibraryRevision(path, inserted) != (token with { Sequence = committed }))
+            throw new Exception("Invalid commit revision");
+        Expect<IOException>(() => edit.CommitLibrary(path, token, () => { }));
+        if (WalFixture.LatestSnapshot(path, token.Row) != committed)
+            throw new Exception("Zero interval did not snapshot the changed save");
+        EditorSession.ConfigureSnapshotInterval(86400);
+        edit.CreateSequence("Third");
+        var nextCommit = edit.CommitLibrary(path, token with { Sequence = committed }, () => { });
+        if (nextCommit <= committed || WalFixture.LatestSnapshot(path, token.Row) != committed)
+            throw new Exception("Interval did not suppress a premature snapshot");
+        EditorSession.ConfigureSnapshotInterval(600);
         Console.WriteLine("LIBRARY_WRITE_OK");
     }
     finally { dirCopy.Delete(true); }

@@ -46,7 +46,8 @@ done
 test -S "$runtime/$WAYLAND_DISPLAY"
 export OAK_CAMERA_LEFT="$1" OAK_CAMERA_RIGHT="$(dirname "$1")/other.mkv"
 export OAK_LINKED_MEDIA="$(dirname "$1")/tone.mkv"
-cases=(welcome "$1" recover library cameras captions captions-zh tracks export exchange assistant)
+cases=(welcome "$1" recover library library-live cameras captions captions-zh tracks export exchange assistant)
+if [[ ${OAK_TEST_ALTERNATE_LOCALE:-} != 1 ]]; then cases+=(library-close); fi
 if [[ ${OAK_TEST_OPP:-} == 1 ]]; then
     cases+=(extension extension-edit)
     export OAK_TEST_MANIFEST="$runtime/plugin.toml"
@@ -94,7 +95,9 @@ for input in "${cases[@]}"; do
         extra=(--opp-edit "$runtime/edit-test/plugin.toml")
         input=extension
     fi
-    timeout 25 env LC_ALL="$language" PATH="$toolpath" DOTNET_ROOT=/nonexistent "$editor" --smoke "$input" "${extra[@]}" >artifacts/editor.log 2>&1 || { tail -30 artifacts/editor.log; exit 1; }
+    limit=25
+    if [[ $input == library-close ]]; then limit=60; fi
+    timeout "$limit" env LC_ALL="$language" PATH="$toolpath" DOTNET_ROOT=/nonexistent "$editor" --smoke "$input" "${extra[@]}" >artifacts/editor.log 2>&1 || { tail -30 artifacts/editor.log; exit 1; }
     grep -x "UI_LANG=${language:0:2}" artifacts/editor.log
     if [[ "$input" == "$1" ]]; then
         if [[ -n ${OAK_LAYOUT_CAPTURE:-} ]]; then python3 check-layout.py "$OAK_LAYOUT_CAPTURE"; fi
@@ -117,6 +120,8 @@ for input in "${cases[@]}"; do
     if [[ $input == extension ]]; then grep -x EXTENSION_OK artifacts/editor.log; fi
     if [[ $input == ofx ]]; then grep -x OPENFX_UI_OK artifacts/editor.log; fi
     if [[ $input == ofx && ${OAK_TEST_OVERLAY:-} == 1 ]]; then grep -x OVERLAY_UI_OK artifacts/editor.log; fi
+    if [[ $input == library-close ]]; then grep -x LIBRARY_CLOSE_OK artifacts/editor.log; fi
+    if [[ $input == library-live ]]; then grep -x LIBRARY_LIVE_OK artifacts/editor.log; fi
     if [[ $input == tracks ]]; then grep -x AUDIO_PANEL_OK artifacts/editor.log; grep -x PROXY_CONTROLS_OK artifacts/editor.log; grep -x TRACKS_OK artifacts/editor.log; fi
     grep -x OAK_EDITOR_OK artifacts/editor.log
     test -z "$(find "$runtime" -maxdepth 1 -name 'oak-library-copy-*' -print -quit)"

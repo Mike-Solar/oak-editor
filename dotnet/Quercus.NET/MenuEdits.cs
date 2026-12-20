@@ -50,7 +50,20 @@ public sealed unsafe partial class EditorSession
             }, "");
     }
 
-    public void ClipCommand(ulong sequence, ulong[] selection, EditOperation op, string name = "", double speed = 1)
+    /// <summary>The command consumes one half of the transition. Round to
+    /// whole sequence frames, with at least one frame on each side.</summary>
+    public static Rational TransitionHalf(Rational fps, decimal seconds)
+    {
+        if (fps.Numerator <= 0 || fps.Denominator <= 0) throw new ArgumentException(nameof(fps));
+        if (seconds is < 0 or > 60) throw new ArgumentOutOfRangeException(nameof(seconds));
+        decimal count = decimal.Round(seconds * fps.Numerator / (2m * fps.Denominator), MidpointRounding.AwayFromZero);
+        return new(checked((long)Math.Max(1m, count) * fps.Denominator), fps.Numerator);
+    }
+
+    public void ClipCommand(ulong sequence, ulong[] selection, EditOperation op, string name = "", double speed = 1) =>
+        ClipCommand(sequence, selection, op, name, speed, 0.5m);
+
+    public void ClipCommand(ulong sequence, ulong[] selection, EditOperation op, string name, double speed, decimal transitionSeconds)
     {
         ActivateSequence(sequence);
         var ids = LinkedSelection(sequence, selection);
@@ -65,7 +78,8 @@ public sealed unsafe partial class EditorSession
         var output = new ulong[ids.Length];
         fixed (ulong* input = ids, result = output)
             RunEdit(op, new() {
-                ids = (nint)input, ids_len = (nuint)ids.Length, speed = speed, rate = new(1, 2),
+                ids = (nint)input, ids_len = (nuint)ids.Length, speed = speed, rate = op == EditOperation.AddDefaultTransition
+                    ? TransitionHalf(Native.sequence_frame_rate(project, sequence), transitionSeconds) : new(1, 2),
                 result_ids = (nint)result, result_ids_capacity = (nuint)output.Length
             }, name);
     }

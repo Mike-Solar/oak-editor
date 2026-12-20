@@ -373,7 +373,7 @@ internal sealed partial class Workspace
         timeline.Inspect += id => Try(() => Inspect(id));
         timeline.Razor = (targets, at) => Try(() => Change(() => document.Split(ActiveSequence.Id, targets, at)));
         timeline.Transition = id => Try(() => Change(() =>
-            document.ClipCommand(ActiveSequence.Id, [id], EditOperation.AddDefaultTransition)));
+            document.ClipCommand(ActiveSequence.Id, [id], EditOperation.AddDefaultTransition, "", 1, transitionSeconds: preferences.TransitionSeconds)));
         timeline.CommitPrecision += (id, tool, head, delta) =>
             Try(() => Change(() => document.PrecisionEdit(ActiveSequence.Id, id, tool, head, delta)));
         timeline.CommitTrim += (plan, frame) => Try(() => Change(() => document.Trim(plan, frame)));

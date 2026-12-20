@@ -130,6 +130,11 @@ internal static class TrackChecks
         ulong copiedAudio = Track(TrackMedia.Audio).Blocks.Single().Id;
         session.SetClipPan(session.AudioEffects(seq, copiedAudio), -.5);
         session.ClipCommand(seq, [originalClip], EditOperation.RenameBlocks, "Clipboard 🎞");
+        long historyBeforeTransition = EditHistory.Position;
+        session.ClipCommand(seq, [originalClip], EditOperation.AddDefaultTransition, "", 1, transitionSeconds: 0.25m);
+        if (EditHistory.Position <= historyBeforeTransition) throw new Exception("Transition did not reach the engine");
+        EditHistory.Undo();
+        if (EditHistory.Position != historyBeforeTransition) throw new Exception("Transition undo");
         session.CopyTimeline(seq, [originalClip]);
         foreach (bool insert in new[] { false, true })
         {

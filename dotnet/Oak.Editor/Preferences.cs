@@ -77,9 +77,20 @@ internal sealed partial class Workspace
                     "用于新代理和序列预览缓存。留空使用默认目录。项目指定的缓存目录优先。",
                     "For new proxies and sequence previews. Clear to restore the default. Project cache settings take precedence.") }
             } } };
+        var snapshot = Number(preferences.SnapshotSeconds, 0, 86400, 10);
+        var transition = new NumericUpDown { Width = 135, Minimum = 0, Maximum = 60, Increment = 0.5m,
+            Value = preferences.TransitionSeconds, FormatString = "0.0##" };
+        var project = new TabItem { Header = T("preferences.section.project", "项目", "Project"),
+            Content = new StackPanel { Margin = new Thickness(12), Spacing = 10, Children = {
+                Field(T("preferences.transition.default", "默认转场时长（秒）", "Default transition length in seconds"), transition),
+                Field(T("preferences.snapshot.interval", "项目库快照间隔（秒）", "Library snapshot interval in seconds"), snapshot),
+                new TextBlock { TextWrapping = Avalonia.Media.TextWrapping.Wrap, Text = Local(
+                    "设为 0 时，每次向项目库保存更改都会生成快照。此设置不影响 20 秒自动保存间隔。",
+                    "Zero takes a snapshot on every changed library save. Autosave still runs every 20 seconds.") }
+            } } };
         var tabs = new TabControl { Items = {
             new TabItem { Header = T("preferences.section.general", "常规", "General"), Content = general },
-            new TabItem { Header = T("preferences.section.proxy", "代理", "Proxy"), Content = proxy }, keyboard.Tab, devices.Tab, render, cache },
+            new TabItem { Header = T("preferences.section.proxy", "代理", "Proxy"), Content = proxy }, keyboard.Tab, devices.Tab, render, cache, project },
             SelectedIndex = audioTab ? 3 : proxies ? 1 : 0 };
         var save = new Button { Content = Labels.Apply };
         var cancel = new Button { Content = Local("取消", "Cancel"), IsCancel = true };
@@ -109,7 +120,8 @@ internal sealed partial class Workspace
                     Read(crf), audio.IsChecked == true, use.IsChecked == true, grid.IsChecked == true, preferences.Light,
                     devices.Output(), devices.Input(), checkUpdates.IsChecked == true,
                     WindowBackend.SdrOnly ? preferences.DisplayBits : depth.SelectedIndex == 1 ? 8 : 10,
-                    previewProxy.IsChecked == true, cacheRoot.Text ?? "");
+                    previewProxy.IsChecked == true, cacheRoot.Text ?? "", Read(snapshot),
+                    transition.Value ?? throw new ArgumentException(Labels.NoData));
                 if (next.CacheRoot != preferences.CacheRoot) _ = next.CacheDirectory;
                 if (App.Smoke) next.Validate();
                 else next.Save(SettingsFile);

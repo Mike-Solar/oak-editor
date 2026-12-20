@@ -14,10 +14,22 @@ internal sealed partial class Workspace
         {
             using var input = new BinaryReader(Console.OpenStandardInput());
             string path = input.ReadString(), action = input.ReadString(), value = input.ReadString();
+            EditorSession.ConfigureSnapshotInterval(input.ReadInt32());
             var expected = (input.ReadUInt64(), input.ReadUInt64());
             // Deserialization and OVE staging can take seconds. Check the
             // original volume/file pair after both, at the native boundary.
             void Verify() => LibraryTarget.VerifyExpected(path, expected);
+            if (action == "commit")
+            {
+                var revision = new LibraryRevision(value, input.ReadInt64(), input.ReadInt64());
+                int count = input.ReadInt32();
+                var data = input.ReadBytes(count);
+                if (data.Length != count) throw new EndOfStreamException();
+                using var project = EditorSession.RestoreOve(data);
+                Verify();
+                Console.Write(project.CommitLibrary(path, revision, Verify).ToString(System.Globalization.CultureInfo.InvariantCulture));
+                return 0;
+            }
             string id = action switch
             {
                 "rename" => EditorSession.RenameLibraryEntry(path, new(value, input.ReadString()), input.ReadString(), Verify),
@@ -34,34 +46,65 @@ internal sealed partial class Workspace
         catch (Exception error) { Console.Error.WriteLine(error.Message); return 1; }
     }
 
-    private static async Task<string> ApplyRow(LibraryTarget target, string action, string value, byte[]? snapshot, string? name, string? expected)
+    private async Task<string> ApplyRow(LibraryTarget target, string action, string value, byte[]? snapshot, string? name, string? expected, LibraryRevision? revision = null)
     {
         target.Verify();
         var start = EditorProcess();
         start.ArgumentList.Add("--library-add");
+        if (EditorSession.OpenFxEnabled && action is "commit" or "copy" or "import")
+            start.ArgumentList.Add("--ofx");
         start.RedirectStandardInput = start.RedirectStandardOutput = start.RedirectStandardError = true;
         using var process = System.Diagnostics.Process.Start(start) ?? throw new IOException(Labels.NoData);
         var result = process.StandardOutput.ReadToEndAsync();
         var error = process.StandardError.ReadToEndAsync();
-        using (var stream = process.StandardInput.BaseStream)
+        using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(2));
+        // Cancellation of a blocked OS pipe write is not guaranteed. A
+        // separate callback must be able to release the writer on timeout.
+        using var watchdog = deadline.Token.Register(() =>
         {
-            using var header = new MemoryStream();
-            using var writer = new BinaryWriter(header);
-            writer.Write(target.Path);
-            writer.Write(action);
-            writer.Write(value);
-            var identity = target.Identity;
-            writer.Write(identity.Volume);
-            writer.Write(identity.File);
-            if (action is "rename" or "delete") writer.Write(expected ?? throw new InvalidDataException());
-            if (action == "rename") writer.Write(name ?? throw new InvalidDataException());
-            if (snapshot != null) writer.Write(snapshot.Length);
-            await stream.WriteAsync(header.ToArray());
-            if (snapshot != null) await stream.WriteAsync(snapshot);
+            try { if (!process.HasExited) process.Kill(entireProcessTree: true); }
+            catch (Exception e) { Console.Error.WriteLine(e.Message); }
+        });
+        string id;
+        try
+        {
+            using (var stream = process.StandardInput.BaseStream)
+            {
+                using var header = new MemoryStream();
+                using var writer = new BinaryWriter(header);
+                writer.Write(target.Path);
+                writer.Write(action);
+                writer.Write(value);
+                writer.Write(preferences.SnapshotSeconds);
+                var identity = target.Identity;
+                writer.Write(identity.Volume);
+                writer.Write(identity.File);
+                if (action is "rename" or "delete") writer.Write(expected ?? throw new InvalidDataException());
+                if (action == "rename") writer.Write(name ?? throw new InvalidDataException());
+                if (revision is { } token) { writer.Write(token.Row); writer.Write(token.Sequence); }
+                if (snapshot != null) writer.Write(snapshot.Length);
+                await stream.WriteAsync(header.ToArray(), deadline.Token);
+                if (snapshot != null) await stream.WriteAsync(snapshot, deadline.Token);
+            }
+            await process.WaitForExitAsync(deadline.Token);
+            id = (await result.WaitAsync(deadline.Token)).Trim();
+            await error.WaitAsync(deadline.Token);
         }
-        await process.WaitForExitAsync();
-        string id = (await result).Trim();
-        if (process.ExitCode != 0 || !Guid.TryParse(id, out _))
+        catch (Exception failure)
+        {
+            // Cancellation cannot prove whether COMMIT already ran. Stop the
+            // helper before dropping the lease and never retry this snapshot.
+            if (!process.HasExited)
+            {
+                try { process.Kill(entireProcessTree: true); }
+                catch (InvalidOperationException) when (process.HasExited) { }
+                await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(10));
+            }
+            throw new IOException(Local("写入结果未知，请重新打开项目库。", "Write outcome unknown. Reopen the library."), failure);
+        }
+        if (process.ExitCode != 0 || (revision.HasValue
+            ? !long.TryParse(id, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out _)
+            : !Guid.TryParse(id, out _)))
             throw new IOException(Local("请刷新项目库以核实写入结果。", "Refresh the library to check the write result. ") + await error);
         return id;
     }
@@ -105,7 +148,8 @@ internal sealed partial class Workspace
         try
         {
             status.Text = Local("正在写入项目库", "Writing to library");
-            var backup = await target.BackupAsync(Path.Combine(OakPaths.Current.State, "library-backups"));
+            using var lease = action is "delete" or "rename" ? LibraryLease.Acquire(WorkspaceState, target, value) : null;
+            var backup = await target.BackupAsync(Path.Combine(WorkspaceState, "library-backups"));
             // Once a write starts its outcome may be unknown even on IPC
             // failure. Never leave an obsolete snapshot open for more edits.
             if (document == null) ReleaseLibrary();

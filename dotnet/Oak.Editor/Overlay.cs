@@ -14,6 +14,7 @@ internal sealed partial class Viewer
     private IPointer? pen;
     private Point lastPoint;
     internal bool EditingOverlay => overlay != null;
+    internal bool DraggingOverlay => pen != null;
 
     internal void BeginOverlay(EditorSession.Overlay control, Sequence target, Action done, Action onEdit)
     {
@@ -63,6 +64,7 @@ internal sealed partial class Viewer
             var pointer = pen;
             pen = null;
             pointer.Capture(null);
+            document!.RecordOverlayEdit();
             changed?.Invoke();
         }
     }
@@ -121,6 +123,7 @@ internal sealed partial class Viewer
             pen = null;
             e.Pointer.Capture(null);
             overlay.Pen(p.X, p.Y, false, false);
+            document!.RecordOverlayEdit();
             changed?.Invoke();
             e.Handled = true;
             RedrawOverlay();
@@ -130,6 +133,7 @@ internal sealed partial class Viewer
             if (pen != e.Pointer || overlay == null) return;
             pen = null;
             overlay.Pen(lastPoint.X, lastPoint.Y, false, false);
+            document!.RecordOverlayEdit();
             changed?.Invoke();
         };
         screen.GotFocus += (_, _) => overlay?.Focus(true);

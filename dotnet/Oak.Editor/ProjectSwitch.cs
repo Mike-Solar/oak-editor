@@ -37,6 +37,11 @@ internal sealed partial class Workspace
         try
         {
             EnsureApplied();
+            if (libraryLease != null)
+            {
+                sequenceViewer.EndOverlay();
+                if (!await FinishLibraryEdits()) return;
+            }
             if (revert || document.Dirty)
             {
                 var prompt = new Window { Title = revert ? Local("还原项目", "Revert project") : Local("关闭项目", "Close project"),

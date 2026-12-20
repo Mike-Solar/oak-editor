@@ -30,8 +30,17 @@ internal sealed class App : Avalonia.Application
 #endif
         try
         {
-            if (args is ["--library-add"] && Console.IsInputRedirected)
-                return Workspace.LibraryWorker();
+            if (args is ["--library-add"] or ["--library-add", "--ofx"] && Console.IsInputRedirected)
+            {
+                if (args.Length == 1) return Workspace.LibraryWorker();
+                try
+                {
+                    EditorSession.EnableOpenFx(Path.Combine(AppContext.BaseDirectory,
+                        OperatingSystem.IsWindows() ? "quercus-worker.exe" : "quercus-worker"));
+                    return Workspace.LibraryWorker();
+                }
+                finally { EngineLifetime.Shutdown(); }
+            }
             if (args is ["--sqlite-location"])
             {
                 if (EditorSession.ConfiguredLibrary(out bool useDefault) is { } path && Path.IsPathFullyQualified(path))
@@ -149,6 +158,11 @@ internal sealed class App : Avalonia.Application
                     else if (media == "input") await window.VerifyInput();
                     else if (media == "recover") window.VerifyRecovery();
                     else if (media == "library") await window.VerifyLibrary();
+                    else if (media is "library-live" or "library-close")
+                    {
+                        desktop.ShutdownMode = ShutdownMode.OnExplicitShutdown;
+                        await window.VerifyLiveLibrary(media == "library-close");
+                    }
                     else await window.Verify(media);
                 }
                 catch (Exception error) { Console.Error.WriteLine(error); desktop.Shutdown(1); return; }
@@ -161,7 +175,13 @@ internal sealed class App : Avalonia.Application
 
 internal sealed partial class Workspace : Window
 {
-    private readonly string recovery = Path.Combine(OakPaths.Current.State, "recovery");
+    // Desktop smoke tests must not read or write the user's recovery journal,
+    // remembered database, project leases or library backups.
+    private static string WorkspaceState => App.Smoke &&
+        Environment.GetEnvironmentVariable("OAK_SMOKE_STATE") is { } state && Path.IsPathFullyQualified(state)
+            ? state : OakPaths.Current.State;
+
+    private readonly string recovery = Path.Combine(WorkspaceState, "recovery");
     private readonly TextBlock status = new() { TextWrapping = Avalonia.Media.TextWrapping.Wrap };
     private readonly StackPanel body = new() { Spacing = 14 };
     private readonly PreviewTransport transport = new();
@@ -221,7 +241,10 @@ internal sealed partial class Workspace : Window
         shell.Children.Add(status);
         cancelPlugin = ActionButton(Labels.CancelPlugin, () =>
         {
-            if (shownRender?.Cancel() == true) cancelPlugin!.IsEnabled = false;
+            // Saving can retire this frame before the next progress tick. Consume
+            // the click even then, without forwarding it to a newer render.
+            cancelPlugin!.IsEnabled = false;
+            shownRender?.Cancel();
         });
         cancelPlugin.IsVisible = false;
         DockPanel.SetDock(cancelPlugin, Dock.Bottom);
@@ -239,18 +262,27 @@ internal sealed partial class Workspace : Window
         body.Children.Add(new TextBlock { Text = "Oak", FontSize = 32 });
         body.Children.Add(Row(ActionButton(Labels.NewProject, () => Begin(EditorSession.Create()), "Ctrl+N"),
             ActionButton(Labels.Open, () => Pick(Operation.Open), "Ctrl+O"),
-            ActionButton(Labels.Library, () => Pick(Operation.Library), "Ctrl+L")));
+            ActionButton(Labels.Library, () => Pick(Operation.Library), "Ctrl+L"),
+            ActionButton(Labels.Translate("manager.default_database", Local("使用默认库", "Use default")),
+                () => opening = RestoreLibrary(useDefault: true))));
         if (!EditorSession.OpenFxEnabled) body.Children.Add(launchPlugins = PluginButton());
         body.Children.Add(projects);
         body.Children.Add(recoveries);
         RefreshRecoveries();
         timer.Tick += (_, _) => Try(() =>
         {
+            if (libraryLease != null)
+            {
+                if (!picking && !switching && !sequenceViewer.DraggingOverlay && pendingCommit is not { IsCompleted: false })
+                    _ = SaveLive(automatic: true);
+                return;
+            }
             if (document?.Tick() == true) status.Text = $"{Labels.AutoSave}   {DateTime.Now:HH:mm:ss}";
         });
         Closing += (_, e) =>
         {
             if (exports.Count > 0) { status.Text = Labels.ExportBusy; e.Cancel = true; return; }
+            if (libraryLease != null && proxyCancel != null) { status.Text = Labels.CancelProxy; e.Cancel = true; return; }
             if (extensionToken != null) EndExtensionEdit(false);
             if (picking) { copying?.Cancel(); e.Cancel = true; return; }
             if (document == null) return;
@@ -265,6 +297,12 @@ internal sealed partial class Workspace : Window
                     CloseAfterPreview();
                     return;
                 }
+                if (libraryLease != null && document.Dirty)
+                {
+                    e.Cancel = true;
+                    CloseAfterLibrarySave();
+                    return;
+                }
                 document.Flush();
                 DockState(left.SaveGroups, false);
             }
@@ -273,18 +311,21 @@ internal sealed partial class Workspace : Window
         Closed += (_, _) => StopClients();
     }
 
+    private async Task DrainPreview()
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        while (!windowClosed && document.PreviewPending)
+        {
+            OpenFxRender.Active?.Cancel();
+            await Task.Delay(40, timeout.Token);
+        }
+    }
+
     private async void CloseAfterPreview()
     {
         picking = true;
         menu.IsEnabled = shellBody.IsEnabled = false;
-        try
-        {
-            do
-            {
-                OpenFxRender.Active?.Cancel();
-                await Task.Delay(40);
-            } while (!windowClosed && document.PreviewPending);
-        }
+        try { await DrainPreview(); }
         catch (Exception error) { status.Text = error.Message; return; }
         finally { picking = false; menu.IsEnabled = shellBody.IsEnabled = true; }
         if (!windowClosed) Close();
@@ -311,7 +352,7 @@ internal sealed partial class Workspace : Window
         return shutdown.Stop(StopExtension, stopReader.Dispose, () => proxyCancel?.Cancel(), timer.Stop,
             StopBrowser, () => timeline?.Thumbnails.Stop(), () => timeline?.Waves.Stop(),
             ResetCameras, transport.Dispose, sourceViewer.Clear, sequenceViewer.Clear,
-            ReleaseLibrary, () => targetLibrary?.Dispose(), () => document?.Dispose());
+            ReleaseLibrary, DetachLibrary, () => targetLibrary?.Dispose(), () => document?.Dispose());
     }
 
     private void Try(Action action)
@@ -813,6 +854,20 @@ internal sealed partial class Workspace : Window
             }
             if (op is Operation.Save or Operation.Import or Operation.ImportCaptions or Operation.ExportCaptions) EnsureApplied();
             if (op == Operation.Save) sequenceViewer.EndOverlay();
+            if (op == Operation.Save && libraryLease != null)
+            {
+                if (current)
+                {
+                    if (EditorSession.OpenFxEnabled)
+                    {
+                        transport.Stop();
+                        await DrainPreview();
+                    }
+                    await SaveLive();
+                    return;
+                }
+                if (pendingCommit is { IsCompleted: false } previous) await previous;
+            }
             string? existing = op == Operation.Save && current ? document.SavedPath : null;
             string? path = existing ?? await chooseFile(op);
             if (path == null) return;
@@ -856,7 +911,7 @@ internal sealed partial class Workspace : Window
                 if (op == Operation.Save && EditorSession.OpenFxEnabled)
                 {
                     transport.Stop();
-                    while (document.PreviewPending) await Task.Delay(40);
+                    await DrainPreview();
                 }
                 FileAction(op, path, existing != null);
             }
@@ -888,7 +943,7 @@ internal sealed partial class Workspace : Window
             case Operation.Save:
                 EnsureApplied();
                 if (current) document.Save();
-                else document.SaveCopy(path);
+                else { document.SaveCopy(path); DetachLibrary(); }
                 revertItem.IsEnabled = true;
                 RememberProject(path);
                 status.Text = document.RetainedBackup is { } backup

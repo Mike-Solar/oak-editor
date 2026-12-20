@@ -198,6 +198,11 @@ internal sealed partial class Workspace
         prefs.UpdateLayout();
         var tabs = prefs.GetVisualDescendants().OfType<TabControl>().Single();
         if (tabs.SelectedIndex != 0) throw new Exception("Preferences general tab");
+        tabs.SelectedIndex = 6;
+        prefs.UpdateLayout();
+        var projectNumbers = prefs.GetVisualDescendants().OfType<NumericUpDown>().ToArray();
+        projectNumbers.Single(n => n.Maximum == 60).Value = 1.25m;
+        projectNumbers.Single(n => n.Maximum == 86400).Value = 0;
         tabs.SelectedIndex = 2;
         prefs.UpdateLayout();
         await VerifyShortcutEditor(prefs);
@@ -231,6 +236,8 @@ internal sealed partial class Workspace
         numbers[0].Value = 1280;
         savePrefs.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
         if (prefs.IsVisible) throw new Exception("Valid proxy defaults rejected");
+        if (preferences is not { TransitionSeconds: 1.25m, SnapshotSeconds: 0 })
+            throw new Exception("Project timing preferences lost");
         if (preferences.DisplayBits != (WindowBackend.SdrOnly ? 10 : 8)) throw new Exception("Bit depth not saved");
         var requested = new List<Operation>();
         chooseFile = op => { requested.Add(op); return Task.FromResult<string?>(null); };
@@ -1783,7 +1790,7 @@ internal sealed partial class Workspace
             Pick(Operation.Save);
             if (!picking || File.Exists(copy)) throw new Exception($"Save did not yield to preview {status.Text} {document.PreviewPending}");
             cancelPlugin.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
-            if (cancelPlugin.IsEnabled) throw new Exception("Duplicate plugin cancel allowed");
+            if (cancelPlugin.IsEnabled || shownRender.Cancel()) throw new Exception("Duplicate plugin cancel allowed");
             await sequenceViewer.Pending;
             for (int i = 0; i < 50 && (cancelPlugin.IsVisible || picking); i++) await Task.Delay(40);
             if (cancelPlugin.IsVisible || picking || !File.Exists(copy) || new FileInfo(copy).Length == 0)
@@ -1856,7 +1863,14 @@ internal sealed partial class Workspace
             Change(() => document.Undo());
             if (document.Tracks(id).Count != initial) throw new Exception("Test tone undo");
         }
-        finally { chooseFile = ChooseFile; File.Delete(tonePath); }
+        finally
+        {
+            chooseFile = ChooseFile;
+            // The decoder can retain the WAV until engine shutdown on Windows.
+            // The desktop harness owns TEMP and removes it after process exit.
+            if (!OperatingSystem.IsWindows() || Environment.GetEnvironmentVariable("OAK_SMOKE_STATE") == null)
+                File.Delete(tonePath);
+        }
         AddTrack(TrackMedia.Video);
         var lane = document.Tracks(id).Last(t => t.Media == TrackMedia.Video);
         DropGenerator(VideoGenerator.ColorBars, lane.Id, 7);
@@ -2366,6 +2380,20 @@ internal sealed partial class Workspace
         string config = Directory.CreateTempSubdirectory("oak-default-library-").FullName;
         try
         {
+            var empty = Path.Combine(config, "fresh", "library.db");
+            Environment.SetEnvironmentVariable("QUERCUS_CONFIG_DIR", Path.GetDirectoryName(empty));
+            Directory.CreateDirectory(Path.GetDirectoryName(empty)!);
+            File.WriteAllText(empty + "-wal", "preserve");
+            await RestoreLibrary(useDefault: true);
+            if (File.Exists(empty) || File.ReadAllText(empty + "-wal") != "preserve" || File.ReadAllText(LastLibrary) != path)
+                throw new Exception("Orphaned WAL ignored");
+            File.Delete(empty + "-wal");
+            await RestoreLibrary(useDefault: true);
+            if (library?.Projects.Count != 0 || File.ReadAllText(LastLibrary) != empty)
+                throw new Exception($"First default library failed {status.Text}");
+            try { EditorSession.CreateEmptyLibrary(empty); throw new Exception("Overwrote default"); }
+            catch (IOException) { }
+            ReleaseLibrary();
             File.Copy(path, Path.Combine(config, "library.db"));
             // The closed test fixture can still have committed pages in its WAL.
             if (File.Exists(path + "-wal")) File.Copy(path + "-wal", Path.Combine(config, "library.db-wal"));
@@ -2377,6 +2405,10 @@ internal sealed partial class Workspace
             File.WriteAllText(LastLibrary, Path.Combine(config, "missing.db"));
             await RestoreLibrary();
             if (library == null || projects.Children.Count != 2) throw new Exception($"Default database fallback failed {status.Text} {projects.Children.Count}");
+            RememberLibrary(path);
+            await RestoreLibrary(useDefault: true);
+            if (File.ReadAllText(LastLibrary) != Path.Combine(config, "library.db") || library == null)
+                throw new Exception("Default library did not replace previous choice");
             string destination = targetLibrary!.Path;
             var stored = library.Projects.Single();
             var create = projects.Children[0].GetVisualDescendants().OfType<Button>().FirstOrDefault();
@@ -2420,6 +2452,12 @@ internal sealed partial class Workspace
                 modal.GetVisualDescendants().OfType<Button>().Single(b => b.IsDefault == primary)
                     .RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
             }
+            RowMenu(5);
+            await (opening ?? throw new Exception("Details not requested"));
+            var details = (Button)projects.Children[library.Projects.ToList().FindIndex(p => p.Uuid == rowId) + 1];
+            if (details.Content is not string text || !text.StartsWith("Snapshot", StringComparison.Ordinal) ||
+                !text.Contains("00:00:00") || !text.Contains(Labels.Translate("manager.col.tracks", "Tracks")))
+                throw new Exception($"Missing project stats {status.Text}");
             RowMenu(1);
             OwnedWindows.Single().UpdateLayout();
             OwnedWindows.Single().GetVisualDescendants().OfType<TextBox>().Single().Text = "测试改名 🎞";
@@ -2445,7 +2483,7 @@ internal sealed partial class Workspace
             await opening!;
             if (library!.Projects.Count != 4 || library.Projects.Any(p => p.Uuid == rowId) ||
                 !library.Projects.Contains(stored)) throw new Exception("Delete wrong row " + status.Text);
-            var backups = Directory.GetFiles(Path.Combine(OakPaths.Current.State, "library-backups"), "*.db");
+            var backups = Directory.GetFiles(Path.Combine(WorkspaceState, "library-backups"), "*.db");
             if (backups.Length < 6) throw new Exception("Missing backups");
             File.Move(destination, destination + ".old");
             File.Copy(path, destination);
@@ -2819,5 +2857,64 @@ internal sealed partial class Workspace
             Console.WriteLine("EXPORT_UI_OK");
         }
         finally { chooseFile = ChooseFile; folder.Delete(true); }
+    }
+}
+
+internal sealed partial class Workspace
+{
+    internal async Task VerifyLiveLibrary(bool testClose)
+    {
+        Console.WriteLine($"UI_LANG={System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName}");
+        using var fixture = new LibraryTarget(Path.Combine(Path.GetTempPath(), "项目库.db"));
+        string path = await fixture.BackupAsync(Path.Combine(WorkspaceState, "live-fixture"));
+        await LoadLibrary(path, false);
+        var button = (Button)projects.Children[1];
+        ((MenuItem)button.ContextMenu!.Items[4]!).RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(MenuItem.ClickEvent));
+        await opening!;
+        if (libraryLease == null || document == null) throw new Exception("Missing live project " + status.Text);
+        try
+        {
+            using var duplicate = LibraryLease.Acquire(WorkspaceState, targetLibrary!, liveRevision.Uuid);
+            throw new Exception("Acquired two concurrent writer leases");
+        }
+        catch (IOException) { }
+        Create();
+        if (testClose)
+        {
+            // Exercise the unmodified 20-second checkpoint interval rather
+            // than calling the save handler directly.
+            for (int i = 0; i < 350 && document.Dirty; i++) await Task.Delay(100);
+            if (document.Dirty || libraryLease == null) throw new Exception("Timed checkpoint " + status.Text);
+            Create();
+            Close();
+            for (int i = 0; i < 250 && !windowClosed; i++) await Task.Delay(40);
+            if (!windowClosed || libraryLease != null) throw new Exception("Pending close " + status.Text);
+            using var saved = await LibrarySnapshot.CreateAsync(path);
+            using var session = EditorSession.RestoreOve(saved.ReadProject(0));
+            if (session.VideoSequences().Count != 2) throw new Exception("Last edit on close missing");
+            Console.WriteLine("LIBRARY_CLOSE_OK");
+            return;
+        }
+        var first = SaveLive();
+        Create();
+        if (!await first || !document.Dirty) throw new Exception("Lost intervening edit " + status.Text);
+        SendKey(this, Key.S);
+        for (int i = 0; i < 250 && picking; i++) await Task.Delay(20);
+        if (document.Dirty || picking) throw new Exception("Ctrl+S failed " + status.Text);
+        using var stored = await LibrarySnapshot.CreateAsync(path);
+        if (stored.Revision(0) != liveRevision) throw new Exception("Library revision mismatch");
+        using (var reopened = EditorSession.RestoreOve(stored.ReadProject(0)))
+            if (reopened.VideoSequences().Count != 2) throw new Exception("Lost library changes");
+        // Simulate an uncoordinated external writer advancing the same row.
+        Create();
+        await ApplyRow(targetLibrary!, "commit", liveRevision.Uuid, document.LibraryCopy(), null, null, liveRevision);
+        Create();
+        if (await SaveLive() || libraryLease != null || !document.Dirty)
+            throw new Exception("Conflict lost local edits");
+        using var fresh = await LibrarySnapshot.CreateAsync(path);
+        using (var reopened = EditorSession.RestoreOve(fresh.ReadProject(0)))
+            if (reopened.VideoSequences().Count != 3) throw new Exception("Overwrote external changes");
+        using var released = LibraryLease.Acquire(WorkspaceState, targetLibrary!, liveRevision.Uuid);
+        Console.WriteLine("LIBRARY_LIVE_OK");
     }
 }

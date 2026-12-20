@@ -786,8 +786,14 @@ internal static unsafe partial class Native
     internal static partial int storage_library_create(byte* uri, nuint uri_len, byte* name, nuint name_len, byte* uuid_buf, nuint uuid_buf_len);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_storage_library_count")]
     internal static partial int storage_library_count(byte* uri, nuint uri_len);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_storage_library_revision")]
+    internal static partial long storage_library_revision(byte* uri, nuint uri_len, byte* uuid, nuint uuid_len, long* row_id);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_storage_library_save_at")]
+    internal static partial long storage_library_save_at(ProjectHandle project, byte* uri, nuint uri_len, byte* uuid, nuint uuid_len, long row_id, long expected);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_storage_library_list_json")]
     internal static partial int storage_library_list_json(byte* uri, nuint uri_len, byte* buf, nuint buf_len);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_storage_library_details_json")]
+    internal static partial int storage_library_details_json(byte* uri, nuint uri_len, byte* uuid, nuint uuid_len, byte* buf, nuint buf_len);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_storage_close_sqlite_copy")]
     internal static partial int storage_close_sqlite_copy(byte* uri, nuint uri_len);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_storage_library_import")]

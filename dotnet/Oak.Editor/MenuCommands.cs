@@ -123,7 +123,7 @@ internal sealed partial class Workspace
     {
         var ids = timeline.Selection();
         if (ids.Length == 0) throw new InvalidOperationException(Labels.Select);
-        Change(() => document.ClipCommand(ActiveSequence.Id, ids, operation, name, speed));
+        Change(() => document.ClipCommand(ActiveSequence.Id, ids, operation, name, speed, preferences.TransitionSeconds));
     }
 
     private void MarkRange(bool? markIn)

@@ -279,11 +279,28 @@ public sealed partial class ProjectDocument : IDisposable
         return dirty && journal.Flush();
     }
 
+    // Reuse the exact local recovery image for the external writer. An
+    // automatic tick must never wait on the preview renderer's lock.
+    public byte[]? LibraryCheckpoint(bool force)
+    {
+        if (extensionGroup) throw new InvalidOperationException("Uncommitted extension edits");
+        ObserveProxy();
+        return journal.Checkpoint(force) ?? (force ? session.CaptureOve() : null);
+    }
+
     public byte[] LibraryCopy()
     {
         ObjectDisposedException.ThrowIf(disposed, this);
         if (extensionGroup) throw new InvalidOperationException("Uncommitted extension edits");
         return session.CaptureOve();
+    }
+
+    // A newer edit can arrive while the isolated writer is committing an
+    // older checkpoint. Acknowledge only the exact state which was sent.
+    public void AcknowledgeLibrarySave(long revision)
+    {
+        ObserveProxy();
+        if (!extensionGroup && Revision == revision && SavedPath == null) dirty = false;
     }
 
     public void SaveCopy(string path)

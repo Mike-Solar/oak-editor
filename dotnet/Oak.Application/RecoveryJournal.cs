@@ -56,27 +56,27 @@ public sealed class RecoveryJournal : IDisposable
 
     /// <summary>Return true only after a changed session has been checkpointed.</summary>
     public bool Tick()
-        => Checkpoint(false);
+        => Checkpoint(false) != null;
 
     internal void Invalidate() => pending = true;
 
-    public bool Flush() => Checkpoint(true);
+    public bool Flush() => Checkpoint(true) != null;
 
-    private bool Checkpoint(bool force)
+    internal byte[]? Checkpoint(bool force)
     {
         ObjectDisposedException.ThrowIf(closed, this);
         while (edits.TryRead(out _)) pending = true;
         long position = EditHistory.Position;
         if (position != undoPosition) pending = true;
-        if (!pending || (!force && clock.GetElapsedTime(checkpoint) < interval)) return false;
+        if (!pending || (!force && clock.GetElapsedTime(checkpoint) < interval)) return null;
         var snapshot = force ? editor.CaptureOve() : editor.TryCaptureOve();
-        if (snapshot == null) return false;
+        if (snapshot == null) return null;
         Directory.CreateDirectory(directory);
         WriteSnapshot(Location(directory, Id), snapshot, replace: true);
         undoPosition = position;
         pending = false;
         checkpoint = clock.GetTimestamp();
-        return true;
+        return snapshot;
     }
 
     // A file opened from disk or the library never becomes a write target.

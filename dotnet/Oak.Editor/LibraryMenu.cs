@@ -56,7 +56,43 @@ internal sealed partial class Workspace
             {
                 if (Current()) opening = ExportLibraryRow(snapshot, index);
             }),
-            Item(Label("delete", "Delete"), Delete) } };
+            Item(Label("delete", "Delete"), Delete),
+            Item(Local("打开并自动保存到此库", "Open with autosave to this library"), () =>
+            {
+                if (Current()) opening = OpenLive(snapshot, target, index);
+            }),
+            Item(Local("显示项目详情", "Show project details"), () =>
+            {
+                if (Current()) opening = ShowDetails(snapshot, index);
+            }) } };
+    }
+
+    // Deriving stats can replay the project journal. Do this only for a
+    // requested row, off the UI thread and while its snapshot is pinned.
+    private async Task ShowDetails(LibrarySnapshot snapshot, int index)
+    {
+        picking = true;
+        menu.IsEnabled = shellBody.IsEnabled = false;
+        var previous = status.Text;
+        status.Text = Local("正在读取项目详情…", "Reading project details…");
+        try
+        {
+            var info = await Task.Run(() => snapshot.Details(index));
+            var row = snapshot.Projects[index];
+            var button = (Button)projects.Children[index + 1];
+            string Column(string key, string fallback) => Labels.Translate("manager.col." + key, fallback);
+            var modified = info.ModifiedSeconds is >= 0 and <= 253402300799
+                ? DateTimeOffset.FromUnixTimeSeconds(info.ModifiedSeconds).ToLocalTime().ToString("g") : "—";
+            long seconds = Math.Max(0, info.DurationMilliseconds) / 1000;
+            string duration = $"{seconds / 3600:D2}:{seconds / 60 % 60:D2}:{seconds % 60:D2}";
+            button.Content = $"{row.Name}    {row.Uuid}\n" +
+                $"{Column("modified", "Modified")}  {modified}    {Column("duration", "Duration")}  {duration}\n" +
+                $"{Column("tracks", "Tracks")}  {info.Tracks}    {Column("clips", "Clips")}  {info.Clips}    " +
+                $"{Column("footage", "Footage")}  {info.Footage}";
+            status.Text = previous;
+        }
+        catch (Exception error) { status.Text = error.Message; }
+        finally { picking = false; menu.IsEnabled = shellBody.IsEnabled = true; }
     }
 
     private async Task ExportLibraryRow(LibrarySnapshot snapshot, int index)

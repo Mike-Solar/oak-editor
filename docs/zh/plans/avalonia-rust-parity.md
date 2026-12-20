@@ -13,7 +13,7 @@
 
 | Rust 动作 | Avalonia 入口与限制 |
 | --- | --- |
-| NewProject、OpenProject、OpenFromLibrary、ProjectManager、NewSequence、NewFolder | 文件菜单和启动页。项目使用独立进程，库以 SQLite 快照打开。支持在已打开的 SQLite 库中新建、复制、导入 OVE 和将当前编辑另存为新项目。项目库右键可导出当前快照到新 OVE 文件、重命名库内名称或确认删除。重命名和删除前备份数据库，在数据库语句内同时检查 UUID 和原名称。原项目自动回写、项目锁和多用户协作尚未对等。 |
+| NewProject、OpenProject、OpenFromLibrary、ProjectManager、NewSequence、NewFolder | 文件菜单和启动页。项目使用独立进程，库以 SQLite 快照打开。支持在已打开的 SQLite 库中新建、复制、导入 OVE 和将当前编辑另存为新项目。启动页可切回默认库，缺失时显式初始化，遇到残留恢复文件会停止。项目库右键可按需显示修改时间、时长、轨道、剪辑和素材数量，也可导出当前快照到新 OVE 文件、重命名库内名称或确认删除。重命名和删除前备份数据库，在数据库语句内同时检查 UUID 和原名称。单击打开独立副本。右键可选择“打开并自动保存到此库”。先备份，使用同账户项目锁，按约 20 秒的恢复周期、Ctrl+S 和关闭时写回。数据库校验 UUID、行 ID 和日志修订号，冲突时停止写回并保留本地修改。另存为 OVE 后解除关联。需 Quercus `dff3045` 或更新版本。跨账户协作、PostgreSQL 连接界面尚未对等。 |
 | SaveProject、SaveProjectAs、ClearOpenRecent、CloseProject、Exit、Revert | 可保存新副本、继续保存该副本、清空最近项目、关闭窗口。F12 还原已打开的 OVE 或最近保存的副本。关闭项目后在同一进程重建工作区，返回管理器；退出则关闭进程。 |
 | Import、ImportSubtitles、ExportSubtitles、Export、ProjectProperties | 可导入素材和字幕、导出视频、音频、字幕、OTIO 和 FCPXML。时间线交换仅覆盖基础剪辑。 |
 | CaptionTracks、ConvertText、SubtitleProperties | 有字幕面板和轨道样式。可将选中的无特效静态文字批量转到新建或已有字幕轨，原片段停用，可撤销。字幕导入支持选择已有轨或新建轨、按播放头偏移、预览目标轨和重叠分轨。 |
