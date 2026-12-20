@@ -4,6 +4,16 @@ namespace Oak.Application;
 
 public sealed partial class ProjectDocument
 {
+    public void EditSource(Sequence seq, Footage item, ulong? video, ulong? audio, long start, long length,
+        long offset, bool insert)
+    {
+        if (!Sources.Contains(item) || (video != null && item.Width <= 0) || (audio != null && !item.HasAudio) ||
+            checked(offset + length) > FrameTime.Count(item.Width > 0 ?
+                FrameTime.SourceLength(item.Length, item.Rate) : item.Length, seq.FrameRate))
+            throw new InvalidOperationException("Invalid source selection");
+        Change(() => session.EditSource(seq.Id, item.Id, video, audio, start, length, offset, insert));
+    }
+
     public void PlaceMedia(Sequence seq, ulong destination, long start,
         IReadOnlyList<(Footage Item, long Offset, long Length)> items)
     {

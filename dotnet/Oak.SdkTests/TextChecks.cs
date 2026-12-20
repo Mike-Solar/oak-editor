@@ -54,7 +54,26 @@ internal static class TextChecks
         try { session.ReviseTitle(session.Graph(seq, id), revised, "locked"); throw new Exception("Locked text"); }
         catch (InvalidOperationException) { }
         session.SetTrack(lane.Id, TrackSwitch.Locked, false);
-        session.PlaceTitle(seq, lane.Id, 70, 80, "Next");
+        var next = session.PlaceTitle(seq, lane.Id, 70, 80, "Next");
+        var captions = session.ReadCaptions(seq);
+        var position = EditHistory.Position;
+        session.PrepareTitleConversion(seq, [next, id], null, "zh")();
+        var converted = session.ReadCaptions(seq).Tracks.Last();
+        if (converted.Language != "zh" || converted.Cues.Count != 2 || converted.Cues[0].Text != revised ||
+            converted.Cues[0].Start != 10 || converted.Cues[1].End != 80 || EditHistory.Position != position + 1)
+            throw new Exception("Text conversion timing or history");
+        try { session.PrepareTitleConversion(seq, [id], null, "und")(); throw new Exception("Converted disabled title"); }
+        catch (InvalidOperationException) { }
+        EditHistory.Undo();
+        if (session.ReadCaptions(seq).Tracks.Count != captions.Tracks.Count) throw new Exception("Undo conversion");
+        session.ReplaceCaptions(seq, captions, captions.AddTrack("Existing").Insert(captions.Tracks.Count, 50, 60, "Test"));
+        var existing = session.ReadCaptions(seq).Tracks.Last();
+        try { session.PrepareTitleConversion(seq, [next, id], existing.Id, "und")(); throw new Exception("Overlap"); }
+        catch (InvalidOperationException) { }
+        session.PrepareTitleConversion(seq, [next], existing.Id, "und")();
+        if (session.ReadCaptions(seq).Tracks.Last().Cues.Count != 2) throw new Exception("Existing target");
+        EditHistory.Undo();
+        EditHistory.Undo();
         const string opacity = "org.olivevideoeditor.Olive.opacity";
         var first = session.InsertEffect(session.Graph(seq, id), opacity);
         var second = session.InsertEffect(session.Graph(seq, id), opacity);

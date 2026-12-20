@@ -7,6 +7,34 @@ internal sealed partial class Workspace
 {
     private static string RemoveTrackLabel => Local("删除轨道", "Delete track");
 
+    private async Task SynchronizeSelection(SyncMethod method)
+    {
+        if (picking || selected is not { } seq) return;
+        using var request = new CancellationTokenSource();
+        copying = request;
+        picking = true;
+        menu.IsEnabled = shellBody.IsEnabled = false;
+        try
+        {
+            EnsureApplied();
+            transport.Stop();
+            status.Text = Local("正在同步片段，Esc 取消", "Synchronizing clips, Esc to cancel");
+            long revision = document.Revision;
+            var positions = await document.AnalyzeSync(seq.Id, timeline.Selection(), method, request.Token);
+            request.Token.ThrowIfCancellationRequested();
+            if (selected?.Id != seq.Id) throw new InvalidOperationException(Labels.Select);
+            Change(() => document.Synchronize(seq.Id, revision, positions));
+        }
+        catch (OperationCanceledException) { status.Text = Labels.Cancelled; }
+        catch (Exception ex) { status.Text = ex.Message; }
+        finally
+        {
+            copying = null;
+            picking = false;
+            menu.IsEnabled = shellBody.IsEnabled = true;
+        }
+    }
+
     private void ConfigureTimelineMenus()
     {
         MenuItem Video() => Item(Labels.NewVideo, () => AddTrack(TrackMedia.Video));
@@ -26,6 +54,9 @@ internal sealed partial class Workspace
             Item(Local("复制", "Copy"), () => CopySelection(false), "Ctrl+C"),
             Item(Labels.ToggleEnabled, () => EditSelection(ClipAction.ToggleEnabled)),
             Item(Labels.ToggleLinks, () => EditSelection(ClipAction.ToggleLinks)),
+            Item(Labels.Translate("timeline.context.sync_source_time", "Sync by source time"), () => _ = SynchronizeSelection(SyncMethod.SourceTime)),
+            Item(Labels.Translate("timeline.context.sync_waveform", "Sync by waveform"), () => _ = SynchronizeSelection(SyncMethod.Waveform), "Ctrl+Shift+W"),
+            Item(Labels.Translate("timeline.context.sync_waveform_speed", "Sync by waveform and speed"), () => _ = SynchronizeSelection(SyncMethod.WaveformAndSpeed)),
             Item(Labels.DeleteClips, () => timeline.DeleteSelection()),
             Item(Local("波纹删除", "Ripple delete"), () => timeline.DeleteSelection(true), "Shift+Delete")
         } };

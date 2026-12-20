@@ -12,7 +12,7 @@ internal sealed partial class Workspace
     private void Preferences(bool proxies)
     {
         string T(string key, string zh, string en) => Labels.Translate(key, Local(zh, en));
-        var packs = new LanguagePacks(LanguagePacks.Directories(), preferences.Language);
+        var packs = new LanguagePacks(App.Smoke ? [] : LanguagePacks.Directories(), preferences.Language);
         var codes = new[] { "" }.Concat(packs.Codes).ToArray();
         var language = new ComboBox
         {
@@ -67,8 +67,9 @@ internal sealed partial class Workspace
                 static int Read(NumericUpDown field) => field.Value is decimal n && decimal.Truncate(n) == n
                     ? (int)n : throw new ArgumentException(Local("请输入整数", "Enter whole numbers"));
                 var next = new EditorPreferences(codes[language.SelectedIndex], Read(w), Read(h), 1 << size.SelectedIndex,
-                    Read(crf), audio.IsChecked == true, use.IsChecked == true, grid.IsChecked == true);
-                next.Save(SettingsFile);
+                    Read(crf), audio.IsChecked == true, use.IsChecked == true, grid.IsChecked == true, preferences.Light);
+                if (App.Smoke) next.Validate();
+                else next.Save(SettingsFile);
                 preferences = App.Defaults = next;
                 if (document != null) SetBrowser(next.Grid);
                 dialog.Close();
@@ -76,6 +77,18 @@ internal sealed partial class Workspace
             catch (Exception ex) { error.Text = ex.Message; }
         };
         _ = dialog.ShowDialog(this);
+    }
+
+    private void SetLightTheme(bool light)
+    {
+        var next = preferences with { Light = light };
+        if (!App.Smoke) next.Save(SettingsFile);
+        preferences = App.Defaults = next;
+        Avalonia.Application.Current!.RequestedThemeVariant = light
+            ? Avalonia.Styling.ThemeVariant.Light : Avalonia.Styling.ThemeVariant.Dark;
+        foreach (var panel in new[] { left, center, right, lower }) panel.ApplyTheme();
+        timeline.RefreshRulerTheme();
+        DrawBrowser();
     }
 
     internal static EditorPreferences ReadDefaults() => EditorPreferences.Read(SettingsFile);

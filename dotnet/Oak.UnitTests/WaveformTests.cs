@@ -30,4 +30,29 @@ public sealed class WaveformTests
         Assert.Throws<ArgumentOutOfRangeException>(() => Waveform.Extract("clip", -1));
         Assert.Throws<OperationCanceledException>(() => Waveform.Extract("clip", cancel: new(true)));
     }
+
+    [Fact]
+    public void SyncRejectsInvalidSourcesAndPreservesPartialWindow()
+    {
+        var source = new AudioSource("fixture", 0, .075, 1, false);
+        var wave = new Waveform([new(-.25f, .1f), new(-.1f, .5f)], 20);
+        Assert.Equal(new[] { .25, .5 }, Synchronization.Envelope(source, wave, default));
+        foreach (var invalid in new[] { source with { Duration = 0 }, source with { Speed = 0 },
+            source with { Reversed = true } })
+            Assert.Throws<InvalidOperationException>(() => Synchronization.Envelope(invalid, wave, default));
+        Assert.Throws<OperationCanceledException>(() => Synchronization.Envelope(source, wave, new(true)));
+    }
+
+    [Fact]
+    public void SyncNeedsTwoUsableSourcesAndHonoursCancellation()
+    {
+        var source = new AudioSource("fixture", 0, 1, 1, false);
+        var clip = new SyncWindow(1, new(0, 1), new(0, 1), null, source);
+        SyncWindow[] pair = [clip, clip with { Clip = 2 }];
+        Assert.Throws<InvalidOperationException>(() => Synchronization.SourceTimes(pair));
+        Assert.Throws<InvalidOperationException>(() =>
+            Synchronization.Waveforms([clip, clip with { Audio = null }], false, default));
+        Assert.Throws<InvalidOperationException>(() => Synchronization.Align(pair, _ => [1], false, default));
+        Assert.Throws<OperationCanceledException>(() => Synchronization.Align(pair, _ => [1], false, new(true)));
+    }
 }

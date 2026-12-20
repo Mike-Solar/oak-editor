@@ -17,6 +17,7 @@ internal sealed class App : Avalonia.Application
     private static Workspace? workspace;
     private static string? readManifest;
     private static bool editExtension;
+    internal static bool Smoke { get; private set; }
     internal static EditorPreferences Defaults = new();
     internal static bool SdrPreview { get; private set; }
 
@@ -91,10 +92,12 @@ internal sealed class App : Avalonia.Application
             return;
         }
         bool smoke = desktop.Args is ["--smoke", _];
+        Smoke = smoke;
         if (!smoke)
         {
             foreach (var failure in OakPaths.Current.Migrate()) Console.Error.WriteLine(failure);
             Defaults = Workspace.ReadDefaults();
+            RequestedThemeVariant = Defaults.Light ? ThemeVariant.Light : ThemeVariant.Dark;
         }
         Labels.Packs = new LanguagePacks(smoke ? [] : LanguagePacks.Directories(), Defaults.Language);
         var window = new Workspace { ExtensionManifest = readManifest, AllowEdits = editExtension };
@@ -182,7 +185,7 @@ internal sealed partial class Workspace : Window
         apply = ActionButton(Labels.Apply, Apply);
         undoItem = Item(Labels.Undo, () => Change(() => document.Undo()), "Ctrl+Z");
         redoItem = Item(Labels.Redo, () => Change(() => document.Redo()), "Ctrl+Shift+Z");
-        var shell = new DockPanel { Margin = new Thickness(4), Background = Avalonia.Media.Brush.Parse("#181818") };
+        var shell = new DockPanel { Margin = new Thickness(4) };
         DockPanel.SetDock(menu, Dock.Top);
         shell.Children.Add(menu);
         UpdateMenu();
@@ -306,12 +309,19 @@ internal sealed partial class Workspace : Window
             Change(() => document.EditClips(seq.Id, clips, operation));
     }
 
+    private static void OpenWeb(string url)
+    {
+        using var process = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(url) { UseShellExecute = true });
+    }
+
     private void UpdateMenu()
     {
         menu.Items.Clear();
         var file = new MenuItem { Header = Labels.FileMenu };
         file.Items.Add(Item(Labels.NewProject, () => ProjectCommand("--new-project"), "Ctrl+N"));
         file.Items.Add(Item(Labels.Open, () => ProjectCommand("--open-project"), "Ctrl+O"));
+        PopulateRecent();
+        file.Items.Add(recentMenu);
         file.Items.Add(Item(Labels.Library, () => ProjectCommand("--open-library"), document == null ? "Ctrl+L" : "Ctrl+Shift+L"));
         if (document != null)
         {
@@ -389,7 +399,9 @@ internal sealed partial class Workspace : Window
             var toolsMenu = Group(Labels.ToolsMenu, (Labels.Effects, () => { left.Select(3); effectSearch.Focus(); }),
                 (Labels.Cameras, () => left.Select(2)), (Labels.Captions, () => right.Select(2)),
                 (Labels.Nodes, () => center.Select(1)), (Labels.Ai, () => right.Select(3)));
-            Group(Labels.HelpMenu, (Labels.ActionSearch, ShowCommands), (Labels.About, () =>
+            Group(Labels.HelpMenu, (Labels.ActionSearch, ShowCommands),
+                (Labels.Translate("menu.help.bug_report", "Report a bug"), () => OpenWeb("https://www.oakvideoeditor.org/bug-report")),
+                (Labels.Translate("menu.help.feedback", "Feedback"), () => OpenWeb("https://github.com/OakVideoEditorCommunity/oak-editor/issues")), (Labels.About, () =>
             {
                 var about = new Window { Title = Labels.About, Width = 360, Height = 140,
                     WindowStartupLocation = WindowStartupLocation.CenterOwner,
@@ -757,7 +769,7 @@ internal sealed partial class Workspace : Window
     {
         switch (op)
         {
-            case Operation.Open: Begin(EditorSession.RestoreOve(File.ReadAllBytes(path))); break;
+            case Operation.Open: Begin(EditorSession.RestoreOve(File.ReadAllBytes(path))); RememberProject(path); break;
             case Operation.Import:
                 Change(() => document.Import(path));
                 if (document.Sources.LastOrDefault(item => item.Path == path) is { Id: not 0 } source)
@@ -768,6 +780,7 @@ internal sealed partial class Workspace : Window
                 EnsureApplied();
                 if (current) document.Save();
                 else document.SaveCopy(path);
+                RememberProject(path);
                 status.Text = document.RetainedBackup is { } backup
                     ? $"{Labels.Saved}   {path}   ·   {Local("保留备份", "Backup retained")}   {backup}"
                     : $"{Labels.Saved}   {path}";
@@ -791,6 +804,12 @@ internal sealed partial class Workspace : Window
         }
         if (e.Handled || picking) return;
         const KeyModifiers ctrl = KeyModifiers.Control;
+        if (e.Key == Key.OemComma && e.KeyModifiers == ctrl)
+        {
+            Preferences(false);
+            e.Handled = true;
+            return;
+        }
         if (document == null)
         {
             if (e.KeyModifiers != ctrl) return;
@@ -801,20 +820,39 @@ internal sealed partial class Workspace : Window
             e.Handled = true;
             return;
         }
+        if (e.Key == Key.OemTilde && e.KeyModifiers == KeyModifiers.None &&
+            e.Source is not TextBox && FocusManager?.GetFocusedElement() is not TextBox)
+        {
+            if (sender is Window floating && floating != this)
+                floating.WindowState = floating.WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
+            else TogglePanel();
+            e.Handled = true;
+            return;
+        }
         if (e.Key == Key.Escape && CancelGraphGesture()) { e.Handled = true; return; }
         if (e.Key == Key.Escape && timeline.CancelDrag()) { e.Handled = true; return; }
         // An empty text undo stack must never fall through to project history.
         if (e.Key is Key.X or Key.C or Key.V or Key.I or Key.O or Key.M or Key.Z or Key.Y or Key.K or Key.A or Key.E or Key.L && (e.Source is TextBox || FocusManager?.GetFocusedElement() is TextBox))
             return;
-        if (camerasVisible && e.Key is >= Key.D1 and <= Key.D9 && e.KeyModifiers is KeyModifiers.None or ctrl &&
+        if (e.Source is not TextBox && FocusManager?.GetFocusedElement() is not TextBox &&
+            TimelineKey(e.Key, e.KeyModifiers))
+        {
+            e.Handled = true;
+            return;
+        }
+        if ((camerasVisible || timeline.IsKeyboardFocusWithin && timeline.SelectedClipCount > 0) && e.Key is >= Key.D1 and <= Key.D9 && e.KeyModifiers is KeyModifiers.None or ctrl &&
             e.Source is not TextBox && FocusManager?.GetFocusedElement() is not TextBox)
         {
-            Try(() => SelectAngle(e.Key - Key.D1, shortcut: true));
+            Try(() => SelectAngle(e.Key - Key.D1, shortcut: true, noCut: e.KeyModifiers == ctrl));
             e.Handled = true;
             return;
         }
         switch (e.KeyModifiers, e.Key)
         {
+            case (KeyModifiers.None, Key.OemQuestion) when e.Source is not TextBox && FocusManager?.GetFocusedElement() is not TextBox:
+                ShowCommands(); break;
+            case (KeyModifiers.None, Key.F11): ToggleFullScreen(); break;
+            case (ctrl | KeyModifiers.Shift, Key.N): right.Select(4); title.Focus(); title.SelectAll(); break;
             case (ctrl, Key.N): Try(() => ProjectCommand("--new-project")); break;
             case (ctrl, Key.O): Try(() => ProjectCommand("--open-project")); break;
             case (ctrl | KeyModifiers.Shift, Key.L): Try(() => ProjectCommand("--open-library")); break;

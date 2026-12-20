@@ -59,7 +59,7 @@ internal sealed partial class Workspace
         var tabs = left.Children.OfType<ScrollViewer>().Single();
         var buttons = ((StackPanel)tabs.Content!).Children.OfType<Button>().ToArray();
         Wheel(tabs, new(0, -1));
-        if (tabs.Offset.X != 0) throw new Exception("Scrolled without overflow");
+        if (tabs.Offset.X != 0) throw new Exception($"Scrolled without overflow {tabs.Offset} {tabs.Viewport} {tabs.Extent} {left.Bounds}");
         tabs.MaxWidth = 100;
         tabs.UpdateLayout();
         Wheel(tabs, new(0, -1));
@@ -116,6 +116,22 @@ internal sealed partial class Workspace
     {
         Console.WriteLine($"UI_LANG={System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName}");
         VerifyMenuLanguage();
+        SendKey(this, Key.OemComma);
+        var prefs = OwnedWindows.Single();
+        prefs.UpdateLayout();
+        var tabs = prefs.GetVisualDescendants().OfType<TabControl>().Single();
+        if (tabs.SelectedIndex != 0) throw new Exception("Preferences general tab");
+        tabs.SelectedIndex = 1;
+        prefs.UpdateLayout();
+        var numbers = prefs.GetVisualDescendants().OfType<NumericUpDown>().ToArray();
+        if (numbers.Length != 3) throw new Exception("Proxy size and quality");
+        var savePrefs = prefs.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content, Labels.Apply));
+        numbers[0].Value = 721;
+        savePrefs.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        if (!prefs.IsVisible) throw new Exception("Odd proxy dimension accepted");
+        numbers[0].Value = 1280;
+        savePrefs.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        if (prefs.IsVisible) throw new Exception("Valid proxy defaults rejected");
         var requested = new List<Operation>();
         chooseFile = op => { requested.Add(op); return Task.FromResult<string?>(null); };
         SendKey(this, Key.O);
@@ -161,7 +177,16 @@ internal sealed partial class Workspace
         if (!effectLibrary.GetVisualAncestors().Contains(left) || left.SelectedIndex != 0)
             throw new Exception("Default layout was not restored");
         left.Select(0);
+        SetLightTheme(true);
+        if (left.Background != Panels.Surface || !preferences.Light) throw new Exception("Light theme");
+        SetLightTheme(false);
+        if (left.Background != Panels.Surface || preferences.Light) throw new Exception("Dark theme");
         WindowPanel(Labels.Nodes);
+        WindowPanel(Labels.Translate("menu.window.maximize_panel", Local("最大化面板", "Maximize panel")));
+        if (!graphScroll.IsEffectivelyVisible || timeline.IsEffectivelyVisible || left.IsEffectivelyVisible)
+            throw new Exception("Maximize node editor");
+        SendKey(this, Key.OemTilde, KeyModifiers.None);
+        if (!timeline.IsEffectivelyVisible || !left.IsEffectivelyVisible) throw new Exception("Restore panels");
         WindowPanel(Labels.Inspector);
         if (!graphScroll.IsEffectivelyVisible || !inspectorScroll.IsEffectivelyVisible || right.SelectedIndex != 0 || center.SelectedIndex != 1 || !timeline.IsEffectivelyVisible)
             throw new Exception("Inspector and graph tabs");
@@ -359,6 +384,12 @@ internal sealed partial class Workspace
             chooseFile = ChooseFile;
             if (prompted || document.SavedPath != path || status.Text?.Contains(path) != true)
                 throw new Exception("Ctrl+S did not save the active copy");
+            var priorLaunch = launchProject;
+            string? reopened = null;
+            launchProject = start => reopened = start.ArgumentList.Last();
+            OpenRecent(path);
+            launchProject = priorLaunch;
+            if (reopened != path) throw new Exception("Recent project launch");
             ProjectProperties();
             var propertiesDialog = OwnedWindows.Single(w => w.Title == Local("项目信息", "Project information"));
             propertiesDialog.UpdateLayout();
@@ -1098,6 +1129,19 @@ internal sealed partial class Workspace
         split.Focus();
         SendKey(split, Key.A);
         sequenceViewer.Seek(5);
+        foreach (var tool in TimelineView.Tools)
+        {
+            split.Focus();
+            SendKey(split, tool.Key, KeyModifiers.None);
+            if (timeline.Tool != tool.Tool || timeline.ToolKey != tool.Key) throw new Exception($"Select tool {tool.Key}");
+        }
+        timeline.SelectTool(Key.V);
+        split.Focus();
+        SendKey(split, Key.Q, KeyModifiers.None);
+        if (FrameTime.Count(First(video).Blocks.Single(b => b.IsClip).MediaIn, seq.FrameRate) != 5)
+            throw new Exception($"Ripple head {status.Text}");
+        Click(undo);
+        split.Focus();
         SendKey(split, Key.OemOpenBrackets, KeyModifiers.None);
         if (FrameTime.Count(First(video).Blocks.Single(b => b.IsClip).Start, seq.FrameRate) != 5)
             throw new Exception($"Trim to playhead {status.Text}");
@@ -1187,6 +1231,24 @@ internal sealed partial class Workspace
         SendKey(this, Key.K);
         if (status.Text != Labels.NothingToSplit || EditHistory.Position != before)
             throw new Exception("No target should be a no-op");
+        var canvas = timeline.DropSurface;
+        var picture = canvas.Children.OfType<Button>().First(b => b.Content is TextBlock);
+        var inside = new Point(Canvas.GetLeft(picture) + 15, Canvas.GetTop(picture) + 16);
+        timeline.SelectTool(Key.D);
+        if (!timeline.ApplyTool(inside, false) || timeline.SelectedClipCount != 1)
+            throw new Exception("Track selection");
+        timeline.SelectClips(false);
+        timeline.SelectTool(Key.C);
+        timeline.ApplyTool(inside, false);
+        if (timeline.BlockCount != 3 || EditHistory.Position != before + 1) throw new Exception($"Razor {status.Text}");
+        Click(undo);
+        timeline.SelectTool(Key.Z);
+        long originalFrame = timeline.FrameAt(960);
+        timeline.ApplyTool(inside, false);
+        if (timeline.FrameAt(960) >= originalFrame) throw new Exception("Zoom tool");
+        timeline.ApplyTool(inside, true);
+        if (timeline.FrameAt(960) != originalFrame) throw new Exception("Restore zoom");
+        timeline.SelectTool(Key.V);
         Toggle("V1", Labels.Target, false);
         right.Select(4);
         UpdateLayout();
@@ -1245,6 +1307,10 @@ internal sealed partial class Workspace
         Click(proxy);
         if (!document.Proxy(item.Id).Enabled || sequenceViewer.Position != current) throw new Exception("Proxy enable");
         await sequenceViewer.Pending;
+        ToggleProxies();
+        if (document.Proxy(item.Id).Enabled) throw new Exception("Disable proxies");
+        ToggleProxies();
+        if (!document.Proxy(item.Id).Enabled) throw new Exception("Enable proxies");
         Console.WriteLine("PROXY_CONTROLS_OK");
         title.Text = "Other";
         Create();
@@ -1451,6 +1517,20 @@ internal sealed partial class Workspace
         Body(editText).Text = "修改";
         Click(SubmitText(editText, Labels.Apply));
         if (document.Title(document.Graph(id, block.Id))?.Text != "修改") throw new Exception("Revise title");
+        timeline.SelectClips(true);
+        ConvertTitleDialog();
+        await Task.Delay(40);
+        var transfer = TextWindow(Local("文字转字幕", "Convert text to captions"));
+        var tag = transfer.GetVisualDescendants().OfType<TextBox>().Single(t => t.Text == "und");
+        var unchanged = document.Revision;
+        tag.Text = "bad_tag";
+        Click(SubmitText(transfer, Labels.Apply));
+        if (!transfer.IsVisible || unchanged != document.Revision) throw new Exception("Invalid conversion dirtied project");
+        tag.Text = "zh";
+        Click(SubmitText(transfer, Labels.Apply));
+        if (transfer.IsVisible || Track(0).Cues.Single().Text != "修改") throw new Exception("Convert title");
+        Click(undo);
+        if (document.ReadCaptions(id).Tracks.Count != 0) throw new Exception("Undo conversion");
         Click(undo);
         if (document.Title(document.Graph(id, block.Id))?.Text != "标题 Title") throw new Exception("Undo title edit");
         Click(undo);
@@ -1685,6 +1765,11 @@ internal sealed partial class Workspace
         left.Select(1);
         UpdateLayout();
         var sources = binSources.ToArray();
+        SetLightTheme(true);
+        if (mediaButtons.Values.Any(b => b.Background != Panels.Surface && b.Background != Panels.Accent) ||
+            timeline.ruler.Background != Panels.Surface) throw new Exception("Stale browser or ruler theme");
+        SetLightTheme(false);
+        UpdateLayout();
         if (mediaButtons.Count != 2 || rows.GetVisualDescendants().OfType<CheckBox>().Any())
             throw new Exception("Unexpected project browser selection controls");
         SelectMedia(sources[0], KeyModifiers.None);
@@ -1696,6 +1781,26 @@ internal sealed partial class Workspace
         catch (InvalidOperationException) { }
         var tile = mediaButtons[sources[0].Id];
         if (!tile.Focus()) throw new Exception("Media focus");
+        SendKey(tile, Key.OemPeriod, KeyModifiers.None);
+        if (document.Length(ActiveSequence.Id).Numerator != 0) throw new Exception("Bin shortcut overwrote the timeline");
+        SendKey(tile, Key.C, KeyModifiers.None);
+        if (timeline.ToolKey != Key.C) throw new Exception("Global razor");
+        timeline.SelectTool(Key.V);
+        foreach (var key in new[] { Key.OemPeriod, Key.OemComma })
+        {
+            split.Focus();
+            SendKey(split, key, KeyModifiers.None);
+            var seq = ActiveSequence;
+            long length = FrameTime.Count(document.Length(seq.Id), seq.FrameRate);
+            split.Focus();
+            SendKey(split, key, KeyModifiers.None);
+            if (length == 0 || FrameTime.Count(document.Length(seq.Id), seq.FrameRate) != 2 * length)
+                throw new Exception($"Successive source edits {key} {length} {status.Text}");
+            Change(() => document.Undo());
+            Change(() => document.Undo());
+        }
+        tile = mediaButtons[sources[0].Id];
+        tile.Focus();
         SendKey(tile, Key.A);
         if (mediaSelection.Count != 2) throw new Exception("Select all media");
         SendKey(tile, Key.A, KeyModifiers.Control | KeyModifiers.Shift);
@@ -1776,6 +1881,13 @@ internal sealed partial class Workspace
         sequenceViewer.Seek(1);
         await cameraWork;
         cutAngle.IsChecked = true;
+        SendKey(cutAngle, Key.D1, KeyModifiers.Control);
+        await cameraWork;
+        if (displayedCamera?.Current != 0 || timeline.BlockCount != 1)
+            throw new Exception("Ctrl+angle must switch without a cut");
+        SendKey(cutAngle, Key.Z);
+        await cameraWork;
+        if (displayedCamera?.Current != 1) throw new Exception("Undo no-cut switch");
         mosaic.UpdateLayout();
         var screen = mosaic.Children.OfType<Border>().Single();
         var point = screen.TranslatePoint(new(screen.Bounds.Width * .25, screen.Bounds.Height * .5), this)
@@ -1797,6 +1909,12 @@ internal sealed partial class Workspace
         left.Select(0);
         await cameraWork;
         if (mosaic.Displayed || displayedCamera != null) throw new Exception("Stale camera mosaic after hide");
+        split.Focus();
+        SendKey(split, Key.A);
+        SendKey(split, Key.D1, KeyModifiers.Control);
+        if (document.CameraAt(ActiveSequence.Id, SequenceTime(ActiveSequence, 1))?.Current != 0 || timeline.BlockCount != 1)
+            throw new Exception($"Selected multicam no-cut switch {status.Text}");
+        SendKey(split, Key.Z);
         left.Select(2);
         await cameraWork;
         if (displayedCamera?.Current != 1) throw new Exception("Camera tab did not refresh");

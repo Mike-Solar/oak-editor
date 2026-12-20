@@ -9,7 +9,8 @@ using Quercus;
 
 internal sealed class Panels : DockPanel
 {
-    internal static readonly IBrush Surface = Brush.Parse("#242424");
+    private static readonly IBrush DarkSurface = Brush.Parse("#242424"), LightSurface = Brush.Parse("#ECECEC");
+    internal static IBrush Surface => App.Defaults.Light ? LightSurface : DarkSurface;
     internal static readonly IBrush Accent = Brush.Parse("#4A90D9");
     private readonly StackPanel strip = new() { Orientation = Orientation.Horizontal, Spacing = 1 };
     private readonly Grid host = new();
@@ -78,6 +79,9 @@ internal sealed class Panels : DockPanel
         owner = window;
         targets = groups;
         notify = changed;
+        GotFocus += (_, _) => owner.activeGroup = this;
+        AddHandler(PointerPressedEvent, (_, _) => owner.activeGroup = this,
+            Avalonia.Interactivity.RoutingStrategies.Tunnel);
     }
 
     internal int SelectedIndex => original.FindIndex(tab => tab.Group.active == tab);
@@ -85,20 +89,37 @@ internal sealed class Panels : DockPanel
     {
         var tab = original[i];
         if (tab.Floating is { } floating) floating.Activate();
-        else tab.Group.Activate(tab);
+        else
+        {
+            if (owner != null)
+            {
+                if (owner.enlarged != null && owner.enlarged != tab.Group) owner.TogglePanel();
+                owner.activeGroup = tab.Group;
+            }
+            tab.Group.Activate(tab);
+        }
     }
 
     private void Activate(Tab? tab)
     {
         if (active != tab && active?.Content is Viewer viewer) viewer.Pause();
         active = tab;
-        foreach (var item in items)
-        {
-            item.Content.IsVisible = item == tab;
-            item.Button.Background = item == tab ? Accent : Surface;
-        }
+        foreach (var item in items) item.Content.IsVisible = item == tab;
+        ApplyTheme();
         tab?.Button.BringIntoView();
         notify();
+    }
+
+    internal void ApplyTheme()
+    {
+        Background = Surface;
+        foreach (var item in items)
+        {
+            item.Button.Background = item == active ? Accent : Surface;
+            item.Button.Foreground = item != active && App.Defaults.Light ? Brushes.Black : Brushes.White;
+        }
+        foreach (var tab in original)
+            if (tab.Floating is { } window) window.Background = Surface;
     }
 
     private void WireTab(Tab tab)
@@ -143,6 +164,7 @@ internal sealed class Panels : DockPanel
 
     internal void ResetGroups()
     {
+        if (owner.enlarged != null) owner.TogglePanel();
         foreach (var group in targets)
             foreach (var tab in group.original)
                 tab.Floating?.Close();
@@ -179,6 +201,7 @@ internal sealed class Panels : DockPanel
 
     private Window Float(Tab tab)
     {
+        if (owner.enlarged != null) owner.TogglePanel();
         if (tab.Floating is { } existing) { existing.Activate(); return existing; }
         var window = new Window
         {
@@ -240,6 +263,46 @@ internal sealed partial class Workspace
         HorizontalScrollBarVisibility = ScrollBarVisibility.Auto
     };
 
+    internal Panels? activeGroup, enlarged;
+    private Action? restoreLayout;
+
+    // Keep the visual parent stable. Reparenting a Wayland viewer can tear
+    // down its native surface in the middle of playback.
+    internal void TogglePanel()
+    {
+        if (restoreLayout is { } restore)
+        {
+            restoreLayout = null;
+            enlarged = null;
+            restore();
+            return;
+        }
+        var group = activeGroup ?? lower;
+        var top = (Grid)shellBody.Children[0];
+        int column = group == left ? 0 : group == center ? 1 : 2;
+        var rows = shellBody.RowDefinitions;
+        var columns = top.ColumnDefinitions;
+        var heights = rows.Select(row => row.Height).ToArray();
+        var widths = columns.Select(col => col.Width).ToArray();
+        double gap = shellBody.RowSpacing, spacing = top.ColumnSpacing;
+        restoreLayout = () =>
+        {
+            for (int i = 0; i < rows.Count; i++) rows[i].Height = heights[i];
+            for (int i = 0; i < columns.Count; i++) columns[i].Width = widths[i];
+            shellBody.RowSpacing = gap;
+            top.ColumnSpacing = spacing;
+            top.IsVisible = lower.IsVisible = true;
+            foreach (var child in top.Children) child.IsVisible = true;
+        };
+        enlarged = group;
+        shellBody.RowSpacing = top.ColumnSpacing = 0;
+        rows[group == lower ? 0 : 1].Height = new GridLength(0);
+        lower.IsVisible = group == lower;
+        top.IsVisible = group != lower;
+        for (int i = 0; i < columns.Count; i++) if (i != column) columns[i].Width = new GridLength(0);
+        foreach (var child in top.Children) child.IsVisible = Grid.GetColumn(child) == column;
+    }
+
     private void BuildLayout()
     {
         var properties = new StackPanel
@@ -289,12 +352,18 @@ internal sealed partial class Workspace
         timeline.EditTitle += OpenTitle;
         timeline.OpenCue += id => Try(() => OpenCaption(id));
         timeline.Inspect += id => Try(() => Inspect(id));
+        timeline.Razor = (targets, at) => Try(() => Change(() => document.Split(ActiveSequence.Id, targets, at)));
+        timeline.Transition = id => Try(() => Change(() =>
+            document.ClipCommand(ActiveSequence.Id, [id], EditOperation.AddDefaultTransition)));
+        timeline.CommitPrecision += (id, tool, head, delta) =>
+            Try(() => Change(() => document.PrecisionEdit(ActiveSequence.Id, id, tool, head, delta)));
         timeline.CommitTrim += (plan, frame) => Try(() => Change(() => document.Trim(plan, frame)));
         timeline.DeleteClips += (seq, ids, ripple) => Try(() => Change(() => document.DeleteClips(seq, ids, ripple)));
         timeline.CommitMove += (plan, delta, transfer) => Try(() => Change(() => document.Move(plan, delta, transfer)));
         timeline.MoveError += message => status.Text = message;
         timeline.SwitchTrack += (track, control, value) =>
             Try(() => Change(() => document.SetTrack(track, control, value)));
+        sequenceViewer.PositionChanged += _ => editBoundary = null;
         sequenceViewer.PositionChanged += timeline.MoveTo;
         sequenceViewer.PositionChanged += frame =>
         {

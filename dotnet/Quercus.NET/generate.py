@@ -5,6 +5,8 @@ import re
 import sys
 
 functions = """
+footage_source_start_time audio_estimate_envelope_offset audio_estimate_stretch_offset
+audio_place_by_source_time audio_place_by_waveform_offset
 editor_set_clip_gain editor_set_clip_pan editor_set_clip_fade
 editor_clip_audio_effect_sidechain_track editor_set_clip_audio_effect_sidechain_track
 editor_clip_audio_effect_keys editor_move_clip_audio_effect
@@ -34,7 +36,7 @@ editor_new editor_open editor_save editor_release editor_project
 editor_save_to_bytes project_load_from_bytes editor_from_project_handle
 editor_workarea editor_marker_at editor_marker_count editor_marker_name_at project_filename project_modified
 editor_current_sequence editor_set_current_sequence
-editor_captions_v1 editor_replace_captions_v1
+editor_captions_v1 editor_replace_captions_v1 editor_legacy_text_v1 editor_convert_text_v1
 editor_preview_subtitles_v1 editor_serialize_subtitles_v1 editor_text_has_caption_design
 editor_multicam_clip_at editor_multicam_state editor_multicam_grid editor_multicam_source_track editor_multicam_source_name
 task_thumbnail_render task_take_thumbnail thumbnail_info thumbnail_copy_pixels thumbnail_release
@@ -65,6 +67,7 @@ codec_frame_channel_count codec_frame_linesize_bytes codec_frame_allocated_size
 codec_frame_data codec_frame_release
 """.split()
 types = {
+    "bool*": "byte*", "Rational*": "Rational*", "SourceClip*": "SourceClip*",
     "OfxProjectMetadata*": "OfxProjectMetadata*", "double*": "double*",
     "QuercusClipAudioState*": "QuercusClipAudioState*", "QuercusClipAudioEffectInfo*": "QuercusClipAudioEffectInfo*",
     **{name + "*": name + "*" for name in ("ValueRaw", "KeyframeRaw", "PropertyRaw", "ParamRaw", "NodeValue")},

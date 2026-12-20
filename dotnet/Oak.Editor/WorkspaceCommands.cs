@@ -48,7 +48,7 @@ internal sealed partial class Workspace
         {
             if (Equals(command.Header, Labels.ActionSearch)) continue;
             string name = $"{group.Header}  ›  {command.Header}";
-            if (command == exportSubtitleMenu)
+            if (command == exportSubtitleMenu || command == recentMenu)
             {
                 foreach (var track in command.Items.OfType<MenuItem>())
                     yield return ($"{name}  ›  {track.Header}", track);

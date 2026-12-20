@@ -4,6 +4,24 @@ namespace Oak.Application;
 
 public sealed partial class ProjectDocument
 {
+    public void PrecisionAt(ulong sequence, ulong[] clips, bool roll, bool head, long frame) =>
+        Change(() => session.PrecisionAt(sequence, clips, roll, head, frame));
+    public void PrecisionEdit(ulong sequence, ulong clip, PrecisionTool tool, bool head, long delta) =>
+        Change(() => session.PrecisionEdit(sequence, clip, tool, head, delta));
+    public void UseProxies(bool enabled)
+    {
+        var changed = Sources.Where(item => Proxy(item.Id) is { State: ProxyState.Ready } status &&
+            status.Enabled != enabled).ToArray();
+        if (changed.Length == 0) return;
+        Change(() =>
+        {
+            session.BeginEditGroup("Use proxy media");
+            try { foreach (var item in changed) session.EnableProxy(item.Id, enabled); }
+            catch { session.FinishEditGroup(false); throw; }
+            session.FinishEditGroup(true);
+        });
+    }
+
     public void NewFolder(string name) => Change(() => session.CreateFolder(name));
     public void CopyTimeline(ulong sequence, ulong[] ids) => session.CopyTimeline(sequence, ids);
     public void PasteTimeline(ulong sequence, long frame, bool insert) =>

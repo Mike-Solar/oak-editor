@@ -100,6 +100,7 @@ internal sealed partial class Workspace
             BoxSelection.Update(mediaSelection, area is { } rect ? BoxSelection.Hits(surface, mediaButtons, rect) : [], modifiers);
             RefreshSelection();
         });
+        mediaCount.Foreground = App.Defaults.Light ? Brushes.Black : Brushes.Silver;
         listMode.Background = gridMedia ? Panels.Surface : Panels.Accent;
         gridMode.Background = gridMedia ? Panels.Accent : Panels.Surface;
         string query = mediaSearch.Text?.Trim() ?? "";
@@ -122,6 +123,7 @@ internal sealed partial class Workspace
                 DrawBrowser();
                 status.Text = $"{Labels.Editing}   {seq.Name}";
             });
+            if (selection == seq.Id) entry.Foreground = Brushes.White;
             entry.Background = selection == seq.Id ? Brush.Parse("#304458") : Panels.Surface;
             ToolTip.SetTip(entry, $"{seq.Name} · {seq.FrameRate.Numerator}/{seq.FrameRate.Denominator} fps");
             rows.Children.Add(entry);
@@ -192,7 +194,7 @@ internal sealed partial class Workspace
         }
         else
         {
-            var detail = new TextBlock { Text = info, FontSize = 10, Foreground = Brushes.Silver, VerticalAlignment = VerticalAlignment.Center };
+            var detail = new TextBlock { Text = info, FontSize = 10, VerticalAlignment = VerticalAlignment.Center };
             var line = new Grid { ColumnDefinitions = new("18,*,Auto"), ColumnSpacing = 4, Children = { symbol, label, detail } };
             Grid.SetColumn(label, 1);
             Grid.SetColumn(detail, 2);
@@ -251,6 +253,31 @@ internal sealed partial class Workspace
         append.IsEnabled = selected != null;
         mediaActions.Children.Add(append);
         if (item.Width > 0) mediaActions.Children.Add(ProxyButton(item.Id));
+    }
+
+    // The last displayable frame precedes the exclusive end of a source
+    // edit. Preserve the insertion boundary only until the next seek.
+    private long? editBoundary;
+    private void EditSource(bool insert)
+    {
+        var seq = ActiveSequence;
+        var item = document.Sources.FirstOrDefault(s => s.Id == sourceViewer.Id);
+        if (item.Id == 0) throw new InvalidOperationException(Labels.Select);
+        var tracks = document.Tracks(seq.Id);
+        ulong? Lane(TrackMedia media)
+        {
+            var rows = tracks.Where(t => t.Media == media).OrderBy(t => t.Index);
+            return (timeline.Targets.Count == 0 ? rows.FirstOrDefault() :
+                rows.FirstOrDefault(t => timeline.Targets.Contains(t.Id)))?.Id;
+        }
+        var duration = item.Width > 0 ? FrameTime.SourceLength(item.Length, item.Rate) : item.Length;
+        long count = FrameTime.Count(duration, seq.FrameRate);
+        var (offset, length) = sourceViewer.SourceSelection(item.Id, seq.FrameRate, count) ?? (0, count);
+        long start = editBoundary ?? sequenceViewer.Position;
+        Change(() => document.EditSource(seq, item, item.Width > 0 ? Lane(TrackMedia.Video) : null,
+            item.HasAudio ? Lane(TrackMedia.Audio) : null, start, length, offset, insert));
+        sequenceViewer.Seek(start + length);
+        if (sequenceViewer.Position < start + length) editBoundary = start + length;
     }
 
     private void AppendSelectedMedia()

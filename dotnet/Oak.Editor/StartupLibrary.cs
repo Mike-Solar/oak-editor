@@ -18,6 +18,11 @@ internal sealed partial class Workspace
 
     internal Task StartProject(string[]? args)
     {
+        if (args is ["--open-ove", var path])
+        {
+            Try(() => OpenRecent(path));
+            return Task.CompletedTask;
+        }
         if (args is ["--new-project" or "--open-project" or "--open-library"])
         {
             Try(() => ProjectCommand(args[0]));

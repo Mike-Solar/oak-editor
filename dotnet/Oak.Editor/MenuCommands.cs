@@ -325,6 +325,7 @@ internal sealed partial class Workspace
         Add(sequence, "menu.sequence.clear_workarea", "清除工作区", "Clear work area", () => MarkRange(null));
         Add(sequence, "menu.sequence.multicam_wizard", "多机位设置", "Multicam setup", () => left.Select(2));
         Add(sequence, "menu.sequence.subtitle_properties", "字幕属性", "Subtitle properties", () => right.Select(2));
+        Add(sequence, "captions.convert", "文字转字幕", "Convert text to captions", ConvertTitleDialog);
         void Audio(string zh, string en, Action<AudioChain> run) => Add(sequence, "avalonia.audio." + en, zh, en, () =>
         {
             var chain = audioChain ?? throw new InvalidOperationException(Local("请先选择音频片段", "Select an audio clip"));
@@ -341,6 +342,7 @@ internal sealed partial class Workspace
         Audio("添加声像效果", "Add pan", chain => document.AppendAudio(chain, "org.olivevideoeditor.Olive.pan"));
         Add(sequence, "menu.sequence.audio_properties", "音频属性", "Audio properties", () => right.Select(0));
         windows.Items.Add(Item(Labels.Timeline, () => center.Select(0)));
+        Add(windows, "menu.window.maximize_panel", "最大化面板", "Maximize panel", TogglePanel, "OemTilde");
         Add(windows, "menu.window.reset_layout", "重置默认布局", "Reset default layout", left.ResetGroups);
         Add(view, "menu.view.full_screen_viewer", "全屏序列查看器", "Full screen viewer", () =>
         {
@@ -358,8 +360,21 @@ internal sealed partial class Workspace
         Add(view, "menu.view.show_all", "显示完整时间轴", "Toggle show all", timeline.ToggleFit, "OemBackslash");
         Add(view, "menu.view.increase_track_height", "增大轨道高度", "Increase track height", () => timeline.ResizeTracks(18));
         Add(view, "menu.view.decrease_track_height", "减小轨道高度", "Decrease track height", () => timeline.ResizeTracks(-18));
+        foreach (var tool in TimelineView.Tools)
+            tools.Items.Add(Item(tool.Label, () => timeline.SelectTool(tool.Key), tool.Key.ToString()));
+        Add(edit, "menu.edit.insert", "插入", "Insert", () => EditSource(true), "OemComma");
+        Add(edit, "menu.edit.overwrite", "覆盖", "Overwrite", () => EditSource(false), "OemPeriod");
+        Add(edit, "menu.edit.ripple_to_in", "波纹修剪入点", "Ripple to in", () => PrecisionAtPlayhead(true, false), "Q");
+        Add(edit, "menu.edit.ripple_to_out", "波纹修剪出点", "Ripple to out", () => PrecisionAtPlayhead(false, false), "W");
+        Add(edit, "menu.edit.edit_to_in", "滚动入点", "Roll to in", () => PrecisionAtPlayhead(true, true), "Ctrl+Alt+Q");
+        Add(edit, "menu.edit.edit_to_out", "滚动出点", "Roll to out", () => PrecisionAtPlayhead(false, true), "Ctrl+Alt+W");
+        Add(tools, "menu.tools.use_proxy", "使用代理媒体", "Use proxy media", ToggleProxies);
+        Add(tools, "menu.tools.addable.subtitle", "添加字幕", "Add subtitle", StartCaption);
+        Add(tools, "menu.tools.addable.title", "添加标题", "Add title", () => TextDialog(null, ""));
         tools.Items.Add(Item(Labels.Snap, timeline.ToggleSnap));
         Add(tools, "menu.tools.proxy_settings", "代理设置", "Proxy settings", () => Preferences(true));
+        Add(view, "menu.view.theme.dark", "深色主题", "Dark theme", () => SetLightTheme(false));
+        Add(view, "menu.view.theme.light", "浅色主题", "Light theme", () => SetLightTheme(true));
         Add(view, "menu.view.preferences", "偏好设置", "Preferences", () => Preferences(false));
         Add(view, "menu.view.language", "语言", "Language", () => Preferences(false));
     }

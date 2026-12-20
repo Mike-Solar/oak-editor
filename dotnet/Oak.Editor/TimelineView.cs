@@ -49,7 +49,7 @@ internal sealed partial class TimelineView : DockPanel
         var tools = new StackPanel
         {
             Orientation = Orientation.Horizontal, Spacing = 6,
-            Children = { addVideo, addAudio, addCaptionTrack, split, addTitle, magnet, ZoomButton("−", Labels.ZoomOut, .5), ZoomButton("+", Labels.ZoomIn, 2), scale }
+            Children = { toolPicker, addVideo, addAudio, addCaptionTrack, split, addTitle, magnet, ZoomButton("−", Labels.ZoomOut, .5), ZoomButton("+", Labels.ZoomIn, 2), scale }
         };
         SetDock(tools, Dock.Top);
         Children.Add(tools);
@@ -65,6 +65,7 @@ internal sealed partial class TimelineView : DockPanel
             HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = lanes
         };
+        InitializeTools();
         Waves = new(scroll) { IsHitTestVisible = false };
         Thumbnails = new(document, scroll) { IsHitTestVisible = false };
         scroll.ScrollChanged += (_, _) =>
@@ -152,6 +153,13 @@ internal sealed partial class TimelineView : DockPanel
         frame = position;
         Canvas.SetLeft(playhead, frame * pixelsPerSecond * rate.Denominator / rate.Numerator);
     }
+    internal void RefreshRulerTheme()
+    {
+        ruler.Background = Panels.Surface;
+        foreach (var tick in ruler.Children.OfType<TextBlock>().Where(t => t.Text?.StartsWith("│") == true))
+            tick.Foreground = App.Defaults.Light ? Brushes.Black : Brushes.Silver;
+    }
+
     internal double CanvasWidth => lanes.Width;
     internal double Head => Canvas.GetLeft(playhead);
     internal int BlockCount => lanes.Children.Count - 5;
@@ -192,7 +200,7 @@ internal sealed partial class TimelineView : DockPanel
             var clip = new Button
             {
                 Content = new TextBlock { Text = label, TextTrimming = TextTrimming.CharacterEllipsis },
-                Background = Brush.Parse(color), Width = Math.Max(1, width - 1), Height = RowHeight - 2,
+                Background = Brush.Parse(color), Foreground = Brushes.White, Width = Math.Max(1, width - 1), Height = RowHeight - 2,
                 MinWidth = 0, Padding = new Thickness(4, 2), ClipToBounds = true,
                 HorizontalContentAlignment = HorizontalAlignment.Left, VerticalContentAlignment = VerticalAlignment.Top
             };
@@ -254,7 +262,7 @@ internal sealed partial class TimelineView : DockPanel
         for (int i = 0; i <= 500 && (double)i * step * pixelsPerSecond < lanes.Width; i++)
         {
             long second = checked(i * step);
-            var tick = new TextBlock { Text = $"│ {second / 60:00}:{second % 60:00}", FontSize = 12, Foreground = Brushes.Silver };
+            var tick = new TextBlock { Text = $"│ {second / 60:00}:{second % 60:00}", FontSize = 12, Foreground = App.Defaults.Light ? Brushes.Black : Brushes.Silver };
             Canvas.SetLeft(tick, second * pixelsPerSecond);
             Canvas.SetTop(tick, 8);
             ruler.Children.Add(tick);

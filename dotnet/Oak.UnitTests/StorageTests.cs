@@ -105,6 +105,76 @@ public sealed class StorageTests : IDisposable
     }
 
     [Fact]
+    public void RecentsAreBoundedUniqueAndOnlyTrackAbsoluteProjects()
+    {
+        var recent = new RecentProjects(root.FullName);
+        string Name(int i) => Path.Combine(root.FullName, $"项目 {i}.ove");
+        Assert.Empty(recent.Read());
+        for (int i = 0; i < 14; i++) recent.Remember(Name(i));
+        recent.Remember("relative.ove");
+        recent.Remember(Path.Combine(root.FullName, "library.db"));
+        recent.Remember(Name(4));
+        var entries = recent.Read();
+        Assert.Equal(12, entries.Count);
+        Assert.Equal(Name(4), entries[0]);
+        Assert.Equal(Name(13), entries[1]);
+        Assert.DoesNotContain(Name(1), entries);
+        Assert.Equal(entries.Count, entries.Distinct().Count());
+        File.WriteAllText(Path.Combine(root.FullName, "recent-projects.json"), "{");
+        Assert.Empty(recent.Read());
+        recent.Clear();
+        Assert.Empty(recent.Read());
+    }
+
+    [Fact]
+    public void InvalidPreferencesCannotReplaceLastGoodProfile()
+    {
+        var path = Path.Combine(root.FullName, "settings.json");
+        var good = new EditorPreferences();
+        good.Save(path);
+        foreach (var invalid in new[]
+        {
+            good with { Language = "bad/name" }, good with { Language = new string('x', 65) },
+            good with { Width = 14 }, good with { Width = 8194 }, good with { Height = 12 },
+            good with { Height = 8194 }, good with { Height = 17 }, good with { Divider = 3 },
+            good with { Crf = -1 }, good with { Crf = 52 }
+        })
+        {
+            Assert.Throws<ArgumentException>(() => invalid.Save(path));
+            Assert.Equal(good, EditorPreferences.Read(path));
+        }
+        foreach (var divider in new[] { 1, 2, 4, 8 })
+        {
+            var next = good with { Language = "zh_Hans-CN", Divider = divider };
+            next.Save(path);
+            Assert.Equal(next, EditorPreferences.Read(path));
+        }
+    }
+
+    [Fact]
+    public void NonstandardPreviewFilesDoNotEraseNewData()
+    {
+        var paths = OakPaths.Unix(root.FullName, key => key == "XDG_CONFIG_HOME"
+            ? Path.Combine(root.FullName, "conf") : null);
+        var old = root.CreateSubdirectory(".config/oak");
+        File.WriteAllText(Path.Combine(old.FullName, "config.toml"), "v1");
+        File.WriteAllText(Path.Combine(old.FullName, "shortcuts"), "v2");
+        File.WriteAllText(Path.Combine(old.FullName, "unrelated-wal"), "copy");
+        foreach (string folder in new[] { "state", "data", "recovery", "proxy", "mediacache" })
+            File.WriteAllText(Path.Combine(old.CreateSubdirectory(folder).FullName, "file" + folder), folder);
+        Assert.Empty(paths.Migrate(new(1, 0)));
+        Assert.False(File.Exists(Path.Combine(paths.Config, "config.toml")));
+        Assert.Empty(paths.Migrate(new(0, 7)));
+        Assert.Equal("v1", File.ReadAllText(Path.Combine(paths.Config, "config.toml")));
+        Assert.Equal("v2", File.ReadAllText(Path.Combine(paths.Config, "shortcuts")));
+        Assert.Equal("copy", File.ReadAllText(Path.Combine(paths.Data, "unrelated-wal")));
+        Assert.True(File.Exists(Path.Combine(paths.State, "filestate")));
+        Assert.True(File.Exists(Path.Combine(paths.Data, "filedata")));
+        Assert.True(File.Exists(Path.Combine(paths.State, "recovery", "filerecovery")));
+        Assert.True(File.Exists(Path.Combine(paths.Cache, "proxy", "fileproxy")));
+    }
+
+    [Fact]
     public void RetryFailedImportAndPreservePreferencesOnInvalidEdit()
     {
         var paths = OakPaths.Unix(root.FullName, _ => null);
@@ -118,7 +188,7 @@ public sealed class StorageTests : IDisposable
         Assert.Equal("keep", File.ReadAllText(Path.Combine(paths.Data, "notes")));
         var file = Path.Combine(paths.Config, "preferences.json");
         Assert.Equal(new EditorPreferences(), EditorPreferences.Read(file));
-        var settings = new EditorPreferences("fr", 640, 360, 2, 17, false, false, true);
+        var settings = new EditorPreferences("fr", 640, 360, 2, 17, false, false, true, Light: true);
         settings.Save(file);
         Assert.Throws<ArgumentException>(() => (settings with { Width = 721 }).Save(file));
         Assert.Equal(settings, EditorPreferences.Read(file));

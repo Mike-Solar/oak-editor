@@ -44,9 +44,9 @@ internal sealed partial class Workspace
     private static Rational SequenceTime(Sequence sequence, long frame) =>
         new(checked(frame * sequence.FrameRate.Denominator), sequence.FrameRate.Numerator);
 
-    private void SelectAngle(int index, bool shortcut = false)
+    private void SelectAngle(int index, bool shortcut = false, bool noCut = false)
     {
-        if (!camerasVisible || selected is not { } seq) return;
+        if (selected is not { } seq) return;
         // Rendering may lag audio. Take both values before Change stops playback.
         bool resume = transport.Active == sequenceViewer;
         long frame = resume ? transport.ClockFrame : sequenceViewer.Position;
@@ -55,8 +55,10 @@ internal sealed partial class Workspace
         var time = SequenceTime(seq, frame);
         var state = document.CameraAt(seq.Id, time);
         if (state == null || (uint)index >= state.Angles.Count || state.Current == index) return;
+        bool fromSelection = shortcut && timeline.IsKeyboardFocusWithin && timeline.Selection().Contains(state.Clip);
+        if (!fromSelection && !camerasVisible) return;
         if (!shortcut && state.Node != displayedCamera?.Node) return;
-        Change(() => document.SwitchAngle(seq.Id, time, index, cutAngle.IsChecked == true));
+        Change(() => document.SwitchAngle(seq.Id, time, index, !noCut && (fromSelection || cutAngle.IsChecked == true)));
         if (resume) sequenceViewer.ResumeAt(frame, sample, range);
     }
 

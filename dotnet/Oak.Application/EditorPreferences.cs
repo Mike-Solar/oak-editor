@@ -8,7 +8,7 @@ namespace Oak.Application;
 /// leave the previous language and encoder settings together on disk.
 /// </summary>
 public sealed record EditorPreferences(string Language = "", int Width = 1280, int Height = 720,
-    int Divider = 1, int Crf = 23, bool Audio = true, bool EnableGenerated = true, bool Grid = false)
+    int Divider = 1, int Crf = 23, bool Audio = true, bool EnableGenerated = true, bool Grid = false, bool Light = false)
 {
     public static EditorPreferences Read(string file)
     {
@@ -16,7 +16,8 @@ public sealed record EditorPreferences(string Language = "", int Width = 1280, i
         {
             var json = JsonNode.Parse(File.ReadAllText(file))!.AsObject();
             var settings = new EditorPreferences((string)json["language"]!, (int)json["width"]!, (int)json["height"]!,
-                (int)json["divider"]!, (int)json["crf"]!, (bool)json["audio"]!, (bool)json["enabled"]!, (bool)json["grid"]!);
+                (int)json["divider"]!, (int)json["crf"]!, (bool)json["audio"]!, (bool)json["enabled"]!, (bool)json["grid"]!,
+                (bool?)json["light"] ?? false);
             settings.Validate();
             return settings;
         }
@@ -25,7 +26,7 @@ public sealed record EditorPreferences(string Language = "", int Width = 1280, i
         { return new(); }
     }
 
-    private void Validate()
+    public void Validate()
     {
         if (Language == null || (Language.Length != 0 && !LanguagePacks.ValidCode(Language)) ||
             Width is < 16 or > 8192 || Height is < 16 or > 8192 || ((Width | Height) & 1) != 0 ||
@@ -39,7 +40,7 @@ public sealed record EditorPreferences(string Language = "", int Width = 1280, i
         var json = new JsonObject
         {
             ["language"] = Language, ["width"] = Width, ["height"] = Height, ["divider"] = Divider,
-            ["crf"] = Crf, ["audio"] = Audio, ["enabled"] = EnableGenerated, ["grid"] = Grid
+            ["crf"] = Crf, ["audio"] = Audio, ["enabled"] = EnableGenerated, ["grid"] = Grid, ["light"] = Light
         };
         Directory.CreateDirectory(Path.GetDirectoryName(file)!);
         string temp = file + "." + Guid.NewGuid().ToString("N");

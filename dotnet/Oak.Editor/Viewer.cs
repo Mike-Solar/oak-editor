@@ -57,6 +57,8 @@ internal sealed partial class Viewer : DockPanel
 
     public Viewer(PreviewTransport transport, string label, Action<string> report, bool scopes = false, Action<Point>? gridClick = null)
     {
+        // Keep the viewing surround neutral across workspace themes.
+        Background = Brush.Parse("#242424");
         this.transport = transport;
         this.report = report;
         play = TransportButton("▶", Labels.Play, TogglePlay);
@@ -146,7 +148,7 @@ internal sealed partial class Viewer : DockPanel
     {
         var button = new Button
         {
-            Content = label, Width = 26, Height = 23, Background = Brush.Parse("#333333"), MinHeight = 0, Padding = new Thickness(0),
+            Content = label, Width = 26, Height = 23, Background = Brush.Parse("#333333"), Foreground = Brushes.White, MinHeight = 0, Padding = new Thickness(0),
             HorizontalContentAlignment = HorizontalAlignment.Center, VerticalContentAlignment = VerticalAlignment.Center,
             FontFamily = new FontFamily("DejaVu Sans"), FontSize = 12, IsEnabled = false
         };

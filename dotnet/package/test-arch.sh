@@ -4,7 +4,14 @@ set -euo pipefail
 package=$(realpath "${1:?Arch preview package}")
 media=$(realpath "${2:?test video from Oak.SdkTests/verify.sh}")
 cd "$(dirname "$0")"
-work=$(mktemp -d /var/tmp/oak-package.XXXXXXXX)
+# Extract on the user data volume. Only expose the disposable directory
+# inside the sandbox, even when /home and /tmp are hidden by tmpfs.
+cache=${XDG_CACHE_HOME:-}
+[[ "$cache" == /* ]] || cache="$HOME/.cache"
+cache="$cache/oak"
+mkdir -p "$cache"
+cache=$(realpath -e "$cache")
+work=$(mktemp -d "$cache/oak-package.XXXXXXXX")
 trap 'rm -rf -- "$work"' EXIT
 root="$work/root"
 mkdir -p "$root" "$work/editor/artifacts" "$work/home"
@@ -26,11 +33,12 @@ fi
 cp ../test-bus.conf "$work/"
 unset LD_LIBRARY_PATH DOTNET_ROOT DOTNET_CLI_HOME NUGET_PACKAGES
 unset OAK_TEST_ALTERNATE_LOCALE OAK_CLOSE_STRESS OAK_LAYOUT_CAPTURE OAK_TEST_OFX OAK_TEST_OVERLAY OAK_TEST_OUTPUT
-export HOME="$work/home" QUERCUS_LIB="$bin" TMPDIR="$work"
+sandbox=/tmp/oak-package
+export HOME="$sandbox/home" QUERCUS_LIB="$sandbox/root/usr/lib/$app" TMPDIR="$sandbox"
 bwrap --die-with-parent --unshare-net --ro-bind / / --dev-bind /dev /dev \
-    --proc /proc --bind "$work" "$work" --tmpfs /usr/share/dotnet --tmpfs /home --tmpfs /tmp \
-    --chdir "$work/editor" -- /bin/bash -ec '
+    --proc /proc --tmpfs /usr/share/dotnet --tmpfs /home --tmpfs /tmp \
+    --bind "$work" "$sandbox" --chdir "$sandbox/editor" -- /bin/bash -ec '
         if command -v dotnet; then exit 1; fi
         bash smoke.sh "$1" "$2"
-    ' _ "$media" "$root/usr/bin/$app"
+    ' _ "$sandbox/$(basename "$media")" "$sandbox/root/usr/bin/$app"
 echo ARCH_PREVIEW_OK

@@ -108,6 +108,7 @@ internal sealed partial class Workspace
             heading.HorizontalAlignment = HorizontalAlignment.Stretch;
             heading.HorizontalContentAlignment = HorizontalAlignment.Left;
             heading.Background = Brush.Parse("#34383D");
+            heading.Foreground = Brushes.White;
             expandEffect[id] = () => { collapsedEffects.Remove(id); ExpandEffect(id); };
             var actions = EffectActions(view, node);
             DockPanel.SetDock(actions, Dock.Right);

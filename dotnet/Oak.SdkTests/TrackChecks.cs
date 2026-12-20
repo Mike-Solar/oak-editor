@@ -257,6 +257,85 @@ internal static class TrackChecks
         var initial = Track(TrackMedia.Video).Blocks.ToArray();
         var sounds = Track(TrackMedia.Audio).Blocks.ToArray();
         var ids = initial.Select(b => b.Id).ToArray();
+        var windows = session.SyncWindows(seq, ids, SyncMethod.Waveform);
+        if (windows.Length != 2 || windows.Any(w => w.Audio == null)) throw new Exception("Sync linked sources");
+        var aligned = Synchronization.SourceTimes([
+            windows[0] with { Timecode = new(10, 1), MediaIn = new(1, 1) },
+            windows[1] with { Timecode = new(12, 1), MediaIn = new(0, 1) }]);
+        if (aligned[0].Start.Numerator != 0 || aligned[1].Start.Numerator != aligned[1].Start.Denominator)
+            throw new Exception("Source time synchronization");
+        var random = new Random(53);
+        var envelope = Enumerable.Range(0, 120).Select(_ => random.NextDouble()).ToArray();
+        var match = Synchronization.Match(envelope, envelope[5..], new(1, 1), ids[1], true);
+        if (match.Start.Numerator * 4 != 5 * match.Start.Denominator || match.Speed != 1)
+            throw new Exception($"Waveform alignment {match.Start.Numerator}/{match.Start.Denominator}");
+        var reverse = Synchronization.Match(envelope[5..], envelope, new(1, 1), ids[0], false);
+        if (reverse.Start.Numerator * 4 != 3 * reverse.Start.Denominator) throw new Exception("Reverse waveform lag");
+        double[] shortClip = [0, 1, .5, 0, .25, .75];
+        var same = Synchronization.Match(shortClip, shortClip, new(0, 1), ids[1], false);
+        if (same.Start.Numerator != 0) throw new Exception("Spurious short correlation");
+        var noise = Enumerable.Range(0, 120).Select(_ => random.NextDouble()).ToArray();
+        var signals = new Queue<double[]>([envelope, noise, envelope[5..]]);
+        var valid = Synchronization.Align([windows[0], windows[1], windows[1] with { Clip = 123 }],
+            _ => signals.Dequeue(), true, default);
+        if (valid.Length != 1 || valid[0].Clip != 123) throw new Exception("Weak waveform vetoed a good match");
+        try { Synchronization.Match([], [], new(0, 1), 1, false); throw new Exception("Empty audio"); }
+        catch (InvalidDataException) { }
+        try { Synchronization.Match(envelope, new double[120], new(0, 1), 1, true); throw new Exception("Silent audio"); }
+        catch (InvalidDataException) { }
+        try
+        {
+            Synchronization.Match([2,7,2,7,1,3,1,8,5,3,6,9], [8,8,0,2,1,7,6,6,2,6,6,2], new(1, 1), 1, true);
+            throw new Exception("Short stretch false positive");
+        }
+        catch (InvalidDataException) { }
+        var sample = Waveform.Extract(path);
+        if (Synchronization.Envelope(windows[0].Audio!, sample, default).Length == 0)
+            throw new Exception("Empty envelope");
+        var sync = new SyncPosition(ids[1], new(16 * 1001, 30000), 1);
+        try { session.ApplySync(seq, [sync with { Speed = 2 }]); throw new Exception("Insufficient handles"); }
+        catch (InvalidOperationException) { }
+        session.ApplySync(seq, [sync with { Speed = .9 }]);
+        EditHistory.Undo();
+        session.ApplySync(seq, [sync]);
+        if (Track(TrackMedia.Video).Blocks[1].Start.Numerator * 30000 !=
+            16 * 1001 * Track(TrackMedia.Video).Blocks[1].Start.Denominator) throw new Exception("Apply sync");
+        EditHistory.Undo();
+        try { session.ApplySync(seq, [sync, sync with { Speed = -1 }]); throw new Exception("Bad sync accepted"); }
+        catch (InvalidOperationException) { }
+        if (!Track(TrackMedia.Video).Blocks.SequenceEqual(initial) || !Track(TrackMedia.Audio).Blocks.SequenceEqual(sounds))
+            throw new Exception("Sync rollback");
+        Console.WriteLine("SYNC_OK");
+        void Refuses(Action action)
+        {
+            long position = EditHistory.Position;
+            try { action(); throw new Exception("Invalid source edit accepted"); }
+            catch (Exception ex) when (ex is InvalidOperationException or ArgumentException) { }
+            if (EditHistory.Position != position || !Track(TrackMedia.Video).Blocks.SequenceEqual(initial) ||
+                !Track(TrackMedia.Audio).Blocks.SequenceEqual(sounds)) throw new Exception("Partial source edit");
+        }
+        Refuses(() => session.EditSource(seq, source, null, null, 1, 5, 0, false));
+        Refuses(() => session.EditSource(seq, source, video, null, 1, 5, 0, false));
+        Refuses(() => session.EditSource(seq, source, null, audio, 1, 5, 0, true));
+        Refuses(() => session.EditSource(seq, source, video, audio, -1, 5, 0, false));
+        Refuses(() => session.EditSource(seq, source, video, audio, 1, 0, 0, false));
+        Refuses(() => session.EditSource(seq, source, video, audio, 1, 5, -1, false));
+        Refuses(() => session.EditSource(seq, source, audio, video, 1, 5, 0, false));
+        Refuses(() => Synchronization.SourceTimes([]));
+        Refuses(() => Synchronization.Waveforms([], true, default));
+        Refuses(() => session.ApplySync(seq, [sync with { Start = new(-1, 1) }]));
+        Refuses(() => session.ApplySync(seq, [sync with { Start = default }]));
+        Refuses(() => session.ApplySync(seq, [sync with { Speed = double.NaN }]));
+        Refuses(() => session.PrecisionEdit(seq, ids[1], PrecisionTool.Roll, false, 1));
+        Refuses(() => session.PrecisionEdit(seq, ids[0], PrecisionTool.Slip, true, 1000));
+        Refuses(() => session.PrecisionEdit(seq, ids[0], PrecisionTool.Slide, true, 20));
+        Refuses(() => session.PrecisionAt(seq, ids, true, true, 1));
+        session.PrecisionAt(seq, ids, false, true, 0);
+        session.PrecisionEdit(seq, ids[0], PrecisionTool.Roll, false, 0);
+        session.PrecisionAt(seq, [ids[1]], true, true, 13);
+        EditHistory.Undo();
+        session.PrecisionEdit(seq, ids[1], PrecisionTool.Slide, true, -1);
+        EditHistory.Undo();
         var prior = session.PlanMove(seq, ids);
         ulong destination = session.AddTrack(TrackMedia.Video);
         var vertical = session.PlanMove(seq, [ids[0]]);
@@ -366,6 +445,50 @@ internal static class TrackChecks
         Validate(5);
         session.PlanMove(seq, ids).Apply(session, -5);
         Validate(0);
+        void Precision(PrecisionTool tool, bool head, long delta, int split, int end, int media)
+        {
+            long history = EditHistory.Position;
+            session.PrecisionEdit(seq, ids[0], tool, head, delta);
+            if (EditHistory.Position != history + 1) throw new Exception("Precision history");
+            foreach (var kind in new[] { TrackMedia.Video, TrackMedia.Audio })
+            {
+                var clips = Track(kind).Blocks;
+                bool At(Rational t, int n) => t.Numerator * 30000 == n * 1001 * t.Denominator;
+                if (!At(clips[0].End, split) || !At(clips[1].Start, split) ||
+                    !At(clips[1].End, end) || !At(clips[0].MediaIn, media))
+                    throw new Exception($"{tool} {kind} " + string.Join(",", new[] { clips[0].End, clips[1].Start, clips[1].End, clips[0].MediaIn }.Select(t => $"{t.Numerator}/{t.Denominator}")));
+            }
+            EditHistory.Undo();
+            if (!Track(TrackMedia.Video).Blocks.SequenceEqual(initial) || !Track(TrackMedia.Audio).Blocks.SequenceEqual(sounds))
+                throw new Exception($"Undo {tool}");
+        }
+        Precision(PrecisionTool.Slip, false, 1, 14, 29, 1);
+        Precision(PrecisionTool.Roll, false, 1, 15, 29, 0);
+        Precision(PrecisionTool.Ripple, true, 2, 12, 27, 2);
+        Precision(PrecisionTool.Ripple, false, -2, 12, 27, 0);
+        Precision(PrecisionTool.Slide, false, 1, 15, 29, 0);
+        foreach (var tool in Enum.GetValues<PrecisionTool>())
+        {
+            try { session.PrecisionEdit(seq, ids[0], tool, true, -100); throw new Exception($"Invalid {tool}"); }
+            catch (InvalidOperationException) { }
+        }
+        foreach (bool insert in new[] { true, false })
+        {
+            long history = EditHistory.Position;
+            session.EditSource(seq, source, video, audio, 2, 5, 1, insert);
+            foreach (var kind in new[] { TrackMedia.Video, TrackMedia.Audio })
+            {
+                var blocks = Track(kind).Blocks;
+                var starts = blocks.Select(b => b.Start.Numerator * 30000 / (b.Start.Denominator * 1001)).ToArray();
+                if (!starts.SequenceEqual(new long[] { 0, 2, 7, insert ? 19 : 14 }) ||
+                    blocks[1].MediaIn.Numerator * 30000 != 1001 * blocks[1].MediaIn.Denominator)
+                    throw new Exception($"Insert={insert} {kind} {string.Join(",", starts)}");
+            }
+            if (EditHistory.Position != history + 1) throw new Exception("Source edit history");
+            EditHistory.Undo();
+            if (!Track(TrackMedia.Video).Blocks.SequenceEqual(initial) || !Track(TrackMedia.Audio).Blocks.SequenceEqual(sounds))
+                throw new Exception("Source undo");
+        }
         long beforeTrim = EditHistory.Position;
         var head = session.PlanTrim(seq, ids[0], true);
         if (head.Moving.Count != 2 || head.Earliest != 0 || head.Latest != 13)

@@ -105,6 +105,9 @@ public sealed partial class ProjectDocument : IDisposable
     public double PublishOpenFxProject(ulong? sequence) => session.PublishOpenFxProject(sequence);
 
     public Captions ReadCaptions(ulong sequence) => session.ReadCaptions(sequence);
+    public void ConvertTitles(ulong sequence, ulong[] clips, Guid? track, string language) =>
+        Change(session.PrepareTitleConversion(sequence, clips, track, language));
+
     public void ReplaceCaptions(ulong sequence, Captions before, Captions after) =>
         Change(() => session.ReplaceCaptions(sequence, before, after));
 

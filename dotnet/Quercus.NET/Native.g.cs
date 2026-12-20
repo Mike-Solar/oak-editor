@@ -75,6 +75,38 @@ public enum EditOperation : uint
 }
 
 [StructLayout(LayoutKind.Sequential)]
+internal unsafe struct OffsetEstimate
+{
+    internal long @offset_samples;
+    internal double @confidence;
+    internal byte @valid;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+internal unsafe struct StretchEstimate
+{
+    internal double @rate;
+    internal long @offset_samples;
+    internal double @confidence;
+    internal byte @valid;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+internal unsafe struct SourceClip
+{
+    internal Rational @source_start_time;
+    internal Rational @media_in;
+    internal byte @has_source_start_time;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+internal unsafe struct SyncPlacement
+{
+    internal Rational @timeline_in;
+    internal byte @valid;
+}
+
+[StructLayout(LayoutKind.Sequential)]
 internal unsafe struct EncodingParams
 {
     internal int @format;
@@ -437,6 +469,16 @@ internal static unsafe partial class Native
     internal static partial ulong editor_edit_subscribe(SessionHandle session,
         delegate* unmanaged<nint, uint, long, void> callback, nint userData,
         delegate* unmanaged<nint, void> drop);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_footage_source_start_time")]
+    internal static partial byte footage_source_start_time(ProjectHandle project, ulong footage, Rational* @out);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_audio_estimate_envelope_offset")]
+    internal static partial OffsetEstimate audio_estimate_envelope_offset(double* reference, nuint reference_len, double* candidate, nuint candidate_len, byte* reference_valid, nuint reference_valid_len, byte* candidate_valid, nuint candidate_valid_len, nuint window_samples, long max_offset_windows);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_audio_estimate_stretch_offset")]
+    internal static partial StretchEstimate audio_estimate_stretch_offset(double* reference, nuint reference_len, double* candidate, nuint candidate_len, byte* reference_valid, nuint reference_valid_len, byte* candidate_valid, nuint candidate_valid_len, nuint window_samples, long max_offset_windows, double min_rate, double max_rate, double rate_step);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_audio_place_by_source_time")]
+    internal static partial SyncPlacement audio_place_by_source_time(SourceClip* reference, SourceClip* candidate, Rational reference_timeline_in);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_audio_place_by_waveform_offset")]
+    internal static partial SyncPlacement audio_place_by_waveform_offset(Rational reference_timeline_in, long candidate_offset_samples, int sample_rate);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_editor_set_clip_gain")]
     internal static partial byte editor_set_clip_gain(SessionHandle session, ulong clip, double gain);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_editor_set_clip_pan")]
@@ -695,6 +737,10 @@ internal static unsafe partial class Native
     internal static partial int editor_captions_v1(SessionHandle session, ulong sequence, byte* buf, nuint buf_len);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_editor_replace_captions_v1")]
     internal static partial byte editor_replace_captions_v1(SessionHandle session, ulong sequence, byte* old, nuint old_len, byte* new_doc, nuint new_len);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_editor_legacy_text_v1")]
+    internal static partial int editor_legacy_text_v1(SessionHandle session, ulong sequence, ulong clip, byte* buf, nuint buf_len);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_editor_convert_text_v1")]
+    internal static partial byte editor_convert_text_v1(SessionHandle session, ulong sequence, byte* old, nuint old_len, byte* new_doc, nuint new_len, byte* selection, nuint selection_len);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_editor_preview_subtitles_v1")]
     internal static partial int editor_preview_subtitles_v1(byte* doc, nuint doc_len, byte* data, nuint data_len, byte* ext, nuint ext_len, int tb_num, int tb_den, byte* buf, nuint buf_len);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_editor_serialize_subtitles_v1")]

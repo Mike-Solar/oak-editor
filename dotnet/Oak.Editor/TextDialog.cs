@@ -80,4 +80,46 @@ internal sealed partial class Workspace
         dialog.Opened += (_, _) => body.Focus();
         _ = dialog.ShowDialog(this);
     }
+
+    private void ConvertTitleDialog()
+    {
+        if (selected is not { } seq) return;
+        EnsureApplied();
+        transport.Stop();
+        var ids = timeline.Selection();
+        if (ids.Length == 0) { status.Text = Labels.Select; return; }
+        var revision = document.Revision;
+        var tracks = document.ReadCaptions(seq.Id).Tracks.Where(t => !t.Locked).ToArray();
+        var target = new ComboBox { ItemsSource = tracks.Select(t => $"{t.Name} ({t.Language})")
+            .Prepend(Labels.AddCaptionTrack).ToArray(), SelectedIndex = 0 };
+        var language = new TextBox { Text = "und", Width = 100 };
+        target.SelectionChanged += (_, _) => language.IsEnabled = target.SelectedIndex == 0;
+        var dialog = new Window { Title = Local("文字转字幕", "Convert text to captions"),
+            Width = 480, Height = 325, WindowStartupLocation = WindowStartupLocation.CenterOwner };
+        var error = new TextBlock { Foreground = Brushes.OrangeRed, TextWrapping = TextWrapping.Wrap };
+        var apply = new Button { Content = Labels.Apply };
+        var cancel = new Button { Content = Labels.Discard };
+        cancel.Click += (_, _) => dialog.Close();
+        apply.Click += (_, _) =>
+        {
+            try
+            {
+                if (selected?.Id != seq.Id || revision != document.Revision || target.SelectedIndex < 0)
+                    throw new InvalidOperationException(Labels.Select);
+                Guid? track = target.SelectedIndex == 0 ? null : tracks[target.SelectedIndex - 1].Id;
+                Change(() => document.ConvertTitles(seq.Id, ids, track, language.Text?.Trim() ?? ""));
+                right.Select(2);
+                dialog.Close();
+            }
+            catch (Exception ex) { error.Text = ex.Message; }
+        };
+        dialog.Content = new ScrollViewer { Content = new StackPanel { Margin = new Thickness(16), Spacing = 10,
+            Children = {
+                new TextBlock { TextWrapping = TextWrapping.Wrap, Text = Local(
+                    $"已选 {ids.Length} 个片段。仅支持可见且未锁定轨道上的无特效静态文字。原片段会停用，字幕保留文字和时间，不保留原样式。",
+                    $"{ids.Length} selected. Use static text without effects on visible unlocked tracks. Originals will be disabled. Captions keep text and timing but lose styling.") },
+                target, Field(Local("语言", "Language"), language), error, Row(apply, cancel)
+            } } };
+        _ = dialog.ShowDialog(this);
+    }
 }
