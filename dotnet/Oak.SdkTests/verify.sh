@@ -7,6 +7,8 @@ export LD_LIBRARY_PATH="$QUERCUS_LIB${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 mkdir -p artifacts
 python3 -B ../Quercus.NET/generate.py "$QUERCUS_INCLUDE/quercus_engine.h" > artifacts/Native.txt
 cmp ../Quercus.NET/Native.g.cs artifacts/Native.txt
+python3 -B test-exports.py
+python3 -B ../Quercus.NET/check-exports.py "$QUERCUS_LIB/libquercus_engine.so"
 python3 -B ../Quercus.NET/generate.py "$QUERCUS_INCLUDE/quercus_engine.h" c > artifacts/offsets.c
 python3 -B ../Quercus.NET/generate.py "$QUERCUS_INCLUDE/quercus_engine.h" cs > artifacts/Layout.txt
 cmp Layout.g.cs artifacts/Layout.txt

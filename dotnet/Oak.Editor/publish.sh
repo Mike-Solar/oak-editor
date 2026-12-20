@@ -4,10 +4,7 @@ cd "$(dirname "$0")"
 : "${QUERCUS_LIB:?Set QUERCUS_LIB to the migration SDK library directory}"
 lib="$QUERCUS_LIB/libquercus_engine.so"
 test -r "$lib"
-nm -D --defined-only "$lib" | grep -w quercus_editor_save_to_bytes >/dev/null
-nm -D --defined-only "$lib" | grep -w quercus_storage_library_list_json >/dev/null
-nm -D --defined-only "$lib" | grep -w quercus_storage_close_sqlite_copy >/dev/null
-nm -D --defined-only "$lib" | grep -w quercus_footage_video_stream_length >/dev/null
+python3 -B ../Quercus.NET/check-exports.py "$lib"
 src=${Src:-$(../WaylandBackend/prepare.sh)}
 dotnet publish -c Release -r linux-x64 -o artifacts/aot \
     -p:PublishAotUsingRuntimePack=true -p:NETCoreSdkRuntimeIdentifier=linux-x64 \
