@@ -13,6 +13,17 @@ public sealed unsafe partial class EditorSession
         return RenderAsync(footage, null, time, width, height, cancel, thumbnail: true);
     }
 
+    public static DisplayFrame MapToSdr(DisplayFrame frame, Memory<float> scratch)
+    {
+        if (!frame.IsPq) return frame;
+        if (frame.Width <= 0 || frame.Height <= 0 || (long)frame.Width * frame.Height * 4 != frame.Pixels.Length)
+            throw new InvalidDataException("Invalid HDR frame");
+        var pixels = scratch[..frame.Pixels.Length];
+        frame.Pixels.CopyTo(pixels);
+        MapThumbnail(pixels.Span);
+        return new(frame.Width, frame.Height, false, pixels);
+    }
+
     private static void MapThumbnail(Span<float> pixels)
     {
         fixed (float* data = pixels)

@@ -19,13 +19,22 @@ public static class ThumbnailPixels
         if (frame.IsPq || frame.Width <= 0 || frame.Height <= 0 ||
             (long)frame.Width * frame.Height * 4 != pixels.Length)
             throw new InvalidDataException("Invalid SDR thumbnail");
-        static int Code(float value) => float.IsFinite(value) ? (int)Math.Round(255 * Math.Clamp(value, 0, 1)) : 0;
         var packed = new int[pixels.Length / 4];
+        Pack(frame, packed);
+        return packed;
+    }
+
+    public static void Pack(DisplayFrame frame, Span<int> packed)
+    {
+        var pixels = frame.Pixels.Span;
+        if (frame.IsPq || frame.Width <= 0 || frame.Height <= 0 ||
+            (long)frame.Width * frame.Height != packed.Length || pixels.Length != (long)packed.Length * 4)
+            throw new InvalidDataException("Invalid SDR buffer");
+        static int Code(float value) => float.IsFinite(value) ? (int)Math.Round(255 * Math.Clamp(value, 0, 1)) : 0;
         for (int i = 0; i < packed.Length; i++)
         {
             int p = 4 * i;
             packed[i] = unchecked((int)0xff000000) | Code(pixels[p]) << 16 | Code(pixels[p + 1]) << 8 | Code(pixels[p + 2]);
         }
-        return packed;
     }
 }

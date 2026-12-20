@@ -8,7 +8,7 @@ using Avalonia.Platform.Storage;
 using Avalonia.Styling;
 using Avalonia.Themes.Fluent;
 using Avalonia.Threading;
-using Avalonia.Wayland;
+
 using Oak.Application;
 using Quercus;
 
@@ -19,6 +19,7 @@ internal sealed class App : Avalonia.Application
     private static bool editExtension;
     internal static bool SdrPreview { get; private set; }
 
+    [STAThread]
     public static int Main(string[] args)
     {
         try
@@ -30,18 +31,18 @@ internal sealed class App : Avalonia.Application
             args = options.Remaining;
         }
         catch (ArgumentException ex) { Console.Error.WriteLine(ex.Message); return 64; }
-        var wayland = new WaylandPlatformOptions();
+        var backend = new WindowBackend();
         int result;
         bool stopped;
         try
         {
             if (args.Contains("--ofx") || args is ["--smoke", "ofx"])
             {
-                var worker = Path.Combine(AppContext.BaseDirectory, "quercus-worker");
+                var worker = Path.Combine(AppContext.BaseDirectory, OperatingSystem.IsWindows() ? "quercus-worker.exe" : "quercus-worker");
                 int count = EditorSession.EnableOpenFx(worker);
                 Console.WriteLine($"OpenFX registered {count} plugin types");
             }
-            result = AppBuilder.Configure<App>().With(wayland).UseWayland().UseSkia().UseHarfBuzz()
+            result = backend.Configure(AppBuilder.Configure<App>())
                 .StartWithClassicDesktopLifetime(args);
         }
         finally
@@ -51,7 +52,7 @@ internal sealed class App : Avalonia.Application
             finally
             {
                 workspace = null;
-                wayland.ShutdownWorker();
+                backend.Stop();
                 stopped = clientsStopped && EngineLifetime.Shutdown();
             }
         }
@@ -85,6 +86,8 @@ internal sealed class App : Avalonia.Application
             {
                 try
                 {
+                    if (media == "welcome")
+                        WindowBackend.CheckSdr();
                     if (media == "welcome")
                     {
                         Console.WriteLine($"UI_LANG={System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName}");

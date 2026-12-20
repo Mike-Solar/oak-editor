@@ -13,7 +13,7 @@ internal sealed partial class Workspace
     private void StartExtension(string manifest)
     {
         if (stopReader.IsCancellationRequested || reader != null) throw new InvalidOperationException("Extension already started");
-        var executable = Path.Combine(AppContext.BaseDirectory, "oak-opp-reader");
+        var executable = Path.Combine(AppContext.BaseDirectory, OperatingSystem.IsWindows() ? "oak-opp-reader.exe" : "oak-opp-reader");
         var start = new ProcessStartInfo(executable)
         {
             UseShellExecute = false, RedirectStandardInput = true, RedirectStandardOutput = true,

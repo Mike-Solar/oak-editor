@@ -1,9 +1,8 @@
-using System.Runtime.InteropServices;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
-using Avalonia.Wayland;
+
 using Avalonia.Threading;
 using Oak.Application;
 using Quercus;
@@ -11,7 +10,7 @@ using Quercus;
 internal sealed partial class Viewer : DockPanel
 {
     private const int W = PreviewSurface.Width, H = PreviewSurface.Height;
-    private readonly WaylandSubsurfaceControl plane;
+
     private readonly TextBlock output = new() { FontSize = 11, Foreground = Brushes.Silver,
         VerticalAlignment = VerticalAlignment.Center };
     internal string? PreviewSignal => output.Text;
@@ -62,8 +61,11 @@ internal sealed partial class Viewer : DockPanel
         play = TransportButton("▶", Labels.Play, TogglePlay);
         play.Background = Brush.Parse("#3570AD");
         Avalonia.Automation.AutomationProperties.SetName(this, label);
-        plane = new WaylandSubsurfaceControl((d, s) => new Presenter(this, d, s))
-            { Width = W, Height = H, IsVisible = false };
+        plane = CreatePlane();
+        if (WindowBackend.SdrOnly) output.Text = "SDR";
+        plane.Width = W;
+        plane.Height = H;
+        plane.IsVisible = false;
         plane.Failed += error =>
         {
             Clear();
@@ -283,62 +285,4 @@ internal sealed partial class Viewer : DockPanel
         }
     }
 
-    private sealed partial class Presenter : IWaylandSubsurfaceRenderer
-    {
-        [LibraryImport("oakgpu")] private static partial nint gpu_open_preview(nint display, nint surface, int sdr);
-        [LibraryImport("oakgpu")] private static partial int gpu_output_mode(nint handle);
-        private int mode;
-        [LibraryImport("oakgpu")] private static partial long gpu_presented(nint handle);
-        [LibraryImport("oakgpu")] private static partial uint gpu_close(nint handle);
-        [LibraryImport("oakgpu")] private static unsafe partial int gpu_preview(nint handle, float* pixels, int w, int h, int pq, long tag);
-        private readonly nint handle;
-        private readonly Viewer owner;
-        private readonly PresentationRetry retry;
-
-        public Presenter(Viewer owner, nint display, nint surface)
-        {
-            this.owner = owner;
-            retry = new(callback => Dispatcher.UIThread.Post(() =>
-                DispatcherTimer.RunOnce(callback, TimeSpan.FromMilliseconds(40))), () =>
-            {
-                if (owner.plane.IsEffectivelyVisible) owner.RequestFeedback();
-            });
-            handle = gpu_open_preview(display, surface, App.SdrPreview ? 1 : 0);
-            if (handle == 0) throw new InvalidOperationException("Vulkan preview unavailable");
-        }
-
-        public PixelSize GetBufferSize(PixelSize suggestedSize) => new(W, H);
-        public bool CommitsSurface => true;
-        public unsafe void Draw(PixelSize size)
-        {
-            var picture = Volatile.Read(ref owner.image);
-            if (picture == null) return;
-            var frame = picture.Frame;
-            fixed (float* p = frame.Pixels.Span)
-            {
-                int result = gpu_preview(handle, p, W, H, frame.IsPq ? 1 : 0, picture.Tag);
-                if (result == 1) return;
-                if (result == 2) { retry.Defer(); return; }
-                if (result != 0) throw new InvalidOperationException($"Vulkan submission failed ({result})");
-            }
-            int actual = gpu_output_mode(handle);
-            if (mode != actual)
-            {
-                mode = actual;
-                string signal = actual == 10 ? "HDR10" : "SDR";
-                Console.WriteLine($"PREVIEW_SIGNAL={signal}");
-                Dispatcher.UIThread.Post(() => owner.output.Text = signal);
-            }
-            Volatile.Write(ref owner.presented, gpu_presented(handle));
-            Volatile.Write(ref owner.shown, picture);
-        }
-        public void Dispose()
-        {
-            retry.Dispose();
-            Volatile.Write(ref owner.shown, null);
-            Volatile.Write(ref owner.presented, 0);
-            Dispatcher.UIThread.Post(() => owner.output.Text = "");
-            gpu_close(handle);
-        }
-    }
 }
