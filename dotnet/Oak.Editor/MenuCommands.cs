@@ -378,6 +378,8 @@ internal sealed partial class Workspace
         tools.Items.Add(Item(Local("批量切换已就绪素材的代理", "Toggle ready proxies on footage"), ToggleProxies));
         Add(tools, "menu.tools.addable.subtitle", "添加字幕", "Add subtitle", StartCaption);
         Add(tools, "menu.tools.addable.title", "添加标题", "Add title", () => TextDialog(null, ""));
+        foreach (var kind in Enum.GetValues<VideoGenerator>())
+            tools.Items.Add(Item(GeneratorLabel(kind), () => TextDialog(null, "", kind)));
         tools.Items.Add(Item(Labels.Snap, timeline.ToggleSnap));
         Add(tools, "menu.tools.proxy_settings", "代理设置", "Proxy settings", () => Preferences(true));
         Add(view, "menu.view.theme.dark", "深色主题", "Dark theme", () => SetLightTheme(false));

@@ -4,6 +4,8 @@
 
 表中“已接入”表示存在可调用的编辑路径。它仍需工程对照、平台测试和异常路径验收。覆盖率衡量代码执行情况，不能换算成功能完成率。
 
+生成器放置需要 Quercus 迁移分支的 `1e607134` 或包含该修复的后续版本。旧库虽有操作码 17，但无法将节点创建加入片段的撤销组。使用 `Oak.SdkTests --graph <含音视频的测试素材>` 验证三类生成器的撤销、重做、修剪、重开和实际像素。
+
 ## 命令核对
 
 | Rust 动作 | Avalonia 入口与限制 |
@@ -24,7 +26,7 @@
 | SeqCache、SeqCacheInOut、SeqCacheClear | 支持全序列或入出点范围的浮点画面缓存、Esc 取消和手动清除。超过 4 GiB 会先确认。当前仅保存一个区间，切换序列、重新载入或关闭查看器时删除。 |
 | FocusProject、FocusSourceViewer、FocusProgramViewer、FocusNodeEditor、FocusInspector、FocusHistory、FocusCaptions、FocusTimeline、FocusEffectLibrary、FocusMulticam、FocusAiAssistant、MulticamWizard、MaximizePanel、ResetDefaultLayout | 窗口菜单、面板拖动、拆窗、反引号最大化。重启后的布局还原待验收。 |
 | PointerTool、TrackSelectTool、RippleTool、RollingTool、RazorTool、SlipTool、SlideTool、ZoomTool、HandTool、TransitionTool、Snapping | 时间轴工具选择器和快捷键。拖动、切割、框选、锁轨和撤销有回归测试。 |
-| EditTool、AddTool、RecordTool、AddEmpty、AddBars、AddShape、AddSolid、AddTone、AddTitle、AddSubtitle | 已有标题和字幕入口。其余工具和生成器未完成。Rust 的工具枚举中只有八种映射到时间轴。 |
+| EditTool、AddTool、RecordTool、AddEmpty、AddBars、AddShape、AddSolid、AddTone、AddTitle、AddSubtitle | 已有标题和字幕入口。彩条、形状、纯色可从工具菜单或视频效果库添加，也可拖到未锁定的视频轨，默认五秒。空片段、测试音及其余工具未完成。Rust 的工具枚举中只有八种映射到时间轴。 |
 | UseProxyMedia、ProxySettings | 全局预览开关与逐素材代理状态独立。已用不同颜色的原片和代理验证两个查看器，支持批量开关和设置生成参数。代理和序列缓存优先使用项目路径，其次为全局缓存目录。 |
 | SyncBySourceTime、SyncByWaveform、SyncByWaveformSpeed | 片段右键菜单。波形步长 50 毫秒，普通搜索最多分析开头 12 分钟，变速搜索最多分析开头 60 秒。低置信度、超出片源和会导致重叠的匹配不应用。 |
 | MulticamSwitch1 至 MulticamSwitch9、MulticamSwitchNoSplit1 至 MulticamSwitchNoSplit9 | 多机位面板或时间轴选中多机位片段后使用数字键。Ctrl 加数字键只切换机位。 |

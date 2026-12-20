@@ -225,7 +225,7 @@ internal sealed partial class Workspace
                 bool show = (kind is 0 or 1 || kind == 4 && label == "OpenFX") && (Match(label) || Match((string)button.Content!));
                 if (show) header.IsVisible = true;
                 button.IsVisible = show && !folded;
-                button.IsEnabled = graph is { Locked: false };
+                button.IsEnabled = button.Tag is VideoGenerator ? selected != null : graph is { Locked: false };
             }
         }
         videoTitle.IsVisible = videoGroups.Any(group => group.Header.IsVisible);
@@ -307,9 +307,27 @@ internal sealed partial class Workspace
         effectLibrary.Children.Add(audioTitle);
         foreach (var id in AudioChain.Types) audioButtons.Add(Add(new(id, Labels.AudioName(id)), true));
         effectLibrary.Children.Add(videoTitle);
+        var generators = new List<Button>();
+        AddGroup(Local("生成器", "Generators"), generators);
+        foreach (var kind in Enum.GetValues<VideoGenerator>())
+        {
+            var button = ActionButton(GeneratorLabel(kind), () => TextDialog(null, "", kind));
+            button.Tag = kind;
+            button.HorizontalAlignment = HorizontalAlignment.Stretch;
+            WireDrag(button, () => DataTransferItem.Create(GeneratorFormat, new GeneratorDrag(this, kind)));
+            generators.Add(button);
+            effectLibrary.Children.Add(button);
+        }
         foreach (var group in EditorSession.VideoEffects().GroupBy(t => t.Category).OrderBy(g => g.Key))
         {
-            string name = Labels.EffectGroup(group.Key);
+            var buttons = new List<Button>();
+            AddGroup(Labels.EffectGroup(group.Key), buttons);
+            buttons.AddRange(group.OrderBy(t => t.Name).Select(t => Add(t, false)));
+        }
+        FilterEffects();
+
+        void AddGroup(string name, List<Button> buttons)
+        {
             var header = new Button { HorizontalAlignment = HorizontalAlignment.Stretch };
             header.Click += (_, _) =>
             {
@@ -317,9 +335,8 @@ internal sealed partial class Workspace
                 FilterEffects();
             };
             effectLibrary.Children.Add(header);
-            videoGroups.Add((header, name, group.OrderBy(t => t.Name).Select(t => Add(t, false)).ToList()));
+            videoGroups.Add((header, name, buttons));
         }
-        FilterEffects();
 
         Button Add(EffectType type, bool audio)
         {

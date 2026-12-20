@@ -1,5 +1,7 @@
 namespace Quercus;
 
+public enum VideoGenerator { ColorBars, Shape, Solid }
+
 public sealed unsafe partial class EditorSession
 {
     internal const string TextType = "org.olivevideoeditor.Olive.text3";
@@ -38,8 +40,24 @@ public sealed unsafe partial class EditorSession
     /// <summary>Use an unoccupied video range or append one new video track in the same undo step.</summary>
     public ulong PlaceTitle(ulong sequence, ulong? track, long start, long end, string value)
     {
-        CheckAccess();
         CheckTitle(value);
+        return PlaceGenerated(sequence, track, start, end, value, null);
+    }
+
+    internal static string GeneratorType(VideoGenerator generator) => "org.olivevideoeditor.Olive." + (generator switch
+    {
+        VideoGenerator.Solid => "solidgenerator",
+        VideoGenerator.Shape => "shape",
+        VideoGenerator.ColorBars => "colorbars",
+        _ => throw new ArgumentOutOfRangeException(nameof(generator))
+    });
+
+    public ulong PlaceGenerator(ulong sequence, ulong? track, long start, long end, VideoGenerator generator) =>
+        PlaceGenerated(sequence, track, start, end, GeneratorType(generator), generator);
+
+    private ulong PlaceGenerated(ulong sequence, ulong? track, long start, long end, string value, VideoGenerator? generator)
+    {
+        CheckAccess();
         var rate = VideoSequences().Single(s => s.Id == sequence).FrameRate;
         CheckTitleRange(rate, start, end);
         var lanes = Tracks(sequence).Where(t => t.Media == TrackMedia.Video).ToArray();
@@ -52,7 +70,7 @@ public sealed unsafe partial class EditorSession
             index = lane.Index;
         }
         SelectSequence(sequence);
-        ReadOnlySpan<byte> label = "Create text clip"u8;
+        ReadOnlySpan<byte> label = generator == null ? "Create text clip"u8 : "Create generator clip"u8;
         fixed (byte* p = label)
             if (Native.undo_group_begin(p, (nuint)label.Length) == 0)
                 throw new InvalidOperationException("An undo group is already open");
@@ -60,20 +78,28 @@ public sealed unsafe partial class EditorSession
         try
         {
             if (!track.HasValue) AddTrack(TrackMedia.Video);
-            var text = RunEdit(EditOperation.CreateTextFootage, new(), "").primary;
-            var key = "plain_text_in"u8;
-            fixed (byte* p = key)
-                RunEdit(EditOperation.SetNodeTextValue, new() { a = text, element = -1,
-                    input_id = (nint)p, input_id_len = (nuint)key.Length }, value);
-            clip = RunEdit(EditOperation.PlaceTextClip, new() { a = text, in_ts = start, out_ts = end,
-                track_index = (nuint)index }, "").primary;
+            // CreateNode participates in the group, so undo removes the
+            // source node as well as its edge, clip and optional new track.
+            ulong node;
+            if (generator != null)
+                node = RunEdit(EditOperation.CreateNode, new() { a = sequence }, value).primary;
+            else
+            {
+                node = RunEdit(EditOperation.CreateTextFootage, new(), "").primary;
+                var key = "plain_text_in"u8;
+                fixed (byte* p = key)
+                    RunEdit(EditOperation.SetNodeTextValue, new() { a = node, element = -1,
+                        input_id = (nint)p, input_id_len = (nuint)key.Length }, value);
+            }
+            clip = RunEdit(generator == null ? EditOperation.PlaceTextClip : EditOperation.PlaceGeneratorClip,
+                new() { a = node, in_ts = start, out_ts = end, track_index = (nuint)index }, "").primary;
         }
         catch
         {
-            if (Native.undo_group_abort() == 0) throw new InvalidOperationException("Text rollback failed");
+            if (Native.undo_group_abort() == 0) throw new InvalidOperationException("Generator rollback failed");
             throw;
         }
-        if (Native.undo_group_end() == 0) throw new InvalidOperationException("Text history commit failed");
+        if (Native.undo_group_end() == 0) throw new InvalidOperationException("Generator history commit failed");
         return clip;
     }
 

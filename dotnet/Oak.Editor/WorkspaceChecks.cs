@@ -1731,6 +1731,32 @@ internal sealed partial class Workspace
         static TextBox Body(Window dialog) => dialog.GetVisualDescendants().OfType<TextBox>()
             .Single(b => Equals(b.Tag, "title"));
         int initial = document.Tracks(id).Count;
+        foreach (var kind in Enum.GetValues<VideoGenerator>())
+        {
+            var preset = videoGroups.SelectMany(g => g.Items).Single(b => Equals(b.Tag, kind));
+            Click(preset);
+            await Task.Delay(40);
+            var dialog = TextWindow(GeneratorLabel(kind));
+            if (dialog.GetVisualDescendants().OfType<TextBox>().Any(t => Equals(t.Tag, "title")))
+                throw new Exception("Generator exposed title text");
+            Click(SubmitText(dialog, Labels.Apply));
+            if (dialog.IsVisible || document.Tracks(id).Count != initial + 1)
+                throw new Exception("Generator placement failed: " + kind);
+            Change(() => document.Undo());
+            if (document.Tracks(id).Count != initial) throw new Exception("Generator undo failed");
+        }
+        if (GeneratorFrames(new(30000, 1001)) != 150 || GeneratorFrames(new(25, 1)) != 125)
+            throw new Exception("Generator frame rounding");
+        AddTrack(TrackMedia.Video);
+        var lane = document.Tracks(id).Last(t => t.Media == TrackMedia.Video);
+        DropGenerator(VideoGenerator.ColorBars, lane.Id, 7);
+        var dropped = document.Tracks(id).Single(t => t.Id == lane.Id).Blocks.Single(b => b.IsClip);
+        var rate = selected.Value.FrameRate;
+        if (FrameTime.Count(dropped.Start, rate) != 7 || FrameTime.Count(dropped.End, rate) != 7 + GeneratorFrames(rate))
+            throw new Exception("Generator drop ignored the target frame");
+        Change(() => document.Undo());
+        Change(() => document.Undo());
+        Console.WriteLine("GENERATOR_UI_OK");
         Click(addTitle);
         await Task.Delay(40);
         var createText = TextWindow(Labels.AddTextClip);

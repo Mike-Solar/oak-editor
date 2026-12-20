@@ -23,6 +23,7 @@ public enum EditOperation : uint
     CreateFolder = 8,
     CreateTextFootage = 9,
     PlaceTextClip = 16,
+    PlaceGeneratorClip = 17,
     ImportFootage = 10,
     ReprobeUnprobedFootage = 12,
     MarkerAdd = 38,

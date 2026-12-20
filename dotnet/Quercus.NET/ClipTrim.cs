@@ -58,6 +58,8 @@ public sealed class ClipTrim
         var live = session.PlanTrim(group, Head);
         if (frame < live.Earliest || frame > live.Latest || frame < Earliest || frame > Latest)
             throw new InvalidOperationException("Trim exceeds source or adjacent clip");
+        // Reject unrepresentable NTSC boundaries before starting any linked edit.
+        group.ValidateTrim(Head, frame);
         session.CommitTrim(Moving, Head, frame);
     }
 }
@@ -79,8 +81,11 @@ public sealed unsafe partial class EditorSession
             ulong footage = Native.block_footage(project, block.Id);
             if (Native.node_id_is_valid(footage) == 0)
             {
-                if (Title(Graph(seq.Id, block.Id)) == null) throw new InvalidOperationException("No source file");
-                // A generated title has no file duration or source preroll.
+                var graph = Graph(seq.Id, block.Id);
+                if (Title(graph) == null && !graph.Nodes.Any(n => graph.Chain.Contains(n.Id) &&
+                    Enum.GetValues<VideoGenerator>().Any(g => GeneratorType(g) == n.Type)))
+                    throw new InvalidOperationException("No source file");
+                // A generated clip has no file duration or source preroll.
                 available = Math.Min(available, head ? block.Start : int.MaxValue - block.End);
                 continue;
             }

@@ -24,21 +24,34 @@ internal sealed partial class Workspace
         return opened;
     }
 
-    private void TextDialog(EffectGraph? view, string original)
+    // Rust drops five seconds rounded to the nearest sequence frame.
+    private static long GeneratorFrames(Rational rate) =>
+        Math.Max(1, checked((long)Math.Round(5.0 * rate.Numerator / rate.Denominator, MidpointRounding.AwayFromZero)));
+
+    private string GeneratorLabel(VideoGenerator kind) => kind switch
+    {
+        VideoGenerator.ColorBars => Labels.Translate("menu.tools.addable.bars", Local("彩条", "Color Bars")),
+        VideoGenerator.Shape => Labels.Translate("menu.tools.addable.shape", Local("形状", "Shape")),
+        VideoGenerator.Solid => Labels.Translate("menu.tools.addable.solid", Local("纯色", "Solid")),
+        _ => throw new ArgumentOutOfRangeException(nameof(kind))
+    };
+
+    // Titles and video generators share track selection and frame validation.
+    private void TextDialog(EffectGraph? view, string original, VideoGenerator? generator = null)
     {
         if (selected is not { } seq) return;
         EnsureApplied();
         transport.Stop();
-        var caption = view == null ? Labels.AddTextClip : Labels.EditTextClip;
+        var caption = generator is { } kind ? GeneratorLabel(kind) : view == null ? Labels.AddTextClip : Labels.EditTextClip;
         var dialog = new Window
         {
-            Title = caption, Width = 470, Height = view == null ? 405 : 320,
+            Title = caption, Width = 470, Height = generator != null ? 225 : view == null ? 405 : 320,
             WindowStartupLocation = WindowStartupLocation.CenterOwner
         };
         var body = new TextBox { Tag = "title", Text = original, AcceptsReturn = true, MinHeight = 140,
             TextWrapping = TextWrapping.Wrap };
         var first = new TextBox { Width = 120, Text = sequenceViewer.Position.ToString() };
-        var duration = new TextBox { Width = 120, Text = "90" };
+        var duration = new TextBox { Width = 120, Text = generator == null ? "90" : GeneratorFrames(seq.FrameRate).ToString() };
         var lanes = document.Tracks(seq.Id).Where(t => t.Media == TrackMedia.Video && !t.Locked).ToArray();
         var lane = new ComboBox { ItemsSource = lanes.Select(t => $"V{t.Index + 1}").Prepend(Labels.NewVideo).ToArray(),
             SelectedIndex = 0 };
@@ -52,7 +65,7 @@ internal sealed partial class Workspace
             {
                 if (selected?.Id != seq.Id) throw new InvalidOperationException(Labels.Select);
                 var text = body.Text ?? "";
-                if (string.IsNullOrWhiteSpace(text) || text.Contains('\0')) throw new ArgumentException(Labels.InvalidTitle);
+                if (generator == null && (string.IsNullOrWhiteSpace(text) || text.Contains('\0'))) throw new ArgumentException(Labels.InvalidTitle);
                 if (view != null)
                 {
                     if (text != original) Change(() => document.ReviseTitle(view, original, text));
@@ -61,9 +74,11 @@ internal sealed partial class Workspace
                 {
                     if (!long.TryParse(first.Text, out long start) || !long.TryParse(duration.Text, out long count) ||
                         start < 0 || count < 1 || start > int.MaxValue - count || lane.SelectedIndex < 0)
-                        throw new ArgumentException(Labels.InvalidTitle);
+                        throw new ArgumentException(Local("请填写有效的起始帧、时长并选择轨道。", "Enter a valid start frame and duration and select a track."));
                     ulong? track = lane.SelectedIndex == 0 ? null : lanes[lane.SelectedIndex - 1].Id;
-                    Change(() => document.PlaceTitle(seq.Id, track, start, start + count, text));
+                    if (generator is { } source)
+                        Change(() => document.PlaceGenerator(seq.Id, track, start, start + count, source));
+                    else Change(() => document.PlaceTitle(seq.Id, track, start, start + count, text));
                     sequenceViewer.Seek(start);
                 }
                 dialog.Close();
@@ -73,11 +88,11 @@ internal sealed partial class Workspace
         var content = new StackPanel { Margin = new Thickness(16), Spacing = 10 };
         if (view == null) content.Children.Add(Row(Field(Labels.StartFrame, first),
             Field(Labels.FrameCount, duration), Field(Labels.Tracks, lane)));
-        content.Children.Add(body);
+        if (generator == null) content.Children.Add(body);
         content.Children.Add(error);
         content.Children.Add(Row(apply, cancel));
         dialog.Content = new ScrollViewer { Content = content };
-        dialog.Opened += (_, _) => body.Focus();
+        dialog.Opened += (_, _) => (generator == null ? body : duration).Focus();
         _ = dialog.ShowDialog(this);
     }
 

@@ -117,6 +117,19 @@ public sealed class ClipMove
         return Clear(delta) ? delta : null;
     }
 
+    // The engine may shorten an explicit gap when extending a generated
+    // clip. Its new duration must fit the same rational grid as the clip.
+    internal void ValidateTrim(bool head, long frame)
+    {
+        foreach (var block in moving)
+        {
+            long start = head ? frame : block.Start, end = head ? block.End : frame;
+            EditorSession.CheckTitleRange(rate, start, end);
+            var neighbours = all.Where(b => b.Track == block.Track && b.Id != block.Id);
+            EditorSession.CheckTitleGaps(neighbours, rate, start, end);
+        }
+    }
+
     internal void Validate(EditorSession session)
     {
         if (owner != session) throw new InvalidOperationException("Different project");

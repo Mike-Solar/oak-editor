@@ -4,6 +4,7 @@ internal static class GraphChecks
 {
     public static void Run(string path)
     {
+        GeneratorChecks.Run();
         AudioEffectChecks.CrossSequence(path);
         using var editor = EditorSession.Create();
         var source = editor.Import(path);

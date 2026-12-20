@@ -303,6 +303,19 @@ internal sealed partial class Workspace
         Change(() => document.PlaceMedia(seq, target, start, plan));
     }
 
+    private sealed record GeneratorDrag(Workspace Owner, VideoGenerator Kind);
+    private static readonly DataFormat<GeneratorDrag> GeneratorFormat =
+        DataFormat.CreateInProcessFormat<GeneratorDrag>("oak-generator");
+
+    private void DropGenerator(VideoGenerator kind, ulong track, long start)
+    {
+        if (selected is not { } seq) throw new InvalidOperationException(Labels.Select);
+        EnsureApplied();
+        transport.Stop();
+        var end = checked(start + GeneratorFrames(seq.FrameRate));
+        Change(() => document.PlaceGenerator(seq.Id, track, start, end, kind));
+    }
+
     private void AcceptMedia()
     {
         DragDrop.SetAllowDrop(timeline.DropSurface, true);
@@ -311,6 +324,15 @@ internal sealed partial class Workspace
             var data = e.DataTransfer.TryGetValue(MediaFormat);
             var point = e.GetPosition(timeline.DropSurface);
             var track = timeline.TrackAt(point);
+            if (e.DataTransfer.TryGetValue(GeneratorFormat) is { } generator)
+            {
+                bool allowed = generator.Owner == this && selected != null &&
+                    track is { Locked: false, Media: TrackMedia.Video } && (e.DragEffects & DragDropEffects.Copy) != 0;
+                e.DragEffects = allowed ? DragDropEffects.Copy : DragDropEffects.None;
+                e.Handled = true;
+                if (drop && allowed) Try(() => DropGenerator(generator.Kind, track!.Id, timeline.FrameAt(point.X)));
+                return;
+            }
             bool valid = data?.Owner == this && data.Sources.Length > 0 && track is { Locked: false, Media: not TrackMedia.Subtitle }
                 && data.Sources.All(item => track.Media == TrackMedia.Video ? item.Width > 0 : item.HasAudio)
                 && (e.DragEffects & DragDropEffects.Copy) != 0;
