@@ -144,7 +144,7 @@ internal static class Labels
     public static string Snap => Chinese ? "吸附" : "Snap";
     public static string SnapHint => Chinese ? "移动时吸附到播放头和剪辑边界" : "Snap to playhead and clip edges";
     public static string Occupied => Chinese ? "目标位置已有片段" : "Destination occupied";
-    public static string TrimHint => Chinese ? "拖动两端修剪联动片段" : "Drag an edge to trim linked clips";
+    public static string TrimHint => Chinese ? "拖动两端修剪联动片段，按 Delete 删除选中片段及其关联片段并保留空隙" : "Drag an edge to trim linked clips. Delete lifts selected and linked clips, leaving a gap.";
     public static string CannotTrim => Chinese ? "无法修剪，请检查锁定、速度和联动边界" :
         "Cannot trim. Check track locks, speed and linked edges";
     public static string CannotMove => Chinese ? "请检查轨道锁定和片段的帧边界" : "Check track locks and clip frame boundaries";

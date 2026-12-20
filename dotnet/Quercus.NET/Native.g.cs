@@ -35,6 +35,7 @@ public enum EditOperation : uint
     SetTrackMuted = 3,
     SetTrackSolo = 75,
     SplitClipsPreservingLinks = 24,
+    DeleteClip = 34,
     MoveClipWithLinks = 32,
     TrimClip = 25,
     SetProxyEnabled = 70,

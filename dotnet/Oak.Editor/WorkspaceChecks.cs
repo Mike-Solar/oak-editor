@@ -437,6 +437,16 @@ internal sealed partial class Workspace
         await Step("select", clips[0], new(15, 14), () => timeline.SelectedClipCount == 2);
         await Step("extend", clips[1], new(15, 14), () => timeline.SelectedClipCount == 4);
         var position = EditHistory.Position;
+        await Step("delete", clips[1], new(15, 14), () => EditHistory.Position == position + 1);
+        if (timeline.SelectedClipCount != 0 || document.Tracks(seq.Id).Any(t => t.Blocks.Any(b => b.IsClip)))
+            throw new Exception("Delete did not lift the linked selection");
+        await Step("undelete", lanes, new(200, 12), () => EditHistory.Position == position);
+        if (!First(TrackMedia.Video).Blocks.SequenceEqual(originals) ||
+            !First(TrackMedia.Audio).Blocks.SequenceEqual(pair)) throw new Exception("Delete undo failed");
+        UpdateLayout();
+        clips = lanes.Children.OfType<Button>().OrderBy(Canvas.GetTop).ThenBy(Canvas.GetLeft).Take(2).ToArray();
+        await Step("reselect", clips[0], new(15, 14), () => timeline.SelectedClipCount == 2);
+        await Step("reextend", clips[1], new(15, 14), () => timeline.SelectedClipCount == 4);
         await Step("drag", clips[1], new(15, 14), () => timeline.PreviewCount == 4);
         if (EditHistory.Position != position) throw new Exception("Drag changed the model before release");
         await Step("drop", clips[1], new(63, 14), () => EditHistory.Position == position + 1);

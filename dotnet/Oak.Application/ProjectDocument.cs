@@ -125,6 +125,12 @@ public sealed partial class ProjectDocument : IDisposable
     public ClipMove PlanMove(ulong sequence, IEnumerable<ulong> clips) => session.PlanMove(sequence, clips);
     public void Move(ClipMove plan, long delta) => Change(() => plan.Apply(session, delta));
 
+    public ulong[] LinkedSelection(ulong sequence, IEnumerable<ulong> clips) =>
+        session.LinkedSelection(sequence, clips);
+
+    public void DeleteClips(ulong sequence, ulong[] clips) =>
+        Change(() => session.DeleteClips(sequence, clips));
+
     public void Split(ulong sequence, IReadOnlySet<ulong> targets, long frame) =>
         Change(() => session.SplitTargets(sequence, targets, frame));
 

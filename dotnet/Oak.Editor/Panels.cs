@@ -145,6 +145,7 @@ internal sealed partial class Workspace
         timeline.OpenCue += id => Try(() => OpenCaption(id));
         timeline.Inspect += id => Try(() => Inspect(id));
         timeline.CommitTrim += (plan, frame) => Try(() => Change(() => document.Trim(plan, frame)));
+        timeline.DeleteClips += (seq, ids) => Try(() => Change(() => document.DeleteClips(seq, ids)));
         timeline.CommitMove += (plan, delta) => Try(() => Change(() => document.Move(plan, delta)));
         timeline.MoveError += message => status.Text = message;
         timeline.SwitchTrack += (track, control, value) =>

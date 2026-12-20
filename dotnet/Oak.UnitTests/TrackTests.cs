@@ -24,6 +24,24 @@ public class TrackTests
     }
 
     [Fact]
+    public void SelectionIgnoresFrameGridButRejectsLockedOrMissingPartners()
+    {
+        TimelineTrack[] tracks =
+        [
+            new(3, TrackMedia.Video, 0, [Block(10), Block(11, false)], false, false, false),
+            new(4, TrackMedia.Audio, 0, [Block(12) with { Start = new(1, 48000) }], false, false, false),
+            new(5, TrackMedia.Video, 1, [Block(13)], true, false, false),
+            new(6, TrackMedia.Subtitle, 0, [Block(14)], false, false, false)
+        ];
+        Assert.Equal([10UL], EditorSession.ResolveSelection(tracks, [10], _ => []));
+        Assert.Equal([10UL, 12UL], EditorSession.ResolveSelection(tracks, [10, 10],
+            id => id == 10 ? [12] : [10]).Order());
+        Assert.Throws<InvalidOperationException>(() => EditorSession.ResolveSelection(tracks, [], _ => []));
+        foreach (ulong id in new ulong[] { 11, 13, 14, 99 })
+            Assert.Throws<InvalidOperationException>(() => EditorSession.ResolveSelection(tracks, [10], _ => [id]));
+    }
+
+    [Fact]
     public void OnlyUnlockedTargetedMediaClips()
     {
         TimelineTrack[] tracks =

@@ -130,13 +130,29 @@ public sealed unsafe partial class EditorSession
     public ClipMove PlanMove(ulong sequence, IEnumerable<ulong> selected)
     {
         var rate = VideoSequences().Single(s => s.Id == sequence).FrameRate;
+        var tracks = Tracks(sequence);
+        var ids = ResolveSelection(tracks, selected, LinkedBlocks);
+        return new(sequence, rate, ClipMove.Spans(tracks, rate), ids, this, tracks);
+    }
+
+    public ulong[] LinkedSelection(ulong sequence, IEnumerable<ulong> selected) =>
+        ResolveSelection(Tracks(sequence), selected, LinkedBlocks);
+
+    internal static ulong[] ResolveSelection(IReadOnlyList<TimelineTrack> tracks, IEnumerable<ulong> selected,
+        Func<ulong, IReadOnlyList<ulong>> links)
+    {
+        var available = tracks.Where(t => !t.Locked && t.Media != TrackMedia.Subtitle)
+            .SelectMany(t => t.Blocks).Where(b => b.IsClip).Select(b => b.Id).ToHashSet();
         var ids = selected.ToHashSet();
+        if (ids.Count == 0) throw new InvalidOperationException("Empty selection");
         var pending = new Queue<ulong>(ids);
         while (pending.TryDequeue(out var id))
-            foreach (var linked in LinkedBlocks(id))
+        {
+            if (!available.Contains(id)) throw new InvalidOperationException("Missing or locked clip");
+            foreach (var linked in links(id))
                 if (ids.Add(linked)) pending.Enqueue(linked);
-        var tracks = Tracks(sequence);
-        return new(sequence, rate, ClipMove.Spans(tracks, rate), ids, this, tracks);
+        }
+        return ids.ToArray();
     }
 
     internal void CommitMove(ClipMove.Span first, ulong[] others, long delta)
@@ -147,5 +163,30 @@ public sealed unsafe partial class EditorSession
                 a = first.Id, b = first.Track, new_frame = checked(first.Start + delta),
                 ids = (nint)ids, ids_len = (nuint)others.Length
             }, "");
+    }
+}
+
+public sealed partial class EditorSession
+{
+    /// <summary>Lift selected clips and linked partners without moving later clips.</summary>
+    public void DeleteClips(ulong sequence, IEnumerable<ulong> selected)
+    {
+        CommitDelete(LinkedSelection(sequence, selected));
+    }
+
+    internal void CommitDelete(IEnumerable<ulong> ids)
+    {
+        BeginEditGroup("Delete linked clips");
+        try
+        {
+            foreach (ulong id in ids)
+                RunEdit(EditOperation.DeleteClip, new() { a = id }, "");
+        }
+        catch
+        {
+            FinishEditGroup(false);
+            throw;
+        }
+        FinishEditGroup(true);
     }
 }

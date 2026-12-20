@@ -116,6 +116,8 @@ internal static class TrackChecks
         catch (InvalidOperationException) { }
         try { session.PlanMove(seq, ids); throw new Exception("Locked follower moved"); }
         catch (InvalidOperationException) { }
+        try { session.DeleteClips(seq, ids); throw new Exception("Locked follower deleted"); }
+        catch (InvalidOperationException) { }
         EditHistory.Undo();
         var plan = session.PlanMove(seq, ids);
         long position = EditHistory.Position;
@@ -136,6 +138,29 @@ internal static class TrackChecks
                     throw new Exception($"Move drift {delta} at {i}: {v[i]} {a[i]}");
             }
         }
+        try { session.CommitDelete([ids[0], seq]); throw new Exception("Deleted sequence"); }
+        catch (EditException) { }
+        Validate(0);
+        if (EditHistory.Position != position) throw new Exception("Delete rollback history");
+        session.DeleteClips(seq, [ids[0], sounds[0].Id, ids[0]]);
+        if (Track(TrackMedia.Video).Blocks.Single(b => b.IsClip) != initial[1] ||
+            Track(TrackMedia.Audio).Blocks.Single(b => b.IsClip) != sounds[1])
+            throw new Exception("Delete rippled following clips");
+        EditHistory.Undo();
+        Validate(0);
+        session.DeleteClips(seq, ids);
+        void Empty()
+        {
+            if (EditHistory.Position != position + 1 || session.Tracks(seq).Any(t => t.Blocks.Any(b => b.IsClip)))
+                throw new Exception("Group delete history");
+        }
+        Empty();
+        EditHistory.Undo();
+        Validate(0);
+        EditHistory.Redo();
+        Empty();
+        EditHistory.Undo();
+        Validate(0);
         plan.Apply(session, 0);
         if (EditHistory.Position != position) throw new Exception("No-op move history");
         plan.Apply(session, 5);

@@ -15,12 +15,13 @@ internal sealed partial class TimelineView
     private readonly Canvas preview = new() { IsHitTestVisible = false };
     private readonly Dictionary<ulong, Button> clipButtons = [];
     private readonly HashSet<ulong> selectedClips = [];
-    private sealed record Drag(IPointer Pointer, Point Origin, ClipMove Plan, long First, bool Additive, long Anchor, long Tolerance, ClipTrim? Trim);
+    private sealed record Drag(IPointer Pointer, Point Origin, ClipMove? Plan, long First, bool Additive, long Anchor, long Tolerance, ClipTrim? Trim, string? Error);
     private Drag? drag;
     private bool moved;
     private long? previewDelta;
     internal event Action<ulong?>? Inspect;
     internal event Func<ulong, bool>? EditTitle;
+    internal event Action<ulong, ulong[]>? DeleteClips;
     internal event Action<ClipMove, long>? CommitMove;
     internal event Action<ClipTrim, long>? CommitTrim;
     internal event Action<string>? MoveError;
@@ -47,11 +48,11 @@ internal sealed partial class TimelineView
             {
                 if (!d.Additive) seek(d.First);
             }
-            else if (delta == null) MoveError?.Invoke(Labels.Occupied);
+            else if (delta == null) MoveError?.Invoke(d.Error ?? Labels.Occupied);
             else if (delta != 0)
             {
                 if (d.Trim is { } trim) CommitTrim?.Invoke(trim, trim.Original + delta.Value);
-                else CommitMove?.Invoke(d.Plan, delta.Value);
+                else if (d.Plan != null) CommitMove?.Invoke(d.Plan, delta.Value);
             }
         };
         lanes.PointerCaptureLost += (_, e) =>
@@ -79,6 +80,13 @@ internal sealed partial class TimelineView
     private void WireMove(ProjectDocument project, Button button, ulong id, long first)
     {
         clipButtons[id] = button;
+        button.KeyDown += (_, e) =>
+        {
+            if (e.Handled || e.Key != Key.Delete || e.KeyModifiers != KeyModifiers.None ||
+                current is not ulong sequence || drag != null || !selectedClips.Contains(id)) return;
+            e.Handled = true;
+            DeleteClips?.Invoke(sequence, selectedClips.ToArray());
+        };
         bool? Edge(double x) => button.Width < 20 ? null : x < 6 ? true : x >= button.Width - 6 ? false : null;
         button.PointerMoved += (_, e) =>
             button.Cursor = Edge(e.GetPosition(button).X).HasValue ? trimCursor : null;
@@ -97,9 +105,7 @@ internal sealed partial class TimelineView
             var edge = additive ? null : Edge(e.GetPosition(button).X);
             try
             {
-                var trim = edge is bool head ? project.PlanTrim(seq, id, head) : null;
-                var plan = project.PlanMove(seq, [id]);
-                var group = plan.Moving.Select(item => item.Id);
+                var group = project.LinkedSelection(seq, [id]);
                 if (additive && selectedClips.Contains(id))
                 {
                     selectedClips.ExceptWith(group);
@@ -108,18 +114,31 @@ internal sealed partial class TimelineView
                     e.Handled = true;
                     return;
                 }
-                if (trim != null || (!additive && !selectedClips.Contains(id))) selectedClips.Clear();
+                if (edge.HasValue || (!additive && !selectedClips.Contains(id))) selectedClips.Clear();
                 selectedClips.UnionWith(group);
-                if (selectedClips.Count > plan.Moving.Count) plan = project.PlanMove(seq, selectedClips);
                 PaintSelection();
                 e.Handled = true;
                 Inspect?.Invoke(id);
                 button.Focus();
+                // Selection (including deletion) works even for off-grid audio.
+                // Only drag and trim previews require aligned frame boundaries.
+                ClipTrim? trim = null;
+                ClipMove? plan = null;
+                string? errorHint = null;
+                try
+                {
+                    trim = edge is bool head ? project.PlanTrim(seq, id, head) : null;
+                    plan = project.PlanMove(seq, selectedClips);
+                }
+                catch (Exception error) when (error is InvalidOperationException or OverflowException)
+                {
+                    errorHint = edge.HasValue ? Labels.CannotTrim : Labels.CannotMove;
+                }
                 moved = false;
                 previewDelta = null;
                 e.Pointer.Capture(lanes);
                 drag = new(e.Pointer, e.GetPosition(lanes), plan, first, additive, frame,
-                    magnet.IsChecked == true ? (long)(7d * rate.Numerator / (pixelsPerSecond * rate.Denominator)) : 0, trim);
+                    magnet.IsChecked == true ? (long)(7d * rate.Numerator / (pixelsPerSecond * rate.Denominator)) : 0, trim, errorHint);
             }
             catch (Exception error) when (error is InvalidOperationException or OverflowException)
             {
@@ -136,6 +155,7 @@ internal sealed partial class TimelineView
         double dx = point.X - d.Origin.X;
         if (!moved && Math.Abs(dx) < 4) return 0;
         moved = true;
+        if (d.Plan == null) return null;
         double unit = pixelsPerSecond * rate.Denominator / rate.Numerator;
         long requested = (long)Math.Round(dx / unit, MidpointRounding.AwayFromZero);
         long? delta = d.Trim is { } trim

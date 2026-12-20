@@ -44,7 +44,7 @@ int main(int argc, char **argv) {
     org_kde_kwin_fake_input_pointer_motion(input, wl_fixed_from_int(1), 0);
     if (wl_display_roundtrip(display) < 0) return 5;
     const char *steps[] = {"target", "ruler", "cut", "wheel", "vertical", "undo",
-                           "select", "extend", "drag", "drop", "restore",
+                           "select", "extend", "delete", "undelete", "reselect", "reextend", "drag", "drop", "restore",
                            "cancel-drag", "escape", "single", "overlap", "reject",
                            "trim-head", "trim-drop", "trim-undo", "trim-tail", "trim-end", "tail-undo",
                            "effect-drag", "effect-drop", "graph-drag", "graph-drop",
@@ -76,13 +76,16 @@ int main(int argc, char **argv) {
                 usleep(60000);
             }
             org_kde_kwin_fake_input_button(input, BTN_LEFT, WL_POINTER_BUTTON_STATE_RELEASED);
-        } else if (!strcmp(step, "target") || !strcmp(step, "ruler") || !strcmp(step, "select") ||
+        } else if (!strcmp(step, "target") || !strcmp(step, "ruler") || !strcmp(step, "select") || !strcmp(step, "reselect") ||
                    !strcmp(step, "parameter-jump") || !strcmp(step, "wire-cut") || !strcmp(step, "wire-output") || !strcmp(step, "wire-input") ||
-                   !strcmp(step, "extend") || !strcmp(step, "single")) {
-            if (!strcmp(step, "extend") || !strcmp(step, "single")) org_kde_kwin_fake_input_keyboard_key(input, KEY_LEFTCTRL, WL_KEYBOARD_KEY_STATE_PRESSED);
+                   !strcmp(step, "extend") || !strcmp(step, "reextend") || !strcmp(step, "single")) {
+            if (!strcmp(step, "extend") || !strcmp(step, "reextend") || !strcmp(step, "single")) org_kde_kwin_fake_input_keyboard_key(input, KEY_LEFTCTRL, WL_KEYBOARD_KEY_STATE_PRESSED);
             org_kde_kwin_fake_input_button(input, BTN_LEFT, WL_POINTER_BUTTON_STATE_PRESSED);
             org_kde_kwin_fake_input_button(input, BTN_LEFT, WL_POINTER_BUTTON_STATE_RELEASED);
-            if (!strcmp(step, "extend") || !strcmp(step, "single")) org_kde_kwin_fake_input_keyboard_key(input, KEY_LEFTCTRL, WL_KEYBOARD_KEY_STATE_RELEASED);
+            if (!strcmp(step, "extend") || !strcmp(step, "reextend") || !strcmp(step, "single")) org_kde_kwin_fake_input_keyboard_key(input, KEY_LEFTCTRL, WL_KEYBOARD_KEY_STATE_RELEASED);
+        } else if (!strcmp(step, "delete")) {
+            org_kde_kwin_fake_input_keyboard_key(input, KEY_DELETE, WL_KEYBOARD_KEY_STATE_PRESSED);
+            org_kde_kwin_fake_input_keyboard_key(input, KEY_DELETE, WL_KEYBOARD_KEY_STATE_RELEASED);
         } else if (!strcmp(step, "wheel")) {
             org_kde_kwin_fake_input_axis(input, WL_POINTER_AXIS_HORIZONTAL_SCROLL, wl_fixed_from_int(90));
         } else if (!strcmp(step, "vertical")) {
