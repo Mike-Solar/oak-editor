@@ -22,14 +22,25 @@ internal sealed class App : Avalonia.Application
     [STAThread]
     public static int Main(string[] args)
     {
+#if OAK_DESKTOP
+        if (args is ["--smoke", "surface"])
+            return new WindowBackend().Configure(AppBuilder.Configure<SurfaceSmoke>()).StartWithClassicDesktopLifetime(args);
+#endif
         try
         {
+            if (args is ["--sqlite-location"])
+            {
+                if (EditorSession.ConfiguredLibrary(out bool useDefault) is { } path && Path.IsPathFullyQualified(path))
+                    Console.Write((useDefault ? "D" : "C") + Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(path)));
+                return 0;
+            }
             var options = EditorOptions.Parse(args);
             SdrPreview = options.SdrPreview;
             readManifest = options.ReadManifest;
             editExtension = options.AllowEdits;
             args = options.Remaining;
         }
+        catch (IOException) when (args is ["--sqlite-location"]) { return 1; }
         catch (ArgumentException ex) { Console.Error.WriteLine(ex.Message); return 64; }
         var backend = new WindowBackend();
         int result;
@@ -81,6 +92,8 @@ internal sealed class App : Avalonia.Application
         var window = new Workspace { ExtensionManifest = readManifest, AllowEdits = editExtension };
         workspace = window;
         desktop.MainWindow = window;
+        if (desktop.Args is not ["--smoke", _])
+            window.Opened += async (_, _) => await window.RestoreLibrary();
         if (desktop.Args is ["--smoke", var media])
             window.Opened += (_, _) => DispatcherTimer.RunOnce(async () =>
             {
@@ -196,6 +209,7 @@ internal sealed partial class Workspace : Window
         body.Children.Add(Row(ActionButton(Labels.NewProject, () => Begin(EditorSession.Create()), "Ctrl+N"),
             ActionButton(Labels.Open, () => Pick(Operation.Open), "Ctrl+O"),
             ActionButton(Labels.Library, () => Pick(Operation.Library), "Ctrl+L")));
+        if (!EditorSession.OpenFxEnabled) body.Children.Add(launchPlugins = PluginButton());
         body.Children.Add(projects);
         Try(() =>
         {
@@ -376,6 +390,7 @@ internal sealed partial class Workspace : Window
                         Text = "Oak Video Editor\nAvalonia · NativeAOT · Quercus\nGPL-3.0-or-later" } };
                 _ = about.ShowDialog(this);
             }));
+            ExtendMenu(file, edit, sequence, playback);
         }
     }
 
@@ -402,7 +417,12 @@ internal sealed partial class Workspace : Window
         Refresh();
         timer.Start();
         if (ExtensionManifest != null) Try(() => StartExtension(ExtensionManifest));
-        if (EditorSession.OpenFxEnabled)
+        StartPluginTimer();
+    }
+
+    private void StartPluginTimer()
+    {
+        if (EditorSession.OpenFxEnabled && !pluginTimer.IsEnabled)
         {
             pluginTimer.Tick += (_, _) => Try(() =>
             {
@@ -587,7 +607,7 @@ internal sealed partial class Workspace : Window
         }
     }
 
-    private async Task LoadLibrary(string path)
+    private async Task LoadLibrary(string path, bool remember = true)
     {
         status.Text = Labels.Reading;
         using var cancel = new CancellationTokenSource(TimeSpan.FromMinutes(2));
@@ -610,6 +630,12 @@ internal sealed partial class Workspace : Window
                 projects.Children.Add(ActionButton($"{entry.Name}    {entry.Uuid}", () => opening = OpenEntry(result, index)));
             }
             status.Text = result.Projects.Count == 0 ? Labels.Empty : Labels.WorkingCopy;
+            if (remember)
+            {
+                try { RememberLibrary(path); }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+                { status.Text = error.Message; }
+            }
         }
         catch (OperationCanceledException) { status.Text = Labels.Cancelled; }
         finally { copying = null; }
@@ -743,6 +769,11 @@ internal sealed partial class Workspace : Window
     protected override void OnKeyDown(KeyEventArgs e)
     {
         base.OnKeyDown(e);
+        HandleShortcut(this, e);
+    }
+
+    internal void HandleShortcut(object? sender, KeyEventArgs e)
+    {
         if (e.Key == Key.Escape && copying != null)
         {
             copying.Cancel();
@@ -763,7 +794,7 @@ internal sealed partial class Workspace : Window
         }
         if (e.Key == Key.Escape && timeline.CancelDrag()) { e.Handled = true; return; }
         // An empty text undo stack must never fall through to project history.
-        if (e.Key is Key.Z or Key.Y or Key.K or Key.A or Key.E or Key.L && (e.Source is TextBox || FocusManager?.GetFocusedElement() is TextBox))
+        if (e.Key is Key.X or Key.C or Key.V or Key.I or Key.O or Key.M or Key.Z or Key.Y or Key.K or Key.A or Key.E or Key.L && (e.Source is TextBox || FocusManager?.GetFocusedElement() is TextBox))
             return;
         if (camerasVisible && e.Key is >= Key.D1 and <= Key.D9 && e.KeyModifiers is KeyModifiers.None or ctrl &&
             e.Source is not TextBox && FocusManager?.GetFocusedElement() is not TextBox)
@@ -778,6 +809,21 @@ internal sealed partial class Workspace : Window
             case (ctrl, Key.L) when timeline.IsKeyboardFocusWithin: Try(() => EditSelection(ClipAction.ToggleLinks)); break;
             case (ctrl, Key.A) when timeline.IsEffectivelyVisible: timeline.SelectClips(true); break;
             case (ctrl | KeyModifiers.Shift, Key.A) when timeline.IsEffectivelyVisible: timeline.SelectClips(false); break;
+            case (ctrl, Key.D) when timeline.IsKeyboardFocusWithin: Try(() => RunClip(EditOperation.DuplicateClips)); break;
+            case (ctrl | KeyModifiers.Shift, Key.D) when timeline.IsKeyboardFocusWithin: Try(() => RunClip(EditOperation.AddDefaultTransition)); break;
+            case (KeyModifiers.None, Key.OemOpenBrackets) when timeline.IsKeyboardFocusWithin: Try(() => TrimAtPlayhead(true)); break;
+            case (KeyModifiers.None, Key.OemCloseBrackets) when timeline.IsKeyboardFocusWithin: Try(() => TrimAtPlayhead(false)); break;
+            case (KeyModifiers.None, Key.OemBackslash) when timeline.IsKeyboardFocusWithin: Try(timeline.ToggleFit); break;
+            case (KeyModifiers.Shift, Key.Space) when timeline.IsKeyboardFocusWithin: Try(PlayMarked); break;
+            case (KeyModifiers.Alt, Key.Left) when timeline.IsKeyboardFocusWithin: Try(() => Nudge(-1)); break;
+            case (KeyModifiers.Alt, Key.Right) when timeline.IsKeyboardFocusWithin: Try(() => Nudge(1)); break;
+            case (ctrl, Key.C) when timeline.IsKeyboardFocusWithin: Try(() => CopySelection(false)); break;
+            case (ctrl, Key.X) when timeline.IsKeyboardFocusWithin: Try(() => CopySelection(true)); break;
+            case (ctrl, Key.V) when timeline.IsKeyboardFocusWithin: Try(() => PasteSelection(false)); break;
+            case (ctrl | KeyModifiers.Shift, Key.V) when timeline.IsKeyboardFocusWithin: Try(() => PasteSelection(true)); break;
+            case (KeyModifiers.None, Key.I) when timeline.IsKeyboardFocusWithin: Try(() => MarkRange(true)); break;
+            case (KeyModifiers.None, Key.O) when timeline.IsKeyboardFocusWithin: Try(() => MarkRange(false)); break;
+            case (KeyModifiers.None, Key.M) when timeline.IsKeyboardFocusWithin: Try(() => SetMarker(true)); break;
             case (ctrl, Key.K) when split.IsEnabled: Try(SplitTargets); break;
             case (ctrl, Key.M): Pick(Operation.Video); break;
             case (ctrl, Key.I): Pick(Operation.Import); break;

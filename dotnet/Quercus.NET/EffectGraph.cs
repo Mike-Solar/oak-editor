@@ -92,7 +92,7 @@ public sealed unsafe partial class EditorSession
         return Utf8.GetString(bytes, 0, count);
     }
 
-    private static readonly Lazy<IReadOnlyList<EffectType>> videoEffects = new(ReadVideoEffects);
+    private static Lazy<IReadOnlyList<EffectType>> videoEffects = new(ReadVideoEffects);
 
     public static IReadOnlyList<EffectType> VideoEffects() => videoEffects.Value;
 

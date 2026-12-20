@@ -1,0 +1,264 @@
+using System.Globalization;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Input;
+using Oak.Application;
+using Quercus;
+
+internal sealed partial class TimelineView
+{
+    internal void ToggleSnap() => magnet.IsChecked = magnet.IsChecked != true;
+    internal void ResizeTracks(int delta)
+    {
+        if (drag != null) return;
+        RowHeight = Math.Clamp(RowHeight + delta, 54, 198);
+        Load(loaded, snapshot, duration, captions);
+    }
+
+    private (double Scale, double X)? beforeFit;
+    internal void ToggleFit()
+    {
+        if (drag != null || scroll.Viewport.Width <= 0 || X(duration) <= 0) return;
+        if (beforeFit is { } prior)
+        {
+            beforeFit = null;
+            pixelsPerSecond = prior.Scale;
+            Load(loaded, snapshot, duration, captions);
+            scroll.UpdateLayout();
+            scroll.Offset = new(prior.X, scroll.Offset.Y);
+        }
+        else
+        {
+            beforeFit = (pixelsPerSecond, scroll.Offset.X);
+            Zoom(Math.Max(1, scroll.Viewport.Width - 8) / X(duration), 0);
+            scroll.Offset = new(0, scroll.Offset.Y);
+        }
+    }
+
+    internal void SelectAfter()
+    {
+        if (drag != null || loaded == null) return;
+        SelectClips(false);
+        foreach (var clip in snapshot.SelectMany(t => t.Blocks))
+            if (clip.IsClip && FrameTime.Count(clip.Start, rate) >= frame) selectedClips.Add(clip.Id);
+        PaintSelection();
+    }
+}
+
+internal sealed partial class Workspace
+{
+    private static string Local(string zh, string en) =>
+        CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "zh" ? zh : en;
+
+    private Sequence ActiveSequence => selected ?? throw new InvalidOperationException(Labels.Select);
+
+    private void AskValue(string caption, string initial, Action<string> submit)
+    {
+        var input = new TextBox { Text = initial };
+        var apply = new Button { Content = Labels.Apply, IsDefault = true };
+        var cancel = new Button { Content = Labels.Discard, IsCancel = true };
+        var error = new TextBlock { TextWrapping = Avalonia.Media.TextWrapping.Wrap };
+        var dialog = new Window { Title = caption, Width = 380, SizeToContent = SizeToContent.Height,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Content = new StackPanel { Spacing = 8, Margin = new Thickness(12),
+                Children = { input, error, Row(apply, cancel) } } };
+        cancel.Click += (_, _) => dialog.Close();
+        apply.Click += (_, _) =>
+        {
+            try
+            {
+                var value = input.Text?.Trim();
+                ArgumentException.ThrowIfNullOrWhiteSpace(value);
+                submit(value);
+                dialog.Close();
+            }
+            catch (Exception ex) { error.Text = ex.Message; }
+        };
+        dialog.Opened += (_, _) => { input.Focus(); input.SelectAll(); };
+        _ = dialog.ShowDialog(this);
+    }
+
+    private void CopySelection(bool cut)
+    {
+        var seq = ActiveSequence;
+        var ids = timeline.Selection();
+        if (ids.Length == 0) return;
+        document.CopyTimeline(seq.Id, ids);
+        if (cut) Change(() => document.DeleteClips(seq.Id, ids));
+    }
+
+    private void PasteSelection(bool insert) =>
+        Change(() => document.PasteTimeline(ActiveSequence.Id, sequenceViewer.Position, insert));
+
+    private void RunClip(EditOperation operation, string name = "", double speed = 1)
+    {
+        var ids = timeline.Selection();
+        if (ids.Length == 0) throw new InvalidOperationException(Labels.Select);
+        Change(() => document.ClipCommand(ActiveSequence.Id, ids, operation, name, speed));
+    }
+
+    private void MarkRange(bool? markIn)
+    {
+        var seq = ActiveSequence;
+        var old = document.WorkArea(seq.Id);
+        long start = old == null ? 0 : FrameTime.Count(old.Value.Start, seq.FrameRate);
+        long end = FrameTime.Count(old?.End ?? document.Length(seq.Id), seq.FrameRate);
+        long position = sequenceViewer.Position;
+        if (markIn == true) { start = position; if (end <= start) end = checked(start + 1); }
+        if (markIn == false) { end = checked(position + 1); if (start >= end) start = 0; }
+        Change(() => document.WorkArea(seq.Id, SequenceTime(seq, start), SequenceTime(seq, end), markIn != null));
+    }
+
+    private void UseRange(bool first, bool delete)
+    {
+        var seq = ActiveSequence;
+        var area = document.WorkArea(seq.Id) ?? throw new InvalidOperationException(Local("请先设置入出点", "Mark a range first"));
+        long start = FrameTime.Count(area.Start, seq.FrameRate);
+        long end = FrameTime.Count(area.End, seq.FrameRate);
+        if (delete) Change(() => document.DeleteRange(seq.Id, start, end, ripple: !first));
+        else sequenceViewer.Seek(first ? start : Math.Max(0, end - 1));
+    }
+
+    private void PlayMarked()
+    {
+        var seq = ActiveSequence;
+        var range = document.WorkArea(seq.Id) ?? throw new InvalidOperationException(Local("请先设置入出点", "Mark a range first"));
+        sequenceViewer.PlayRange(FrameTime.Count(range.Start, seq.FrameRate), FrameTime.Count(range.End, seq.FrameRate));
+    }
+
+    private void ResetMark(bool first)
+    {
+        var seq = ActiveSequence;
+        if (document.WorkArea(seq.Id) is not { } range) return;
+        Change(() => document.WorkArea(seq.Id, first ? new Rational(0, 1) : range.Start,
+            first ? range.End : document.Length(seq.Id), true));
+    }
+
+    private void SetMarker(bool add)
+    {
+        var seq = ActiveSequence;
+        var time = SequenceTime(seq, sequenceViewer.Position);
+        void Save(string? name) => Change(() => document.Marker(seq.Id, time, name));
+        if (add) AskValue(Local("添加标记", "Add marker"), "", Save);
+        else Save(null);
+    }
+
+    private void TrimAtPlayhead(bool head)
+    {
+        var ids = timeline.Selection();
+        if (ids.Length == 0) throw new InvalidOperationException(Labels.Select);
+        var plan = document.PlanTrim(ActiveSequence.Id, ids[0], head);
+        if (ids.Except(plan.Moving.Select(b => b.Id)).Any())
+            throw new InvalidOperationException(Local("请选择一个片段或一组关联片段", "Select one clip or a linked group"));
+        long frame = sequenceViewer.Position;
+        if (frame != plan.Original) Change(() => document.Trim(plan, frame));
+    }
+
+    private void Nudge(long frames)
+    {
+        var ids = timeline.Selection();
+        if (ids.Length == 0) return;
+        var plan = document.PlanMove(ActiveSequence.Id, ids);
+        if (plan.Preview(frames, sequenceViewer.Position, 0) == frames)
+            Change(() => document.Move(plan, frames));
+    }
+
+    private void JumpCut(bool forward)
+    {
+        var seq = ActiveSequence;
+        var position = sequenceViewer.Position;
+        var cuts = document.Tracks(seq.Id).SelectMany(t => t.Blocks)
+            .Where(b => b.IsClip).SelectMany(b => new[] { b.Start, b.End })
+            .Select(t => FrameTime.Count(t, seq.FrameRate));
+        sequenceViewer.Seek(forward ? cuts.Where(t => t > position).DefaultIfEmpty(position).Min()
+            : cuts.Where(t => t < position).DefaultIfEmpty(0).Max());
+    }
+
+    private void ExtendMenu(MenuItem file, MenuItem edit, MenuItem sequence, MenuItem playback)
+    {
+        MenuItem Find(string header) => menu.Items.OfType<MenuItem>().Single(m => Equals(m.Header, header));
+        void Add(MenuItem group, string zh, string en, Action action, string? shortcut = null) =>
+            group.Items.Add(Item(Local(zh, en), action, shortcut));
+        string folder = Local("新建文件夹", "New folder");
+        file.Items.Insert(0, Item(folder, () => AskValue(folder, "", value => Change(() => document.NewFolder(value)))));
+        edit.Items.Add(new Separator());
+        Add(edit, "剪切", "Cut", () => CopySelection(true), "Ctrl+X");
+        Add(edit, "复制", "Copy", () => CopySelection(false), "Ctrl+C");
+        Add(edit, "粘贴", "Paste", () => PasteSelection(false), "Ctrl+V");
+        Add(edit, "插入粘贴", "Paste insert", () => PasteSelection(true), "Ctrl+Shift+V");
+        Add(edit, "创建副本", "Duplicate", () => RunClip(EditOperation.DuplicateClips), "Ctrl+D");
+        Add(edit, "重命名", "Rename", () => AskValue(Local("重命名", "Rename"), "", s => RunClip(EditOperation.RenameBlocks, s)));
+        Add(edit, "选择播放头后的片段", "Select after playhead", timeline.SelectAfter);
+        Add(edit, "在播放头处切割", "Split at playhead", SplitTargets, "Ctrl+K");
+        Add(edit, "速度", "Speed", () => AskValue(Local("速度倍数", "Speed multiplier"), "1",
+            s => RunClip(EditOperation.SetClipsSpeed, speed: double.Parse(s, NumberStyles.Float, CultureInfo.CurrentCulture))));
+        Add(edit, "默认转场", "Default transition", () => RunClip(EditOperation.AddDefaultTransition), "Ctrl+Shift+D");
+        Add(edit, "左移一帧", "Nudge left", () => Nudge(-1), "Alt+Left");
+        Add(edit, "右移一帧", "Nudge right", () => Nudge(1), "Alt+Right");
+        Add(edit, "嵌套", "Nest", () => RunClip(EditOperation.NestClips));
+        edit.Items.Add(new Separator());
+        Add(edit, "将片段起点修剪到播放头", "Trim in to playhead", () => TrimAtPlayhead(true), "OemOpenBrackets");
+        Add(edit, "将片段终点修剪到播放头", "Trim out to playhead", () => TrimAtPlayhead(false), "OemCloseBrackets");
+        Add(edit, "设置入点", "Mark in", () => MarkRange(true), "I");
+        Add(edit, "设置出点", "Mark out", () => MarkRange(false), "O");
+        Add(edit, "重置入点", "Reset in", () => ResetMark(true));
+        Add(edit, "重置出点", "Reset out", () => ResetMark(false));
+        Add(edit, "清除入出点", "Clear in and out", () => MarkRange(null));
+        Add(edit, "删除入出点之间的内容", "Lift range", () => UseRange(true, true));
+        Add(edit, "波纹删除入出点之间的内容", "Extract range", () => UseRange(false, true));
+        Add(edit, "添加标记", "Add marker", () => SetMarker(true), "M");
+        Add(playback, "播放入点至出点", "Play in to out", PlayMarked, "Shift+Space");
+        var loop = Item(Local("循环播放", "Loop playback"), () => sequenceViewer.LoopPlayback = !sequenceViewer.LoopPlayback);
+        loop.ToggleType = MenuItemToggleType.CheckBox;
+        loop.IsChecked = sequenceViewer.LoopPlayback;
+        playback.Items.Add(loop);
+        Add(playback, "上一个剪辑点", "Previous cut", () => JumpCut(false));
+        Add(playback, "下一个剪辑点", "Next cut", () => JumpCut(true));
+        Add(playback, "转到入点", "Go to in", () => UseRange(true, false));
+        Add(playback, "转到出点", "Go to out", () => UseRange(false, false));
+        Add(sequence, "删除标记", "Remove marker", () => SetMarker(false));
+        Add(sequence, "移除目标空轨", "Remove empty target track", () =>
+        {
+            if (timeline.Targets.Count != 1) throw new InvalidOperationException(Local("请选择一条目标轨", "Target one track"));
+            Change(() => document.RemoveEmptyTrack(ActiveSequence.Id, timeline.Targets.Single()));
+        });
+        Add(sequence, "多机位设置", "Multicam setup", () => left.Select(2));
+        Add(sequence, "字幕属性", "Subtitle properties", () => right.Select(2));
+        void Audio(string zh, string en, Action<AudioChain> run) => Add(sequence, zh, en, () =>
+        {
+            var chain = audioChain ?? throw new InvalidOperationException(Local("请先选择音频片段", "Select an audio clip"));
+            Change(() => run(chain));
+        });
+        foreach (int gain in new[] { 50, 100, 200 })
+            Audio($"增益 {gain}%", $"Gain {gain}%", chain => document.SetClipGain(chain, gain / 100d));
+        Audio("左声道", "Pan left", chain => document.SetClipPan(chain, -1));
+        Audio("居中", "Pan center", chain => document.SetClipPan(chain, 0));
+        Audio("右声道", "Pan right", chain => document.SetClipPan(chain, 1));
+        Audio("淡入 0.5 秒", "Fade in 0.5 s", chain => document.SetClipFades(chain, new(1, 2), chain.FadeOut));
+        Audio("淡出 0.5 秒", "Fade out 0.5 s", chain => document.SetClipFades(chain, chain.FadeIn, new(1, 2)));
+        Audio("添加音量效果", "Add volume", chain => document.AppendAudio(chain, "org.olivevideoeditor.Olive.volume"));
+        Audio("添加声像效果", "Add pan", chain => document.AppendAudio(chain, "org.olivevideoeditor.Olive.pan"));
+        Add(sequence, "音频属性", "Audio properties", () => right.Select(0));
+        var windows = Find(Labels.WindowMenu);
+        windows.Items.Add(Item(Labels.Timeline, () => center.Select(0)));
+        Add(windows, "重置默认布局", "Reset default layout", left.ResetGroups);
+        var view = Find(Labels.ViewMenu);
+        Add(view, "全屏序列查看器", "Full screen viewer", () =>
+        {
+            var viewer = center.FloatPanel(0);
+            viewer.WindowState = WindowState.FullScreen;
+            if (viewer.Tag == null)
+            {
+                viewer.Tag = true;
+                viewer.KeyDown += (_, key) =>
+                {
+                    if (key.Key == Key.Escape) { key.Handled = true; viewer.Close(); }
+                };
+            }
+        });
+        Add(view, "显示完整时间轴", "Toggle show all", timeline.ToggleFit, "OemBackslash");
+        Add(view, "增大轨道高度", "Increase track height", () => timeline.ResizeTracks(18));
+        Add(view, "减小轨道高度", "Decrease track height", () => timeline.ResizeTracks(-18));
+        Find(Labels.ToolsMenu).Items.Add(Item(Labels.Snap, timeline.ToggleSnap));
+    }
+}

@@ -60,8 +60,43 @@ internal static class TrackChecks
         catch (IOException) { }
     }
 
+    private static void SequenceMarks()
+    {
+        byte[] saved;
+        using (var editor = EditorSession.Create())
+        {
+            var a = editor.CreateSequence("Same", 64, 32, new(30, 1));
+            editor.Marker(a, new(1, 30), "A & B");
+            editor.WorkArea(a, new(1, 30), new(10, 30), true);
+            var b = editor.CreateSequence("Same", 128, 64, new(30, 1));
+            if (editor.Markers(b).Count != 0 || editor.WorkArea(b) != null) throw new Exception("Leaked sequence marks");
+            editor.Marker(b, new(2, 30), "B 🎬");
+            if (editor.Markers(a).Single().Label != "A & B") throw new Exception("Lost first sequence");
+            EditHistory.Undo();
+            if (editor.Markers(b).Count != 0 || editor.Markers(a).Count != 1) throw new Exception("Undo wrong sequence");
+            EditHistory.Redo();
+            editor.WorkArea(b, new(2, 30), new(20, 30), true);
+            saved = editor.CaptureOve();
+        }
+        using var loaded = EditorSession.RestoreOve(saved);
+        foreach (var seq in loaded.VideoSequences())
+        {
+            int start = seq.Width == 64 ? 1 : 2;
+            var mark = loaded.Markers(seq.Id).Single();
+            var area = loaded.WorkArea(seq.Id) ?? throw new Exception("Lost range");
+            if (mark.Label != (start == 1 ? "A & B" : "B 🎬") ||
+                Oak.Application.FrameTime.Count(mark.Time, seq.FrameRate) != start ||
+                Oak.Application.FrameTime.Count(area.Start, seq.FrameRate) != start ||
+                Oak.Application.FrameTime.Count(area.End, seq.FrameRate) != start * 10)
+                throw new Exception("Sequence state mismatch");
+        }
+        if (loaded.VideoSequences().Count != 2) throw new Exception("Missing sequence");
+        Console.WriteLine("SEQUENCE_MARKS_OK");
+    }
+
     public static void Run(string path)
     {
+        SequenceMarks();
         using var session = EditorSession.Create();
         Peaks(path);
         var source = session.Import(path);
@@ -89,6 +124,58 @@ internal static class TrackChecks
         session.PlaceLinked(source, 0, 29);
         ulong audio = Track(TrackMedia.Audio).Id, video = Track(TrackMedia.Video).Id;
         var targets = new HashSet<ulong> { audio, video };
+        void CheckSignal(string step) { if (session.MixAsync(seq, 0, 4800).Result.Max() < .01) throw new Exception(step + " silent"); }
+        CheckSignal("before");
+        var originalClip = Track(TrackMedia.Video).Blocks.Single().Id;
+        ulong copiedAudio = Track(TrackMedia.Audio).Blocks.Single().Id;
+        session.SetClipPan(session.AudioEffects(seq, copiedAudio), -.5);
+        session.ClipCommand(seq, [originalClip], EditOperation.RenameBlocks, "Clipboard 🎞");
+        session.CopyTimeline(seq, [originalClip]);
+        foreach (bool insert in new[] { false, true })
+        {
+            session.PasteTimeline(seq, 30, insert);
+            if (Track(TrackMedia.Video).Blocks.Count != 2 || Track(TrackMedia.Audio).Blocks.Count != 2)
+                throw new Exception("Linked paste lost media");
+            var pastedAudio = Track(TrackMedia.Audio).Blocks.Single(b => b.Id != copiedAudio);
+            var pastedVideo = Track(TrackMedia.Video).Blocks.Single(b => b.Id != originalClip);
+            if (session.AudioEffects(seq, pastedAudio.Id).Pan != -.5 || pastedVideo.Name != "Clipboard 🎞" ||
+                !session.LinkedBlocks(pastedVideo.Id).Contains(pastedAudio.Id))
+                throw new Exception($"Clipboard did not restore audio, label and links {pastedVideo.Name}");
+            EditHistory.Undo();
+            if (Track(TrackMedia.Video).Blocks.Count != 1 || Track(TrackMedia.Audio).Blocks.Count != 1)
+                throw new Exception("Paste undo");
+            CheckSignal("paste " + insert);
+        }
+        EditHistory.Undo();
+        EditHistory.Undo();
+        session.WorkArea(seq, new(0, 1), new(1, 2), true);
+        if (session.WorkArea(seq) is not { } area || Oak.Application.FrameTime.Count(area.End, new(30, 1)) != 15)
+            throw new Exception("Work area");
+        EditHistory.Undo();
+        if (session.WorkArea(seq) != null) throw new Exception("Work area undo");
+        session.Marker(seq, new(0, 1), "Start");
+        if (session.Markers(seq) is not [{ Label: "Start" }]) throw new Exception("Missing marker");
+        session.Marker(seq, new(0, 1), null);
+        if (session.Markers(seq).Count != 0) throw new Exception("Marker not removed");
+        CheckSignal("marker");
+        var originalAudio = Track(TrackMedia.Audio).Blocks.Single().Id;
+        foreach (bool ripple in new[] { false, true })
+        {
+            session.DeleteRange(seq, 0, 29, ripple);
+            for (int cycle = 0; cycle < 2; cycle++)
+            {
+                if (cycle > 0) EditHistory.Redo();
+                if (Track(TrackMedia.Video).Blocks.Count != 0 || Track(TrackMedia.Audio).Blocks.Count != 0)
+                    throw new Exception("Delete work area");
+                EditHistory.Undo();
+                CheckSignal("work area undo");
+                if (Track(TrackMedia.Video).Blocks.Single().FootageId != source ||
+                    Track(TrackMedia.Audio).Blocks.Single().FootageId != source ||
+                    !session.LinkedBlocks(originalClip).Contains(originalAudio) ||
+                    !session.LinkedBlocks(originalAudio).Contains(originalClip))
+                    throw new Exception("Source or link lost on work area undo");
+            }
+        }
         session.SetTrack(audio, TrackSwitch.Muted, true);
         if (!Track(TrackMedia.Audio).Muted || session.MixAsync(seq, 0, 4800).Result.Any(x => x != 0))
             throw new Exception("Muted audio leaked");
@@ -171,7 +258,22 @@ internal static class TrackChecks
         var sounds = Track(TrackMedia.Audio).Blocks.ToArray();
         var ids = initial.Select(b => b.Id).ToArray();
         var prior = session.PlanMove(seq, ids);
-        session.AddTrack(TrackMedia.Video);
+        ulong destination = session.AddTrack(TrackMedia.Video);
+        var vertical = session.PlanMove(seq, [ids[0]]);
+        var transfer = new ClipMove.Transfer(ids[0], destination);
+        if (vertical.Preview(0, 0, 0, transfer) != 0 ||
+            vertical.Preview(0, 0, 0, new(ids[0], audio)) != null)
+            throw new Exception("Track type validation");
+        vertical.Apply(session, 0, transfer);
+        if (session.Tracks(seq).Single(t => t.Id == destination).Blocks.Single().Id != ids[0] ||
+            session.LinkedBlocks(ids[0]).Single() != sounds[0].Id || !Track(TrackMedia.Audio).Blocks.SequenceEqual(sounds))
+            throw new Exception("Transfer lost A/V links or moved sound");
+        EditHistory.Undo();
+        CheckPair(2);
+        session.SetTrack(destination, TrackSwitch.Locked, true);
+        if (session.PlanMove(seq, [ids[0]]).Preview(0, 0, 0, transfer) != null)
+            throw new Exception("Locked destination");
+        EditHistory.Undo();
         try { prior.Apply(session, 5); throw new Exception("Added empty track ignored"); }
         catch (InvalidOperationException) { }
         EditHistory.Undo();

@@ -40,6 +40,11 @@ internal sealed partial class Viewer
     private sealed class DesktopPlane(Viewer owner) : Control
     {
         private WriteableBitmap? bitmap;
+        internal int Sample()
+        {
+            using var data = bitmap!.Lock();
+            return Marshal.ReadInt32(data.Address) & 0xffffff;
+        }
         private Picture? current;
         private float[]? scratch;
         private readonly int[] packed = new int[W * H];

@@ -14,7 +14,21 @@ internal sealed class Panels : DockPanel
     private readonly StackPanel strip = new() { Orientation = Orientation.Horizontal, Spacing = 1 };
     private readonly Grid host = new();
     private readonly ScrollViewer scroll;
-    private int index = -1;
+    private sealed class Tab(Panels home, int id, Button button, Control content)
+    {
+        internal readonly Panels Home = home;
+        internal readonly int Id = id;
+        internal readonly Button Button = button;
+        internal readonly Control Content = content;
+        internal Panels Group = home;
+        internal Window? Floating;
+    }
+
+    private readonly List<Tab> original = [], items = [];
+    private Tab? active;
+    private Workspace owner = null!;
+    private Panels[] targets = [];
+    private Action notify = () => { };
 
     public Panels(params (string Title, Control Panel)[] tabs)
     {
@@ -23,7 +37,7 @@ internal sealed class Panels : DockPanel
         scroll = new ScrollViewer
         {
             Content = strip, HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden,
-            VerticalScrollBarVisibility = ScrollBarVisibility.Disabled
+            VerticalScrollBarVisibility = ScrollBarVisibility.Disabled, MinHeight = 28
         };
         scroll.AddHandler(PointerWheelChangedEvent, ScrollTabs, Avalonia.Interactivity.RoutingStrategies.Tunnel);
         SetDock(scroll, Dock.Top);
@@ -31,43 +45,174 @@ internal sealed class Panels : DockPanel
         Children.Add(host);
         foreach (var (title, panel) in tabs)
         {
-            int i = host.Children.Count;
             var button = new Button
             {
                 Content = title, Foreground = Brushes.White, CornerRadius = new(0),
                 Padding = new Thickness(9, 4), FontSize = 12, BorderThickness = new(0)
             };
             AutomationProperties.SetName(button, title);
-            ToolTip.SetTip(button, title);
-            button.Click += (_, _) => Select(i);
+            ToolTip.SetTip(button, title + " · " + Labels.DockHint);
+            var tab = new Tab(this, original.Count, button, panel);
+            original.Add(tab);
+            items.Add(tab);
+            button.Click += (_, _) => tab.Group.Activate(tab);
             button.KeyDown += (_, e) =>
             {
                 if (e.Key is not (Key.Right or Key.Left)) return;
-                Select((i + (e.Key == Key.Right ? 1 : -1) + tabs.Length) % tabs.Length);
-                strip.Children[index].Focus();
+                var group = tab.Group;
+                int n = group.items.Count;
+                var next = group.items[(group.items.IndexOf(tab) + (e.Key == Key.Right ? 1 : -1) + n) % n];
+                group.Activate(next);
+                next.Button.Focus();
                 e.Handled = true;
             };
             strip.Children.Add(button);
             host.Children.Add(panel);
+            WireTab(tab);
         }
         Select(0);
     }
 
-    internal event Action<int>? Changed;
-    internal int SelectedIndex => index;
+    internal void Configure(Workspace window, Panels[] groups, Action changed)
+    {
+        owner = window;
+        targets = groups;
+        notify = changed;
+    }
 
+    internal int SelectedIndex => original.FindIndex(tab => tab.Group.active == tab);
     internal void Select(int i)
     {
-        if (index == i) return;
-        if (index >= 0 && host.Children[index] is Viewer viewer) viewer.Pause();
-        index = i;
-        for (int j = 0; j < host.Children.Count; j++)
+        var tab = original[i];
+        if (tab.Floating is { } floating) floating.Activate();
+        else tab.Group.Activate(tab);
+    }
+
+    private void Activate(Tab? tab)
+    {
+        if (active != tab && active?.Content is Viewer viewer) viewer.Pause();
+        active = tab;
+        foreach (var item in items)
         {
-            host.Children[j].IsVisible = j == i;
-            ((Button)strip.Children[j]).Background = j == i ? Accent : Surface;
+            item.Content.IsVisible = item == tab;
+            item.Button.Background = item == tab ? Accent : Surface;
         }
-        strip.Children[i].BringIntoView();
-        Changed?.Invoke(i);
+        tab?.Button.BringIntoView();
+        notify();
+    }
+
+    private void WireTab(Tab tab)
+    {
+        var button = tab.Button;
+        Point? start = null;
+        button.AddHandler(PointerPressedEvent, (_, e) =>
+        {
+            if (!e.GetCurrentPoint(button).Properties.IsLeftButtonPressed) return;
+            if (e.ClickCount == 2)
+            {
+                e.Handled = true;
+                if (tab.Floating != null) tab.Floating.Close();
+                else Float(tab);
+                return;
+            }
+            start = e.GetPosition(owner);
+        }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
+        button.AddHandler(PointerReleasedEvent, (_, e) =>
+        {
+            var origin = start;
+            start = null;
+            if (origin == null || e.InitialPressMouseButton != MouseButton.Left) return;
+            var point = e.GetPosition(owner);
+            if (((Vector)(point - origin.Value)).Length < 8) return;
+            foreach (var target in targets)
+            {
+                Point local = e.GetPosition(target.scroll);
+                if (!new Rect(target.scroll.Bounds.Size).Contains(local)) continue;
+                int at = target.items.Count(t => t.Button.Bounds.Center.X < local.X + target.scroll.Offset.X);
+                Move(tab, target, at);
+                return;
+            }
+            Float(tab);
+        }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
+        var detach = new MenuItem { Header = Labels.FloatPanel };
+        detach.Click += (_, _) => Float(tab);
+        var home = new MenuItem { Header = Labels.DockHome };
+        home.Click += (_, _) => Move(tab, tab.Home, tab.Id);
+        button.ContextMenu = new ContextMenu { Items = { detach, home } };
+    }
+
+    internal void ResetGroups()
+    {
+        foreach (var group in targets)
+            foreach (var tab in group.original)
+                tab.Floating?.Close();
+        foreach (var group in targets)
+            foreach (var tab in group.original)
+                Move(tab, group, group.items.Count);
+        foreach (var group in targets)
+        {
+            group.Select(0);
+            group.scroll.Offset = default;
+        }
+    }
+
+    internal void MovePanel(int id, Panels target, int position) => Move(original[id], target, position);
+    internal Window FloatPanel(int id) => Float(original[id]);
+
+    private void Move(Tab tab, Panels target, int at)
+    {
+        var source = tab.Group;
+        int previous = source.items.IndexOf(tab);
+        if (source == target && previous < at) at--;
+        source.items.Remove(tab);
+        source.strip.Children.Remove(tab.Button);
+        source.host.Children.Remove(tab.Content);
+        if (source.active == tab) source.active = null;
+        tab.Group = target;
+        at = Math.Clamp(at, 0, target.items.Count);
+        target.items.Insert(at, tab);
+        target.strip.Children.Insert(at, tab.Button);
+        target.host.Children.Insert(at, tab.Content);
+        if (source != target) source.Activate(source.active ?? source.items.FirstOrDefault());
+        target.Activate(tab);
+    }
+
+    private Window Float(Tab tab)
+    {
+        if (tab.Floating is { } existing) { existing.Activate(); return existing; }
+        var window = new Window
+        {
+            Title = (string)tab.Button.Content!, Width = 780, Height = 490, MinWidth = 240, MinHeight = 160,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner, Background = Surface
+        };
+        var source = tab.Group;
+        int previous = source.items.IndexOf(tab);
+        source.items.Remove(tab);
+        source.strip.Children.Remove(tab.Button);
+        source.host.Children.Remove(tab.Content);
+        if (source.active == tab) source.active = null;
+        tab.Floating = window;
+        tab.Content.IsVisible = true;
+        window.Content = tab.Content;
+        var enabled = window.Bind(IsEnabledProperty, owner.PanelAvailability);
+        window.KeyDown += owner.HandleShortcut;
+        void Restore()
+        {
+            if (tab.Floating != window) return;
+            enabled.Dispose();
+            window.Content = null;
+            tab.Floating = null;
+            int at = Math.Min(previous, source.items.Count);
+            source.items.Insert(at, tab);
+            source.strip.Children.Insert(at, tab.Button);
+            source.host.Children.Insert(at, tab.Content);
+            source.Activate(tab);
+        }
+        window.Closed += (_, _) => Restore();
+        try { window.Show(owner); }
+        catch { Restore(); throw; }
+        source.Activate(source.active ?? source.items.FirstOrDefault());
+        return window;
     }
 
     private void ScrollTabs(object? sender, PointerWheelEventArgs e)
@@ -84,7 +229,8 @@ internal sealed partial class Workspace
 {
     private readonly StackPanel history = new() { Spacing = 2 };
     private readonly Grid shellBody = new();
-    private Panels left = null!;
+    internal IObservable<bool> PanelAvailability => shellBody.GetObservable(IsEnabledProperty);
+    private Panels left = null!, center = null!;
     private readonly OutputMeter meter = new();
     private TimelineView timeline = null!;
 
@@ -110,15 +256,8 @@ internal sealed partial class Workspace
         var historyPanel = new StackPanel { Spacing = 8, Children = { Row(undo, redo), history } };
         var cameraPanel = BuildCameras();
         left = new Panels((Labels.Source, sourceViewer), (Labels.Project, BuildBrowser()), (Labels.Cameras, cameraPanel), (Labels.Effects, ListPanel(EffectLibrary())));
-        left.Changed += index =>
-        {
-            RefreshPosters();
-            camerasVisible = index == 2;
-            ResetCameras();
-            if (camerasVisible) ScheduleCameras();
-        };
         transport.LevelsChanged += meter.Set;
-        var center = new Panels((Labels.Timeline, sequenceViewer));
+        center = new Panels((Labels.Timeline, sequenceViewer));
         var monitors = new DockPanel();
         DockPanel.SetDock(meter, Dock.Right);
         monitors.Children.Add(meter);
@@ -142,7 +281,7 @@ internal sealed partial class Workspace
         timeline.Inspect += id => Try(() => Inspect(id));
         timeline.CommitTrim += (plan, frame) => Try(() => Change(() => document.Trim(plan, frame)));
         timeline.DeleteClips += (seq, ids) => Try(() => Change(() => document.DeleteClips(seq, ids)));
-        timeline.CommitMove += (plan, delta) => Try(() => Change(() => document.Move(plan, delta)));
+        timeline.CommitMove += (plan, delta, transfer) => Try(() => Change(() => document.Move(plan, delta, transfer)));
         timeline.MoveError += message => status.Text = message;
         timeline.SwitchTrack += (track, control, value) =>
             Try(() => Change(() => document.SetTrack(track, control, value)));
@@ -157,6 +296,15 @@ internal sealed partial class Workspace
         graphScroll = ListPanel(graphTransform);
         graphTransform.Child = nodeCanvas;
         lower = new Panels((Labels.Tracks, timeline), (Labels.Nodes, GraphPanel()));
+        Panels[] groups = [left, center, right, lower];
+        foreach (var group in groups) group.Configure(this, groups, () =>
+        {
+            RefreshPosters();
+            if (camerasVisible == cameraPanel.IsEffectivelyVisible) return;
+            camerasVisible = cameraPanel.IsEffectivelyVisible;
+            ResetCameras();
+            if (camerasVisible) ScheduleCameras();
+        });
         Grid.SetRow(lower, 1);
         shellBody.Children.Clear();
         shellBody.RowDefinitions = new("53*,47*");

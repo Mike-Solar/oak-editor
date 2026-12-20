@@ -36,6 +36,23 @@ public enum EditOperation : uint
     SetTrackSolo = 75,
     SplitClipsPreservingLinks = 24,
     DeleteClip = 34,
+    CopyClips = 46,
+    PasteClips = 47,
+    PasteClipsInsert = 52,
+    DuplicateClips = 51,
+    SetClipsSpeed = 49,
+    RenameBlocks = 50,
+    NestClips = 53,
+    MarkerRemove = 39,
+    WorkareaSetUndoable = 41,
+    RemoveTrack = 1,
+    AddDefaultTransition = 21,
+    DeleteArea = 36,
+    RippleDeleteClip = 35,
+    RippleTrimClip = 26,
+    SlipClip = 29,
+    SlideClip = 28,
+    RollEdit = 27,
     SetBlocksEnabled = 48,
     SetClipsLinked = 33,
     MoveClipWithLinks = 32,
@@ -329,6 +346,25 @@ internal unsafe struct ProxyParams
     internal int @include_audio;
     internal fixed byte @extension[32];
     internal fixed byte @preset[32];
+}
+
+[StructLayout(LayoutKind.Sequential)]
+internal unsafe struct EditorMarkerRaw
+{
+    internal TimeRange @time;
+    internal int @color;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+internal unsafe struct QuercusClipboardClip
+{
+    internal ulong @footage;
+    internal int @kind;
+    internal nuint @track_index;
+    internal long @media_in_ts;
+    internal long @start_ts;
+    internal long @length_ts;
+    internal double @speed;
 }
 
 [StructLayout(LayoutKind.Sequential)]
@@ -633,6 +669,10 @@ internal static unsafe partial class Native
     internal static partial nint project_load_from_bytes(byte* bytes, nuint len, int* version_info, int* @error);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_editor_from_project_handle")]
     internal static partial nint editor_from_project_handle(nint project);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_editor_workarea")]
+    internal static partial byte editor_workarea(SessionHandle session, TimeRange* @out);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_editor_marker_at")]
+    internal static partial byte editor_marker_at(SessionHandle session, int index, EditorMarkerRaw* @out);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_editor_marker_count")]
     internal static partial int editor_marker_count(SessionHandle session);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_editor_marker_name_at")]
@@ -791,6 +831,12 @@ internal static unsafe partial class Native
     internal static partial int render_frame_f32(ProjectHandle project, ulong viewer, Rational time, int width, int height, float* dst, nuint dst_capacity);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_render_preview_f32")]
     internal static partial int render_preview_f32(ProjectHandle project, ulong viewer, ulong track, Rational time, int width, int height, byte force_pq, float* dst, nuint dst_capacity);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_core_config_load")]
+    internal static partial byte core_config_load();
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_core_config_get")]
+    internal static partial int core_config_get(byte* group, nuint group_len, byte* key, nuint key_len, byte* buf, nuint buf_len);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_core_file_get_configuration_location")]
+    internal static partial int core_file_get_configuration_location(byte* buf, nuint buf_len);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_core_color_set_pipeline_settings")]
     internal static partial byte core_color_set_pipeline_settings(byte* working, nuint working_len, byte* gamut, nuint gamut_len, byte* transfer, nuint transfer_len);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_core_color_get_working_space")]

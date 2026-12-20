@@ -32,7 +32,7 @@ editor_params_value_element_at editor_params_value_at editor_params_value_text_a
 editor_params_property_at editor_params_property_key_at editor_params_property_text_at
 editor_new editor_open editor_save editor_release editor_project
 editor_save_to_bytes project_load_from_bytes editor_from_project_handle
-editor_marker_count editor_marker_name_at project_filename project_modified
+editor_workarea editor_marker_at editor_marker_count editor_marker_name_at project_filename project_modified
 editor_current_sequence editor_set_current_sequence
 editor_captions_v1 editor_replace_captions_v1
 editor_preview_subtitles_v1 editor_serialize_subtitles_v1 editor_text_has_caption_design
@@ -49,7 +49,7 @@ track_block_count track_block_at block_in block_out block_footage node_kind
 track_locked track_muted track_solo block_link_count block_link_at
 sequence_frame_rate sequence_geometry sequence_interlaced footage_filename editor_edit editor_edit_unsubscribe
 footage_video_params footage_video_stream_length sequence_length project_setting render_frame_f32 render_preview_f32
-core_color_set_pipeline_settings core_color_get_working_space core_colormath_output_spec_to_xyz_d65
+core_config_load core_config_get core_file_get_configuration_location core_color_set_pipeline_settings core_color_get_working_space core_colormath_output_spec_to_xyz_d65
 footage_audio_stream_count footage_duration task_audio_render task_cancel task_error task_wait task_release task_take_audio
 audio_buffer_info audio_buffer_copy_samples audio_buffer_release audio_manager_create_instance audio_manager_destroy_instance
 audio_manager_push_to_output audio_manager_seconds audio_manager_clear_buffered_output audio_manager_reset_output_clock
@@ -77,7 +77,7 @@ types = {
     "float**": "float**", "ChannelStats*": "ChannelStats*", "QuercusLevelStats*": "QuercusLevelStats*",
     "float*": "float*", "StreamVideoParams*": "StreamVideoParams*",
     "uint8_t": "byte", "int64_t": "long", "double": "double",
-    "TimeRange*": "TimeRange*", "QuercusEditParams*": "QuercusEditParams*", "QuercusEditResult*": "QuercusEditResult*",
+    "EditorMarkerRaw*": "EditorMarkerRaw*", "TimeRange*": "TimeRange*", "QuercusEditParams*": "QuercusEditParams*", "QuercusEditResult*": "QuercusEditResult*",
     **{name: name for name in edit_layout.structs},
     "void": "void", "void*": "nint", "bool": "byte", "int32_t": "int",
     "uint32_t": "uint", "uint64_t": "ulong", "uint64_t*": "ulong*", "uint8_t*": "byte*",

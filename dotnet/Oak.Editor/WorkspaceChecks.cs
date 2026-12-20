@@ -36,10 +36,25 @@ internal sealed partial class Workspace
         Wheel(scroll, new(-1, -1));
         if (scroll.Offset.X != 48 || scroll.Offset.Y <= 0 || timeline.Head != 0)
             throw new Exception($"Two-axis timeline navigation {scroll.Offset}");
+        timeline.UpdateLayout();
+        if (Canvas.GetTop(timeline.ruler) != scroll.Offset.Y) throw new Exception("Time ruler scrolled out of view");
         Wheel(scroll, new(0, -1), KeyModifiers.Shift);
         if (scroll.Offset.X != 96) throw new Exception("Shift scroll");
         Wheel(scroll, new(1, 0), KeyModifiers.Shift);
         if (scroll.Offset.X != 48) throw new Exception("Touchpad horizontal scroll");
+        foreach (var mod in new[] { KeyModifiers.Control, KeyModifiers.Alt })
+        {
+            double oldWidth = timeline.CanvasWidth;
+            Wheel(scroll, new(0, 1), mod);
+            if (timeline.CanvasWidth <= oldWidth) throw new Exception("Missing pointer zoom");
+            Wheel(scroll, new(0, -1), mod);
+            if (Math.Abs(timeline.CanvasWidth - oldWidth) > .01) throw new Exception("Zoom drift");
+        }
+        double oldScale = timeline.CanvasWidth;
+        timeline.ToggleFit();
+        if (scroll.Offset.X != 0) throw new Exception("Fit ignored timeline origin");
+        timeline.ToggleFit();
+        if (Math.Abs(timeline.CanvasWidth - oldScale) > .01) throw new Exception("Fit scale drift");
         scroll.Offset = default;
         var tabs = left.Children.OfType<ScrollViewer>().Single();
         var buttons = ((StackPanel)tabs.Content!).Children.OfType<Button>().ToArray();
@@ -126,6 +141,15 @@ internal sealed partial class Workspace
             item.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(MenuItem.ClickEvent));
             UpdateLayout();
         }
+        left.MovePanel(3, right, 1);
+        left.Select(3);
+        UpdateLayout();
+        if (!effectLibrary.IsEffectivelyVisible || !effectLibrary.GetVisualAncestors().Contains(right))
+            throw new Exception("Dock across groups");
+        WindowPanel(Local("重置默认布局", "Reset default layout"));
+        if (!effectLibrary.GetVisualAncestors().Contains(left) || left.SelectedIndex != 0)
+            throw new Exception("Default layout was not restored");
+        left.Select(0);
         WindowPanel(Labels.Nodes);
         WindowPanel(Labels.Inspector);
         if (!graphScroll.IsEffectivelyVisible || !inspectorScroll.IsEffectivelyVisible || right.SelectedIndex != 0 || lower.SelectedIndex != 1)
@@ -202,6 +226,22 @@ internal sealed partial class Workspace
             (sourceViewer.PreviewSignal != expectedSignal || sequenceViewer.PreviewSignal != expectedSignal))
             throw new Exception($"Expected {expectedSignal} on both viewers, got {sourceViewer.PreviewSignal} and {sequenceViewer.PreviewSignal}");
         Console.WriteLine("BOTH_VIEWERS_PRESENTED");
+        if (!withAudio)
+        {
+            var floating = left.FloatPanel(0);
+            await Task.Delay(180);
+            if (TopLevel.GetTopLevel(sourceViewer) != floating) throw new Exception("Viewer did not float");
+            floating.Close();
+            await Task.Delay(180);
+            if (TopLevel.GetTopLevel(sourceViewer) != this) throw new Exception("Viewer did not dock");
+            for (int i = 0; i < 60 && !sourceViewer.Presented; i++)
+            {
+                sourceViewer.RequestFeedback();
+                await Task.Delay(40);
+            }
+            if (!sourceViewer.Presented) throw new Exception("Missing redocked preview");
+            Console.WriteLine("DOCK_OK");
+        }
         if (timeline.BlockCount != (withAudio ? 2 : 1) || timeline.FrameAt(3.2) != 1 ||
             Math.Abs(timeline.Head - 3.2) > .01)
             throw new Exception($"Timeline mapping failed {timeline.BlockCount} {timeline.Head}");
@@ -262,6 +302,16 @@ internal sealed partial class Workspace
             sourceViewer.ClickPlay();
             await transport.Completion.WaitAsync(TimeSpan.FromSeconds(4));
             if (sourceViewer.Position != 2 || transport.Active != null) throw new Exception("Silent clip playback");
+            sourceViewer.LoopPlayback = true;
+            long tag = sourceViewer.RequestedTag;
+            sourceViewer.PlayRange(0, 2);
+            for (int i = 0; i < 100 && sourceViewer.RequestedTag < tag + 4; i++) await Task.Delay(20);
+            if (sourceViewer.RequestedTag < tag + 4 || transport.Active != sourceViewer)
+                throw new Exception("Loop did not restart");
+            sourceViewer.LoopPlayback = false;
+            await transport.Completion.WaitAsync(TimeSpan.FromSeconds(4));
+            if (sourceViewer.Position != 1) throw new Exception("Loop escaped range");
+            sourceViewer.Seek(2);
             sourceViewer.ClickPlay();
             if (sourceViewer.Position != 0) throw new Exception("Silent clip replay");
             await transport.Completion.WaitAsync(TimeSpan.FromSeconds(4));
@@ -355,6 +405,11 @@ internal sealed partial class Workspace
         if (transport.Queued != 0 || transport.Active != null || sequenceViewer.Position != 29)
             throw new Exception($"Program playback failed {status.Text}, frame {sequenceViewer.Position}");
         long lastFrame = sequenceViewer.Position;
+        sequenceViewer.PlayRange(4, 10);
+        await transport.Completion.WaitAsync(TimeSpan.FromSeconds(4));
+        if (sequenceViewer.Position != 9 || transport.Queued != 0 || transport.Active != null)
+            throw new Exception("Marked audio range");
+        sequenceViewer.Seek(lastFrame);
         var target = timeline.GetVisualDescendants().OfType<Avalonia.Controls.Primitives.ToggleButton>()
             .Single(b => b.Content as string == "V1");
         if (!target.Focus()) throw new Exception("No target focus");
@@ -486,9 +541,11 @@ internal sealed partial class Workspace
         var originals = First(TrackMedia.Video).Blocks;
         var pair = First(TrackMedia.Audio).Blocks;
         var clips = lanes.Children.OfType<Button>().OrderBy(Canvas.GetTop).ThenBy(Canvas.GetLeft).Take(2).ToArray();
+        long selectionFrame = sequenceViewer.Position;
         await Step("select", clips[0], new(15, 14), () => timeline.SelectedClipCount == 2);
         await Step("extend", clips[1], new(15, 14), () => timeline.SelectedClipCount == 4);
         var position = EditHistory.Position;
+        if (sequenceViewer.Position != selectionFrame) throw new Exception("Selection moved the playhead");
         await Step("delete", clips[1], new(15, 14), () => EditHistory.Position == position + 1);
         if (timeline.SelectedClipCount != 0 || document.Tracks(seq.Id).Any(t => t.Blocks.Any(b => b.IsClip)))
             throw new Exception("Delete did not lift the linked selection");
@@ -719,7 +776,7 @@ internal sealed partial class Workspace
         lower.Select(1);
         UpdateLayout();
         var volume = effectLibrary.Children.OfType<Button>().Single(b => Equals(b.Tag, "org.olivevideoeditor.Olive.volume"));
-        if (!volume.IsEffectivelyVisible || !volume.IsEnabled || videoTitle.IsVisible)
+        if (!volume.IsEffectivelyVisible || !volume.IsEnabled || !videoTitle.IsVisible)
             throw new Exception("Audio library unavailable");
         Button Find(Control parent, string hint) => parent.GetVisualDescendants().OfType<Button>()
             .Single(b => ToolTip.GetTip(b) as string == hint);
@@ -796,7 +853,7 @@ internal sealed partial class Workspace
         UpdateLayout();
         Click(Find(nodeCanvas, Labels.DeleteEffect));
         if (audioChain!.Effects.Count != 0) throw new Exception("Remove audio effect");
-        foreach (var button in effectLibrary.Children.OfType<Button>().Where(b => b.IsVisible).ToArray())
+        foreach (var button in audioButtons.Where(b => b.IsVisible).ToArray())
         {
             Click(button);
             if (audioChain!.Effects.Single().Type != (string)button.Tag!) throw new Exception("Audio type");
@@ -835,6 +892,62 @@ internal sealed partial class Workspace
         if (!split.Focus()) throw new Exception("Missing timeline focus");
         SendKey(split, Key.A);
         if (timeline.SelectedClipCount != 2) throw new Exception("Select A/V pair");
+        var clipButton = timeline.GetVisualDescendants().OfType<Button>()
+            .First(b => b.Content is TextBlock text && text.Text == First(video).Blocks.Single().Name);
+        if (!clipButton.Focus()) throw new Exception("Clip focus");
+        SendKey(clipButton, Key.Right, KeyModifiers.Alt);
+        if (!timeline.IsKeyboardFocusWithin) throw new Exception("Lost keyboard after nudge");
+        SendKey(timeline, Key.Right, KeyModifiers.Alt);
+        if (FrameTime.Count(First(video).Blocks.Single(b => b.IsClip).Start, seq.FrameRate) != 2)
+            throw new Exception("Repeated nudge");
+        Click(undo);
+        if (FrameTime.Count(First(video).Blocks.Single(b => b.IsClip).Start, seq.FrameRate) != 1)
+            throw new Exception("Nudge linked clip");
+        JumpCut(false);
+        sequenceViewer.Seek(0);
+        JumpCut(true);
+        if (sequenceViewer.Position != 1) throw new Exception("Next cut");
+        Click(undo);
+        split.Focus();
+        SendKey(split, Key.A);
+        sequenceViewer.Seek(5);
+        SendKey(split, Key.OemOpenBrackets, KeyModifiers.None);
+        if (FrameTime.Count(First(video).Blocks.Single(b => b.IsClip).Start, seq.FrameRate) != 5)
+            throw new Exception($"Trim to playhead {status.Text}");
+        Click(undo);
+        split.Focus();
+        SendKey(split, Key.A);
+        SendKey(split, Key.C);
+        sequenceViewer.Seek(0);
+        SendKey(split, Key.X);
+        if (First(video).Blocks.Count != 0) throw new Exception("Cut selection");
+        SendKey(timeline, Key.V);
+        if (First(video).Blocks.Count != 1) throw new Exception("Paste after cut");
+        Click(undo);
+        Click(undo);
+        split.Focus();
+        SendKey(split, Key.I, KeyModifiers.None);
+        sequenceViewer.Seek(9);
+        SendKey(split, Key.O, KeyModifiers.None);
+        if (document.WorkArea(seq.Id) is not { } area || FrameTime.Count(area.End, seq.FrameRate) != 10)
+            throw new Exception($"Range shortcut {status.Text}");
+        if (!timeline.ruler.Children.OfType<Border>().Any(b => b.Width > 1)) throw new Exception("Missing marked range");
+        Change(() => document.Marker(seq.Id, SequenceTime(seq, 9), "Review"));
+        if (!timeline.ruler.Children.Any(c => Equals(ToolTip.GetTip(c), "Review"))) throw new Exception("Missing marker");
+        Click(undo);
+        UseRange(true, false);
+        if (sequenceViewer.Position != 0) throw new Exception("Go to in");
+        UseRange(false, false);
+        if (sequenceViewer.Position != 9) throw new Exception("Go to out");
+        Click(undo);
+        Click(undo);
+        if (document.WorkArea(seq.Id) != null) throw new Exception("Undo marks");
+        SendKey(split, Key.A);
+        SendKey(split, Key.K);
+        if (First(video).Blocks.Count != 2 || First(audio).Blocks.Count != 2)
+            throw new Exception($"Selected split {status.Text}");
+        Click(undo);
+        SendKey(split, Key.A);
         EditSelection(ClipAction.ToggleEnabled);
         if (First(audio).Blocks.Single().Enabled || First(video).Blocks.Single().Enabled)
             throw new Exception("Disable selected pair");
@@ -1175,11 +1288,21 @@ internal sealed partial class Workspace
         sequenceViewer.Seek(0);
         Click(timeline.GetVisualDescendants().OfType<Button>()
             .Single(b => b.Content is TextBlock { Text: "中文" }));
-        if (sequenceViewer.Position != 5) throw new Exception("Caption timeline seek");
+        if (sequenceViewer.Position != 0) throw new Exception("Caption selection moved the playhead");
+        sequenceViewer.Seek(5);
         Click(right.GetVisualDescendants().OfType<Button>().Single(b => b.Content as string == Labels.UsePlayhead));
         if (captionStart.Text != "5") throw new Exception("Caption playhead");
         Button EditButton(string label) => cueEditor.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content, label));
         var original = Track(0).Cues.Single();
+        effectKind.SelectedIndex = 3;
+        FilterEffects();
+        if (!captionButtons.All(b => b.IsEnabled && b.IsVisible) || audioTitle.IsVisible || videoTitle.IsVisible)
+            throw new Exception("Caption effects filter");
+        Click(captionButtons.Single(b => Equals(b.Tag, CaptionMotion.Slide)));
+        if (document.ReadCaptions(id).Style(0, original.Id).Motion != CaptionMotion.Slide)
+            throw new Exception("Caption motion not applied");
+        Click(undo);
+        OpenCaption(original.Id);
         if (cueText.Text != original.Text || cueStart.Text != "5") throw new Exception("Caption editor");
         cueText.Text = "草稿";
         Click(undo);
@@ -1315,16 +1438,17 @@ internal sealed partial class Workspace
         if (Environment.GetEnvironmentVariable("OAK_TEST_OUTPUT") == "private")
         {
             if (timeline.BlockCount != 2) throw new Exception("Missing AFV clip");
-            sequenceViewer.ClickPlay();
+            sequenceViewer.PlayRange(1, 29);
+            var range = transport.PlaybackRange;
             for (int i = 0; i < 150 && sequenceViewer.Position < 9; i++) await Task.Delay(20);
             if (transport.Active != sequenceViewer || transport.Queued <= 0) throw new Exception("Camera playback stalled");
             long cut = transport.ClockFrame;
             cutAngle.IsChecked = true;
             ((Button)angleButtons.Children[1]).RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
-            if (transport.Active != sequenceViewer) throw new Exception("Switch stopped playback");
+            if (transport.Active != sequenceViewer || transport.PlaybackRange != range) throw new Exception("Switch lost playback range");
             await transport.Completion.WaitAsync(TimeSpan.FromSeconds(8));
             await cameraWork;
-            if (sequenceViewer.Position != 29 || displayedCamera?.Current != 1 || transport.Queued != 0)
+            if (sequenceViewer.Position != 28 || displayedCamera?.Current != 1 || transport.Queued != 0)
                 throw new Exception($"Camera switch playback {sequenceViewer.Position} {status.Text}");
             var seq = selected!.Value;
             if (cut < 1 || timeline.BlockCount != 4 ||
@@ -1405,6 +1529,30 @@ internal sealed partial class Workspace
         for (int i = 0; i < 200 && picking; i++) await Task.Delay(20);
         chooseFile = ChooseFile;
         if (picking) throw new Exception("Library shortcut stalled");
+        ReleaseLibrary();
+        await RestoreLibrary();
+        if (library == null || File.ReadAllText(LastLibrary) != path) throw new Exception("Library restart failed");
+        ReleaseLibrary();
+        var oldConfig = Environment.GetEnvironmentVariable("QUERCUS_CONFIG_DIR");
+        string config = Directory.CreateTempSubdirectory("oak-default-library-").FullName;
+        try
+        {
+            File.Copy(path, Path.Combine(config, "library.db"));
+            // The closed test fixture can still have committed pages in its WAL.
+            if (File.Exists(path + "-wal")) File.Copy(path + "-wal", Path.Combine(config, "library.db-wal"));
+            Environment.SetEnvironmentVariable("QUERCUS_CONFIG_DIR", config);
+            File.WriteAllText(LastLibrary, Path.Combine(config, "missing.db"));
+            await RestoreLibrary();
+            if (library == null || projects.Children.Count != 2) throw new Exception($"Default database fallback failed {status.Text} {projects.Children.Count}");
+            ReleaseLibrary();
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("QUERCUS_CONFIG_DIR", oldConfig);
+            RememberLibrary(path);
+            Directory.Delete(config, true);
+        }
+        await RestoreLibrary();
         if (projects.Children.Count != 2 || projects.Children[1] is not Button button ||
             button.Content is not string label || !label.StartsWith("项目 🎬", StringComparison.Ordinal))
             throw new Exception("Library entry missing");

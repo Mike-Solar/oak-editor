@@ -92,7 +92,7 @@ public sealed unsafe partial class EditorSession
                 available = Math.Min(available, long.MaxValue / seq.FrameRate.Denominator - block.End);
             }
         }
-        return new(group, ClipMove.Spans(tracks, seq.FrameRate), head, available);
+        return new(group, ClipMove.Spans(tracks, seq.FrameRate, group.Moving.Select(b => b.Id).ToHashSet()), head, available);
     }
 
     // Floor the preroll for head extension. For a tail, subtract the exact

@@ -15,7 +15,7 @@ program = publish / ("Oak.Desktop" + suffix)
 if (publish / "Oak.Desktop.dll").exists() or (publish / "coreclr.dll").exists():
     raise RuntimeError("Expected NativeAOT output")
 env = dict(os.environ, DOTNET_ROOT=str(publish / "no-runtime"))
-for case, marker in [("welcome", "DESKTOP_SDR_OK"), ("captions", "CAPTIONS_OK")]:
+for case, marker in [("surface", "DESKTOP_SURFACE_OK"), ("welcome", "DESKTOP_SDR_OK"), ("captions", "CAPTIONS_OK")]:
     result = subprocess.run([program, "--smoke", case], env=env, timeout=120,
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     sys.stdout.buffer.write(result.stdout)

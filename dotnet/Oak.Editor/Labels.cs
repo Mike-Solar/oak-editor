@@ -54,6 +54,14 @@ internal static class Labels
     public static string DeleteKey => Chinese ? "删除关键帧" : "Remove keyframe";
     public static string[] Curves => Chinese ? ["保持", "线性", "贝塞尔"] : ["Hold", "Linear", "Bezier"];
     public static string OffStack => Chinese ? "主效果栈外的节点" : "Nodes outside the main stack";
+    public static string FloatPanel => Chinese ? "移到独立窗口" : "Float panel";
+    public static string DockHome => Chinese ? "停靠到原面板组" : "Dock in original group";
+    public static string DockHint => Chinese ? "拖至其他标签栏停靠，拖出或双击独立显示" : "Drag to a tab bar to dock, drag away or double-click to float";
+    public static string AllEffects => Chinese ? "全部效果" : "All effects";
+    public static string CaptionEffects => Chinese ? "字幕效果" : "Caption effects";
+    public static string TrustPlugins => Chinese ? "扫描并加载受信任的 OpenFX 插件" : "Scan and load trusted OpenFX plugins";
+    public static string PluginNote => Chinese ? "扫描会在本进程中运行插件代码。仅加载来自可信来源的插件。" : "Discovery runs plugin code in this process. Only load plugins you trust.";
+    public static string EmptyPlugins => Chinese ? "没有找到可用的 OpenFX 视频效果" : "No supported OpenFX video effects found";
     public static string VideoEffects => Chinese ? "视频效果" : "Video effects";
     public static string UpdateGain => Chinese ? "请更新 Quercus 以编辑片段增益。" : "Update Quercus to edit clip gain.";
     public static string Sidechain => Chinese ? "侧链触发轨道" : "Sidechain source";

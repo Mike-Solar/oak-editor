@@ -1,6 +1,6 @@
 namespace Quercus;
 
-/// <summary>Horizontal, non-overwriting moves on the sequence frame grid.</summary>
+/// <summary>Non-overwriting moves on the sequence frame grid.</summary>
 public sealed class ClipMove
 {
     public readonly record struct Span(ulong Id, ulong Track, long Start, long End, bool Locked, bool IsClip);
@@ -53,30 +53,42 @@ public sealed class ClipMove
         max = long.MaxValue / rate.Denominator - moving.Max(b => b.End);
     }
 
-    private static long Grid(Rational point, Rational rate)
+    private static long Grid(Rational point, Rational rate, bool strict, bool end)
     {
         Int128 n = (Int128)point.Numerator * rate.Numerator;
         Int128 d = (Int128)point.Denominator * rate.Denominator;
-        if (n < 0 || d <= 0 || n % d != 0) throw new InvalidOperationException("Off-grid clip");
-        return checked((long)(n / d));
+        if (n < 0 || d <= 0 || (strict && n % d != 0)) throw new InvalidOperationException("Off-grid clip");
+        return checked((long)(n / d + (end && n % d != 0 ? 1 : 0)));
     }
 
-    internal static Span[] Spans(IReadOnlyList<TimelineTrack> tracks, Rational rate) =>
+    internal static Span[] Spans(IReadOnlyList<TimelineTrack> tracks, Rational rate, IReadOnlySet<ulong>? strict = null) =>
         tracks.Where(t => t.Media != TrackMedia.Subtitle).SelectMany(t => t.Blocks.Select(b =>
-            new Span(b.Id, t.Id, Grid(b.Start, rate), Grid(b.End, rate), t.Locked, b.IsClip))).ToArray();
+            new Span(b.Id, t.Id, Grid(b.Start, rate, strict == null || strict.Contains(b.Id), false), Grid(b.End, rate, strict == null || strict.Contains(b.Id), true), t.Locked, b.IsClip))).ToArray();
 
-    public long? Preview(long requested, long playhead, long tolerance)
+    public readonly record struct Transfer(ulong Clip, ulong Track);
+
+    public long? Preview(long requested, long playhead, long tolerance, Transfer? transfer = null)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(tolerance);
         ArgumentOutOfRangeException.ThrowIfNegative(playhead);
-        if (requested == 0) return 0;
+        if (transfer is { } target)
+        {
+            if (!ids.Contains(target.Clip)) return null;
+            var leader = moving.Single(b => b.Id == target.Clip);
+            var source = layout.Single(t => t.Id == leader.Track);
+            if (!layout.Any(t => t.Id == target.Track && !t.Locked && t.Media == source.Media) ||
+                moving.Any(b => b.Id != leader.Id && b.Track == target.Track &&
+                    b.Start < leader.End && b.End > leader.Start)) return null;
+        }
+        else if (requested == 0) return 0;
         long delta = Math.Max(min, requested);
         if (delta > max) return null;
         bool Clear(long shift)
         {
             foreach (var b in moving)
             {
-                if (!occupied.TryGetValue(b.Track, out var blocks)) continue;
+                ulong track = transfer is { } move && move.Clip == b.Id ? move.Track : b.Track;
+                if (!occupied.TryGetValue(track, out var blocks)) continue;
                 foreach (var other in blocks)
                 {
                     if (other.Start >= b.End + shift) break;
@@ -85,7 +97,7 @@ public sealed class ClipMove
             }
             return true;
         }
-        if (tolerance > 0)
+        if (tolerance > 0 && requested != 0)
         {
             var options = new HashSet<long>();
             foreach (long edge in edges)
@@ -111,17 +123,18 @@ public sealed class ClipMove
         var latest = session.VideoSequences().Single(s => s.Id == sequence);
         var tracks = session.Tracks(sequence);
         if (!latest.FrameRate.Equals(rate) || !Layout(tracks).SequenceEqual(layout) ||
-            !Spans(tracks, rate).SequenceEqual(all) ||
+            !Spans(tracks, rate, ids).SequenceEqual(all) ||
             links.Any(p => !session.LinkedBlocks(p.Key).Order().SequenceEqual(p.Value)))
             throw new InvalidOperationException("Timeline changed or occupied");
     }
 
-    public void Apply(EditorSession session, long delta)
+    public void Apply(EditorSession session, long delta, Transfer? transfer = null)
     {
-        if (delta == 0) return;
+        if (delta == 0 && transfer == null) return;
         Validate(session);
-        if (Preview(delta, 0, 0) != delta) throw new InvalidOperationException("Destination occupied");
-        session.CommitMove(moving[0], moving.Skip(1).Select(b => b.Id).ToArray(), delta);
+        if (Preview(delta, 0, 0, transfer) != delta) throw new InvalidOperationException("Destination occupied");
+        var first = transfer is { } target ? moving.Single(b => b.Id == target.Clip) with { Track = target.Track } : moving[0];
+        session.CommitMove(first, moving.Where(b => b.Id != first.Id).Select(b => b.Id).ToArray(), delta);
     }
 }
 
@@ -132,7 +145,7 @@ public sealed unsafe partial class EditorSession
         var rate = VideoSequences().Single(s => s.Id == sequence).FrameRate;
         var tracks = Tracks(sequence);
         var ids = ResolveSelection(tracks, selected, LinkedBlocks);
-        return new(sequence, rate, ClipMove.Spans(tracks, rate), ids, this, tracks);
+        return new(sequence, rate, ClipMove.Spans(tracks, rate, ids.ToHashSet()), ids, this, tracks);
     }
 
     public ulong[] LinkedSelection(ulong sequence, IEnumerable<ulong> selected) =>

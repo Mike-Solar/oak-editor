@@ -1,0 +1,127 @@
+namespace Quercus;
+
+public sealed unsafe partial class EditorSession
+{
+    private QuercusClipboardClip[] clipboard = [];
+
+    private void ActivateSequence(ulong sequence)
+    {
+        if (CurrentSequence != sequence) SelectSequence(sequence);
+    }
+
+    public void CopyTimeline(ulong sequence, ulong[] selection)
+    {
+        ActivateSequence(sequence);
+        // Wire clipboard timestamps use frames. Reject non-integral bounds
+        // before Cut can remove the originals or a paste can shorten them.
+        var ids = PlanMove(sequence, selection).Moving.Select(span => span.Id).ToArray();
+        var copy = new QuercusClipboardClip[ids.Length];
+        clipboard = [];
+        fixed (ulong* blocks = ids)
+        fixed (QuercusClipboardClip* output = copy)
+        {
+            var result = RunEdit(EditOperation.CopyClips, new() {
+                ids = (nint)blocks, ids_len = (nuint)ids.Length,
+                result_clipboard = (nint)output, result_clipboard_capacity = (nuint)copy.Length
+            }, "");
+            if (result.clipboard_len != (nuint)copy.Length)
+                throw new InvalidOperationException("Selection includes unsupported clipboard sources");
+        }
+        clipboard = copy;
+    }
+
+    public void PasteTimeline(ulong sequence, long frame, bool insert)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(frame);
+        if (clipboard.Length == 0) throw new InvalidOperationException("Empty clip clipboard");
+        ActivateSequence(sequence);
+        var tracks = Tracks(sequence);
+        foreach (var clip in clipboard)
+        {
+            var rows = tracks.Where(t => (int)t.Media == clip.kind).OrderBy(t => t.Index).ToArray();
+            if (rows.Length == 0 || rows[Math.Min((int)clip.track_index, rows.Length - 1)].Locked)
+                throw new InvalidOperationException("Missing or locked destination");
+            _ = checked(frame + (clip.start_ts - clipboard[0].start_ts) + clip.length_ts);
+        }
+        var output = new ulong[clipboard.Length];
+        fixed (ulong* ids = output)
+            RunEdit(insert ? EditOperation.PasteClipsInsert : EditOperation.PasteClips, new() {
+                in_ts = frame, result_ids = (nint)ids, result_ids_capacity = (nuint)output.Length
+            }, "");
+    }
+
+    public void ClipCommand(ulong sequence, ulong[] selection, EditOperation op, string name = "", double speed = 1)
+    {
+        ActivateSequence(sequence);
+        var ids = LinkedSelection(sequence, selection);
+        if (op == EditOperation.RenameBlocks) ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        if (op == EditOperation.SetClipsSpeed && (!double.IsFinite(speed) || speed <= 0))
+            throw new ArgumentOutOfRangeException(nameof(speed));
+        if (op is not (EditOperation.RenameBlocks or EditOperation.SetClipsSpeed or EditOperation.NestClips
+            or EditOperation.DuplicateClips or EditOperation.AddDefaultTransition))
+            throw new ArgumentException(nameof(op));
+        if (op is EditOperation.DuplicateClips or EditOperation.NestClips)
+            _ = PlanMove(sequence, ids);
+        var output = new ulong[ids.Length];
+        fixed (ulong* input = ids, result = output)
+            RunEdit(op, new() {
+                ids = (nint)input, ids_len = (nuint)ids.Length, speed = speed, rate = new(1, 2),
+                result_ids = (nint)result, result_ids_capacity = (nuint)output.Length
+            }, name);
+    }
+
+    public void RemoveEmptyTrack(ulong sequence, ulong id)
+    {
+        var track = Tracks(sequence).Single(t => t.Id == id);
+        if (track.Locked || track.Blocks.Count > 0 || track.Media == TrackMedia.Subtitle)
+            throw new InvalidOperationException("Choose an empty unlocked audio or video track");
+        RunEdit(EditOperation.RemoveTrack, new() { a = id }, "");
+    }
+
+    public void DeleteRange(ulong sequence, long start, long end, bool ripple)
+    {
+        if (start < 0 || end <= start) throw new ArgumentOutOfRangeException(nameof(start));
+        ActivateSequence(sequence);
+        RunEdit(EditOperation.DeleteArea, new() { in_ts = start, out_ts = end, ripple = ripple ? (byte)1 : (byte)0 }, "");
+    }
+
+    public IReadOnlyList<(Rational Time, string Label)> Markers(ulong sequence)
+    {
+        ActivateSequence(sequence);
+        var names = MarkerNames();
+        var result = new (Rational, string)[names.Count];
+        for (int i = 0; i < names.Count; i++)
+        {
+            EditorMarkerRaw marker;
+            if (Native.editor_marker_at(session, i, &marker) == 0)
+                throw new InvalidDataException("Marker changed");
+            result[i] = (marker.time.in_, names[i]);
+        }
+        return result;
+    }
+
+    public void Marker(ulong sequence, Rational time, string? label)
+    {
+        ActivateSequence(sequence);
+        if (label != null) AddMarker(time, label);
+        else RunEdit(EditOperation.MarkerRemove, new() { rate = time }, "");
+    }
+
+    public (Rational Start, Rational End)? WorkArea(ulong sequence)
+    {
+        ActivateSequence(sequence);
+        TimeRange range;
+        return Native.editor_workarea(session, &range) == 0 ? null : (range.in_, range.@out);
+    }
+
+    public void WorkArea(ulong sequence, Rational start, Rational end, bool enabled)
+    {
+        ActivateSequence(sequence);
+        TimeRange previous = new() { in_ = new(0, 1), @out = new(0, 1) };
+        Native.editor_workarea(session, &previous);
+        RunEdit(EditOperation.WorkareaSetUndoable, new() {
+            enabled = enabled ? (byte)1 : (byte)0, old_range = previous,
+            range = new() { in_ = start, @out = end }
+        }, "");
+    }
+}

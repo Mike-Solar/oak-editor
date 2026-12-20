@@ -216,11 +216,24 @@ internal sealed partial class Viewer : DockPanel
         transport.Start(this, document, id, position, rate, totalSamples, hasAudio, report);
     }
 
-    internal void ResumeAt(long frame, long sample)
+    internal bool LoopPlayback { get; set; }
+
+    internal void PlayRange(long firstFrame, long exclusiveEnd)
+    {
+        if (document == null || Id is not ulong id || !play.IsEnabled) return;
+        if (firstFrame < 0 || firstFrame > last || firstFrame >= exclusiveEnd)
+            throw new ArgumentOutOfRangeException(nameof(firstFrame));
+        long end = Math.Min(totalSamples, FrameTime.FirstSample(exclusiveEnd, rate));
+        Seek(firstFrame);
+        transport.Start(this, document, id, firstFrame, rate, end, hasAudio, report, loopFrame: firstFrame);
+    }
+
+    internal void ResumeAt(long frame, long sample, PreviewTransport.Bounds? range = null)
     {
         if (document == null || Id is not ulong id || !play.IsEnabled) return;
         if (position != frame) Seek(frame);
-        transport.Start(this, document, id, position, rate, totalSamples, hasAudio, report, sample);
+        transport.Start(this, document, id, position, rate, Math.Min(totalSamples, range?.EndSample ?? totalSamples),
+            hasAudio, report, sample, range?.LoopFrame ?? 0);
     }
 
     internal void Tick(long frame)

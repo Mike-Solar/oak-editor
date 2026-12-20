@@ -68,12 +68,13 @@ internal sealed partial class Workspace
         bool resume = transport.Active == sequenceViewer;
         long frame = resume ? transport.ClockFrame : sequenceViewer.Position;
         long sample = transport.ClockSample;
+        var range = transport.PlaybackRange;
         var time = SequenceTime(seq, frame);
         var state = document.CameraAt(seq.Id, time);
         if (state == null || (uint)index >= state.Angles.Count || state.Current == index) return;
         if (!shortcut && state.Node != displayedCamera?.Node) return;
         Change(() => document.SwitchAngle(seq.Id, time, index, cutAngle.IsChecked == true));
-        if (resume) sequenceViewer.ResumeAt(frame, sample);
+        if (resume) sequenceViewer.ResumeAt(frame, sample, range);
     }
 
     private void ResetCameras()

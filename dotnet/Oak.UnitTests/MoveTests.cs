@@ -32,6 +32,40 @@ public class MoveTests
     }
 
     [Fact]
+    public void TransferChecksDestinationEvenWhenTimeDoesNotChange()
+    {
+        TimelineTrack[] tracks =
+        [
+            new(10, TrackMedia.Video, 0, [], false, false, false),
+            new(11, TrackMedia.Video, 1, [], false, false, false),
+            new(12, TrackMedia.Audio, 0, [], false, false, false),
+            new(13, TrackMedia.Video, 2, [], false, false, false) { Locked = true },
+            new(14, TrackMedia.Video, 3, [], false, false, false)
+        ];
+        ClipMove WithTracks(params ulong[] ids) => new(1, new(30, 1), Items, ids, tracks: tracks);
+        var single = WithTracks(1);
+        Assert.Equal(0L, single.Preview(0, 6, 3, new(1, 14)));
+        Assert.Null(single.Preview(0, 6, 0, new(1, 11)));
+        Assert.Equal(4L, single.Preview(4, 6, 0, new(1, 11)));
+        Assert.Null(single.Preview(0, 6, 0, new(2, 14)));
+        foreach (ulong track in new ulong[] { 12, 13, 99 })
+            Assert.Null(single.Preview(0, 6, 0, new(1, track)));
+        Assert.Null(WithTracks(1, 2).Preview(5, 6, 0, new(1, 11)));
+    }
+
+    [Fact]
+    public void NonIntegralAudioBlocksOnlyTheFramesItTouches()
+    {
+        var audio = new TimelineTrack(10, TrackMedia.Audio, 0,
+            [new(1, "audio", new(1, 48000), new(102, 100), true)], false, false, false);
+        var spans = ClipMove.Spans([audio], new(25, 1), new HashSet<ulong> { 2 });
+        Assert.Equal(0L, spans.Single().Start);
+        Assert.Equal(26L, spans.Single().End);
+        Assert.Throws<InvalidOperationException>(() =>
+            ClipMove.Spans([audio], new(25, 1), new HashSet<ulong> { 1 }));
+    }
+
+    [Fact]
     public void RejectInvalidGroupsAndSubframes()
     {
         Block first = Items[0];

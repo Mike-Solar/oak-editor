@@ -18,13 +18,14 @@ internal sealed partial class TimelineView : DockPanel
     private Rational duration;
     private IReadOnlyList<TimelineTrack> snapshot = [];
     private readonly TextBlock scale = new() { VerticalAlignment = VerticalAlignment.Center };
-    private const double RowHeight = 54, RulerHeight = 32;
+    private double RowHeight = 54;
+    private const double RulerHeight = 32;
     private readonly Action<long> seek;
     private readonly Canvas lanes = new() { Background = Brush.Parse("#222222"), ClipToBounds = true };
     private readonly Border playhead = new() { Width = 2, Background = Brush.Parse("#4798E4"), IsHitTestVisible = false };
     private readonly StackPanel names = new();
     private readonly ScrollViewer scroll;
-    private readonly Canvas ruler = new() { Height = RulerHeight, Background = Panels.Surface };
+    internal readonly Canvas ruler = new() { ZIndex = 10, Height = RulerHeight, Background = Panels.Surface };
     internal readonly WaveLayer Waves;
     internal readonly ThumbnailLayer Thumbnails;
     private Rational rate;
@@ -34,6 +35,7 @@ internal sealed partial class TimelineView : DockPanel
 
     public TimelineView(ProjectDocument document, Action<long> seek, Button addVideo, Button addAudio, Button addCaptionTrack, Button split, Button addTitle)
     {
+        Focusable = true;
         this.project = document;
         this.seek = seek;
         InitializeDrag();
@@ -61,6 +63,7 @@ internal sealed partial class TimelineView : DockPanel
         scroll.ScrollChanged += (_, _) =>
         {
             Canvas.SetTop(names, -scroll.Offset.Y);
+            Canvas.SetTop(ruler, scroll.Offset.Y);
             Waves.Refresh();
             Thumbnails.Refresh();
         };
@@ -86,11 +89,11 @@ internal sealed partial class TimelineView : DockPanel
         return button;
     }
 
-    internal void Zoom(double factor)
+    internal void Zoom(double factor, double? pointer = null)
     {
         double before = pixelsPerSecond;
         pixelsPerSecond = Math.Clamp(before * factor, 3, 3072);
-        double center = scroll.Viewport.Width / 2;
+        double center = pointer ?? scroll.Viewport.Width / 2;
         double anchor = (scroll.Offset.X + center) / before;
         Load(loaded, snapshot, duration, captions);
         scroll.UpdateLayout();
@@ -107,6 +110,13 @@ internal sealed partial class TimelineView : DockPanel
     private void Scroll(object? sender, PointerWheelEventArgs e)
     {
         if (drag != null) { e.Handled = true; return; }
+        if ((e.KeyModifiers & (KeyModifiers.Control | KeyModifiers.Alt | KeyModifiers.Meta)) != 0)
+        {
+            double steps = e.Delta.Y != 0 ? e.Delta.Y : e.Delta.X;
+            Zoom(Math.Pow(1.25, Math.Clamp(steps, -4, 4)), Math.Clamp(e.GetPosition(scroll).X, 0, scroll.Viewport.Width));
+            e.Handled = true;
+            return;
+        }
         var d = ScrollDelta(e.Delta, e.PlatformDeltaInfo.Unit, e.KeyModifiers);
         scroll.Offset = new Vector(Math.Clamp(scroll.Offset.X - d.X * 48, 0,
             Math.Max(0, scroll.Extent.Width - scroll.Viewport.Width)), Math.Clamp(scroll.Offset.Y - d.Y * 48, 0,
@@ -128,10 +138,14 @@ internal sealed partial class TimelineView : DockPanel
     public void Load(Sequence? sequence, IReadOnlyList<TimelineTrack> tracks, Rational length, Captions? captions = null)
     {
         CancelDrag();
+        // Lane and header buttons are rebuilt. Keep keyboard ownership on
+        // the persistent timeline without scrolling a clip into view.
+        if (lanes.IsKeyboardFocusWithin || names.IsKeyboardFocusWithin) Focus();
         clipButtons.Clear();
+        trackRows.Clear();
         if (current != sequence?.Id) selectedClips.Clear();
         this.captions = captions;
-        if (current != sequence?.Id) { scroll.Offset = default; frame = 0; }
+        if (current != sequence?.Id) { beforeFit = null; scroll.Offset = default; frame = 0; }
         duration = length;
         loaded = sequence;
         snapshot = tracks;
@@ -146,10 +160,11 @@ internal sealed partial class TimelineView : DockPanel
         names.Children.Clear();
         ruler.Children.Clear();
         lanes.Children.Add(ruler);
+        Canvas.SetTop(ruler, scroll.Offset.Y);
         names.Children.Add(new TextBlock { Text = sequence?.Name, Height = RulerHeight, Padding = new Thickness(8, 5),
             TextTrimming = TextTrimming.CharacterEllipsis, Width = 168 });
         double y = RulerHeight, end = X(length);
-        void AddClip(double x, double width, string label, string color, long first, ulong? clipId = null, Guid? cueId = null)
+        void AddClip(double x, double width, string label, string color, ulong? clipId = null, Guid? cueId = null)
         {
             end = Math.Max(end, x + width);
             var clip = new Button
@@ -161,11 +176,10 @@ internal sealed partial class TimelineView : DockPanel
             };
             AutomationProperties.SetName(clip, label);
             ToolTip.SetTip(clip, label);
-            if (clipId is ulong id) WireMove(project, clip, id, first);
+            if (clipId is ulong id) WireMove(project, clip, id);
             clip.Click += (_, _) =>
             {
                 Inspect?.Invoke(clipId);
-                seek(first);
                 if (cueId.HasValue) OpenCue?.Invoke(cueId.Value);
             };
             Canvas.SetLeft(clip, x);
@@ -182,6 +196,7 @@ internal sealed partial class TimelineView : DockPanel
                 _ => ("S", "#81569D")
             };
             string name = prefix + (track.Index + 1);
+            trackRows.Add(track.Id);
             names.Children.Add(Header(track, name));
             foreach (var block in track.Blocks)
             {
@@ -190,7 +205,7 @@ internal sealed partial class TimelineView : DockPanel
                 string label = string.IsNullOrEmpty(block.Name) ? $"{name} · {block.Id}" : block.Name;
                 if (block.Audio is { } audio) Waves.Add(new(x, width, y, audio));
                 if (block.Video is { } video) Thumbnails.Add(x, y, width, video);
-                AddClip(x, width, label, block.Enabled ? color : "#494949", FrameTime.Count(block.Start, rate),
+                AddClip(x, width, label, block.Enabled ? color : "#494949",
                     block.IsClip && track.Media != TrackMedia.Subtitle ? block.Id : null);
             }
             if (track.Media == TrackMedia.Subtitle && captions != null)
@@ -199,7 +214,7 @@ internal sealed partial class TimelineView : DockPanel
                 double unit = pixelsPerSecond * rate.Denominator / rate.Numerator;
                 foreach (var cue in layer.Cues)
                     AddClip(cue.Start * unit, (cue.End - cue.Start) * unit, cue.Text,
-                        layer.Visible ? color : "#544A5B", cue.Start, cueId: cue.Id);
+                        layer.Visible ? color : "#544A5B", cueId: cue.Id);
             }
             y += RowHeight;
         }
@@ -213,6 +228,30 @@ internal sealed partial class TimelineView : DockPanel
             Canvas.SetLeft(tick, second * pixelsPerSecond);
             Canvas.SetTop(tick, 8);
             ruler.Children.Add(tick);
+        }
+        if (sequence is { } active)
+        {
+            if (project.WorkArea(active.Id) is { } range)
+            {
+                var band = new Border { Height = 4, Width = Math.Max(1, X(range.End) - X(range.Start)),
+                    Background = Panels.Accent, IsHitTestVisible = false };
+                Canvas.SetLeft(band, X(range.Start));
+                ruler.Children.Add(band);
+            }
+            foreach (var marker in project.Markers(active.Id))
+            {
+                var flag = new TextBlock { Text = "▼", FontSize = 11, Foreground = Brushes.Gold };
+                ToolTip.SetTip(flag, marker.Label);
+                AutomationProperties.SetName(flag, marker.Label);
+                Canvas.SetLeft(flag, Math.Max(0, X(marker.Time) - 5));
+                flag.PointerPressed += (_, e) =>
+                {
+                    if (!e.GetCurrentPoint(flag).Properties.IsLeftButtonPressed) return;
+                    seek(FrameTime.Count(marker.Time, active.FrameRate));
+                    e.Handled = true;
+                };
+                ruler.Children.Add(flag);
+            }
         }
         Waves.Width = lanes.Width;
         Waves.Height = lanes.Height;

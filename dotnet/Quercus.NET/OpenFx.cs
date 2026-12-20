@@ -4,17 +4,17 @@ public sealed unsafe partial class EditorSession
 {
     public static bool OpenFxEnabled { get; private set; }
 
-    /// <summary>Call at startup on the editor thread for trusted plugin directories.
+    /// <summary>Call on the editor thread with rendering stopped for trusted plugin directories.
     /// Only rendering is isolated. Discovery and instance creation execute in this process.</summary>
     public static int EnableOpenFx(string worker)
     {
-        if (OpenFxEnabled || videoEffects.IsValueCreated)
+        if (OpenFxEnabled)
             throw new InvalidOperationException("Initialize OpenFX before reading the effects library");
         if (!Path.IsPathFullyQualified(worker) || !File.Exists(worker)) throw new FileNotFoundException(worker);
         var path = Utf8.GetBytes(worker);
         fixed (byte* p = path)
             if (Native.render_manager_init_ofx_worker(p, (nuint)path.Length) == 0)
-                throw new InvalidOperationException("Cannot start OpenFX render worker");
+                throw new InvalidOperationException("Restart Oak and enable OpenFX before opening the project.");
         try
         {
             // Use identical standard directories and inherited OFX_PLUGIN_PATH in both processes.
@@ -23,6 +23,7 @@ public sealed unsafe partial class EditorSession
             if (count < 0) throw new InvalidOperationException("Cannot register OpenFX effects");
             OpenFxRender.Register();
             OpenFxEnabled = true;
+            videoEffects = new(ReadVideoEffects);
             return count;
         }
         catch

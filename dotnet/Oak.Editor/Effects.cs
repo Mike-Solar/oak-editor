@@ -8,6 +8,14 @@ using Quercus;
 
 internal sealed partial class Workspace
 {
+    private readonly ComboBox effectKind = new()
+    {
+        ItemsSource = new[] { Labels.AllEffects, Labels.VideoEffects, Labels.AudioEffects, Labels.CaptionEffects, "OpenFX" },
+        SelectedIndex = 0, HorizontalAlignment = HorizontalAlignment.Stretch
+    };
+    private readonly TextBlock captionTitle = new() { Text = Labels.CaptionEffects };
+    private readonly List<Button> captionButtons = [];
+    private Control? pluginPrompt;
     private readonly TextBox effectSearch = new() { PlaceholderText = Labels.Effects };
     private readonly HashSet<ulong> collapsedEffects = [];
     private readonly Dictionary<ulong, Action> expandEffect = [];
@@ -190,9 +198,17 @@ internal sealed partial class Workspace
     {
         string query = effectSearch.Text?.Trim() ?? "";
         bool Match(string name) => name.Contains(query, StringComparison.OrdinalIgnoreCase);
+        int kind = effectKind.SelectedIndex;
+        if (pluginPrompt != null) pluginPrompt.IsVisible = kind is 0 or 4;
+        foreach (var button in captionButtons)
+        {
+            button.IsVisible = kind is 0 or 3 && Match((string)button.Content!);
+            button.IsEnabled = originalCue != null && cueEditor.IsEnabled;
+        }
+        captionTitle.IsVisible = captionButtons.Any(b => b.IsVisible);
         foreach (var button in audioButtons)
         {
-            button.IsVisible = graph == null && Match((string)button.Content!);
+            button.IsVisible = kind is 0 or 2 && Match((string)button.Content!);
             button.IsEnabled = audioChain is { Locked: false };
         }
         audioTitle.IsVisible = audioButtons.Any(b => b.IsVisible);
@@ -204,7 +220,7 @@ internal sealed partial class Workspace
             header.IsVisible = false;
             foreach (var button in items)
             {
-                bool show = audioChain == null && (Match(label) || Match((string)button.Content!));
+                bool show = (kind is 0 or 1 || kind == 4 && label == "OpenFX") && (Match(label) || Match((string)button.Content!));
                 if (show) header.IsVisible = true;
                 button.IsVisible = show && !folded;
                 button.IsEnabled = graph is { Locked: false };
@@ -213,11 +229,78 @@ internal sealed partial class Workspace
         videoTitle.IsVisible = videoGroups.Any(group => group.Header.IsVisible);
     }
 
+    private void ApplyMotion(CaptionMotion motion)
+    {
+        if (selected is not { } seq || originalCue is not { } cue) return;
+        var before = document.ReadCaptions(seq.Id);
+        int index = Enumerable.Range(0, before.Tracks.Count).Single(i => before.Tracks[i].Cues.Any(c => c.Id == cue.Id));
+        var style = before.Style(index, cue.Id) with { Motion = motion, Bypass = false };
+        Change(() => document.ReplaceCaptions(seq.Id, before, before.SetStyle(index, cue.Id, style)));
+        OpenCaption(cue.Id);
+    }
+
+    private Button launchPlugins = null!;
+    private Button PluginButton()
+    {
+        var button = ActionButton(Labels.TrustPlugins, () =>
+        {
+            var dialog = new Window { Title = "OpenFX", Width = 440, Height = 176,
+                WindowStartupLocation = WindowStartupLocation.CenterOwner };
+            dialog.Content = new StackPanel { Margin = new Thickness(16), Spacing = 10, Children =
+            {
+                new TextBlock { Text = Labels.PluginNote, TextWrapping = TextWrapping.Wrap },
+                ActionButton(Labels.TrustPlugins, () =>
+                {
+                    dialog.Close();
+                    transport.Stop();
+                    if (exports.Count > 0 || document != null && document.PreviewPending) throw new InvalidOperationException(Labels.Reading);
+                    int count = EditorSession.EnableOpenFx(System.IO.Path.Combine(AppContext.BaseDirectory,
+                        OperatingSystem.IsWindows() ? "quercus-worker.exe" : "quercus-worker"));
+                    status.Text = $"OpenFX · {count}";
+                    if (document == null) { launchPlugins.IsEnabled = false; return; }
+                    StartPluginTimer();
+                    pluginDuration = document.PublishOpenFxProject(selected?.Id);
+                    effectLibrary.Children.Clear();
+                    audioButtons.Clear();
+                    captionButtons.Clear();
+                    videoGroups.Clear();
+                    foldedGroups.Clear();
+                    pluginPrompt = null;
+                    BuildEffectItems();
+                })
+            } };
+            _ = dialog.ShowDialog(this);
+        });
+        button.Content = new TextBlock { Text = Labels.TrustPlugins, TextWrapping = TextWrapping.Wrap };
+        return button;
+    }
+
     private StackPanel EffectLibrary()
     {
         Avalonia.Automation.AutomationProperties.SetName(effectSearch, Labels.Effects);
         effectSearch.TextChanged += (_, _) => FilterEffects();
+        effectKind.SelectionChanged += (_, _) => FilterEffects();
+        BuildEffectItems();
+        return effectLibrary;
+    }
+
+    private void BuildEffectItems()
+    {
+        effectLibrary.Children.Add(effectKind);
         effectLibrary.Children.Add(effectSearch);
+        if (!EditorSession.OpenFxEnabled) pluginPrompt = PluginButton();
+        else if (!EditorSession.VideoEffects().Any(t => t.OpenFx))
+            pluginPrompt = new TextBlock { Text = Labels.EmptyPlugins, TextWrapping = TextWrapping.Wrap };
+        if (pluginPrompt != null) effectLibrary.Children.Add(pluginPrompt);
+        effectLibrary.Children.Add(captionTitle);
+        foreach (var motion in Enum.GetValues<CaptionMotion>())
+        {
+            var preset = ActionButton(Labels.Motions[(int)motion], () => ApplyMotion(motion), Labels.CaptionStyle);
+            preset.HorizontalAlignment = HorizontalAlignment.Stretch;
+            preset.Tag = motion;
+            captionButtons.Add(preset);
+            effectLibrary.Children.Add(preset);
+        }
         effectLibrary.Children.Add(audioTitle);
         foreach (var id in AudioChain.Types) audioButtons.Add(Add(new(id, Labels.AudioName(id)), true));
         effectLibrary.Children.Add(videoTitle);
@@ -234,7 +317,6 @@ internal sealed partial class Workspace
             videoGroups.Add((header, name, group.OrderBy(t => t.Name).Select(t => Add(t, false)).ToList()));
         }
         FilterEffects();
-        return effectLibrary;
 
         Button Add(EffectType type, bool audio)
         {

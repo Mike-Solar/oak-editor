@@ -35,6 +35,7 @@ internal sealed partial class Workspace
     private void CloseCue()
     {
         originalCue = null;
+        FilterEffects();
         cueEditor.Children.Clear();
     }
 
@@ -50,6 +51,7 @@ internal sealed partial class Workspace
         CloseCue();
         originalCue = cue;
         cueEditor.IsEnabled = !track.Locked;
+        FilterEffects();
         cueText = new() { AcceptsReturn = true, TextWrapping = TextWrapping.Wrap };
         cueStart = new() { Width = 110 };
         cueLength = new() { Width = 110 };

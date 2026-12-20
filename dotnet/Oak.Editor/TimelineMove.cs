@@ -15,14 +15,16 @@ internal sealed partial class TimelineView
     private readonly Canvas preview = new() { IsHitTestVisible = false };
     private readonly Dictionary<ulong, Button> clipButtons = [];
     private readonly HashSet<ulong> selectedClips = [];
-    private sealed record Drag(IPointer Pointer, Point Origin, ClipMove? Plan, long First, bool Additive, long Anchor, long Tolerance, ClipTrim? Trim, string? Error);
+    private sealed record Drag(IPointer Pointer, Point Origin, ulong Clip, ClipMove? Plan, long Anchor, long Tolerance, ClipTrim? Trim, string? Error);
     private Drag? drag;
     private bool moved;
     private long? previewDelta;
+    private ClipMove.Transfer? transfer;
+    private readonly List<ulong> trackRows = [];
     internal event Action<ulong?>? Inspect;
     internal event Func<ulong, bool>? EditTitle;
     internal event Action<ulong, ulong[]>? DeleteClips;
-    internal event Action<ClipMove, long>? CommitMove;
+    internal event Action<ClipMove, long, ClipMove.Transfer?>? CommitMove;
     internal event Action<ClipTrim, long>? CommitTrim;
     internal event Action<string>? MoveError;
     internal int SelectedClipCount => selectedClips.Count;
@@ -44,15 +46,12 @@ internal sealed partial class TimelineView
             e.Handled = true;
             var delta = previewDelta;
             CancelDrag();
-            if (!moved)
-            {
-                if (!d.Additive) seek(d.First);
-            }
-            else if (delta == null) MoveError?.Invoke(d.Error ?? Labels.Occupied);
-            else if (delta != 0)
+            if (!moved) return;
+            if (delta == null) MoveError?.Invoke(d.Error ?? Labels.Occupied);
+            else if (delta != 0 || transfer != null)
             {
                 if (d.Trim is { } trim) CommitTrim?.Invoke(trim, trim.Original + delta.Value);
-                else if (d.Plan != null) CommitMove?.Invoke(d.Plan, delta.Value);
+                else if (d.Plan != null) CommitMove?.Invoke(d.Plan, delta.Value, transfer);
             }
         };
         lanes.PointerCaptureLost += (_, e) =>
@@ -94,7 +93,7 @@ internal sealed partial class TimelineView
             button.BorderBrush = selectedClips.Contains(id) ? Brushes.White : Brushes.Transparent;
     }
 
-    private void WireMove(ProjectDocument project, Button button, ulong id, long first)
+    private void WireMove(ProjectDocument project, Button button, ulong id)
     {
         clipButtons[id] = button;
         button.KeyDown += (_, e) =>
@@ -104,7 +103,11 @@ internal sealed partial class TimelineView
             e.Handled = true;
             DeleteClips?.Invoke(sequence, selectedClips.ToArray());
         };
-        bool? Edge(double x) => button.Width < 20 ? null : x < 6 ? true : x >= button.Width - 6 ? false : null;
+        bool? Edge(double x)
+        {
+            double zone = Math.Min(9, button.Bounds.Width * .3);
+            return x < zone ? true : x >= button.Bounds.Width - zone ? false : null;
+        }
         button.PointerMoved += (_, e) =>
             button.Cursor = Edge(e.GetPosition(button).X).HasValue ? trimCursor : null;
         ToolTip.SetTip(button, $"{ToolTip.GetTip(button)}\n{Labels.TrimHint}");
@@ -158,9 +161,10 @@ internal sealed partial class TimelineView
                     errorHint = edge.HasValue ? Labels.CannotTrim : Labels.CannotMove;
                 }
                 moved = false;
+                transfer = null;
                 previewDelta = null;
                 e.Pointer.Capture(lanes);
-                drag = new(e.Pointer, e.GetPosition(lanes), plan, first, additive, frame,
+                drag = new(e.Pointer, e.GetPosition(lanes), id, plan, frame,
                     magnet.IsChecked == true ? (long)(7d * rate.Numerator / (pixelsPerSecond * rate.Denominator)) : 0, trim, errorHint);
             }
             catch (Exception error) when (error is InvalidOperationException or OverflowException)
@@ -176,15 +180,19 @@ internal sealed partial class TimelineView
     private long? DrawMove(Drag d, Point point)
     {
         double dx = point.X - d.Origin.X;
-        if (!moved && Math.Abs(dx) < 4) return 0;
+        if (!moved && Math.Abs(dx) < 3 && Math.Abs(point.Y - d.Origin.Y) < 3) return 0;
         moved = true;
         if (d.Plan == null) return null;
+        var leader = d.Plan.Moving.Single(b => b.Id == d.Clip);
+        int source = trackRows.IndexOf(leader.Track);
+        int row = d.Trim != null ? source : (int)Math.Floor((point.Y - RulerHeight) / RowHeight);
+        transfer = row != source && row >= 0 && row < trackRows.Count ? new(d.Clip, trackRows[row]) : null;
         double unit = pixelsPerSecond * rate.Denominator / rate.Numerator;
         long requested = (long)Math.Round(dx / unit, MidpointRounding.AwayFromZero);
         long? delta = d.Trim is { } trim
             ? trim.Preview((long)Int128.Clamp((Int128)trim.Original + requested, 0, long.MaxValue),
                 d.Anchor, d.Tolerance) - trim.Original
-            : d.Plan.Preview(requested, d.Anchor, d.Tolerance);
+            : row < 0 || row >= trackRows.Count ? null : d.Plan.Preview(requested, d.Anchor, d.Tolerance, transfer);
         if (preview.Children.Count == 0)
             foreach (var block in d.Plan.Moving)
             {
@@ -201,6 +209,7 @@ internal sealed partial class TimelineView
         {
             var button = clipButtons[d.Plan.Moving[i].Id];
             var ghost = (Border)preview.Children[i];
+            Canvas.SetTop(ghost, Canvas.GetTop(button) + (d.Plan.Moving[i].Id == d.Clip ? (row - source) * RowHeight : 0));
             ghost.Background = delta.HasValue ? Brushes.DodgerBlue : Brushes.IndianRed;
             double shift = (delta ?? requested) * unit;
             if (d.Trim != null)
