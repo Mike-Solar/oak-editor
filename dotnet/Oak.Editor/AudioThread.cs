@@ -11,6 +11,8 @@ internal sealed class AudioThread : IDisposable
     private readonly Thread owner;
     private AudioOutput? output;
     private bool disposed;
+    private long underruns;
+    internal long Underruns => Interlocked.Read(ref underruns);
     private readonly TaskCompletionSource finished = new(TaskCreationOptions.RunContinuationsAsynchronously);
     internal Task Finished => finished.Task;
 
@@ -29,7 +31,7 @@ internal sealed class AudioThread : IDisposable
         owner.Start();
     }
 
-    internal Task<long> Exchange(float[]? block, bool checkUnderrun, bool restart,
+    internal Task<long> Exchange(float[]? block, bool restart,
         EditorPreferences? select, CancellationToken cancel)
     {
         ObjectDisposedException.ThrowIf(disposed, this);
@@ -50,8 +52,10 @@ internal sealed class AudioThread : IDisposable
                 if (restart) device.Stop();
                 cancel.ThrowIfCancellationRequested();
                 if (block != null) device.Push(block);
-                if (device.TakeUnderrunFrames() > 0 && checkUnderrun)
-                    throw new IOException("Audio buffer underrun");
+                // CPAL inserts silence during temporary starvation. Drain the
+                // counter without treating that silence as played media.
+                var lost = device.TakeUnderrunFrames();
+                if (!restart && lost > 0) Interlocked.Add(ref underruns, lost);
                 result.SetResult(device.QueuedFrames);
             }
             catch (OperationCanceledException) { result.SetCanceled(cancel); }

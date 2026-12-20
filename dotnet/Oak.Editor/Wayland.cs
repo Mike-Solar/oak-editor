@@ -42,16 +42,23 @@ internal sealed partial class Viewer
             if (handle == 0) throw new InvalidOperationException("Vulkan preview unavailable");
         }
 
-        public PixelSize GetBufferSize(PixelSize suggestedSize) => new(W, H);
+        private Picture? drawing;
+        public PixelSize GetBufferSize(PixelSize suggestedSize)
+        {
+            // Keep viewport crop and upload dimensions from the exact same UI frame.
+            drawing = Volatile.Read(ref owner.image);
+            return drawing is { } p ? new(p.Frame.Width, p.Frame.Height) : new(W, H);
+        }
         public bool CommitsSurface => true;
         public unsafe void Draw(PixelSize size)
         {
-            var picture = Volatile.Read(ref owner.image);
+            var picture = drawing;
+            drawing = null;
             if (picture == null) return;
             var frame = picture.Frame;
             fixed (float* p = frame.Pixels.Span)
             {
-                int result = gpu_preview(handle, p, W, H, frame.IsPq ? 1 : 0, picture.Tag);
+                int result = gpu_preview(handle, p, frame.Width, frame.Height, frame.IsPq ? 1 : 0, picture.Tag);
                 if (result == 1) return;
                 if (result == 2) { retry.Defer(); return; }
                 if (result != 0) throw new InvalidOperationException($"Vulkan submission failed ({result})");

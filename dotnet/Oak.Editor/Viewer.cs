@@ -42,7 +42,23 @@ internal sealed partial class Viewer : DockPanel
     private ProjectDocument? document;
     private Rational rate;
     private long position, last;
-    private int width, height;
+    private int width, height, inputWidth, inputHeight;
+    private int rasterWidth = W, rasterHeight = H;
+    private readonly DispatcherTimer resize = new() { Interval = TimeSpan.FromMilliseconds(160) };
+    private readonly Border viewport;
+    internal int PreviewSamples => width * height;
+
+    private (int Width, int Height) DesiredRaster() =>
+        PreviewSurface.Raster(inputWidth, inputHeight, viewport.Bounds.Width, viewport.Bounds.Height,
+            TopLevel.GetTopLevel(this)?.RenderScaling ?? 1);
+
+    private void ConfigureRaster()
+    {
+        (rasterWidth, rasterHeight) = DesiredRaster();
+        double scale = Math.Min((double)rasterWidth / inputWidth, (double)rasterHeight / inputHeight);
+        width = Math.Clamp((int)Math.Round(inputWidth * scale), 1, rasterWidth);
+        height = Math.Clamp((int)Math.Round(inputHeight * scale), 1, rasterHeight);
+    }
     public ulong? Id { get; private set; }
     public Task Pending { get; private set; } = Task.CompletedTask;
     private Picture? shown;
@@ -115,6 +131,24 @@ internal sealed partial class Viewer : DockPanel
             Background = Brushes.Black,
             Child = new Grid { Children = { new Viewbox { Stretch = Stretch.Uniform, Child = plane }, scope } }
         };
+        viewport = screen;
+        if (gridClick == null)
+        {
+            screen.LayoutUpdated += (_, _) =>
+            {
+                if (document != null && hasVideo && !resize.IsEnabled && DesiredRaster() != (rasterWidth, rasterHeight))
+                    resize.Start();
+            };
+            resize.Tick += (_, _) =>
+            {
+                resize.Stop();
+                if (document == null || !hasVideo || EditingOverlay || !IsEffectivelyVisible ||
+                    DesiredRaster() == (rasterWidth, rasterHeight)) return;
+                DropRegion();
+                ConfigureRaster();
+                Redraw();
+            };
+        }
         if (gridClick != null)
         {
             screen.Cursor = new Avalonia.Input.Cursor(Avalonia.Input.StandardCursorType.Hand);
@@ -160,6 +194,7 @@ internal sealed partial class Viewer : DockPanel
 
     public void Clear()
     {
+        resize.Stop();
         EndOverlay();
         transport.Stop(this);
         scope.Reset();
@@ -186,9 +221,8 @@ internal sealed partial class Viewer : DockPanel
         totalSamples = FrameTime.Count(length, new(48000, 1));
         play.IsEnabled = totalSamples > 0;
         if (!hasVideo) w = h = 1;
-        double scale = Math.Min((double)W / w, (double)H / h);
-        width = Math.Clamp((int)Math.Round(w * scale), 1, W);
-        height = Math.Clamp((int)Math.Round(h * scale), 1, H);
+        (inputWidth, inputHeight) = (w, h);
+        ConfigureRaster();
         rate = fps;
         document = project;
         Id = id;
@@ -304,14 +338,18 @@ internal sealed partial class Viewer : DockPanel
         if (Math.Clamp(frame, 0, last) != position && Pending.IsCompleted) Request(frame);
     }
 
-    private void Request(long frame)
+    // Replacing the image at the current time must not seek, reset the
+    // insertion boundary, reschedule timeline edits or stop the audio clock.
+    internal void Redraw() => Request(position, notify: false);
+
+    private void Request(long frame, bool notify = true)
     {
         if (document == null || Id is not ulong id) return;
         EndOverlay();
         request?.Cancel();
         tag++;
         position = Math.Clamp(frame, 0, last);
-        PositionChanged?.Invoke(position);
+        if (notify) PositionChanged?.Invoke(position);
         counter.Text = Timecode.Format(position, rate);
         first.IsEnabled = previous.IsEnabled = position > 0;
         final.IsEnabled = next.IsEnabled = position < last;
@@ -337,7 +375,7 @@ internal sealed partial class Viewer : DockPanel
                 scope.Show(data, views.SelectedIndex);
                 return;
             }
-            Volatile.Write(ref image, new Picture(tag, PreviewSurface.Center(frame)));
+            Volatile.Write(ref image, new Picture(tag, PreviewSurface.Center(frame, rasterWidth, rasterHeight)));
             plane.IsVisible = true;
             plane.RequestFrame();
         }

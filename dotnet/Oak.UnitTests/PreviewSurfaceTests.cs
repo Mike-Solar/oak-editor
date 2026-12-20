@@ -4,6 +4,27 @@ using Xunit;
 
 public class PreviewSurfaceTests
 {
+    [Theory]
+    [InlineData(3840, 2160, 3840, 2160, 1, 3840, 2160)]
+    [InlineData(3840, 2160, 1920, 1080, 2, 3840, 2160)]
+    [InlineData(3840, 2160, 1280, 720, 1.5, 1920, 1080)]
+    [InlineData(3840, 2160, 925, 752, 1, 960, 540)]
+    [InlineData(7680, 4320, 7680, 4320, 1, 3840, 2160)]
+    [InlineData(1920, 1080, 3840, 2160, 1, 1920, 1080)]
+    [InlineData(3840, 2160, 0, 0, 1, 640, 360)]
+    [InlineData(640, 360, 640, 360, double.NaN, 640, 360)]
+    public void PhysicalRaster(int w, int h, int vw, int vh, double scale, int rw, int rh) =>
+        Assert.Equal((rw, rh), PreviewSurface.Raster(w, h, vw, vh, scale));
+
+    [Fact]
+    public void UhdPassesThroughWithoutDownsampling()
+    {
+        var frame = new DisplayFrame(3840, 2160, false, new float[3840 * 2160 * 4]);
+        Assert.Same(frame, PreviewSurface.Center(frame, 3840, 2160));
+        Assert.Throws<ArgumentOutOfRangeException>(() => PreviewSurface.Center(frame, 3841, 2160));
+        Assert.Throws<ArgumentOutOfRangeException>(() => PreviewSurface.Center(frame, 3840, 0));
+    }
+
     [Fact]
     public void FullPreviewKeepsOriginalPixels()
     {

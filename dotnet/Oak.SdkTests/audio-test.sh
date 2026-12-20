@@ -151,4 +151,11 @@ with wave.open(sys.argv[1]) as w:
     assert sum(87 <= n <= 89 for n in tones) >= 7, tones
 PY
 fi
+if [[ $threshold == 87500 && ${OAK_TEST_UHD:-0} == 1 ]]; then
+    ffmpeg -v error -nostdin -f lavfi -i testsrc2=s=3840x2160:r=30:d=1 -i artifacts/tone.wav \
+        -c:v libx264 -preset ultrafast -threads 4 -crf 15 -c:a copy -y "$XDG_RUNTIME_DIR/uhd.mkv"
+    OAK_TEST_OUTPUT=private OAK_UHD="$XDG_RUNTIME_DIR/uhd.mkv" timeout 90 \
+        "${2:-../Oak.Editor/artifacts/aot/Oak.Editor}" --smoke uhd >artifacts/uhd.log 2>&1 || { tail -25 artifacts/uhd.log; exit 1; }
+    grep '^UHD_RECOVERY_OK' artifacts/uhd.log
+fi
 SESSION

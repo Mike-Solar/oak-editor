@@ -10,6 +10,7 @@ internal sealed class PreviewTransport : IDisposable
     internal Bounds PlaybackRange { get; private set; }
     internal long ClockFrame { get; private set; }
     internal long ClockSample { get; private set; }
+    internal long Underruns => output?.Underruns ?? 0;
     internal long Queued { get; private set; }
     public Viewer? Active { get; private set; }
     private CancellationTokenSource? current;
@@ -114,7 +115,7 @@ internal sealed class PreviewTransport : IDisposable
                 output ??= new AudioThread();
                 // Ignore idle-stream underruns before the first push. Resolve a
                 // saved USB interface on each play, but not on each loop.
-                var initial = await output.Exchange(block, false, true, configured ? null : App.Defaults, token);
+                var initial = await output.Exchange(block, true, configured ? null : App.Defaults, token);
                 token.ThrowIfCancellationRequested();
                 configured = true;
                 Queued = initial;
@@ -129,13 +130,15 @@ internal sealed class PreviewTransport : IDisposable
                 token.ThrowIfCancellationRequested();
                 if (audio)
                 {
-                    var queued = await output!.Exchange(null, cursor < end, false, null, token);
+                    var queued = await output!.Exchange(null, false, null, token);
                     token.ThrowIfCancellationRequested();
                     Queued = queued;
                 }
                 long sample = audio ? cursor - Queued :
                     start + (long)(elapsed.Elapsed.TotalSeconds * 48000);
-                if (sample != lastSample) progress.Restart();
+                // Empty while the mixer waits on a 4K decode is recoverable.
+                // Only declare a device stall when it has samples to consume.
+                if (sample != lastSample || Queued == 0) progress.Restart();
                 if (progress.Elapsed.TotalSeconds > 2) throw new IOException("Audio output stalled");
                 lastSample = sample;
                 var peaks = levels.Consume(sample);
@@ -153,7 +156,7 @@ internal sealed class PreviewTransport : IDisposable
                     break;
                 }
                 long target = checked((long)((Int128)sample * rate.Numerator / ((Int128)48000 * rate.Denominator)));
-                if (audio && cursor < end && cursor - sample < 24000)
+                if (audio && cursor < end && cursor - sample < 33600)
                 {
                     int count = (int)Math.Min(9600, end - cursor);
                     // Prefetch exactly one block without blocking video ticks.
@@ -164,7 +167,7 @@ internal sealed class PreviewTransport : IDisposable
                         pending = null;
                         var block = await ready;
                         token.ThrowIfCancellationRequested();
-                        var remaining = await output!.Exchange(block, true, false, null, token);
+                        var remaining = await output!.Exchange(block, false, null, token);
                         token.ThrowIfCancellationRequested();
                         Queued = remaining;
                         levels.Append(cursor, block);

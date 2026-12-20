@@ -132,6 +132,9 @@ static int draw(struct gpu_plane *p, int index, const float *data, int stride, i
     if (stream) index = -1 - index;
     pl_gpu gpu = p->vk->gpu;
     uint64_t start = timestamp();
+    if (stream && p->frames[index] && (p->frames[index]->params.w != width ||
+        p->frames[index]->params.h != height))
+        pl_tex_destroy(gpu, &p->frames[index]);
     bool upload = stream || !p->frames[index];
     if (!p->frames[index]) {
         int bits = p->half ? 16 : 32;
@@ -156,6 +159,8 @@ static int draw(struct gpu_plane *p, int index, const float *data, int stride, i
             }
         }
         p->next_slot = (slot + 1) % 3;
+        if (p->staging[slot] && p->staging[slot]->params.size != bytes)
+            pl_buf_destroy(gpu, &p->staging[slot]);
         if (!p->staging[slot])
             p->staging[slot] = pl_buf_create(gpu, pl_buf_params(.size = bytes,
                 .host_writable = true, .host_mapped = true, .memory_type = PL_BUF_MEM_HOST));
@@ -222,10 +227,10 @@ int gpu_draw(struct gpu_plane *p, int index, const float *data, int stride, int 
 }
 
 
-// Editor previews always stream into the same fixed-size staging planes.
+// The editor supplies one complete, bounded 16:9 RGBA raster.
 // Change the surface hint before acquiring a frame at an SDR/HDR cut.
 int gpu_preview(struct gpu_plane *p, const float *data, int width, int height, int pq, uint64_t tag) {
-    if (!p || !data || width != 640 || height != 360) return -1;
+    if (!p || !data || width < 640 || width > 3840 || width % 160 || height != width / 16 * 9) return -1;
     // Never start a frame that cannot be tracked. A slow compositor can
     // tie up every feedback slot while the parent is still being mapped.
     struct feedback *f = &p->feedback;

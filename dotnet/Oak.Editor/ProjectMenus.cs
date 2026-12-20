@@ -65,10 +65,12 @@ internal sealed partial class Workspace
         preferences = App.Defaults = next;
         if (proxyPreview != null) proxyPreview.IsChecked = next.UseProxyMedia;
         if (document == null) return;
-        if (changed || cacheChanged) ClearCache();
-        if (!changed) return;
-        transport.Stop();
-        timeline.Thumbnails.ClearImages();
+        if (!changed)
+        {
+            if (cacheChanged) ClearCache();
+            return;
+        }
+
         ReloadProxy(sourceViewer.Id ?? 0);
     }
 
@@ -78,8 +80,13 @@ internal sealed partial class Workspace
         var ready = document.Sources.Where(s => document.Proxy(s.Id).State == ProxyState.Ready).ToArray();
         if (ready.Length == 0) { Preferences(true); return; }
         bool enable = ready.Any(s => !document.Proxy(s.Id).Enabled);
-        transport.Stop();
-        Change(() => document.UseProxies(enable));
+        EnsureApplied();
+        // UseProxies already records a grouped edit. Rebuilding the entire
+        // workspace would unload the active viewer and stop its audio.
+        document.UseProxies(enable);
+        undoItem.IsEnabled = undo.IsEnabled = EditHistory.CanUndo;
+        redoItem.IsEnabled = redo.IsEnabled = EditHistory.CanRedo;
+        UpdateHistory();
         UpdateProxyButtons();
         ReloadProxy(sourceViewer.Id ?? ready[0].Id);
     }

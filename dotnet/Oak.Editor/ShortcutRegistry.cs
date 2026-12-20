@@ -68,7 +68,7 @@ internal static partial class Shortcuts
         new("add:tone", "menu.tools.addable.tone"),
         new("add:subtitle", "menu.tools.addable.subtitle"),
         new("useproxymedia", "menu.tools.use_proxy"),
-        new("proxysettings", "menu.tools.proxy_settings"),
+        new("proxysettings", "menu.tools.settings"),
         new("syncsourcetime", "timeline.context.sync_source_time"),
         new("syncwaveformspeed", "timeline.context.sync_waveform_speed"),
         new("feedback", "menu.help.feedback"),

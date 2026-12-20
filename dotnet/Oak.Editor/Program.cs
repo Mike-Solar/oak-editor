@@ -147,6 +147,7 @@ internal sealed class App : Avalonia.Application
                         Console.WriteLine($"UI_LANG={System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName}");
                         window.Close();
                     }
+                    else if (media == "uhd") await window.VerifyUhd();
                     else if (media == "cameras") await window.VerifyCameras();
                     else if (media == "captions") await window.VerifyCaptions();
                     else if (media == "tracks") await window.VerifyTracks();

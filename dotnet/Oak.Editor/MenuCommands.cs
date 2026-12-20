@@ -394,7 +394,7 @@ internal sealed partial class Workspace
         }
         Add(tools, "menu.tools.addable.tone", "测试音", "Test Tone", () => Pick(Operation.TestTone));
         tools.Items.Add(Item(Labels.Snap, timeline.ToggleSnap));
-        Add(tools, "menu.tools.proxy_settings", "代理设置", "Proxy settings", () => Preferences(true));
+        Add(tools, "menu.tools.settings", "设置…", "Settings…", () => Preferences(false));
         Add(view, "menu.view.theme.dark", "深色主题", "Dark theme", () => SetLightTheme(false));
         Add(view, "menu.view.theme.light", "浅色主题", "Light theme", () => SetLightTheme(true));
         Add(view, "menu.view.preferences", "偏好设置", "Preferences", () => Preferences(false));

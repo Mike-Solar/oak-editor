@@ -483,8 +483,8 @@ internal sealed partial class Workspace
         {
             sequenceViewer.SelectView(mode);
             await sequenceViewer.Pending;
-            // 1280 x 1080 fits at 427 x 360, without the side bars.
-            if (sequenceViewer.ScopeSamples != 427 * 360 || sequenceViewer.Position != 1)
+            // Scopes sample the active image, excluding letterboxing at every DPI.
+            if (sequenceViewer.ScopeSamples != sequenceViewer.PreviewSamples || sequenceViewer.ScopeSamples < 427 * 360 || sequenceViewer.Position != 1)
                 throw new Exception($"Scope {mode} samples={sequenceViewer.ScopeSamples} {status.Text}");
         }
         sequenceViewer.SelectView(0);
@@ -3129,5 +3129,74 @@ internal sealed partial class Workspace
             if (reopened.VideoSequences().Count != 4) throw new Exception("Overwrote external changes");
         using var released = LibraryLease.Acquire(WorkspaceState, targetLibrary!, liveRevision.Uuid);
         Console.WriteLine("LIBRARY_LIVE_OK");
+    }
+}
+
+internal sealed partial class Workspace
+{
+    internal async Task VerifyUhd()
+    {
+        Begin(EditorSession.Create());
+        ApplyPreviewDefaults(preferences with { UseProxyMedia = false, Width = 640, Height = 360 });
+        width.Text = "3840";
+        height.Text = "2160";
+        Create();
+        FileAction(Operation.Import, Environment.GetEnvironmentVariable("OAK_UHD")!);
+        AppendMedia(document.Sources.Single());
+        await Task.WhenAll(sourceViewer.Pending, sequenceViewer.Pending);
+        await sourceViewer.VerifyRaster(3840, 2160);
+        await sourceViewer.VerifyRaster(960, 540);
+        editBoundary = 30;
+        await sequenceViewer.VerifyRaster(1280, 720);
+        if (editBoundary != 30) throw new Exception("Resize changed insertion boundary");
+        var id = document.Sources.Single().Id;
+        async Task<ReadOnlyMemory<float>> Read() =>
+            (await document.RenderAsync(ActiveSequence.Id, new(0, 1), 1280, 720, default)).Pixels;
+        var original = await Read();
+        await EncodeProxy(id);
+        if (document.Proxy(id) is not { State: ProxyState.Ready, Enabled: true })
+            throw new Exception("Missing test proxy " + status.Text);
+        ApplyPreviewDefaults(preferences with { UseProxyMedia = true });
+        await sequenceViewer.Pending;
+        var proxy = await Read();
+        if (original.Span.SequenceEqual(proxy.Span)) throw new Exception("Generated proxy was not used");
+        await sequenceViewer.CacheFrames(0, 1, _ => { }, default);
+        sequenceViewer.Seek(0);
+        sequenceViewer.ClickPlay();
+        for (int i = 0; i < 500 && transport.Queued == 0; i++) await Task.Delay(20);
+        if (transport.Queued == 0) throw new Exception("No audio " + status.Text);
+        ToggleProxyPreview();
+        if (preferences.UseProxyMedia || transport.Active != sequenceViewer || sequenceViewer.CachedFrames != 0)
+            throw new Exception("Switch to original footage interrupted transport or reused stale proxy cache");
+        long before = transport.Underruns;
+        // Delay replenishment beyond the initial audio queue while the private
+        // PipeWire sink keeps consuming samples. No manual resume is allowed.
+        Thread.Sleep(1100);
+        await transport.Completion.WaitAsync(TimeSpan.FromSeconds(45));
+        await sequenceViewer.Pending;
+        if (transport.Underruns <= before || sequenceViewer.Position != 29 || transport.Queued != 0)
+            throw new Exception($"Underrun recovery {transport.Underruns - before} {sequenceViewer.Position} {status.Text}");
+        var restored = await Read();
+        if (!original.Span.SequenceEqual(restored.Span)) throw new Exception("Original footage not restored");
+        Console.WriteLine($"UHD_RECOVERY_OK underrun={transport.Underruns - before} frame={sequenceViewer.Position}");
+    }
+}
+
+internal sealed partial class Viewer
+{
+    internal async Task VerifyRaster(int w, int h)
+    {
+        viewport.Width = w;
+        viewport.Height = h;
+        for (int i = 0; i < 600; i++)
+        {
+            if (Displayed && image?.Frame.Width == w && image.Frame.Height == h)
+            {
+                Console.WriteLine($"RASTER_OK {w}x{h}");
+                return;
+            }
+            await Task.Delay(30);
+        }
+        throw new Exception($"Expected {w}x{h}, saw {image?.Frame.Width}x{image?.Frame.Height}");
     }
 }

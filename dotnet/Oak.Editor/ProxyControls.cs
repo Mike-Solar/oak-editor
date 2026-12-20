@@ -46,9 +46,11 @@ internal sealed partial class Workspace
 
     private void ReloadProxy(ulong id)
     {
-        if (transport.Active != null) return;
-        if (sourceViewer.Id == id) sourceViewer.Seek(sourceViewer.Position);
-        if (sequenceViewer.Id != null) sequenceViewer.Seek(sequenceViewer.Position);
+        timeline.Thumbnails.ClearImages();
+        timeline.Thumbnails.Refresh();
+        ClearCache();
+        if (sourceViewer.Id == id) sourceViewer.Redraw();
+        if (sequenceViewer.Id != null) sequenceViewer.Redraw();
         ResetCameras();
         if (camerasVisible) ScheduleCameras();
     }

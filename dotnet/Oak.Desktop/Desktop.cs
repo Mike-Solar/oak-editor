@@ -145,7 +145,7 @@ internal sealed partial class Viewer
         }
         private Picture? current;
         private float[]? scratch;
-        private readonly int[] packed = new int[W * H];
+        private int[] packed = [];
         internal event Action<Exception>? Failed;
         internal void RequestFrame() => InvalidateVisual();
         internal void RequestVideoFrame() => InvalidateVisual();
@@ -159,7 +159,15 @@ internal sealed partial class Viewer
                 try
                 {
                     var frame = picture.Frame;
-                    if (frame.IsPq) frame = EditorSession.MapToSdr(frame, scratch ??= new float[W * H * 4]);
+                    int w = frame.Width, h = frame.Height;
+                    if (bitmap?.PixelSize != new PixelSize(w, h))
+                    {
+                        bitmap?.Dispose();
+                        bitmap = null;
+                        packed = new int[w * h];
+                        scratch = null;
+                    }
+                    if (frame.IsPq) frame = EditorSession.MapToSdr(frame, scratch ??= new float[w * h * 4]);
                     ThumbnailPixels.Pack(frame, packed);
                     if (transform != null)
                     {
@@ -172,10 +180,10 @@ internal sealed partial class Viewer
                             Console.Error.WriteLine(error.Message);
                         }
                     }
-                    bitmap ??= new WriteableBitmap(new(W, H), new(96, 96), PixelFormat.Bgra8888, AlphaFormat.Opaque);
+                    bitmap ??= new WriteableBitmap(new(w, h), new(96, 96), PixelFormat.Bgra8888, AlphaFormat.Opaque);
                     using var buffer = bitmap.Lock();
-                    for (int y = 0; y < H; y++)
-                        Marshal.Copy(packed, y * W, buffer.Address + y * buffer.RowBytes, W);
+                    for (int y = 0; y < h; y++)
+                        Marshal.Copy(packed, y * w, buffer.Address + y * buffer.RowBytes, w);
                     current = picture;
                 }
                 catch (Exception error)
