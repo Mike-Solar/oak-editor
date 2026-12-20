@@ -9,6 +9,7 @@ if (args is ["--export", var exportSource, var destination, .. var remaining] &&
 if (args is ["--shadertoy", var shaderWorker]) { OpenFxChecks.Shadertoy(shaderWorker); return; }
 if (args is ["--ofx", var worker]) { OpenFxChecks.Run(worker); return; }
 if (args is ["--layout"]) { Layout.Print(); return; }
+if (args is ["--legacy-gain", var legacyFile]) { AudioEffectChecks.Legacy(legacyFile); return; }
 if (args is ["--graph", var graphFile]) { GraphChecks.Run(graphFile); return; }
 if (args is ["--proxy", var inputFile, var blueFile]) { ProxyChecks.Run(inputFile, blueFile); return; }
 if (args is ["--peaks", var waveFile]) { TrackChecks.Peaks(waveFile); return; }

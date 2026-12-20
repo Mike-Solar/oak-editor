@@ -55,6 +55,13 @@ internal static class Labels
     public static string[] Curves => Chinese ? ["保持", "线性", "贝塞尔"] : ["Hold", "Linear", "Bezier"];
     public static string OffStack => Chinese ? "主效果栈外的节点" : "Nodes outside the main stack";
     public static string VideoEffects => Chinese ? "视频效果" : "Video effects";
+    public static string UpdateGain => Chinese ? "请更新 Quercus 以编辑片段增益。" : "Update Quercus to edit clip gain.";
+    public static string ClipMix => Chinese ? "片段音频" : "Clip audio";
+    public static string ClipGain => Chinese ? "片段增益（倍数）" : "Clip gain (×)";
+    public static string ClipPan => Chinese ? "片段声像" : "Clip pan";
+    public static string FadeIn => Chinese ? "淡入（秒）" : "Fade in (seconds)";
+    public static string FadeOut => Chinese ? "淡出（秒）" : "Fade out (seconds)";
+    public static string ApplyFades => Chinese ? "应用淡入淡出" : "Apply fades";
     public static string AudioEffects => Chinese ? "音频效果" : "Audio effects";
     public static string AudioName(string id)
     {

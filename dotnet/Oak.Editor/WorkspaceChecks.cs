@@ -657,9 +657,42 @@ internal sealed partial class Workspace
         var volume = effectLibrary.Children.OfType<Button>().Single(b => Equals(b.Tag, "org.olivevideoeditor.Olive.volume"));
         if (!volume.IsEffectivelyVisible || !volume.IsEnabled || videoTitle.IsVisible)
             throw new Exception("Audio library unavailable");
-        Click(volume);
         Button Find(Control parent, string hint) => parent.GetVisualDescendants().OfType<Button>()
             .Single(b => ToolTip.GetTip(b) as string == hint);
+        Click(Find(nodeCanvas, Labels.ClipMix));
+        await Dispatcher.UIThread.InvokeAsync(() => {}, DispatcherPriority.Background);
+        var clipGain = (TextBox)parameterTargets[ClipMixTarget];
+        if (!clipGain.IsFocused) throw new Exception("Clip gain focus");
+        clipGain.Text = "0.25";
+        Click(Find(effectStack, Labels.ClipGain));
+        UpdateLayout();
+        if (audioChain!.Gain != .25) throw new Exception("Clip gain");
+        ((TextBox)parameterTargets[ClipMixTarget]).Text = "0.75";
+        Click(Find(effectStack, Labels.SetKey));
+        UpdateLayout();
+        if (audioChain!.GainKeys.Single().Value != "0.75" || Find(effectStack, Labels.ClipGain).IsEnabled)
+            throw new Exception("Clip gain automation");
+        Click(Find(effectStack, Labels.DeleteKey));
+        UpdateLayout();
+        if (audioChain!.GainKeys.Count != 0 || !Find(effectStack, Labels.ClipGain).IsEnabled)
+            throw new Exception("Static clip gain");
+        TextBox MixBox(string label) => effectStack.GetVisualDescendants().OfType<TextBox>()
+            .Single(b => AutomationProperties.GetName(b) == label);
+        MixBox(Labels.ClipPan).Text = "-0.5";
+        Click(Find(effectStack, Labels.ClipPan));
+        UpdateLayout();
+        if (audioChain!.Pan != -.5) throw new Exception("Clip pan");
+        MixBox(Labels.FadeIn).Text = ".125";
+        MixBox(Labels.FadeOut).Text = "1/4";
+        Click(Find(effectStack, Labels.ApplyFades));
+        UpdateLayout();
+        if (!audioChain!.FadeIn.Equals(new Rational(1, 8)) || !audioChain.FadeOut.Equals(new Rational(1, 4)))
+            throw new Exception("Clip fades");
+        for (int i = 0; i < 5; i++) Click(undo);
+        UpdateLayout();
+        if (audioChain!.Gain != 1 || audioChain!.Pan != 0 || audioChain.GainKeys.Count != 0)
+            throw new Exception("Undo clip mix");
+        Click(volume);
         UpdateLayout();
         Click(Find(nodeCanvas, Labels.EditParameters));
         await Dispatcher.UIThread.InvokeAsync(() => {}, DispatcherPriority.Background);
@@ -673,7 +706,9 @@ internal sealed partial class Workspace
         if (audioChain!.Effects.Single().Values["volume_in"] != .25) throw new Exception("Audio gain");
         UpdateLayout();
         ((TextBox)parameterTargets[0]).Text = "0.5";
-        Click(Find(effectStack, Labels.SetKey));
+        Click(effectStack.GetVisualDescendants().OfType<Button>().Single(b =>
+            ToolTip.GetTip(b) as string == Labels.SetKey &&
+            !b.GetVisualAncestors().Contains(effectStack.Children[0])));
         UpdateLayout();
         if (audioChain!.Effects.Single().Keys.Single().Value != "0.5" || Find(effectStack, Labels.Apply).IsEnabled)
             throw new Exception("Audio automation unavailable");

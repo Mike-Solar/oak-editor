@@ -3,14 +3,74 @@ using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Media;
+using Oak.Application;
 using Quercus;
 
 internal sealed partial class Workspace
 {
+    private const ulong ClipMixTarget = ulong.MaxValue;
+
+    private StackPanel ClipMixPanel(AudioChain chain)
+    {
+        var panel = new StackPanel { Spacing = 4, IsEnabled = !chain.Locked };
+        panel.Children.Add(new TextBlock { Text = Labels.ClipMix, FontWeight = FontWeight.Bold });
+        TextBox Number(string label, double value, AudioControl range, Action<double> write, bool enabled)
+        {
+            var box = new TextBox { Width = 120, Text = value.ToString("R", CultureInfo.InvariantCulture) };
+            AutomationProperties.SetName(box, label);
+            ToolTip.SetTip(box, FormattableString.Invariant($"{label} [{range.Minimum}, {range.Maximum}]"));
+            var apply = ActionButton("✓", () =>
+            {
+                double v = double.Parse(box.Text ?? "", NumberStyles.Float, CultureInfo.InvariantCulture);
+                range.Validate(v);
+                Change(() => write(v));
+            }, label);
+            apply.IsEnabled = enabled;
+            panel.Children.Add(Field(label, Row(box, apply)));
+            return box;
+        }
+        var gain = Number(Labels.ClipGain, chain.Gain, AudioChain.ClipGain,
+            v => document.SetClipGain(chain, v), chain.GainAutomationAvailable && chain.GainKeys.Count == 0);
+        parameterTargets[ClipMixTarget] = gain;
+        if (!chain.GainAutomationAvailable)
+        {
+            gain.IsReadOnly = true;
+            panel.Children.Add(new TextBlock { Text = Labels.UpdateGain, TextWrapping = TextWrapping.Wrap });
+        }
+        AddKeys(chain.GainKeys, chain.Locked || !chain.GainAutomationAvailable, Labels.SequenceTime, key => gain.Text = key.Value,
+            (time, mode) =>
+            {
+                double v = double.Parse(gain.Text ?? "", NumberStyles.Float, CultureInfo.InvariantCulture);
+                AudioChain.ClipGain.Validate(v);
+                Change(() => document.ClipGainKey(chain, time, v, mode));
+            }, time => Change(() => document.ClipGainKey(chain, time, null)), panel);
+        Number(Labels.ClipPan, chain.Pan, AudioChain.ClipPan, v => document.SetClipPan(chain, v), true);
+
+        TextBox Fade(string label, Rational value)
+        {
+            var box = new TextBox { Width = 120, Text = FormattableString.Invariant($"{value.Numerator}/{value.Denominator}") };
+            AutomationProperties.SetName(box, label);
+            ToolTip.SetTip(box, label + " · 1/2");
+            panel.Children.Add(Field(label, box));
+            return box;
+        }
+        var fadeIn = Fade(Labels.FadeIn, chain.FadeIn);
+        var fadeOut = Fade(Labels.FadeOut, chain.FadeOut);
+        panel.Children.Add(ActionButton(Labels.ApplyFades, () =>
+        {
+            var a = FadeTime.Parse(fadeIn.Text);
+            var b = FadeTime.Parse(fadeOut.Text);
+            Change(() => document.SetClipFades(chain, a, b));
+        }, Labels.ApplyFades));
+        return panel;
+    }
+
     private void DrawAudio(AudioChain chain)
     {
+        effectStack.Children.Add(ClipMixPanel(chain));
+        effectStack.Children.Add(new Separator());
         effectStack.Children.Add(new TextBlock { Text = Labels.AudioEffects, FontWeight = FontWeight.Bold });
-        var strip = Row(new TextBlock { Text = Labels.AudioEffects });
+        var strip = Row(ActionButton(Labels.ClipMix + "  ↗", () => JumpToParameters(ClipMixTarget), Labels.ClipMix));
         Canvas.SetLeft(strip, 16);
         Canvas.SetTop(strip, 40);
         nodeCanvas.Children.Add(strip);

@@ -19,14 +19,29 @@ public sealed class AudioChain
     public ulong Sequence { get; }
     public ulong Clip { get; }
     public bool Locked { get; }
+    public double Gain { get; }
+    public double Pan { get; }
+    public Rational FadeIn { get; }
+    public Rational FadeOut { get; }
+    public bool GainAutomationAvailable { get; }
+    public IReadOnlyList<EffectKey> GainKeys { get; }
+    public static AudioControl ClipGain { get; } = new("audio_gain", 1, 0, 4);
+    public static AudioControl ClipPan { get; } = new("audio_pan", 0, -1, 1);
     public IReadOnlyList<AudioEffect> Effects { get; }
 
-    internal AudioChain(EditorSession owner, ulong sequence, ulong clip, bool locked, AudioEffect[] effects)
+    internal AudioChain(EditorSession owner, ulong sequence, ulong clip, bool locked, AudioEffect[] effects,
+        QuercusClipAudioState state, IReadOnlyList<EffectKey>? gainKeys)
     {
         Owner = owner;
         Sequence = sequence;
         Clip = clip;
         Locked = locked;
+        Gain = state.gain;
+        Pan = state.pan;
+        FadeIn = new(state.fade_in_num, state.fade_in_den);
+        FadeOut = new(state.fade_out_num, state.fade_out_den);
+        GainAutomationAvailable = gainKeys != null;
+        GainKeys = gainKeys ?? [];
         Effects = Array.AsReadOnly(effects);
     }
 
@@ -54,7 +69,9 @@ public sealed class AudioChain
         if (Owner != editor || Locked || Revision != EditHistory.Position)
             throw new InvalidOperationException("Foreign, locked or stale chain");
         var live = editor.AudioEffects(Sequence, Clip);
-        if (live.Locked || Effects.Count != live.Effects.Count || Effects.Zip(live.Effects).Any(pair =>
+        if (live.Locked || GainAutomationAvailable != live.GainAutomationAvailable || Gain != live.Gain || Pan != live.Pan ||
+            !FadeIn.Equals(live.FadeIn) || !FadeOut.Equals(live.FadeOut) || !GainKeys.SequenceEqual(live.GainKeys) ||
+            Effects.Count != live.Effects.Count || Effects.Zip(live.Effects).Any(pair =>
             pair.First.Type != pair.Second.Type || pair.First.Enabled != pair.Second.Enabled ||
             !pair.First.Values.SequenceEqual(pair.Second.Values) || !pair.First.Keys.SequenceEqual(pair.Second.Keys)))
             throw new InvalidOperationException("Audio chain changed");
@@ -86,19 +103,19 @@ public sealed unsafe partial class EditorSession
                     values.Add(control.Id, Native.editor_clip_audio_effect_param(session, clip, i, p,
                         (nuint)input.Length, &value) != 0 ? value : control.Default);
             }
-            var keys = values.Count == 1 ? AudioKeys(clip, i, values.Keys.Single()) : [];
+            var keys = values.Count == 1 ? AudioKeys(clip, i, values.Keys.Single()) ?? throw new InvalidDataException("Missing automation lane") : [];
             effects[i] = new(type, info.enabled != 0, values.AsReadOnly(), keys);
         }
-        return new(this, sequence, clip, track.Locked, effects);
+        return new(this, sequence, clip, track.Locked, effects, state, AudioKeys(clip, -1, AudioChain.ClipGain.Id));
     }
 
-    private IReadOnlyList<EffectKey> AudioKeys(ulong clip, int index, string id)
+    private IReadOnlyList<EffectKey>? AudioKeys(ulong clip, int index, string id)
     {
         byte[] input = Utf8.GetBytes(id);
         fixed (byte* p = input)
         {
             int count = Native.editor_clip_audio_effect_keys(session, clip, index, p, (nuint)input.Length, null, 0);
-            if (count < 0) throw new InvalidDataException("Missing automation lane");
+            if (count < 0) return null; // Older engines cannot read the base gain lane.
             if (count == 0) return [];
             var raw = new KeyframeRaw[count];
             fixed (KeyframeRaw* output = raw)
@@ -125,16 +142,59 @@ public sealed unsafe partial class EditorSession
                 throw new InvalidOperationException("Cannot move audio effect");
     }
 
-    public void AudioKey(AudioChain view, int index, Rational time, double? value, CurveMode mode = CurveMode.Linear)
+    public void SetClipGain(AudioChain view, double gain)
     {
         CheckAccess();
         view.Validate(this);
-        var effect = view.Effects[index];
-        var control = AudioChain.Controls(effect.Type).Single();
+        if (!view.GainAutomationAvailable) throw new NotSupportedException("Update Quercus for clip gain");
+        AudioChain.ClipGain.Validate(gain);
+        if (view.GainKeys.Count != 0) throw new InvalidOperationException("Clip gain is automated");
+        lock (sessionGate)
+            if (Native.editor_set_clip_gain(session, view.Clip, gain) == 0)
+                throw new InvalidOperationException("Cannot set clip gain");
+    }
+
+    public void SetClipPan(AudioChain view, double pan)
+    {
+        CheckAccess();
+        view.Validate(this);
+        AudioChain.ClipPan.Validate(pan);
+        lock (sessionGate)
+            if (Native.editor_set_clip_pan(session, view.Clip, pan) == 0)
+                throw new InvalidOperationException("Cannot set clip pan");
+    }
+
+    public void SetClipFades(AudioChain view, Rational fadeIn, Rational fadeOut)
+    {
+        CheckAccess();
+        view.Validate(this);
+        var a = KeyTime(fadeIn);
+        var b = KeyTime(fadeOut);
+        lock (sessionGate)
+            if (Native.editor_set_clip_fade(session, view.Clip, a.Numerator, a.Denominator, b.Numerator, b.Denominator) == 0)
+                throw new InvalidOperationException("Cannot set clip fades");
+    }
+
+    public void ClipGainKey(AudioChain view, Rational time, double? value, CurveMode mode = CurveMode.Linear) =>
+        WriteAudioKey(view, -1, time, value, mode);
+
+    public void AudioKey(AudioChain view, int index, Rational time, double? value, CurveMode mode = CurveMode.Linear)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(index);
+        WriteAudioKey(view, index, time, value, mode);
+    }
+
+    private void WriteAudioKey(AudioChain view, int index, Rational time, double? value, CurveMode mode)
+    {
+        CheckAccess();
+        view.Validate(this);
+        if (index == -1 && !view.GainAutomationAvailable) throw new NotSupportedException("Update Quercus for clip gain");
+        var effect = index == -1 ? null : view.Effects[index];
+        var control = effect == null ? AudioChain.ClipGain : AudioChain.Controls(effect.Type).Single();
         if (!Enum.IsDefined(mode)) throw new ArgumentOutOfRangeException(nameof(mode));
         if (value.HasValue) control.Validate(value.Value);
         time = KeyTime(time);
-        var old = effect.Keys.FirstOrDefault(k => k.Time.Equals(time));
+        var old = (effect?.Keys ?? view.GainKeys).FirstOrDefault(k => k.Time.Equals(time));
         if (!value.HasValue && old == null) throw new ArgumentException("Missing key");
         var input = Utf8.GetBytes(control.Id);
         fixed (byte* p = input)

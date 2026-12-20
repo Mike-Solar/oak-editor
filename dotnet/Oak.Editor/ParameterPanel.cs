@@ -60,8 +60,9 @@ internal sealed partial class Workspace
     }
 
     private void AddKeys(IReadOnlyList<EffectKey> keys, bool locked, string hint, Action<EffectKey> select,
-        Action<Rational, CurveMode> set, Action<Rational> remove)
+        Action<Rational, CurveMode> set, Action<Rational> remove, StackPanel? container = null)
     {
+        container ??= effectStack;
         var time = new TextBox { Text = "0/1", Width = 90 };
         ToolTip.SetTip(time, hint);
         AutomationProperties.SetName(time, hint);
@@ -74,7 +75,7 @@ internal sealed partial class Workspace
             set(new Rational(n, d), (CurveMode)curve.SelectedIndex);
         }, Labels.SetKey);
         write.IsEnabled = !locked;
-        effectStack.Children.Add(Row(time, curve, write));
+        container.Children.Add(Row(time, curve, write));
         foreach (var key in keys)
         {
             string at = $"{key.Time.Numerator}/{key.Time.Denominator}";
@@ -86,7 +87,7 @@ internal sealed partial class Workspace
             });
             var delete = ActionButton("×", () => remove(key.Time), Labels.DeleteKey);
             delete.IsEnabled = !locked;
-            effectStack.Children.Add(Row(read, delete));
+            container.Children.Add(Row(read, delete));
         }
     }
 }

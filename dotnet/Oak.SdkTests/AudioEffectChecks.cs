@@ -2,6 +2,26 @@ using Quercus;
 
 internal static class AudioEffectChecks
 {
+    internal static void Legacy(string file)
+    {
+        using var editor = EditorSession.Create();
+        var footage = editor.Import(file);
+        var seq = editor.CreateSequence("Legacy", 64, 32, new(30, 1));
+        editor.SelectSequence(seq);
+        editor.PlaceLinked(footage, 0, 29);
+        var track = editor.Tracks(seq).Single(t => t.Media == TrackMedia.Audio && t.Blocks.Count > 0);
+        AudioChain Read() => editor.AudioEffects(seq, track.Blocks[0].Id);
+        if (Read().GainAutomationAvailable) throw new Exception("Expected pre-gain SDK");
+        try { editor.SetClipGain(Read(), .25); throw new Exception("Unknown automation"); }
+        catch (NotSupportedException) { }
+        try { editor.ClipGainKey(Read(), new(0, 1), .25); throw new Exception("Unknown keys"); }
+        catch (NotSupportedException) { }
+        editor.AppendAudio(Read(), "org.olivevideoeditor.Olive.volume");
+        editor.SetAudioValue(Read(), 0, "volume_in", .25);
+        if (Read().Effects.Single().Values["volume_in"] != .25) throw new Exception("Legacy effects");
+        Console.WriteLine("LEGACY_GAIN_OK");
+    }
+
     public static void Run(EditorSession editor, ulong seq)
     {
         var track = editor.Tracks(seq).Single(t => t.Media == TrackMedia.Audio && t.Blocks.Count > 0);
@@ -17,6 +37,27 @@ internal static class AudioEffectChecks
                 throw new Exception($"Unexpected audio gain {ratio}, expected {fraction}");
         }
         long before = EditHistory.Position;
+        editor.SetClipGain(Read(), .5);
+        Expect(.5);
+        editor.ClipGainKey(Read(), new(0, 1), .25, CurveMode.Hold);
+        Expect(.25);
+        try { editor.SetClipGain(Read(), 1); throw new Exception("Static gain changed under keys"); }
+        catch (InvalidOperationException) {}
+        editor.ClipGainKey(Read(), new(0, 1), null);
+        Expect(.5);
+        editor.SetClipPan(Read(), -1);
+        var left = editor.MixAsync(seq, 0, 4800).GetAwaiter().GetResult();
+        if (left.Max() < .01f || left.Where((_, i) => i % 2 == 1).Any(v => Math.Abs(v) > .00001f))
+            throw new Exception("Clip pan");
+        EditHistory.Undo();
+        editor.SetClipFades(Read(), new(1, 2), new(0, 1));
+        float attack = Peak() / dry;
+        if (!float.IsFinite(attack) || attack is < .08f or > .11f) throw new Exception($"Clip fade {attack}");
+        editor.SetClipFades(Read(), new(0, 1), new(1, 2));
+        float tail = editor.MixAsync(seq, 41600, 4800).GetAwaiter().GetResult().Max() / dry;
+        if (!float.IsFinite(tail) || tail is < .08f or > .11f) throw new Exception($"Clip tail {tail}");
+        while (EditHistory.Position > before) EditHistory.Undo();
+        Expect(1);
         var stale = Read();
         const string volume = "org.olivevideoeditor.Olive.volume";
         editor.AppendAudio(stale, volume);
@@ -47,6 +88,11 @@ internal static class AudioEffectChecks
         Diverge(() => editor.EnableAudio(Read(), 0, false), Mute);
         Diverge(() => editor.SetAudioValue(Read(), 0, "volume_in", .2), () => editor.SetAudioValue(Read(), 0, "volume_in", .6));
         Diverge(() => editor.AudioKey(Read(), 0, new(0, 1), .2), () => editor.AudioKey(Read(), 0, new(0, 1), .8));
+        Diverge(() => editor.SetClipGain(Read(), .6), Mute);
+        Diverge(() => editor.SetClipPan(Read(), -.5), Mute);
+        Diverge(() => editor.SetClipFades(Read(), new(1, 2), new(0, 1)), Mute);
+        Diverge(() => editor.SetClipFades(Read(), new(0, 1), new(1, 2)), Mute);
+        Diverge(() => editor.ClipGainKey(Read(), new(0, 1), .8), Mute);
         Expect(1);
         editor.EnableAudio(Read(), 0, true);
         try { editor.AppendAudio(Read(), "unknown"); throw new Exception("Unknown effect"); }
@@ -82,15 +128,25 @@ internal static class AudioEffectChecks
         try
         {
             string path = Path.Combine(folder.FullName, "audio.ove");
+            editor.SetClipGain(Read(), .375);
+            editor.SetClipPan(Read(), .25);
+            editor.SetClipFades(Read(), new(1, 10), new(1, 5));
+            editor.ClipGainKey(Read(), new(1, 3), .625, CurveMode.Bezier);
+            var gainLane = Read().GainKeys;
             editor.Save(path);
             using var reopened = EditorSession.Open(path);
             var s = reopened.VideoSequences().Single().Id;
             var id = reopened.Tracks(s).Single(t => t.Media == TrackMedia.Audio && t.Blocks.Count > 0).Blocks[0].Id;
-            var saved = reopened.AudioEffects(s, id).Effects.Single();
+            var mix = reopened.AudioEffects(s, id);
+            if (mix.Gain != .375 || mix.Pan != .25 || !mix.FadeIn.Equals(new Rational(1, 10)) ||
+                !mix.FadeOut.Equals(new Rational(1, 5)) || gainLane.Count != 1 || !gainLane.SequenceEqual(mix.GainKeys))
+                throw new Exception("Lost clip audio settings");
+            var saved = mix.Effects.Single();
             if (saved.Values["volume_in"] != .25 || !lane.SequenceEqual(saved.Keys))
                 throw new Exception("Audio value lost");
         }
         finally { folder.Delete(true); }
+        for (int i = 0; i < 4; i++) EditHistory.Undo();
         editor.AudioKey(Read(), 0, new(2, 4), .125, CurveMode.Bezier);
         if (Read().Effects.Single().Keys.Count != 2) throw new Exception("Duplicate audio keys");
         editor.AudioKey(Read(), 0, new(2, 4), null);
