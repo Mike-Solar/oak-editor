@@ -15,6 +15,7 @@ static int pending(struct wl_display *display, struct wl_event_queue *queue) {
 #include "gpu.c"
 
 int main(void) {
+    if (can_pack_half()) assert(verify_half());
     assert(output_mode(false, false, 10, pl_color_space_hdr10) == 10);
     assert(output_mode(true, false, 10, pl_color_space_hdr10) == 10);
     struct pl_color_space mismatch = pl_color_space_hdr10;

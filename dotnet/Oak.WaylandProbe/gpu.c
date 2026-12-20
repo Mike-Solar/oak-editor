@@ -88,7 +88,7 @@ static struct gpu_plane *open_plane(struct wl_display *display, struct wl_surfac
     vkGetPhysicalDeviceProperties(p->vk->phys_device, &props);
     fprintf(stderr, "GPU %s\n", props.deviceName);
     if (props.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU) goto fail;
-    p->half = __builtin_cpu_supports("f16c") && __builtin_cpu_supports("avx");
+    p->half = can_pack_half();
     if (p->half && !verify_half()) goto fail;
     fprintf(stderr, "transfer_bits=%d\n", p->half ? 16 : 32);
     p->renderer = pl_renderer_create(p->log, p->vk->gpu);
