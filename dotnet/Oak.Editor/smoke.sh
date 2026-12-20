@@ -86,6 +86,7 @@ for input in "${cases[@]}"; do
     toolpath=/nonexistent
     if [[ $input == tracks ]]; then toolpath="$runtime/proxy-tools"; fi
     extra=()
+    if [[ "$input" == "$1" && ${OAK_TEST_ALTERNATE_LOCALE:-} == 1 ]]; then extra=(--sdr-preview); fi
     if [[ $input == extension ]]; then extra=(--opp-read "$OAK_TEST_MANIFEST"); fi
     if [[ $input == extension-edit ]]; then
         mkdir "$runtime/edit-test"
@@ -99,6 +100,11 @@ for input in "${cases[@]}"; do
         if [[ -n ${OAK_LAYOUT_CAPTURE:-} ]]; then python3 check-layout.py "$OAK_LAYOUT_CAPTURE"; fi
         cp artifacts/editor.log artifacts/viewers.log
         grep -x BOTH_VIEWERS_PRESENTED artifacts/viewers.log
+        if [[ ${OAK_TEST_ALTERNATE_LOCALE:-} == 1 ]]; then
+            test "$(grep -cx PREVIEW_SIGNAL=SDR artifacts/viewers.log)" -ge 2
+            if grep -x PREVIEW_SIGNAL=HDR10 artifacts/viewers.log; then exit 1; fi
+            echo SDR_PREVIEW_OK
+        fi
         grep -x SCOPES_OK artifacts/viewers.log
     fi
     if [[ $input == cameras ]]; then grep -x CAMERAS_OK artifacts/editor.log; fi

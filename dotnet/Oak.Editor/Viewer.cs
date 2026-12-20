@@ -12,6 +12,9 @@ internal sealed partial class Viewer : DockPanel
 {
     private const int W = 640, H = 360;
     private readonly WaylandSubsurfaceControl plane;
+    private readonly TextBlock output = new() { FontSize = 11, Foreground = Brushes.Silver,
+        VerticalAlignment = VerticalAlignment.Center };
+    internal string? PreviewSignal => output.Text;
     private readonly TextBlock counter = TimeLabel(Labels.CurrentTime, Brush.Parse("#E9B02A"));
     private readonly TextBlock duration = TimeLabel(Labels.Duration, Brushes.LightGray);
     private readonly Button first, previous, next, final, play;
@@ -78,7 +81,9 @@ internal sealed partial class Viewer : DockPanel
         var controls = new Grid { ColumnDefinitions = new("*,Auto,*"), Height = 34, Margin = new Thickness(6, 0) };
         Grid.SetColumn(buttons, 1);
         controls.Children.Add(buttons);
-        var left = new Viewbox { Child = counter, StretchDirection = StretchDirection.DownOnly, HorizontalAlignment = HorizontalAlignment.Left };
+        ToolTip.SetTip(output, Labels.PreviewSignal);
+        var times = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Children = { counter, output } };
+        var left = new Viewbox { Child = times, StretchDirection = StretchDirection.DownOnly, HorizontalAlignment = HorizontalAlignment.Left };
         var right = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Children = { duration } };
         var end = new Viewbox { Child = right, StretchDirection = StretchDirection.DownOnly, HorizontalAlignment = HorizontalAlignment.Right };
         Grid.SetColumn(end, 2);
@@ -280,7 +285,9 @@ internal sealed partial class Viewer : DockPanel
 
     private sealed partial class Presenter : IWaylandSubsurfaceRenderer
     {
-        [LibraryImport("oakgpu")] private static partial nint gpu_open(nint display, nint surface);
+        [LibraryImport("oakgpu")] private static partial nint gpu_open_preview(nint display, nint surface, int sdr);
+        [LibraryImport("oakgpu")] private static partial int gpu_output_mode(nint handle);
+        private int mode;
         [LibraryImport("oakgpu")] private static partial long gpu_presented(nint handle);
         [LibraryImport("oakgpu")] private static partial uint gpu_close(nint handle);
         [LibraryImport("oakgpu")] private static unsafe partial int gpu_preview(nint handle, float* pixels, int w, int h, int pq, long tag);
@@ -296,7 +303,7 @@ internal sealed partial class Viewer : DockPanel
             {
                 if (owner.plane.IsEffectivelyVisible) owner.RequestFeedback();
             });
-            handle = gpu_open(display, surface);
+            handle = gpu_open_preview(display, surface, App.SdrPreview ? 1 : 0);
             if (handle == 0) throw new InvalidOperationException("Vulkan preview unavailable");
         }
 
@@ -314,6 +321,14 @@ internal sealed partial class Viewer : DockPanel
                 if (result == 2) { retry.Defer(); return; }
                 if (result != 0) throw new InvalidOperationException($"Vulkan submission failed ({result})");
             }
+            int actual = gpu_output_mode(handle);
+            if (mode != actual)
+            {
+                mode = actual;
+                string signal = actual == 10 ? "HDR10" : "SDR";
+                Console.WriteLine($"PREVIEW_SIGNAL={signal}");
+                Dispatcher.UIThread.Post(() => owner.output.Text = signal);
+            }
             Volatile.Write(ref owner.presented, gpu_presented(handle));
             Volatile.Write(ref owner.shown, picture);
         }
@@ -322,6 +337,7 @@ internal sealed partial class Viewer : DockPanel
             retry.Dispose();
             Volatile.Write(ref owner.shown, null);
             Volatile.Write(ref owner.presented, 0);
+            Dispatcher.UIThread.Post(() => owner.output.Text = "");
             gpu_close(handle);
         }
     }

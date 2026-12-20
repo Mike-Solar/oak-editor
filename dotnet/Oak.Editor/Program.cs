@@ -16,12 +16,14 @@ internal sealed class App : Avalonia.Application
     private static Workspace? workspace;
     private static string? readManifest;
     private static bool editExtension;
+    internal static bool SdrPreview { get; private set; }
 
     public static int Main(string[] args)
     {
         try
         {
             var options = EditorOptions.Parse(args);
+            SdrPreview = options.SdrPreview;
             readManifest = options.ReadManifest;
             editExtension = options.AllowEdits;
             args = options.Remaining;

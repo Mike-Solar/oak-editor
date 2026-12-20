@@ -163,6 +163,11 @@ internal sealed partial class Workspace
         }
         if (!sourceViewer.Presented || !sequenceViewer.Presented)
             throw new Exception("Missing KWin feedback");
+        string? expectedSignal = App.SdrPreview ? "SDR" :
+            Environment.GetEnvironmentVariable("OAK_EXPECT_HDR10") == "1" ? "HDR10" : null;
+        if (expectedSignal != null &&
+            (sourceViewer.PreviewSignal != expectedSignal || sequenceViewer.PreviewSignal != expectedSignal))
+            throw new Exception($"Expected {expectedSignal} on both viewers, got {sourceViewer.PreviewSignal} and {sequenceViewer.PreviewSignal}");
         Console.WriteLine("BOTH_VIEWERS_PRESENTED");
         bool withAudio = Environment.GetEnvironmentVariable("OAK_TEST_OUTPUT") == "private";
         if (timeline.BlockCount != (withAudio ? 2 : 1) || timeline.FrameAt(3.2) != 1 ||

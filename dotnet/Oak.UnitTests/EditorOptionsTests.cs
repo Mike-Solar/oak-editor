@@ -22,6 +22,17 @@ public class EditorOptionsTests
     }
 
     [Fact]
+    public void SdrIsExplicitAndPreservesOtherOptions()
+    {
+        Assert.False(EditorOptions.Parse([]).SdrPreview);
+        var args = EditorOptions.Parse(["--ofx", "--sdr-preview", "--opp-read", "p"]);
+        Assert.True(args.SdrPreview);
+        Assert.False(args.AllowEdits);
+        Assert.Equal(["--ofx"], args.Remaining);
+        Assert.Throws<ArgumentException>(() => EditorOptions.Parse(["--opp-edit", "--sdr-preview"]));
+    }
+
+    [Fact]
     public void EditingRequiresOneExplicitSwitch()
     {
         Assert.False(EditorOptions.Parse(["--opp-read", "p"]).AllowEdits);

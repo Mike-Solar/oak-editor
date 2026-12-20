@@ -22,7 +22,8 @@ struct gpu_plane {
     pl_buf staging[3];
     struct histogram transfer, acquire, render, submit, shader;
     unsigned next_slot;
-    bool half, srgb;
+    bool half, srgb, editor, prefer_sdr;
+    int output;
     int logged;
 };
 
@@ -61,16 +62,20 @@ unsigned gpu_close(struct gpu_plane *p) {
     return count;
 }
 
-struct gpu_plane *gpu_open(struct wl_display *display, struct wl_surface *surface) {
+static struct gpu_plane *open_plane(struct wl_display *display, struct wl_surface *surface,
+                                    bool editor, bool prefer_sdr) {
     struct gpu_plane *p = calloc(1, sizeof *p);
     if (!p) return NULL;
+    p->editor = editor;
+    p->prefer_sdr = prefer_sdr;
     shared.users++;
     if (!feedback_init(&p->feedback, display, surface)) goto fail;
     if (!shared.log) shared.log = pl_log_create(PL_API_VER, pl_log_params(.log_cb = pl_log_simple, .log_level = PL_LOG_WARN));
     const char *ext[] = {VK_KHR_SURFACE_EXTENSION_NAME, VK_KHR_WAYLAND_SURFACE_EXTENSION_NAME,
                          VK_EXT_SWAPCHAIN_COLOR_SPACE_EXTENSION_NAME};
     p->log = shared.log;
-    if (!shared.instance) shared.instance = pl_vk_inst_create(p->log, pl_vk_inst_params(.extensions = ext, .num_extensions = 3));
+    if (!shared.instance) shared.instance = pl_vk_inst_create(p->log, pl_vk_inst_params(.extensions = ext, .num_extensions = 2,
+        .opt_extensions = ext + 2, .num_opt_extensions = 1));
     p->instance = shared.instance;
     if (!p->instance) goto fail;
     VkWaylandSurfaceCreateInfoKHR info = {.sType = VK_STRUCTURE_TYPE_WAYLAND_SURFACE_CREATE_INFO_KHR,
@@ -88,13 +93,35 @@ struct gpu_plane *gpu_open(struct wl_display *display, struct wl_surface *surfac
     fprintf(stderr, "transfer_bits=%d\n", p->half ? 16 : 32);
     p->renderer = pl_renderer_create(p->log, p->vk->gpu);
     p->swap = pl_vulkan_create_swapchain(p->vk, pl_vulkan_swapchain_params(
-        .surface = p->surface, .present_mode = VK_PRESENT_MODE_FIFO_KHR, .color_bits = 10));
+        .surface = p->surface, .present_mode = VK_PRESENT_MODE_FIFO_KHR, .color_bits = prefer_sdr ? 8 : 10));
     if (!p->renderer || !p->swap) goto fail;
-    pl_swapchain_colorspace_hint(p->swap, &pl_color_space_hdr10);
+    pl_swapchain_colorspace_hint(p->swap, prefer_sdr ? &pl_color_space_srgb : &pl_color_space_hdr10);
     return p;
 fail:
     gpu_close(p);
     return NULL;
+}
+
+// The measurement probe must never count an SDR frame as HDR10.
+struct gpu_plane *gpu_open(struct wl_display *display, struct wl_surface *surface) {
+    return open_plane(display, surface, false, false);
+}
+
+struct gpu_plane *gpu_open_preview(struct wl_display *display, struct wl_surface *surface, int sdr) {
+    return open_plane(display, surface, true, sdr != 0);
+}
+
+static int output_mode(bool editor, bool prefer_sdr, int depth, struct pl_color_space color) {
+    if (!prefer_sdr && depth >= 10 && color.transfer == PL_COLOR_TRC_PQ &&
+        color.primaries == PL_COLOR_PRIM_BT_2020) return 10;
+    if (editor && depth >= 8 &&
+        (color.transfer == PL_COLOR_TRC_SRGB || color.transfer == PL_COLOR_TRC_UNKNOWN) &&
+        (color.primaries == PL_COLOR_PRIM_BT_709 || color.primaries == PL_COLOR_PRIM_UNKNOWN)) return 8;
+    return 0;
+}
+
+int gpu_output_mode(const struct gpu_plane *p) {
+    return p->output;
 }
 
 static int draw(struct gpu_plane *p, int index, const float *data, int stride, int width, int height) {
@@ -160,8 +187,17 @@ static int draw(struct gpu_plane *p, int index, const float *data, int stride, i
     struct pl_render_params params = pl_render_fast_params;
     params.info_callback = shader_time;
     params.info_priv = &p->shader;
-    bool ok = depth >= 10 && target.color_space.transfer == PL_COLOR_TRC_PQ &&
-              pl_render_image(p->renderer, &src, &dst, &params);
+    int mode = output_mode(p->editor, p->prefer_sdr, depth, target.color_space);
+    if (mode == 8) {
+        // Unspecified Wayland surfaces default to sRGB. Map PQ source pixels
+        // to this destination once, without altering project or scope data.
+        dst.color = pl_color_space_srgb;
+        params.color_map_params = &pl_color_map_default_params;
+    }
+    bool ok = mode && pl_render_image(p->renderer, &src, &dst, &params);
+    // Every acquired frame must be submitted, even on an unsupported
+    // output or renderer error. Never expose uninitialized swapchain data.
+    if (!ok) pl_frame_clear(gpu, &dst, (float[3]){0});
     uint64_t rendered = timestamp();
     ok = ok && feedback_request(&p->feedback);
     if (!pl_swapchain_submit_frame(p->swap)) return -6;
@@ -172,6 +208,7 @@ static int draw(struct gpu_plane *p, int index, const float *data, int stride, i
         record(&p->render, rendered - acquired);
         record(&p->submit, timestamp() - rendered);
     }
+    if (ok) p->output = mode;
     return ok ? 0 : -7;
 }
 

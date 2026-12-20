@@ -15,6 +15,22 @@ static int pending(struct wl_display *display, struct wl_event_queue *queue) {
 #include "gpu.c"
 
 int main(void) {
+    assert(output_mode(false, false, 10, pl_color_space_hdr10) == 10);
+    assert(output_mode(true, false, 10, pl_color_space_hdr10) == 10);
+    struct pl_color_space mismatch = pl_color_space_hdr10;
+    mismatch.primaries = PL_COLOR_PRIM_BT_709;
+    assert(!output_mode(true, false, 10, mismatch));
+    assert(!output_mode(false, false, 10, pl_color_space_srgb));
+    assert(!output_mode(true, false, 8, pl_color_space_hdr10));
+    assert(output_mode(true, false, 8, pl_color_space_srgb) == 8);
+    assert(output_mode(true, true, 10, pl_color_space_srgb) == 8);
+    assert(output_mode(true, false, 10, (struct pl_color_space){0}) == 8);
+    assert(!output_mode(true, true, 10, pl_color_space_hdr10));
+    assert(!output_mode(true, false, 6, pl_color_space_srgb));
+    struct pl_color_space wide = pl_color_space_srgb;
+    wide.primaries = PL_COLOR_PRIM_BT_2020;
+    assert(!output_mode(true, false, 10, wide));
+    puts("OUTPUT_MODES_OK");
     struct gpu_plane plane = {0};
     struct feedback *f = &plane.feedback;
     const size_t n = sizeof(f->pending) / sizeof(f->pending[0]);
