@@ -95,7 +95,8 @@ static struct gpu_plane *open_plane(struct wl_display *display, struct wl_surfac
     p->swap = pl_vulkan_create_swapchain(p->vk, pl_vulkan_swapchain_params(
         .surface = p->surface, .present_mode = VK_PRESENT_MODE_FIFO_KHR, .color_bits = prefer_sdr ? 8 : 10));
     if (!p->renderer || !p->swap) goto fail;
-    pl_swapchain_colorspace_hint(p->swap, prefer_sdr ? &pl_color_space_srgb : &pl_color_space_hdr10);
+    p->srgb = editor;
+    pl_swapchain_colorspace_hint(p->swap, (editor || prefer_sdr) ? &pl_color_space_srgb : &pl_color_space_hdr10);
     return p;
 fail:
     gpu_close(p);
@@ -186,7 +187,7 @@ static int draw(struct gpu_plane *p, int index, const float *data, int stride, i
     struct pl_render_params params = pl_render_fast_params;
     params.info_callback = shader_time;
     params.info_priv = &p->shader;
-    int mode = output_mode(p->editor, p->prefer_sdr, depth, target.color_space);
+    int mode = output_mode(p->editor, p->prefer_sdr || p->srgb, depth, target.color_space);
     if (mode == 8) {
         // Unspecified Wayland surfaces default to sRGB. Map PQ source pixels
         // to this destination once, without altering project or scope data.
@@ -221,8 +222,7 @@ int gpu_draw(struct gpu_plane *p, int index, const float *data, int stride, int 
 
 
 // Editor previews always stream into the same fixed-size staging planes.
-// Legacy projects are display-referred sRGB. libplacebo maps them to the
-// HDR10 swapchain instead of interpreting the bytes as PQ.
+// Change the surface hint before acquiring a frame at an SDR/HDR cut.
 int gpu_preview(struct gpu_plane *p, const float *data, int width, int height, int pq, uint64_t tag) {
     if (!p || !data || width != 640 || height != 360) return -1;
     // Never start a frame that cannot be tracked. A slow compositor can
@@ -232,6 +232,8 @@ int gpu_preview(struct gpu_plane *p, const float *data, int width, int height, i
         if (wl_display_dispatch_queue_pending(f->display, f->queue) < 0) return 1;
         if (feedback_full(f)) return 2;
     }
+    if (!p->prefer_sdr && p->srgb != !pq)
+        pl_swapchain_colorspace_hint(p->swap, pq ? &pl_color_space_hdr10 : &pl_color_space_srgb);
     p->srgb = !pq;
     p->feedback.tag = tag;
     return gpu_draw(p, -1, data, width * 16, width, height);

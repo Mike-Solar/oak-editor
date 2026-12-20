@@ -16,6 +16,7 @@ if (args is ["--proxy", var inputFile, var blueFile]) { ProxyChecks.Run(inputFil
 if (args is ["--peaks", var waveFile]) { TrackChecks.Peaks(waveFile); return; }
 if (args is ["--audio", var audioFile]) { AudioChecks.Run(Path.GetFullPath(audioFile)); return; }
 if (args is ["--afv", var leftAudio, var rightAudio]) { GraphChecks.Run(leftAudio); TrackChecks.Run(leftAudio); ProxyChecks.Run(leftAudio, rightAudio); CameraChecks.AudioFollow(leftAudio, rightAudio); return; }
+if (args is ["--sdr", var sdr, var pq, var whitePq, var whiteHlg]) { TrackChecks.Color(sdr, pq, whitePq, whiteHlg); return; }
 if (args is ["--angles", var firstAngle, var secondAngle]) { CameraChecks.Run(firstAngle, secondAngle); return; }
 
 static void Expect<T>(Action action) where T : Exception
@@ -149,6 +150,8 @@ try
     if (session.VideoSequences().Single(item => item.Id == seq) != changed)
         throw new Exception("Redo did not restore format");
     ulong folder = session.CreateFolder("素材");
+    if (session.BinEntries().Single(e => e.Id == folder) is not { Folder: "素材", Parent: null })
+        throw new Exception("Project folder identity");
     long position = EditHistory.Position;
     Expect<EditException>(() => session.SetSequenceProperties(changed with { Id = folder }));
     if (position != EditHistory.Position) throw new Exception("Error committed history");

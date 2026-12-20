@@ -1,5 +1,6 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Input;
 using Avalonia.Layout;
@@ -62,7 +63,11 @@ internal sealed class App : Avalonia.Application
     public override void Initialize()
     {
         RequestedThemeVariant = ThemeVariant.Dark;
-        Styles.Add(new FluentTheme());
+        Styles.Add(new FluentTheme { DensityStyle = DensityStyle.Compact });
+        Styles.Add(new Style(x => x.Is<TemplatedControl>())
+        {
+            Setters = { new Setter(TemplatedControl.FontSizeProperty, 12d) }
+        });
     }
 
     public override void OnFrameworkInitializationCompleted()
@@ -121,7 +126,7 @@ internal sealed partial class Workspace : Window
     private readonly StackPanel body = new() { Spacing = 14 };
     private readonly PreviewTransport transport = new();
     private readonly Viewer sourceViewer, sequenceViewer;
-    private readonly StackPanel rows = new() { Spacing = 6 };
+
     private readonly TextBox title = new() { Text = Labels.SequenceName, MinWidth = 180 };
     private readonly TextBox width = new() { Text = "1920", Width = 86 };
     private readonly TextBox height = new() { Text = "1080", Width = 86 };
@@ -148,6 +153,7 @@ internal sealed partial class Workspace : Window
     public Workspace()
     {
         chooseFile = ChooseFile;
+        FontSize = 12;
         Title = Labels.WindowTitle;
         sourceViewer = new Viewer(transport, Labels.Source, error => status.Text = error);
         sequenceViewer = new Viewer(transport, Labels.Timeline, error => status.Text = error, scopes: true);
@@ -249,7 +255,7 @@ internal sealed partial class Workspace : Window
         windowClosed = true;
         camerasVisible = false;
         return shutdown.Stop(StopExtension, stopReader.Dispose, () => proxyCancel?.Cancel(), timer.Stop,
-            () => timeline?.Thumbnails.Stop(), () => timeline?.Waves.Stop(),
+            StopBrowser, () => timeline?.Thumbnails.Stop(), () => timeline?.Waves.Stop(),
             ResetCameras, transport.Dispose, sourceViewer.Clear, sequenceViewer.Clear,
             ReleaseLibrary, () => document?.Dispose());
     }
@@ -305,7 +311,58 @@ internal sealed partial class Workspace : Window
             var edit = new MenuItem { Header = Labels.EditMenu };
             edit.Items.Add(undoItem);
             edit.Items.Add(redoItem);
+            edit.Items.Add(new Separator());
+            edit.Items.Add(Item(Labels.SelectAll, () => timeline.SelectClips(true)));
+            edit.Items.Add(Item(Labels.SelectNone, () => timeline.SelectClips(false)));
+            edit.Items.Add(Item(Labels.DeleteClips, () => timeline.DeleteSelection()));
             menu.Items.Add(edit);
+            void Group(string header, params (string Name, Action Run)[] commands)
+            {
+                var group = new MenuItem { Header = header };
+                foreach (var command in commands) group.Items.Add(Item(command.Name, command.Run));
+                menu.Items.Add(group);
+            }
+            MenuItem Linked(string label, Button button)
+            {
+                var entry = Item(label, () =>
+                {
+                    if (button.IsEnabled) button.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+                });
+                entry.Bind(IsEnabledProperty, button.GetObservable(IsEnabledProperty));
+                return entry;
+            }
+            var sequence = new MenuItem { Header = Labels.SequenceMenu };
+            sequence.Items.Add(Item(Labels.Properties, () => right.Select(4)));
+            sequence.Items.Add(Item(Labels.Create, () => { right.Select(4); title.Focus(); title.SelectAll(); }));
+            foreach (var button in new[] { addVideo, addAudio, addCaptionTrack, addTitle, split })
+                sequence.Items.Add(Linked(button.Content!.ToString()!, button));
+            file.Items.Insert(1, Linked(Labels.ImportCaptions, importCaptions));
+            Group(Labels.ViewMenu, (Labels.ZoomIn, () => timeline.Zoom(2)), (Labels.ZoomOut, () => timeline.Zoom(.5)),
+                (Labels.ListView, () => { left.Select(1); SetBrowser(false); }),
+                (Labels.GridView, () => { left.Select(1); SetBrowser(true); }),
+                (Labels.FitGraph, () => ZoomGraph(0)),
+                (Labels.FullScreen, ToggleFullScreen));
+            menu.Items.Add(sequence);
+            var playback = new MenuItem { Header = Labels.PlaybackMenu };
+            foreach (var (name, button) in sequenceViewer.TransportCommands())
+                playback.Items.Add(Linked(name, button));
+            menu.Items.Add(playback);
+            Group(Labels.WindowMenu, (Labels.Source, () => left.Select(0)), (Labels.Project, () => left.Select(1)),
+                (Labels.Cameras, () => left.Select(2)), (Labels.Effects, () => left.Select(3)),
+                (Labels.Inspector, () => right.Select(0)), (Labels.Properties, () => right.Select(4)),
+                (Labels.History, () => right.Select(1)), (Labels.Captions, () => right.Select(2)), (Labels.Ai, () => right.Select(3)),
+                (Labels.Tracks, () => lower.Select(0)), (Labels.Nodes, () => lower.Select(1)));
+            Group(Labels.ToolsMenu, (Labels.Effects, () => { left.Select(3); effectSearch.Focus(); }),
+                (Labels.Cameras, () => left.Select(2)), (Labels.Captions, () => right.Select(2)),
+                (Labels.Nodes, () => lower.Select(1)), (Labels.Ai, () => right.Select(3)));
+            Group(Labels.HelpMenu, (Labels.ActionSearch, ShowCommands), (Labels.About, () =>
+            {
+                var about = new Window { Title = Labels.About, Width = 360, Height = 140,
+                    WindowStartupLocation = WindowStartupLocation.CenterOwner,
+                    Content = new TextBlock { Margin = new Thickness(20),
+                        Text = "Oak Video Editor\nAvalonia · NativeAOT · Quercus\nGPL-3.0-or-later" } };
+                _ = about.ShowDialog(this);
+            }));
         }
     }
 
@@ -326,8 +383,8 @@ internal sealed partial class Workspace : Window
     {
         document = new(session, recovery);
         ReleaseLibrary();
-        UpdateMenu();
         BuildLayout();
+        UpdateMenu();
         status.Text = Labels.WorkingCopy;
         Refresh();
         timer.Start();
@@ -363,45 +420,20 @@ internal sealed partial class Workspace : Window
     {
         undoItem.IsEnabled = undo.IsEnabled = EditHistory.CanUndo;
         redoItem.IsEnabled = redo.IsEnabled = EditHistory.CanRedo;
-        rows.Children.Clear();
-        proxyButtons.Clear();
         var sequences = document.Sequences;
         selection ??= sequences.FirstOrDefault().Name != null ? sequences[0].Id : null;
         Fill(sequences.FirstOrDefault(seq => seq.Id == selection) is { Name: not null } found ? found : null, keepSequenceFields);
-        foreach (var seq in sequences)
-        {
-            var button = ActionButton($"{seq.Name}    {seq.Width} × {seq.Height}    {seq.FrameRate.Numerator}/{seq.FrameRate.Denominator} fps", () =>
-            {
-                EnsureApplied();
-                Fill(seq);
-                status.Text = $"{Labels.Editing}   {seq.Name}";
-            });
-            rows.Children.Add(button);
-        }
         var sources = document.Sources;
         angleSelection.IntersectWith(sources.Where(f => f.Width > 0).Select(f => f.Id));
         if (!sources.Any(item => item.Id == sourceViewer.Id)) sourceViewer.Clear();
-        foreach (var item in sources)
-        {
-            var open = ActionButton(Path.GetFileName(item.Path), () => ShowSource(item));
-            ToolTip.SetTip(open, item.Path);
-            open.IsEnabled = item.Width > 0 || item.HasAudio;
-            var append = ActionButton(item.HasAudio ? item.Width > 0 ? Labels.AppendLinked : Labels.AppendAudio : Labels.Append, () => AppendMedia(item));
-            append.IsEnabled = open.IsEnabled && selected != null;
-            var row = Row(open, append);
-            if (item.Width > 0)
-            {
-                row.Children.Insert(0, AngleSelector(item));
-                row.Children.Insert(1, ProxyButton(item.Id));
-            }
-            rows.Children.Add(row);
-        }
+        ReloadBrowser(sequences, sources);
         UpdateCameraButton();
         UpdateHistory();
     }
 
     private void ShowSource(Footage item)
     {
+        ChooseMedia(item);
         left.Select(0);
         sourceViewer.Load(document, item.Id, item.Width, item.Height, item.Width > 0 ? item.Rate : new Rational(30, 1),
             item.Width > 0 ? FrameTime.SourceLength(item.Length, item.Rate) : item.Length, item.HasAudio);

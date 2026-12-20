@@ -71,6 +71,21 @@ internal sealed partial class TimelineView
         return true;
     }
 
+    internal void SelectClips(bool all)
+    {
+        if (drag != null) return;
+        selectedClips.Clear();
+        if (all) selectedClips.UnionWith(clipButtons.Keys);
+        Inspect?.Invoke(null);
+        PaintSelection();
+    }
+
+    internal void DeleteSelection()
+    {
+        if (current is ulong seq && drag == null && selectedClips.Count != 0)
+            DeleteClips?.Invoke(seq, selectedClips.ToArray());
+    }
+
     private void PaintSelection()
     {
         foreach (var (id, button) in clipButtons)

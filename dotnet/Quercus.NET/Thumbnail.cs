@@ -13,28 +13,28 @@ public sealed unsafe partial class EditorSession
         return RenderAsync(footage, null, time, width, height, cancel, thumbnail: true);
     }
 
-    private static void RenderThumbnail(ProjectHandle project, ulong viewer, Rational time, int width,
-        int height, float* data, nuint count, CancellationToken cancel)
+    private static void MapThumbnail(Span<float> pixels)
     {
-        ulong task = Native.task_thumbnail_render(project, viewer, time, width, height);
-        if (task == 0) throw new InvalidDataException("Cannot start thumbnail");
-        try
+        fixed (float* data = pixels)
+        fixed (byte* gamut = "bt2020"u8, curve = "pq"u8)
+            if (Native.core_colormath_output_spec_to_xyz_d65(data, (nuint)pixels.Length, gamut, 6, curve, 2) == 0)
+                throw new InvalidDataException("Thumbnail transform failed");
+
+        // D65 XYZ to linear sRGB. Preserve midtones, compress highlights
+        // above 75% of reference white, and leave alpha untouched.
+        static float Encode(float linear)
         {
-            using var registration = cancel.Register(() => Native.task_cancel(task));
-            bool success = Native.task_wait(task) != 0;
-            cancel.ThrowIfCancellationRequested();
-            if (!success) throw new InvalidDataException("Thumbnail render failed");
-            nint frame = Native.task_take_thumbnail(task);
-            if (frame == 0) throw new InvalidDataException("Missing thumbnail");
-            try
-            {
-                ThumbnailInfo info;
-                if (Native.thumbnail_info(frame, &info) == 0 || info.width != width || info.height != height ||
-                    info.pixel_count != count || Native.thumbnail_copy_pixels(frame, data, count) != count)
-                    throw new InvalidDataException("Invalid thumbnail buffer");
-            }
-            finally { Native.thumbnail_release(frame); }
+            float v = Math.Clamp(linear, 0, 1);
+            return v <= .0031308f ? 12.92f * v : 1.055f * MathF.Pow(v, 1 / 2.4f) - .055f;
         }
-        finally { Native.task_release(task); }
+        for (int i = 0; i < pixels.Length; i += 4)
+        {
+            const float gain = 10000f / 203;
+            float x = pixels[i] * gain, y = pixels[i + 1] * gain, z = pixels[i + 2] * gain;
+            float scale = y <= .75f ? 1 : (1 - .25f / (1 + 4 * (y - .75f))) / y;
+            pixels[i] = Encode(scale * (3.24097f * x - 1.53738f * y - .49861f * z));
+            pixels[i + 1] = Encode(scale * (-.96924f * x + 1.87597f * y + .04156f * z));
+            pixels[i + 2] = Encode(scale * (.05563f * x - .20398f * y + 1.05697f * z));
+        }
     }
 }

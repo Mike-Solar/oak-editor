@@ -34,8 +34,9 @@ internal sealed partial class Workspace
 
     private CheckBox AngleSelector(Footage source)
     {
-        var selector = new CheckBox { Content = Labels.Angle, IsChecked = angleSelection.Contains(source.Id) };
-        ToolTip.SetTip(selector, source.Path);
+        var selector = new CheckBox { MinWidth = 22, Padding = new Thickness(0), IsChecked = angleSelection.Contains(source.Id) };
+        ToolTip.SetTip(selector, Labels.Angle + " · " + Path.GetFileName(source.Path));
+        Avalonia.Automation.AutomationProperties.SetName(selector, Labels.Angle);
         selector.IsCheckedChanged += (_, _) =>
         {
             if (selector.IsChecked == true) angleSelection.Add(source.Id);
@@ -118,6 +119,13 @@ internal sealed partial class Workspace
                     frames.Add(await document.RenderAngleAsync(state, angle, time, grid, token));
                     token.ThrowIfCancellationRequested();
                 }
+                // A single surface needs one transfer. Only a mixed wall needs
+                // another pass for its SDR angles, including empty angles.
+                if (frames.Any(f => f.IsPq))
+                    for (int i = 0; i < frames.Count; i++)
+                        if (!frames[i].IsPq)
+                            frames[i] = await document.RenderAngleAsync(state, state.Angles[i], time, grid, token, forcePq: true);
+                token.ThrowIfCancellationRequested();
                 if (refreshCameras && transport.Active != sequenceViewer) continue;
                 mosaic!.ShowGrid(grid.Compose(frames, state.Current));
                 cameraHint.IsVisible = false;

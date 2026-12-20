@@ -41,11 +41,15 @@ internal sealed partial class Workspace
                 Background = Brush.Parse("#30343A"), BorderBrush = node.Enabled ? Panels.Accent : Brushes.Gray,
                 BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(5), Width = width, Height = height
             }, x, top);
+            var tint = node.Id == view.Clip ? "#305673" : view.OffStack.Contains(node.Id) ? "#514853" : "#34564D";
+            Place(new Border { Background = Brush.Parse(tint), Width = width - 2, Height = 30,
+                CornerRadius = new CornerRadius(4, 4, 0, 0), IsHitTestVisible = false }, x + 1, top + 1);
             var name = new TextBlock { Text = node.Label, Width = width - 28, TextTrimming = TextTrimming.CharacterEllipsis };
             ToolTip.SetTip(name, node.Type);
             if (parameterTargets.ContainsKey(node.Id))
             {
                 var jump = ActionButton(node.Label + "  ↗", () => JumpToParameters(node.Id), Labels.EditParameters);
+                jump.Background = Brushes.Transparent;
                 jump.Tag = ("parameters", node.Id);
                 jump.MaxWidth = width - 16;
                 jump.Height = 26;
@@ -105,7 +109,17 @@ internal sealed partial class Workspace
             Point middle;
             if (b.X > a.X && b.X - a.X < stride)
             {
-                Wire(a, b);
+                var segment = new BezierSegment
+                {
+                    Point1 = new Point(a.X + (b.X - a.X) * .55, a.Y),
+                    Point2 = new Point(b.X - (b.X - a.X) * .55, b.Y), Point3 = b
+                };
+                var figure = new PathFigure { StartPoint = a, IsClosed = false, Segments = new() { segment } };
+                nodeCanvas.Children.Insert(0, new Avalonia.Controls.Shapes.Path
+                {
+                    Data = new PathGeometry { Figures = new() { figure } },
+                    Stroke = Panels.Accent, StrokeThickness = 2, IsHitTestVisible = false
+                });
                 middle = new((a.X + b.X) / 2, (a.Y + b.Y) / 2);
             }
             else

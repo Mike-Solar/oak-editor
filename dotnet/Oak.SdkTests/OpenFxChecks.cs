@@ -26,6 +26,7 @@ internal static class OpenFxChecks
             float Pixel()
             {
                 var frame = session.RenderAsync(sequence, new(1, 2), 64, 32).GetAwaiter().GetResult();
+                if (frame.IsPq) throw new Exception("SDR title signalled as PQ");
                 var rgba = frame.Pixels.Span;
                 for (int i = 0; i < rgba.Length; i += 4)
                     if (!(Math.Abs(rgba[i] - rgba[0]) < .0001 && Math.Abs(rgba[i + 1] - rgba[0]) < .0001 &&
@@ -39,8 +40,8 @@ internal static class OpenFxChecks
             var fields = session.Parameters(Read(), node);
             if (fields.Single(f => f.Id == "gain").Value != "0.25" ||
                 fields.Single(f => f.Id == "animatedGain").Keys.Single().Value != "0.5" ||
-                !(initial is > .925f and < .928f && Math.Abs(Pixel() - 1) < .0001))
-                throw new Exception("OFX gain or keyframe");
+                !(Math.Abs(initial - .735357f) < .0001f && Math.Abs(Pixel() - 1) < .0001))
+                throw new Exception($"OFX sRGB gain or keyframe {initial} -> {Pixel()}");
             EditHistory.Undo();
             EditHistory.Undo();
             if (Math.Abs(Pixel() - initial) > .0001) throw new Exception("Undo OFX");

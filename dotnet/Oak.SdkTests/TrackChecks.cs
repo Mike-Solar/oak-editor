@@ -2,6 +2,55 @@ using Quercus;
 
 internal static class TrackChecks
 {
+    public static void Color(string file, string hdr, string whitePq, string whiteHlg)
+    {
+        using var session = EditorSession.Create();
+        ulong source = session.Import(file), pq = session.Import(hdr);
+        ulong seq = session.CreateSequence("Color", 64, 32, new(30, 1));
+        session.PlaceVideo(source, 0, 0, 2);
+        session.PlaceVideo(pq, 0, 2, 4);
+        session.PlaceVideo(source, 0, 4, 6);
+        foreach (var (id, frame) in new[] { (source, 0), (seq, 0), (seq, 1), (seq, 2), (seq, 4) })
+        {
+            var image = session.RenderAsync(id, new(frame, 30), 64, 32).GetAwaiter().GetResult();
+            if (image.IsPq != (frame == 2)) throw new Exception($"Incorrect signal at {frame}");
+            if (image.IsPq) continue;
+            var rgb = image.Pixels.Span;
+            foreach (int x in new[] { 8, 24, 40, 56 })
+            for (int channel = 0; channel < 3; channel++)
+            {
+                int expected = channel switch { 0 => x * 4, 1 => 96, _ => 224 - x * 2 };
+                double actual = rgb[x * 4 + channel] * 255;
+                if (!(Math.Abs(actual - expected) < 2))
+                    throw new Exception($"SDR channel {channel} at {x}: {actual}, expected {expected}");
+            }
+        }
+        var overlay = session.PlaceVideo(source, 1, 2, 4);
+        var alpha = session.InsertEffect(session.Graph(seq, overlay), "org.olivevideoeditor.Olive.opacity");
+        session.SetParameter(session.Graph(seq, overlay), alpha, "opacity_in", -1, "0.5");
+        var mixed = session.RenderAsync(seq, new(2, 30), 64, 32).GetAwaiter().GetResult();
+        if (!mixed.IsPq || !(mixed.Pixels.Span[40 * 4] is > .1f and < .6f))
+            throw new Exception($"Mixed light {mixed.IsPq} {mixed.Pixels.Span[40 * 4]}");
+        var bottom = session.Tracks(seq).Single(t => t.Media == TrackMedia.Video && t.Index == 0);
+        session.SetTrack(bottom.Id, TrackSwitch.Muted, true);
+        if (session.RenderAsync(seq, new(2, 30), 64, 32).Result.IsPq)
+            throw new Exception("Muted HDR layer affected SDR output");
+        EditHistory.Undo();
+        if (!session.RenderAsync(seq, new(2, 30), 64, 32).Result.IsPq)
+            throw new Exception("Cache hit lost HDR transfer");
+        foreach (string path in new[] { whitePq, whiteHlg })
+        {
+            var white = session.Import(path);
+            var frame = session.RenderAsync(white, new(0, 1), 64, 32).Result;
+            var thumb = session.ThumbnailAsync(white, new(0, 1), 64, 32).Result;
+            if (!frame.IsPq || thumb.IsPq) throw new Exception("Reference white transfer");
+            for (int c = 0; c < 3; c++)
+                if (!(Math.Abs(frame.Pixels.Span[c] * 1023 - 594) < 2 && thumb.Pixels.Span[c] is > .93f and < .96f))
+                    throw new Exception($"Reference white {frame.Pixels.Span[c]} {thumb.Pixels.Span[c]}");
+        }
+        Console.WriteLine("SDR_COLOR_CUTS_OK");
+    }
+
     public static void Peaks(string file)
     {
         var wave = Waveform.Extract(file);

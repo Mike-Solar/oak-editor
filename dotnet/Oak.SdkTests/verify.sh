@@ -30,6 +30,15 @@ ffmpeg -nostdin -v error -i "$fixture" -stream_loop 1 -i "$fixture" -map 0:v:0 -
 timeout 35 artifacts/aot/Oak.SdkTests "$fixture" artifacts/multivideo.mkv
 ffmpeg -v error -nostdin -f lavfi -i "nullsrc=s=64x32:r=30,format=gbrp10le,geq=r='X+N*24+480':g='Y':b='X'" \
     -frames:v 3 -c:v ffv1 -color_range pc -colorspace rgb -color_primaries bt2020 -color_trc smpte2084 -y artifacts/other.mkv
+ffmpeg -nostdin -v error -f lavfi -i "nullsrc=s=64x32:r=30,format=gbrp,geq=r='X*4':g='96':b='224-X*2'" \
+    -frames:v 3 -c:v ffv1 -color_range pc -colorspace rgb -color_primaries bt709 -color_trc bt709 -y artifacts/sdr.mkv
+for spec in smpte2084:594 arib-std-b67:767; do
+    code=${spec#*:}
+    ffmpeg -nostdin -v error -f lavfi -i "nullsrc=s=64x32:r=30,format=gbrp10le,geq=r=$code:g=$code:b=$code" \
+        -frames:v 1 -c:v ffv1 -color_range pc -colorspace rgb -y artifacts/neutral.mkv
+    ffmpeg -nostdin -v error -i artifacts/neutral.mkv -c copy -color_primaries bt2020 -color_trc "${spec%:*}" -y "artifacts/white$code.mkv"
+done
+timeout 35 artifacts/aot/Oak.SdkTests --sdr artifacts/sdr.mkv "$fixture" artifacts/white594.mkv artifacts/white767.mkv
 timeout 35 artifacts/aot/Oak.SdkTests --angles "$fixture" artifacts/other.mkv
 make_angle() {
     ffmpeg -nostdin -v error -f lavfi -i "color=$1:s=64x32:r=30:d=1" \

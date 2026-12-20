@@ -8,6 +8,9 @@ using Quercus;
 
 internal sealed partial class Workspace
 {
+    private readonly TextBox effectSearch = new() { PlaceholderText = Labels.Effects };
+    private readonly HashSet<ulong> collapsedEffects = [];
+    private readonly Dictionary<ulong, Action> expandEffect = [];
     private readonly StackPanel effectLibrary = new() { Spacing = 4 };
     private readonly StackPanel effectStack = new() { Spacing = 6 };
     private readonly Canvas nodeCanvas = new() { Background = Brush.Parse("#191B1E") };
@@ -46,6 +49,7 @@ internal sealed partial class Workspace
         outputButton = null;
         effectStack.Children.Clear();
         parameterTargets.Clear();
+        expandEffect.Clear();
         nodeCanvas.Children.Clear();
         nodeCanvas.Width = 800;
         nodeCanvas.Height = 240;
@@ -63,7 +67,7 @@ internal sealed partial class Workspace
         foreach (var b in effectLibrary.Children.OfType<Button>())
         {
             bool audio = AudioChain.Types.Contains((string)b.Tag!);
-            b.IsVisible = audio ? audioTitle.IsVisible : videoTitle.IsVisible;
+            b.IsVisible = (audio ? audioTitle.IsVisible : videoTitle.IsVisible) && MatchesEffect(b);
             b.IsEnabled = audio ? audioChain is { Locked: false } : graph is { Locked: false };
         }
         if (audioChain is { } chain)
@@ -73,6 +77,8 @@ internal sealed partial class Workspace
         }
         if (graph is not { } view)
         {
+            effectStack.Children.Add(new TextBlock { Text = Labels.ChooseClip, TextWrapping = TextWrapping.Wrap });
+            effectStack.Children.Add(ActionButton(Labels.Properties, () => right.Select(4)));
             nodeCanvas.Children.Add(new TextBlock { Text = Labels.ChooseClip, Margin = new Thickness(20) });
             return;
         }
@@ -89,9 +95,29 @@ internal sealed partial class Workspace
         foreach (var id in view.Effects)
         {
             var node = nodes[id];
-            effectStack.Children.Add(new TextBlock { Text = node.Label });
-            effectStack.Children.Add(EffectActions(view, node));
-            AddParameters(view, node);
+            var fields = new StackPanel { Spacing = 4, Margin = new Thickness(8, 0, 0, 6) };
+            var heading = new Button { Tag = id };
+            ToolTip.SetTip(heading, node.Type);
+            heading.Click += (_, _) =>
+            {
+                if (!collapsedEffects.Add(id)) collapsedEffects.Remove(id);
+                ExpandEffect(id);
+            };
+            heading.HorizontalAlignment = HorizontalAlignment.Stretch;
+            heading.HorizontalContentAlignment = HorizontalAlignment.Left;
+            heading.Background = Brush.Parse("#34383D");
+            expandEffect[id] = () => { collapsedEffects.Remove(id); ExpandEffect(id); };
+            var actions = EffectActions(view, node);
+            DockPanel.SetDock(actions, Dock.Right);
+            effectStack.Children.Add(new DockPanel { Children = { actions, heading } });
+            effectStack.Children.Add(fields);
+            AddParameters(view, node, fields);
+            ExpandEffect(id);
+            void ExpandEffect(ulong key)
+            {
+                fields.IsVisible = !collapsedEffects.Contains(key);
+                heading.Content = (fields.IsVisible ? "▾  " : "▸  ") + node.Label;
+            }
         }
         var add = ActionButton("+ " + Labels.AddEffect, () => left.Select(3));
         add.IsEnabled = !view.Locked;
@@ -163,8 +189,19 @@ internal sealed partial class Workspace
         return row;
     }
 
+    private bool MatchesEffect(Button button) =>
+        button.Content is string name && name.Contains(effectSearch.Text?.Trim() ?? "", StringComparison.OrdinalIgnoreCase);
+
     private StackPanel EffectLibrary()
     {
+        Avalonia.Automation.AutomationProperties.SetName(effectSearch, Labels.Effects);
+        effectSearch.TextChanged += (_, _) =>
+        {
+            foreach (var button in effectLibrary.Children.OfType<Button>())
+                button.IsVisible = (AudioChain.Types.Contains((string)button.Tag!) ? audioTitle : videoTitle).IsVisible &&
+                    MatchesEffect(button);
+        };
+        effectLibrary.Children.Add(effectSearch);
         effectLibrary.Children.Add(audioTitle);
         foreach (var id in AudioChain.Types) Add(new(id, Labels.AudioName(id)), true);
         effectLibrary.Children.Add(videoTitle);

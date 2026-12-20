@@ -103,7 +103,7 @@ internal sealed class ThumbnailLayer(ProjectDocument document, ScrollViewer scro
         }
     }
 
-    private static WriteableBitmap Create(DisplayFrame frame)
+    internal static WriteableBitmap Create(DisplayFrame frame)
     {
         int[] packed = ThumbnailPixels.Pack(frame);
         var image = new WriteableBitmap(new(frame.Width, frame.Height), new(96, 96),

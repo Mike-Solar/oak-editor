@@ -3,6 +3,7 @@ using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Input;
+using Avalonia.Input.Raw;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Oak.Application;
@@ -96,11 +97,17 @@ internal sealed partial class TimelineView : DockPanel
         scroll.Offset = new Vector(Math.Max(0, anchor * pixelsPerSecond - center), scroll.Offset.Y);
     }
 
+    internal static Vector ScrollDelta(Vector delta, PointerWheelPlatformDeltaUnit unit, KeyModifiers keys)
+    {
+        bool wheel = unit is PointerWheelPlatformDeltaUnit.Value120 or PointerWheelPlatformDeltaUnit.Detents
+            or PointerWheelPlatformDeltaUnit.Lines;
+        return delta.X == 0 && (wheel || keys == KeyModifiers.Shift) ? new Vector(delta.Y, 0) : delta;
+    }
+
     private void Scroll(object? sender, PointerWheelEventArgs e)
     {
         if (drag != null) { e.Handled = true; return; }
-        var d = e.Delta;
-        if (e.KeyModifiers == KeyModifiers.Shift && d.X == 0) d = new Vector(d.Y, 0);
+        var d = ScrollDelta(e.Delta, e.PlatformDeltaInfo.Unit, e.KeyModifiers);
         scroll.Offset = new Vector(Math.Clamp(scroll.Offset.X - d.X * 48, 0,
             Math.Max(0, scroll.Extent.Width - scroll.Viewport.Width)), Math.Clamp(scroll.Offset.Y - d.Y * 48, 0,
             Math.Max(0, scroll.Extent.Height - scroll.Viewport.Height)));

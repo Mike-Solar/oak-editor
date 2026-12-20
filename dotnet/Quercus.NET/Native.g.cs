@@ -785,12 +785,14 @@ internal static unsafe partial class Native
     internal static partial int project_setting(ProjectHandle project, byte* key, nuint key_len, byte* buf, nuint buf_len);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_render_frame_f32")]
     internal static partial int render_frame_f32(ProjectHandle project, ulong viewer, Rational time, int width, int height, float* dst, nuint dst_capacity);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_render_preview_f32")]
+    internal static partial int render_preview_f32(ProjectHandle project, ulong viewer, ulong track, Rational time, int width, int height, byte force_pq, float* dst, nuint dst_capacity);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_core_color_set_pipeline_settings")]
     internal static partial byte core_color_set_pipeline_settings(byte* working, nuint working_len, byte* gamut, nuint gamut_len, byte* transfer, nuint transfer_len);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_core_color_get_working_space")]
     internal static partial int core_color_get_working_space(byte* buf, nuint buf_len);
-    [LibraryImport("quercus_engine", EntryPoint = "quercus_core_colormath_working_to_display_target")]
-    internal static partial byte core_colormath_working_to_display_target(float* data, nuint len, byte* working, nuint working_len, byte* gamut, nuint gamut_len, byte* transfer, nuint transfer_len);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_core_colormath_output_spec_to_xyz_d65")]
+    internal static partial byte core_colormath_output_spec_to_xyz_d65(float* data, nuint len, byte* gamut, nuint gamut_len, byte* transfer, nuint transfer_len);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_footage_audio_stream_count")]
     internal static partial int footage_audio_stream_count(ProjectHandle project, ulong id);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_footage_duration")]

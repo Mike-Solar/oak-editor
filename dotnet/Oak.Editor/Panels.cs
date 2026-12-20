@@ -35,7 +35,7 @@ internal sealed class Panels : DockPanel
             var button = new Button
             {
                 Content = title, Foreground = Brushes.White, CornerRadius = new(0),
-                Padding = new Thickness(13, 4), FontSize = 13, BorderThickness = new(0)
+                Padding = new Thickness(9, 4), FontSize = 12, BorderThickness = new(0)
             };
             AutomationProperties.SetName(button, title);
             ToolTip.SetTip(button, title);
@@ -54,6 +54,7 @@ internal sealed class Panels : DockPanel
     }
 
     internal event Action<int>? Changed;
+    internal int SelectedIndex => index;
 
     internal void Select(int i)
     {
@@ -95,28 +96,23 @@ internal sealed partial class Workspace
 
     private void BuildLayout()
     {
-        var inspector = new StackPanel
+        var properties = new StackPanel
         {
             Spacing = 12,
             Children =
             {
-                effectStack, Field(Labels.Name, title), Row(Field(Labels.Width, width), Field(Labels.Height, height)),
+                Field(Labels.Name, title), Row(Field(Labels.Width, width), Field(Labels.Height, height)),
                 Row(Field(Labels.Numerator, numerator), Field(Labels.Denominator, denominator)), interlaced,
                 Row(ActionButton(Labels.Create, Create), apply),
                 ActionButton(Labels.Discard, () => ResetSequenceFields(selected ?? DefaultFormat))
             }
         };
-        var project = new StackPanel
-        {
-            Spacing = 10,
-            Children = { Row(ActionButton(Labels.Import, () => Pick(Operation.Import), "Ctrl+I"),
-                ActionButton(Labels.SaveCopy, () => Pick(Operation.Save), "Ctrl+Shift+S")), createCameras, rows }
-        };
         var historyPanel = new StackPanel { Spacing = 8, Children = { Row(undo, redo), history } };
         var cameraPanel = BuildCameras();
-        left = new Panels((Labels.Source, sourceViewer), (Labels.Project, ListPanel(project)), (Labels.Cameras, cameraPanel), (Labels.Effects, ListPanel(EffectLibrary())));
+        left = new Panels((Labels.Source, sourceViewer), (Labels.Project, BuildBrowser()), (Labels.Cameras, cameraPanel), (Labels.Effects, ListPanel(EffectLibrary())));
         left.Changed += index =>
         {
+            RefreshPosters();
             camerasVisible = index == 2;
             ResetCameras();
             if (camerasVisible) ScheduleCameras();
@@ -127,9 +123,9 @@ internal sealed partial class Workspace
         DockPanel.SetDock(meter, Dock.Right);
         monitors.Children.Add(meter);
         monitors.Children.Add(center);
-        inspectorScroll = ListPanel(inspector);
-        right = new Panels((Labels.Properties, inspectorScroll), (Labels.History, ListPanel(historyPanel)),
-            (Labels.Captions, BuildCaptions()), (Labels.Ai, BuildAssistant()));
+        inspectorScroll = ListPanel(effectStack);
+        right = new Panels((Labels.Inspector, inspectorScroll), (Labels.History, ListPanel(historyPanel)),
+            (Labels.Captions, BuildCaptions()), (Labels.Ai, BuildAssistant()), (Labels.Properties, ListPanel(properties)));
         var top = new Grid { ColumnDefinitions = new("22*,51*,27*"), ColumnSpacing = 4 };
         Grid.SetColumn(monitors, 1);
         Grid.SetColumn(right, 2);
@@ -158,8 +154,9 @@ internal sealed partial class Workspace
                     seq.FrameRate.Numerator, pluginDuration);
         };
         sequenceViewer.PositionChanged += _ => ScheduleCameras();
-        graphScroll = ListPanel(nodeCanvas);
-        lower = new Panels((Labels.Tracks, timeline), (Labels.Nodes, graphScroll));
+        graphScroll = ListPanel(graphTransform);
+        graphTransform.Child = nodeCanvas;
+        lower = new Panels((Labels.Tracks, timeline), (Labels.Nodes, GraphPanel()));
         Grid.SetRow(lower, 1);
         shellBody.Children.Clear();
         shellBody.RowDefinitions = new("53*,47*");

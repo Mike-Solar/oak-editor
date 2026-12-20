@@ -68,31 +68,4 @@ public sealed unsafe partial class EditorSession
             a = camera.Clip, kind = index, enabled = cut ? (byte)1 : (byte)0, rate = time
         }, "");
     }
-
-    private static void RenderTrack(ProjectHandle project, ulong viewer, ulong track, Rational time,
-        int width, int height, float* data, CancellationToken cancel)
-    {
-        ulong task = Native.task_video_render_track(project, viewer, track, time, width, height, 0);
-        if (task == 0) throw new InvalidDataException("Cannot render camera track");
-        try
-        {
-            using var registration = cancel.Register(() => Native.task_cancel(task));
-            bool success = Native.task_wait(task) != 0;
-            cancel.ThrowIfCancellationRequested();
-            if (!success) throw new InvalidDataException("Camera render failed");
-            nint frame = Native.task_take_video(task);
-            if (frame == 0) throw new InvalidDataException("No camera frame");
-            try
-            {
-                VideoFrameInfo info;
-                if (Native.video_buffer_info(frame, &info) == 0)
-                    throw new InvalidDataException("Missing camera descriptor");
-                nuint bytes = BufferShape.Camera(info, width, height);
-                if (Native.video_buffer_copy_bytes(frame, (byte*)data, bytes) != bytes)
-                    throw new InvalidDataException("Short camera buffer");
-            }
-            finally { Native.video_buffer_release(frame); }
-        }
-        finally { Native.task_release(task); }
-    }
 }

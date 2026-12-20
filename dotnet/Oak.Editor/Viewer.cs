@@ -200,6 +200,10 @@ internal sealed partial class Viewer : DockPanel
         Avalonia.Automation.AutomationProperties.SetName(play, hint);
     }
 
+    internal IEnumerable<(string Label, Button Control)> TransportCommands() =>
+        [(Labels.Play + " / " + Labels.Pause, play), (Labels.First, first), (Labels.Previous, previous),
+            (Labels.Next, next), (Labels.Last, final)];
+
     internal void ClickPlay() => play.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
 
     private void TogglePlay()

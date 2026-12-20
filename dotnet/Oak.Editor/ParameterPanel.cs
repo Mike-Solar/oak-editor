@@ -12,6 +12,7 @@ internal sealed partial class Workspace
     {
         if (!parameterTargets.TryGetValue(node, out var target)) return;
         right.Select(0);
+        if (expandEffect.TryGetValue(node, out var expand)) expand();
         Dispatcher.UIThread.Post(() =>
         {
             if (!target.IsEffectivelyVisible) return;
@@ -20,8 +21,9 @@ internal sealed partial class Workspace
         }, DispatcherPriority.Loaded);
     }
 
-    private void AddParameters(EffectGraph view, GraphNode node)
+    private void AddParameters(EffectGraph view, GraphNode node, StackPanel? group = null)
     {
+        group ??= effectStack;
         foreach (var field in document.Parameters(view, node.Id))
         {
             if (field.Id == "plain_text_in" && node.Type == "org.olivevideoeditor.Olive.text3") continue;
@@ -46,7 +48,7 @@ internal sealed partial class Workspace
             var applyValue = ActionButton("✓", () => Change(() =>
                 document.SetParameter(view, node.Id, field, Value())), Labels.Apply);
             applyValue.IsEnabled = !view.Locked && field.Keys.Count == 0;
-            effectStack.Children.Add(Field(label, Row(input, applyValue)));
+            group.Children.Add(Field(label, Row(input, applyValue)));
             if (!field.Animatable) continue;
             AddKeys(field.Keys, view.Locked, Labels.MediaTime, key =>
             {
@@ -55,7 +57,7 @@ internal sealed partial class Workspace
                 if (int.TryParse(key.Value, out int k) && k >= 0 && k < field.Options.Count)
                     choice.SelectedIndex = k;
             }, (time, mode) => Change(() => document.SetParameter(view, node.Id, field, Value(), time, mode)),
-                time => Change(() => document.RemoveKey(view, node.Id, field, time)));
+                time => Change(() => document.RemoveKey(view, node.Id, field, time)), group);
         }
     }
 

@@ -2,6 +2,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Automation;
 using Avalonia.Input;
+using Avalonia.Input.Raw;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Oak.Application;
@@ -16,6 +17,14 @@ internal sealed partial class Workspace
 
     private void VerifyNavigation()
     {
+        foreach (var unit in new[] { PointerWheelPlatformDeltaUnit.Value120, PointerWheelPlatformDeltaUnit.Detents,
+            PointerWheelPlatformDeltaUnit.Lines, PointerWheelPlatformDeltaUnit.Pixels })
+        {
+            var input = new Vector(0, -.25);
+            if (TimelineView.ScrollDelta(input, unit, KeyModifiers.None) !=
+                (unit == PointerWheelPlatformDeltaUnit.Pixels ? input : new Vector(-.25, 0)))
+                throw new Exception($"Wrong timeline axis {unit}");
+        }
         using var pointer = new Pointer(1, PointerType.Mouse, true);
         void Wheel(Control target, Vector delta, KeyModifiers modifiers = KeyModifiers.None)
         {
@@ -109,7 +118,28 @@ internal sealed partial class Workspace
             throw new Exception("Cancelled project picker");
         chooseFile = ChooseFile;
         Create();
-        if (menu.Items.Count != 2 || undoItem.IsEnabled || rows.Children.Count < 1) throw new Exception("Missing controls");
+        if (menu.Items.Count != 8 || undoItem.IsEnabled || rows.Children.Count < 1) throw new Exception("Missing controls");
+        var windows = menu.Items.OfType<MenuItem>().Single(m => Equals(m.Header, Labels.WindowMenu));
+        void WindowPanel(string name)
+        {
+            var item = windows.Items.OfType<MenuItem>().Single(x => Equals(x.Header, name));
+            item.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(MenuItem.ClickEvent));
+            UpdateLayout();
+        }
+        WindowPanel(Labels.Nodes);
+        WindowPanel(Labels.Inspector);
+        if (!graphScroll.IsEffectivelyVisible || !inspectorScroll.IsEffectivelyVisible || right.SelectedIndex != 0 || lower.SelectedIndex != 1)
+            throw new Exception("Inspector and graph tabs");
+        ZoomGraph(1.25);
+        if (graphScale != 1.25) throw new Exception("Graph zoom");
+        ZoomGraph(.8);
+        nodeCanvas.Width = 24000;
+        ZoomGraph(0);
+        if (graphScale * nodeCanvas.Width > graphScroll.Bounds.Width) throw new Exception("Graph fit clipped");
+        nodeCanvas.Width = 800;
+        ZoomGraph(0);
+        WindowPanel(Labels.Tracks);
+        WindowPanel(Labels.Properties);
         if (!apply.IsEnabled) throw new Exception("Selection");
         width.Text = "1280";
         try { EnsureApplied(); throw new Exception("Uncommitted draft"); }
@@ -124,6 +154,8 @@ internal sealed partial class Workspace
         if (timeline.CanvasWidth < 60 * 96) throw new Exception("Trailing gap lost");
         VerifyNavigation();
         Fill(selected);
+        right.Select(4);
+        UpdateLayout();
         if (!title.Focus()) throw new Exception("Text focus");
         SendKey(title, Key.Z);
         if (document.Sequences.Single().Width != 1280 || title.Text != Labels.SequenceName)
@@ -163,13 +195,13 @@ internal sealed partial class Workspace
         }
         if (!sourceViewer.Presented || !sequenceViewer.Presented)
             throw new Exception("Missing KWin feedback");
-        string? expectedSignal = App.SdrPreview ? "SDR" :
+        bool withAudio = Environment.GetEnvironmentVariable("OAK_TEST_OUTPUT") == "private";
+        string? expectedSignal = App.SdrPreview || withAudio ? "SDR" :
             Environment.GetEnvironmentVariable("OAK_EXPECT_HDR10") == "1" ? "HDR10" : null;
         if (expectedSignal != null &&
             (sourceViewer.PreviewSignal != expectedSignal || sequenceViewer.PreviewSignal != expectedSignal))
             throw new Exception($"Expected {expectedSignal} on both viewers, got {sourceViewer.PreviewSignal} and {sequenceViewer.PreviewSignal}");
         Console.WriteLine("BOTH_VIEWERS_PRESENTED");
-        bool withAudio = Environment.GetEnvironmentVariable("OAK_TEST_OUTPUT") == "private";
         if (timeline.BlockCount != (withAudio ? 2 : 1) || timeline.FrameAt(3.2) != 1 ||
             Math.Abs(timeline.Head - 3.2) > .01)
             throw new Exception($"Timeline mapping failed {timeline.BlockCount} {timeline.Head}");
@@ -207,6 +239,19 @@ internal sealed partial class Workspace
         left.Select(1);
         await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
         if (!rows.IsEffectivelyVisible || sourceViewer.IsEffectivelyVisible) throw new Exception("Project tab");
+        gridMode.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        UpdateLayout();
+        for (int i = 0; i < 100 && posters.Single().Image.Source == null; i++) await Task.Delay(30);
+        if (rows is not WrapPanel || posters.Single().Image.Source == null || mediaActions.Children.Count != 3)
+            throw new Exception("Project thumbnail or selection");
+        mediaSearch.Text = "no matching media";
+        await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+        if (rows.Children.Count != 0 || posters.Count != 0) throw new Exception("Project filter");
+        mediaSearch.Text = "";
+        listMode.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        if (rows is not StackPanel || mediaButtons.Count != 1 || mediaActions.Children.Count != 3)
+            throw new Exception("Project list selection");
+        Console.WriteLine("MEDIA_BROWSER_OK");
         left.Select(0);
         await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
         if (rows.IsEffectivelyVisible || !sourceViewer.IsEffectivelyVisible) throw new Exception("Source tab");
@@ -240,6 +285,8 @@ internal sealed partial class Workspace
         title.Text = "关窗前";
         Create();
         long position = EditHistory.Position;
+        right.Select(4);
+        UpdateLayout();
         if (!title.Focus()) throw new Exception("Second sequence focus");
         SendKey(title, Key.Z);
         if (title.Text != "关窗前" || EditHistory.Position != position ||
@@ -514,6 +561,9 @@ internal sealed partial class Workspace
         await Step("graph-drag", opacity, new(12, 12), () => opacity.IsPressed);
         await Step("graph-drop", graphScroll, new(120, 120), () => graph?.Effects.Count == 2);
         var edited = graph!.Effects[1];
+        var collapse = effectStack.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Tag, edited));
+        collapse.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        if (parameterTargets[edited].IsEffectivelyVisible) throw new Exception("Inspector collapse");
         var jump = nodeCanvas.Children.OfType<Button>().Last(b => Equals(ToolTip.GetTip(b), Labels.EditParameters));
         this.right.Select(1);
         await Step("parameter-jump", jump, new(15, 12), () =>
@@ -650,6 +700,9 @@ internal sealed partial class Workspace
         for (int i = 0; i < 120 && (timeline.Waves.Columns < 80 || timeline.Thumbnails.Drawn != 1); i++) await Task.Delay(25);
         if (timeline.Waves.Columns < 80) throw new Exception($"Missing waveform {timeline.Waves.Columns}");
         if (timeline.Thumbnails.Drawn != 1) throw new Exception("Missing clip thumbnail");
+        await sequenceViewer.Pending;
+        for (int i = 0; i < 100 && sequenceViewer.PreviewSignal != "SDR"; i++) await Task.Delay(30);
+        if (sequenceViewer.PreviewSignal != "SDR") throw new Exception("SDR timeline submitted as HDR");
         Inspect(First(audio).Blocks.Single().Id);
         left.Select(3);
         lower.Select(1);
@@ -774,6 +827,8 @@ internal sealed partial class Workspace
         if (status.Text != Labels.NothingToSplit || EditHistory.Position != before)
             throw new Exception("No target should be a no-op");
         Toggle("V1", Labels.Target, false);
+        right.Select(4);
+        UpdateLayout();
         if (!title.Focus()) throw new Exception("Missing text focus");
         SendKey(title, Key.K);
         if (EditHistory.Position != before) throw new Exception("Split escaped text input");
@@ -1216,7 +1271,7 @@ internal sealed partial class Workspace
         FileAction(Operation.Import, Environment.GetEnvironmentVariable("OAK_CAMERA_LEFT")!);
         FileAction(Operation.Import, Environment.GetEnvironmentVariable("OAK_CAMERA_RIGHT")!);
         left.Select(1);
-        var checks = rows.Children.OfType<StackPanel>().SelectMany(row => row.Children.OfType<CheckBox>()).ToArray();
+        var checks = rows.Children.OfType<DockPanel>().SelectMany(row => row.Children.OfType<CheckBox>()).ToArray();
         if (checks.Length != 2 || createCameras.IsEnabled) throw new Exception("Missing angle selection");
         checks[0].IsChecked = true;
         checks[1].IsChecked = true;
@@ -1268,6 +1323,8 @@ internal sealed partial class Workspace
             return;
         }
         if (cutAngle.Content as string != (TestChinese ? "切换时切割" : "Cut on switch")) throw new Exception("Camera language");
+        right.Select(4);
+        UpdateLayout();
         if (!title.Focus()) throw new Exception("Camera test focus");
         SendKey(title, Key.D2, KeyModifiers.None);
         if (displayedCamera.Current != 0) throw new Exception("Numeric input escaped field");

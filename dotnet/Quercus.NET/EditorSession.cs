@@ -142,19 +142,31 @@ public sealed unsafe partial class EditorSession : IDisposable
     }
 
     // Undo detaches an item from its folder but leaves the node alive for redo.
-    private IEnumerable<ulong> BinItems()
+    public sealed record BinEntry(ulong Id, ulong? Parent, string? Folder);
+
+    public IReadOnlyList<BinEntry> BinEntries()
+    {
+        CheckAccess();
+        return WalkBin().ToList();
+    }
+
+    private IEnumerable<ulong> BinItems() => WalkBin().Select(item => item.Id);
+
+    private IEnumerable<BinEntry> WalkBin()
     {
         ulong root = Native.project_root(project);
         var visited = new HashSet<ulong>();
-        var stack = new Stack<ulong>();
-        stack.Push(root);
-        while (stack.TryPop(out ulong id))
+        var stack = new Stack<(ulong, ulong?)>();
+        stack.Push((root, null));
+        while (stack.TryPop(out var next))
         {
+            var (id, parent) = next;
             if (Native.node_id_is_valid(id) == 0) throw new InvalidDataException("Invalid project item");
             if (!visited.Add(id)) continue;
-            if (id != root) yield return id;
+            if (id != root)
+                yield return new(id, parent, Native.node_kind(project, id) == 1 ? NodeLabel(id) : null);
             for (int i = Native.folder_child_count(project, id) - 1; i >= 0; i--)
-                stack.Push(Native.folder_child_at(project, id, i));
+                stack.Push((Native.folder_child_at(project, id, i), id == root ? null : id));
         }
     }
 

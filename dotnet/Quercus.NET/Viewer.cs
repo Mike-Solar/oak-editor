@@ -45,11 +45,11 @@ public sealed unsafe partial class EditorSession
         CancellationToken cancel = default) => RenderAsync(viewer, null, time, width, height, cancel);
 
     public Task<DisplayFrame> RenderAngleAsync(Multicam camera, Angle angle, Rational time,
-        int width, int height, CancellationToken cancel = default) =>
-        RenderAsync(camera.SourceSequence, angle.Track, time, width, height, cancel);
+        int width, int height, CancellationToken cancel = default, bool forcePq = false) =>
+        RenderAsync(camera.SourceSequence, angle.Track, time, width, height, cancel, forcePq: forcePq);
 
     private Task<DisplayFrame> RenderAsync(ulong viewer, ulong? track, Rational time, int width, int height,
-        CancellationToken cancel, bool thumbnail = false)
+        CancellationToken cancel, bool thumbnail = false, bool forcePq = false)
     {
         CheckAccess();
         if (Native.node_id_is_valid(viewer) == 0 || time.Denominator <= 0 || time.Numerator < 0)
@@ -78,32 +78,31 @@ public sealed unsafe partial class EditorSession
                         throw new InvalidDataException("Cannot set color pipeline");
                     int length = Native.core_color_get_working_space(a, (nuint)actual.Length);
                     if (length <= 0 || length >= actual.Length) throw new InvalidDataException("Missing color space");
-                    bool pq = actual.AsSpan(0, length).SequenceEqual("acescg"u8);
-                    if (!pq && !actual.AsSpan(0, length).SequenceEqual("srgb_legacy"u8))
+                    bool linear = actual.AsSpan(0, length).SequenceEqual("acescg"u8);
+                    if (!linear && !actual.AsSpan(0, length).SequenceEqual("srgb_legacy"u8))
                         throw new InvalidDataException("Unsupported working space");
+                    bool pq = false;
                     var pixels = new float[checked(width * height * 4)];
                     fixed (float* data = pixels)
                     {
                         var render = new OpenFxRender.Scope(OpenFxEnabled);
                         try
                         {
-                            if (thumbnail)
-                                RenderThumbnail(reference, viewer, time, width, height, data, (nuint)pixels.Length, cancel);
-                            else if (track is ulong source)
-                                RenderTrack(reference, viewer, source, time, width, height, data, cancel);
-                            else if (Native.render_frame_f32(reference, viewer, time, width, height, data,
-                                (nuint)pixels.Length) != pixels.Length)
-                                throw new InvalidDataException("Render failed");
+                            int signal = Native.render_preview_f32(reference, viewer, track ?? Native.node_id_invalid(),
+                                time, width, height, forcePq ? (byte)1 : (byte)0, data, (nuint)pixels.Length);
+                            if (signal is not (0 or 1)) throw new InvalidDataException("Render failed");
+                            pq = signal == 1;
                         }
                         finally { render.Finish(); }
                         cancel.ThrowIfCancellationRequested();
-                        fixed (byte* output = thumbnail ? "srgb"u8 : "bt2020"u8, curve = thumbnail ? "srgb"u8 : "pq"u8)
-                            if (pq && Native.core_colormath_working_to_display_target(data, (nuint)pixels.Length,
-                                a, (nuint)length, output, thumbnail ? 4u : 6u, curve, thumbnail ? 4u : 2u) == 0)
-                                throw new InvalidDataException("Display transform failed");
+                        if (thumbnail && pq)
+                        {
+                            MapThumbnail(pixels);
+                            pq = false;
+                        }
                     }
                     cancel.ThrowIfCancellationRequested();
-                    return new DisplayFrame(width, height, pq && !thumbnail, pixels);
+                    return new DisplayFrame(width, height, pq, pixels);
                 }
             }
         });
