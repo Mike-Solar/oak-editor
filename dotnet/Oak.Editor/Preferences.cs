@@ -20,11 +20,13 @@ internal sealed partial class Workspace
             SelectedIndex = Math.Max(0, Array.IndexOf(codes, preferences.Language))
         };
         var grid = new CheckBox { Content = Labels.GridView, IsChecked = preferences.Grid };
+        var checkUpdates = new CheckBox { Content = T("preferences.check_updates", "启动时检查更新", "Check for updates on startup"),
+            IsChecked = preferences.CheckUpdates };
         var general = new StackPanel { Spacing = 10, Margin = new Thickness(12), Children = {
             Field(T("preferences.language", "语言", "Language"), language),
             new TextBlock { Text = Local("语言更改将在重启后生效。自定义 YAML 语言包目录", "Restart to apply language changes. Personal YAML directory") },
             new SelectableTextBlock { Text = LanguagePacks.PersonalDirectory, TextWrapping = Avalonia.Media.TextWrapping.Wrap },
-            grid } };
+            grid, checkUpdates } };
         var size = new ComboBox
         {
             ItemsSource = new[] { T("proxydialog.resolution.custom", "自定义尺寸", "Custom size"),
@@ -70,7 +72,7 @@ internal sealed partial class Workspace
                     ? (int)n : throw new ArgumentException(Local("请输入整数", "Enter whole numbers"));
                 var next = new EditorPreferences(codes[language.SelectedIndex], Read(w), Read(h), 1 << size.SelectedIndex,
                     Read(crf), audio.IsChecked == true, use.IsChecked == true, grid.IsChecked == true, preferences.Light,
-                    devices.Output(), devices.Input());
+                    devices.Output(), devices.Input(), checkUpdates.IsChecked == true);
                 if (App.Smoke) next.Validate();
                 else next.Save(SettingsFile);
                 keyboard.Apply();

@@ -205,7 +205,7 @@ internal sealed class Panels : DockPanel
         if (tab.Floating is { } existing) { existing.Activate(); return existing; }
         var window = new Window
         {
-            Title = (string)tab.Button.Content!, Width = 780, Height = 490, MinWidth = 240, MinHeight = 160,
+            Tag = this, Title = (string)tab.Button.Content!, Width = 780, Height = 490, MinWidth = 240, MinHeight = 160,
             WindowStartupLocation = WindowStartupLocation.CenterOwner, Background = Surface
         };
         var source = tab.Group;

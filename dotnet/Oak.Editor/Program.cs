@@ -117,7 +117,11 @@ internal sealed class App : Avalonia.Application
         workspace = window;
         desktop.MainWindow = window;
         if (desktop.Args is not ["--smoke", _])
-            window.Opened += async (_, _) => await window.StartProject(desktop.Args);
+            window.Opened += async (_, _) =>
+            {
+                await window.StartProject(desktop.Args);
+                await window.CheckAtStartup();
+            };
         if (desktop.Args is ["--smoke", var media])
             window.Opened += (_, _) => DispatcherTimer.RunOnce(async () =>
             {
@@ -294,6 +298,7 @@ internal sealed partial class Workspace : Window
     {
         foreach (var job in exports.Values.ToArray()) job.Cancel();
         caching?.Cancel();
+        updateLifetime.Cancel();
         assistantCancel?.Cancel();
         pluginTimer.Stop();
         windowClosed = true;

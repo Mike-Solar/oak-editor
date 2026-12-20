@@ -28,7 +28,7 @@
 | UseProxyMedia、ProxySettings | 可批量开关就绪的代理并设置生成参数。全局预览偏好与逐素材开关需分别验收。 |
 | SyncBySourceTime、SyncByWaveform、SyncByWaveformSpeed | 片段右键菜单。波形步长 50 毫秒，普通搜索最多分析开头 12 分钟，变速搜索最多分析开头 60 秒。低置信度、超出片源和会导致重叠的匹配不应用。 |
 | MulticamSwitch1 至 MulticamSwitch9、MulticamSwitchNoSplit1 至 MulticamSwitchNoSplit9 | 多机位面板或时间轴选中多机位片段后使用数字键。Ctrl 加数字键只切换机位。 |
-| Preferences、ActionSearch、Feedback、BugReport、About | 有设置、命令搜索、反馈、报告问题和关于。可重绑定 96 个有默认键的动作，使用 Rust 的 shortcuts 格式，支持导入导出。无默认键的动作尚无法在此分配。可枚举、刷新、选择和保存输入输出设备，输出设备缺失时回退到系统默认。录音、显示色彩、存储后端和更新设置仍需补齐。 |
+| Preferences、ActionSearch、Feedback、BugReport、About | 有设置、命令搜索、反馈、报告问题和关于。可重绑定 96 个有默认键的动作，使用 Rust 的 shortcuts 格式，支持导入导出。无默认键的动作尚无法在此分配。可枚举、刷新、选择和保存输入输出设备，输出设备缺失时回退到系统默认。启动更新检查使用 Rust 版的版本比较规则，可在常规设置关闭。录音、显示色彩和存储后端仍需补齐。 |
 
 ## 命令之外的验收
 

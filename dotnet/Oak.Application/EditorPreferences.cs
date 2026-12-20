@@ -9,22 +9,25 @@ namespace Oak.Application;
 /// </summary>
 public sealed record EditorPreferences(string Language = "", int Width = 1280, int Height = 720,
     int Divider = 1, int Crf = 23, bool Audio = true, bool EnableGenerated = true, bool Grid = false, bool Light = false,
-    string OutputDevice = "", string InputDevice = "")
+    string OutputDevice = "", string InputDevice = "", bool CheckUpdates = true)
 {
     public static EditorPreferences Read(string file)
     {
+        bool updates = true;
         try
         {
             var json = JsonNode.Parse(File.ReadAllText(file))!.AsObject();
+            updates = (bool?)json["checkUpdates"] ?? true;
             var settings = new EditorPreferences((string)json["language"]!, (int)json["width"]!, (int)json["height"]!,
                 (int)json["divider"]!, (int)json["crf"]!, (bool)json["audio"]!, (bool)json["enabled"]!, (bool)json["grid"]!,
-                (bool?)json["light"] ?? false, (string?)json["outputDevice"] ?? "", (string?)json["inputDevice"] ?? "");
+                (bool?)json["light"] ?? false, (string?)json["outputDevice"] ?? "", (string?)json["inputDevice"] ?? "",
+                updates);
             settings.Validate();
             return settings;
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException
             or InvalidOperationException or ArgumentException or FormatException or OverflowException or NullReferenceException)
-        { return new(); }
+        { return new(CheckUpdates: updates); }
     }
 
     public void Validate()
@@ -44,7 +47,7 @@ public sealed record EditorPreferences(string Language = "", int Width = 1280, i
         {
             ["language"] = Language, ["width"] = Width, ["height"] = Height, ["divider"] = Divider,
             ["crf"] = Crf, ["audio"] = Audio, ["enabled"] = EnableGenerated, ["grid"] = Grid, ["light"] = Light,
-            ["outputDevice"] = OutputDevice, ["inputDevice"] = InputDevice
+            ["outputDevice"] = OutputDevice, ["inputDevice"] = InputDevice, ["checkUpdates"] = CheckUpdates
         };
         Directory.CreateDirectory(Path.GetDirectoryName(file)!);
         string temp = file + "." + Guid.NewGuid().ToString("N");

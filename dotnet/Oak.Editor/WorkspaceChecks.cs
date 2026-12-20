@@ -179,6 +179,20 @@ internal sealed partial class Workspace
     {
         Console.WriteLine($"UI_LANG={System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName}");
         VerifyMenuLanguage();
+        foreach (string notes in new[] { "", "**Read me**" })
+        {
+            picking = notes.Length == 0;
+            var pendingNotice = NotifyWhenReady(new("v99.0.0", notes));
+            if (picking && OwnedWindows.Count != 0) throw new Exception("Interrupted file picker");
+            picking = false;
+            await pendingNotice.WaitAsync(TimeSpan.FromSeconds(2));
+            var update = OwnedWindows.Single();
+            update.UpdateLayout();
+            if (!update.GetVisualDescendants().OfType<TextBlock>().Any(t => t.Text?.Contains("v99.0.0") == true))
+                throw new Exception("Release prompt missing version");
+            update.GetVisualDescendants().OfType<Button>().Single(b => b.IsCancel)
+                .RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        }
         SendKey(this, Key.OemComma);
         var prefs = OwnedWindows.Single();
         prefs.UpdateLayout();
