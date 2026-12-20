@@ -26,6 +26,32 @@ which maintained by TUST OpenAtom Open Source Club.
 - Proxy editing workflow
 - Timeline interchange with DaVinci Resolve, Premiere Pro, and Final Cut Pro via OpenTimelineIO and Final Cut Pro XML
 
+## Oak directory migration
+
+The Avalonia editor uses the following application directories. Projects, media and explicitly selected external libraries keep their original locations.
+
+| Purpose | Linux | Windows | macOS |
+| --- | --- | --- | --- |
+| Preferences and shortcuts | `$XDG_CONFIG_HOME/oak` | `%APPDATA%\Oak` | `~/Library/Application Support/Oak/Config` |
+| Library, language packs and plug-ins | `$XDG_DATA_HOME/oak` | `%LOCALAPPDATA%\Oak` | `~/Library/Application Support/Oak` |
+| Recovery and last library | `$XDG_STATE_HOME/oak` | `%LOCALAPPDATA%\Oak\State` | `~/Library/Application Support/Oak/State` |
+| Regenerable media and proxies | `$XDG_CACHE_HOME/oak` | `%LOCALAPPDATA%\Oak\Cache` | `~/Library/Caches/Oak` |
+
+Linux uses `~/.config`, `~/.local/share`, `~/.local/state` and `~/.cache` respectively when a variable is unset, empty or relative.
+
+The default project library is `library.db` in the data directory. For example, with the default Linux paths, Oak copies `~/.config/oak/library.db` to `~/.local/share/oak/library.db` and copies `~/.config/oak/mediacache` to `~/.cache/oak/mediacache`. Under `~/.oak`, the `config/`, `data/`, `state/` and `cache/` subdirectories map to the four rows above in order. Unclassified files keep their relative paths under the data directory.
+
+- **v0.6 and v0.7** deprecate `~/.oak`. At first launch of each minor version the editor imports legacy files, including preview state from `oak-nativeaot`, into the appropriate roots. It copies the old default Oak database from the configuration directory using SQLite backup so committed WAL pages are included. Close older editors first and allow space for a copy of the media cache.
+- **v0.8** ends automatic migration and legacy path lookup. Before upgrading, verify projects, recovery files and custom packs in a transition release. Users who skip both releases must migrate their data manually.
+
+Migration preserves originals for rollback and skips symbolic links. Existing destination files win. Check the original for conflicts and keep a backup until the migrated library has been verified. A failed import is retried on launch. To return to a previous release, close Oak and reopen its original library. Later changes in the new copy are independent.
+
+### Adding translations
+
+Place `<language-code>.yaml` in `i18n` under the data directory, following [the English pack](assets/i18n/en-US.yaml). Set `language.name` to the language’s display name. Select the language in Preferences and restart. The editor merges translations by key and falls back to English for missing translated keys.
+
+Personal packs override system and bundled packs. On Linux the default personal path is `~/.local/share/oak/i18n`. Default system paths in descending priority are `/etc/oak/i18n`, `/usr/local/share/oak/i18n` and `/usr/share/oak/i18n`. Set `XDG_DATA_DIRS` to replace the two shared data roots. Earlier entries take priority and relative entries are ignored. Windows also supports `%PROGRAMDATA%\Oak\i18n`. macOS also supports `/Library/Application Support/Oak/i18n` and the app bundle’s `Resources/i18n`.
+
 ## Download
 
 [v0.5.2](https://github.com/OakVideoEditorCommunity/oak/releases/tag/v0.5.2-alpha)
