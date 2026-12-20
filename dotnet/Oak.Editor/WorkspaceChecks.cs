@@ -2869,29 +2869,55 @@ internal sealed partial class Workspace
         string path = await fixture.BackupAsync(Path.Combine(WorkspaceState, "live-fixture"));
         await LoadLibrary(path, false);
         var button = (Button)projects.Children[1];
+        var competitor = Guid.NewGuid();
+        var original = library!.Revision(0);
+        if (!testClose) await ApplyRow(targetLibrary!, "acquire", original.Uuid, null, "亿", null, original, competitor);
         ((MenuItem)button.ContextMenu!.Items[4]!).RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(MenuItem.ClickEvent));
         await opening!;
-        if (libraryLease == null || document == null) throw new Exception("Missing live project " + status.Text);
+        if (!testClose)
+        {
+            if (contention.Content is not StackPanel choices || choices.Children.Count != 2 ||
+                status.Text?.Contains("亿") != true || document != null || HasWriterLease)
+                throw new Exception("Missing read-only option " + status.Text);
+            using (var editor = EditorSession.RestoreOve(library.ReadProject(0)))
+            {
+                editor.CreateSequence("Saved during contention");
+                await ApplyRow(targetLibrary!, "commit", original.Uuid, editor.CaptureOve(), null, null, original, competitor);
+            }
+            ((Button)choices.Children[0]).RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+            await opening!;
+            if (contention.Content is not StackPanel retry || document != null) throw new Exception("Lost retry after save");
+            choices = retry;
+            await LeaseRequest(targetLibrary!, original, competitor, "release");
+            ((Button)choices.Children[0]).RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+            await opening!;
+            if (document?.Sequences.Single().Name != "Saved during contention" || liveRevision.Sequence <= original.Sequence)
+                throw new Exception("Retry opened an obsolete version " + status.Text);
+        }
+        if (!HasWriterLease || document == null) throw new Exception("Missing live project " + status.Text);
         try
         {
-            using var duplicate = LibraryLease.Acquire(WorkspaceState, targetLibrary!, liveRevision.Uuid);
+            await LeaseRequest(targetLibrary!, liveRevision, Guid.NewGuid(), "acquire");
             throw new Exception("Acquired two concurrent writer leases");
         }
-        catch (IOException) { }
+        catch (LibraryBusy) { }
         Create();
         if (testClose)
         {
             // Exercise the unmodified 20-second checkpoint interval rather
             // than calling the save handler directly.
             for (int i = 0; i < 350 && document.Dirty; i++) await Task.Delay(100);
-            if (document.Dirty || libraryLease == null) throw new Exception("Timed checkpoint " + status.Text);
+            if (document.Dirty || !HasWriterLease) throw new Exception("Timed checkpoint " + status.Text);
             Create();
             Close();
             for (int i = 0; i < 250 && !windowClosed; i++) await Task.Delay(40);
-            if (!windowClosed || libraryLease != null) throw new Exception("Pending close " + status.Text);
+            if (!windowClosed || HasWriterLease) throw new Exception("Pending close " + status.Text);
             using var saved = await LibrarySnapshot.CreateAsync(path);
             using var session = EditorSession.RestoreOve(saved.ReadProject(0));
             if (session.VideoSequences().Count != 2) throw new Exception("Last edit on close missing");
+            using var pin = new LibraryTarget(path);
+            await LeaseRequest(pin, saved.Revision(0), competitor, "acquire");
+            await LeaseRequest(pin, saved.Revision(0), competitor, "release");
             Console.WriteLine("LIBRARY_CLOSE_OK");
             return;
         }
@@ -2904,16 +2930,20 @@ internal sealed partial class Workspace
         using var stored = await LibrarySnapshot.CreateAsync(path);
         if (stored.Revision(0) != liveRevision) throw new Exception("Library revision mismatch");
         using (var reopened = EditorSession.RestoreOve(stored.ReadProject(0)))
-            if (reopened.VideoSequences().Count != 2) throw new Exception("Lost library changes");
-        // Simulate an uncoordinated external writer advancing the same row.
+            if (reopened.VideoSequences().Count != 3) throw new Exception("Lost library changes");
+        // A delayed acknowledgement must not let our stale revision win.
+        nextHeartbeat = 0;
+        Heartbeat();
+        await renewing!;
+        if (writerSession == Guid.Empty) throw new Exception("Heartbeat failed " + status.Text);
         Create();
         await ApplyRow(targetLibrary!, "commit", liveRevision.Uuid, document.LibraryCopy(), null, null, liveRevision);
         Create();
-        if (await SaveLive() || libraryLease != null || !document.Dirty)
+        if (await SaveLive() || HasWriterLease || !document.Dirty)
             throw new Exception("Conflict lost local edits");
         using var fresh = await LibrarySnapshot.CreateAsync(path);
         using (var reopened = EditorSession.RestoreOve(fresh.ReadProject(0)))
-            if (reopened.VideoSequences().Count != 3) throw new Exception("Overwrote external changes");
+            if (reopened.VideoSequences().Count != 4) throw new Exception("Overwrote external changes");
         using var released = LibraryLease.Acquire(WorkspaceState, targetLibrary!, liveRevision.Uuid);
         Console.WriteLine("LIBRARY_LIVE_OK");
     }

@@ -31,7 +31,16 @@ public sealed unsafe partial class EditorSession
 
     /// <summary>Commit only if all three identifiers still match. The caller
     /// must never retry by reading a newer token for the same stale snapshot.</summary>
-    public long CommitLibrary(string path, LibraryRevision expected, Action verify)
+    public long CommitLibrary(string path, LibraryRevision expected, Action verify) =>
+        CommitLibraryCore(path, expected, verify, null);
+
+    public long CommitLeased(string path, LibraryRevision expected, Action verify, Guid session)
+    {
+        if (session == Guid.Empty) throw new ArgumentException(nameof(session));
+        return CommitLibraryCore(path, expected, verify, Utf8.GetBytes(session.ToString("N")));
+    }
+
+    private long CommitLibraryCore(string path, LibraryRevision expected, Action verify, byte[]? token)
     {
         CheckAccess();
         if (expected.Row <= 0 || expected.Sequence < 0 || !Guid.TryParse(expected.Uuid, out _))
@@ -39,10 +48,13 @@ public sealed unsafe partial class EditorSession
         byte[] uri = LibraryUri(path), key = Utf8.GetBytes(expected.Uuid);
         if (!IsLibrary(path)) throw new InvalidDataException("Missing project library");
         lock (renderLock)
-        fixed (byte* root = uri, id = key)
+        fixed (byte* root = uri, id = key, writer = token)
         {
             verify();
-            long seq = Native.storage_library_save_at(project, root, (nuint)uri.Length, id, (nuint)key.Length,
+            long seq = token != null
+                ? Native.storage_library_save_leased(project, root, (nuint)uri.Length, id, (nuint)key.Length,
+                    expected.Row, expected.Sequence, writer, (nuint)token.Length)
+                : Native.storage_library_save_at(project, root, (nuint)uri.Length, id, (nuint)key.Length,
                 expected.Row, expected.Sequence);
             if (seq < 0) throw new IOException($"Library write rejected ({seq})");
             return seq;

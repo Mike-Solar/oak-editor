@@ -5,6 +5,8 @@ using Quercus;
 internal sealed partial class Workspace
 {
     private LibraryTarget? targetLibrary;
+    private sealed class LibraryBusy(string message) : IOException(message);
+    private Avalonia.Controls.ContentControl contention = new();
 
     // The engine caches live SQLite connections by URI. A short-lived helper
     // keeps those connections away from snapshots and the global undo stack.
@@ -19,15 +21,27 @@ internal sealed partial class Workspace
             // Deserialization and OVE staging can take seconds. Check the
             // original volume/file pair after both, at the native boundary.
             void Verify() => LibraryTarget.VerifyExpected(path, expected);
-            if (action == "commit")
+            if (action is "commit" or "acquire" or "renew" or "release")
             {
                 var revision = new LibraryRevision(value, input.ReadInt64(), input.ReadInt64());
+                var session = new Guid(input.ReadBytes(16));
+                if (action != "commit")
+                {
+                    Verify();
+                    var op = action switch { "acquire" => WriterOperation.Acquire, "renew" => WriterOperation.Renew,
+                        _ => WriterOperation.Release };
+                    var busy = EditorSession.WriterLease(path, revision, session, input.ReadString(), op);
+                    // ASCII framing also works with non-UTF-8 Windows consoles.
+                    Console.Write(busy is { } held ? held.SecondsLeft.ToString(System.Globalization.CultureInfo.InvariantCulture)
+                        + "/" + Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(held.Owner)) : "0");
+                    return 0;
+                }
                 int count = input.ReadInt32();
                 var data = input.ReadBytes(count);
                 if (data.Length != count) throw new EndOfStreamException();
                 using var project = EditorSession.RestoreOve(data);
                 Verify();
-                Console.Write(project.CommitLibrary(path, revision, Verify).ToString(System.Globalization.CultureInfo.InvariantCulture));
+                Console.Write(project.CommitLeased(path, revision, Verify, session).ToString(System.Globalization.CultureInfo.InvariantCulture));
                 return 0;
             }
             string id = action switch
@@ -46,7 +60,7 @@ internal sealed partial class Workspace
         catch (Exception error) { Console.Error.WriteLine(error.Message); return 1; }
     }
 
-    private async Task<string> ApplyRow(LibraryTarget target, string action, string value, byte[]? snapshot, string? name, string? expected, LibraryRevision? revision = null)
+    private async Task<string> ApplyRow(LibraryTarget target, string action, string value, byte[]? snapshot, string? name, string? expected, LibraryRevision? revision = null, Guid? session = null)
     {
         target.Verify();
         var start = EditorProcess();
@@ -57,7 +71,8 @@ internal sealed partial class Workspace
         using var process = System.Diagnostics.Process.Start(start) ?? throw new IOException(Labels.NoData);
         var result = process.StandardOutput.ReadToEndAsync();
         var error = process.StandardError.ReadToEndAsync();
-        using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(2));
+        bool managing = action is "acquire" or "renew" or "release";
+        using var deadline = new CancellationTokenSource(managing ? TimeSpan.FromSeconds(8) : TimeSpan.FromMinutes(2));
         // Cancellation of a blocked OS pipe write is not guaranteed. A
         // separate callback must be able to release the writer on timeout.
         using var watchdog = deadline.Token.Register(() =>
@@ -81,7 +96,13 @@ internal sealed partial class Workspace
                 writer.Write(identity.File);
                 if (action is "rename" or "delete") writer.Write(expected ?? throw new InvalidDataException());
                 if (action == "rename") writer.Write(name ?? throw new InvalidDataException());
-                if (revision is { } token) { writer.Write(token.Row); writer.Write(token.Sequence); }
+                if (revision is { } token)
+                {
+                    writer.Write(token.Row);
+                    writer.Write(token.Sequence);
+                    writer.Write((session ?? writerSession).ToByteArray());
+                    if (managing) writer.Write(name ?? "Oak");
+                }
                 if (snapshot != null) writer.Write(snapshot.Length);
                 await stream.WriteAsync(header.ToArray(), deadline.Token);
                 if (snapshot != null) await stream.WriteAsync(snapshot, deadline.Token);
@@ -102,7 +123,15 @@ internal sealed partial class Workspace
             }
             throw new IOException(Local("写入结果未知，请重新打开项目库。", "Write outcome unknown. Reopen the library."), failure);
         }
-        if (process.ExitCode != 0 || (revision.HasValue
+        if (managing && process.ExitCode == 0 && id.Split('/', 2) is [var left, var encoded] && long.TryParse(left, out var seconds))
+        {
+            string holder = System.Text.Encoding.UTF8.GetString(Convert.FromBase64String(encoded));
+            throw new LibraryBusy(Labels.Translate("manager.lease.busy", Local(
+                "项目当前由 {owner} 占用，当前租期剩余 {seconds} 秒。",
+                "This project is locked by {owner}. Current lease remaining {seconds}s."))
+                .Replace("{seconds}", seconds.ToString()).Replace("{owner}", holder));
+        }
+        if (process.ExitCode != 0 || (managing && id != "0") || (revision.HasValue
             ? !long.TryParse(id, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out _)
             : !Guid.TryParse(id, out _)))
             throw new IOException(Local("请刷新项目库以核实写入结果。", "Refresh the library to check the write result. ") + await error);
@@ -115,12 +144,13 @@ internal sealed partial class Workspace
         var create = ActionButton(name, () => AskValue(name, "", title =>
             opening = WriteLibrary(path, "new", title)));
         var import = ActionButton(Local("导入 OVE 副本", "Import OVE copy"), () => opening = ImportLibrary(path));
+        contention = new();
         return new StackPanel { Spacing = 6, Children = {
             new TextBlock { Text = path, TextWrapping = Avalonia.Media.TextWrapping.Wrap },
             new TextBlock { Text = Local("新建、导入、复制、重命名和删除会写入此数据库，可能升级其格式。打开项目仍使用独立副本。",
                 "Creating, importing, duplicating, renaming or deleting writes to this database and may upgrade its format. Projects open as independent copies."),
                 TextWrapping = Avalonia.Media.TextWrapping.Wrap },
-            Row(create, import) } };
+            Row(create, import), contention } };
     }
 
     private async Task ImportLibrary(string path)

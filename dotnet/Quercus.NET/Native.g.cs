@@ -788,6 +788,10 @@ internal static unsafe partial class Native
     internal static partial int storage_library_count(byte* uri, nuint uri_len);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_storage_library_revision")]
     internal static partial long storage_library_revision(byte* uri, nuint uri_len, byte* uuid, nuint uuid_len, long* row_id);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_storage_library_lease")]
+    internal static partial long storage_library_lease(byte* uri, nuint uri_len, byte* uuid, nuint uuid_len, long row_id, long expected, byte* session, nuint session_len, byte* owner, nuint owner_len, int operation, byte* buf, nuint buf_len);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_storage_library_save_leased")]
+    internal static partial long storage_library_save_leased(ProjectHandle project, byte* uri, nuint uri_len, byte* uuid, nuint uuid_len, long row_id, long expected, byte* session, nuint session_len);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_storage_library_save_at")]
     internal static partial long storage_library_save_at(ProjectHandle project, byte* uri, nuint uri_len, byte* uuid, nuint uuid_len, long row_id, long expected);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_storage_library_list_json")]

@@ -271,8 +271,9 @@ internal sealed partial class Workspace : Window
         RefreshRecoveries();
         timer.Tick += (_, _) => Try(() =>
         {
-            if (libraryLease != null)
+            if (HasWriterLease)
             {
+                Heartbeat();
                 if (!picking && !switching && !sequenceViewer.DraggingOverlay && pendingCommit is not { IsCompleted: false })
                     _ = SaveLive(automatic: true);
                 return;
@@ -282,7 +283,7 @@ internal sealed partial class Workspace : Window
         Closing += (_, e) =>
         {
             if (exports.Count > 0) { status.Text = Labels.ExportBusy; e.Cancel = true; return; }
-            if (libraryLease != null && proxyCancel != null) { status.Text = Labels.CancelProxy; e.Cancel = true; return; }
+            if (HasWriterLease && proxyCancel != null) { status.Text = Labels.CancelProxy; e.Cancel = true; return; }
             if (extensionToken != null) EndExtensionEdit(false);
             if (picking) { copying?.Cancel(); e.Cancel = true; return; }
             if (document == null) return;
@@ -297,7 +298,7 @@ internal sealed partial class Workspace : Window
                     CloseAfterPreview();
                     return;
                 }
-                if (libraryLease != null && document.Dirty)
+                if (HasWriterLease && document.Dirty)
                 {
                     e.Cancel = true;
                     CloseAfterLibrarySave();
@@ -854,7 +855,7 @@ internal sealed partial class Workspace : Window
             }
             if (op is Operation.Save or Operation.Import or Operation.ImportCaptions or Operation.ExportCaptions) EnsureApplied();
             if (op == Operation.Save) sequenceViewer.EndOverlay();
-            if (op == Operation.Save && libraryLease != null)
+            if (op == Operation.Save && HasWriterLease)
             {
                 if (current)
                 {

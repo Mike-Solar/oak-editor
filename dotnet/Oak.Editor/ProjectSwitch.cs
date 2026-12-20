@@ -37,7 +37,7 @@ internal sealed partial class Workspace
         try
         {
             EnsureApplied();
-            if (libraryLease != null)
+            if (HasWriterLease)
             {
                 sequenceViewer.EndOverlay();
                 if (!await FinishLibraryEdits()) return;

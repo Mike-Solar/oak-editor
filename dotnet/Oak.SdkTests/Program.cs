@@ -351,6 +351,29 @@ unsafe
         if (nextCommit <= committed || WalFixture.LatestSnapshot(path, token.Row) != committed)
             throw new Exception("Interval did not suppress a premature snapshot");
         EditorSession.ConfigureSnapshotInterval(600);
+        var leaseRevision = token with { Sequence = nextCommit };
+        var writer = Guid.NewGuid();
+        var otherWriter = Guid.NewGuid();
+        BusyWriter? Claim(Guid id, string owner, WriterOperation op) =>
+            EditorSession.WriterLease(path, leaseRevision, id, owner, op);
+        Expect<ArgumentException>(() => Claim(Guid.Empty, "A", WriterOperation.Acquire));
+        Expect<ArgumentException>(() => Claim(writer, "", WriterOperation.Acquire));
+        Expect<ArgumentException>(() => Claim(writer, "a\nb", WriterOperation.Acquire));
+        Expect<ArgumentException>(() => Claim(writer, new string('界', 100), WriterOperation.Acquire));
+        Expect<InvalidDataException>(() => EditorSession.WriterLease(absent, leaseRevision, writer, "A", WriterOperation.Acquire));
+        if (Claim(writer, "甲 🎬", WriterOperation.Acquire) != null ||
+            Claim(otherWriter, "乙", WriterOperation.Acquire) is not { Owner: "甲 🎬", SecondsLeft: > 0 and <= 90 })
+            throw new Exception("Lease owner unavailable");
+        Expect<IOException>(() => Claim(otherWriter, "乙", WriterOperation.Release));
+        Expect<IOException>(() => edit.CommitLibrary(path, leaseRevision, () => { }));
+        Expect<ArgumentException>(() => edit.CommitLeased(path, leaseRevision, () => { }, Guid.Empty));
+        Expect<IOException>(() => edit.CommitLeased(path, leaseRevision, () => { }, otherWriter));
+        Claim(writer, "甲", WriterOperation.Renew);
+        edit.CreateSequence("Fourth");
+        long latest = edit.CommitLeased(path, leaseRevision, () => { }, writer);
+        if (latest <= nextCommit) throw new Exception("Leased save did not advance revision");
+        Claim(writer, "甲", WriterOperation.Release);
+        Expect<IOException>(() => edit.CommitLeased(path, leaseRevision with { Sequence = latest }, () => { }, writer));
         Console.WriteLine("LIBRARY_WRITE_OK");
     }
     finally { dirCopy.Delete(true); }
