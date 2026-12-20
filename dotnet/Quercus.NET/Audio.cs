@@ -146,13 +146,13 @@ public sealed unsafe class AudioOutput : IDisposable
 
 public sealed unsafe partial class EditorSession
 {
-    /// <summary>Insert video and audio on V1/A1 together, preserving one undo operation.</summary>
-    public void PlaceLinked(ulong footage, long start, long end, long sourceStart = 0)
+    /// <summary>Insert video and audio on the requested tracks together, preserving one undo operation.</summary>
+    public void PlaceLinked(ulong footage, long start, long end, long sourceStart = 0, nuint video = 0, nuint audio = 0)
     {
         if (start < 0 || end <= start || sourceStart < 0) throw new ArgumentException("Invalid clip range");
         QuercusTrackPlacement* placements = stackalloc QuercusTrackPlacement[2];
-        placements[0] = new() { kind = 0, index = 0 };
-        placements[1] = new() { kind = 1, index = 0 };
+        placements[0] = new() { kind = 0, index = video };
+        placements[1] = new() { kind = 1, index = audio };
         ulong* ids = stackalloc ulong[2];
         var result = RunEdit(EditOperation.PlaceFootageClipsLinked, new()
         {

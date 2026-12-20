@@ -1,0 +1,53 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+
+namespace Oak.Application;
+
+/// <summary>
+/// User defaults are independent of an open project. An incomplete save must
+/// leave the previous language and encoder settings together on disk.
+/// </summary>
+public sealed record EditorPreferences(string Language = "", int Width = 1280, int Height = 720,
+    int Divider = 1, int Crf = 23, bool Audio = true, bool EnableGenerated = true, bool Grid = false)
+{
+    public static EditorPreferences Read(string file)
+    {
+        try
+        {
+            var json = JsonNode.Parse(File.ReadAllText(file))!.AsObject();
+            var settings = new EditorPreferences((string)json["language"]!, (int)json["width"]!, (int)json["height"]!,
+                (int)json["divider"]!, (int)json["crf"]!, (bool)json["audio"]!, (bool)json["enabled"]!, (bool)json["grid"]!);
+            settings.Validate();
+            return settings;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException
+            or InvalidOperationException or ArgumentException or FormatException or OverflowException or NullReferenceException)
+        { return new(); }
+    }
+
+    private void Validate()
+    {
+        if (Language == null || (Language.Length != 0 && !LanguagePacks.ValidCode(Language)) ||
+            Width is < 16 or > 8192 || Height is < 16 or > 8192 || ((Width | Height) & 1) != 0 ||
+            Divider is not (1 or 2 or 4 or 8) || Crf is < 0 or > 51)
+            throw new ArgumentException("Invalid language or proxy parameters");
+    }
+
+    public void Save(string file)
+    {
+        Validate();
+        var json = new JsonObject
+        {
+            ["language"] = Language, ["width"] = Width, ["height"] = Height, ["divider"] = Divider,
+            ["crf"] = Crf, ["audio"] = Audio, ["enabled"] = EnableGenerated, ["grid"] = Grid
+        };
+        Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+        string temp = file + "." + Guid.NewGuid().ToString("N");
+        try
+        {
+            File.WriteAllText(temp, json.ToJsonString());
+            File.Move(temp, file, true);
+        }
+        finally { File.Delete(temp); }
+    }
+}

@@ -60,12 +60,17 @@ internal sealed partial class Workspace
         proxySource = id;
         try
         {
-            string root = Environment.GetEnvironmentVariable("XDG_CACHE_HOME") ?? "";
-            if (!Path.IsPathFullyQualified(root)) root = Path.Combine(DataDirectory(), "cache");
+            var defaults = preferences;
+            EditorSession.ConfigureProxies(defaults.Width, defaults.Height, defaults.Divider, defaults.Crf, defaults.Audio);
+            string root = Oak.Application.OakPaths.Current.Cache;
             var job = document.GenerateProxyAsync(id, document.CacheDirectory(root), cancel.Token);
             UpdateProxyButtons();
             await job;
-            if (!windowClosed) status.Text = Labels.ProxyReady;
+            if (!windowClosed)
+            {
+                if (!defaults.EnableGenerated && document.Proxy(id).Enabled) document.EnableProxy(id, false);
+                status.Text = Labels.ProxyReady;
+            }
         }
         catch (OperationCanceledException) { if (!windowClosed) status.Text = Labels.ProxyCancelled; }
         catch (Exception error) { if (!windowClosed) status.Text = error.Message; }

@@ -49,7 +49,7 @@ internal sealed partial class TimelineView
 internal sealed partial class Workspace
 {
     private static string Local(string zh, string en) =>
-        CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "zh" ? zh : en;
+        Labels.Chinese ? zh : en;
 
     private Sequence ActiveSequence => selected ?? throw new InvalidOperationException(Labels.Select);
 
@@ -272,61 +272,60 @@ internal sealed partial class Workspace
         }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
     }
 
-    private void ExtendMenu(MenuItem file, MenuItem edit, MenuItem sequence, MenuItem playback)
+    private void ExtendMenu(MenuItem file, MenuItem edit, MenuItem sequence, MenuItem playback,
+        MenuItem view, MenuItem windows, MenuItem tools)
     {
-        MenuItem Find(string header) => menu.Items.OfType<MenuItem>().Single(m => Equals(m.Header, header));
-        void Add(MenuItem group, string zh, string en, Action action, string? shortcut = null) =>
-            group.Items.Add(Item(Local(zh, en), action, shortcut));
+        void Add(MenuItem group, string key, string zh, string en, Action action, string? shortcut = null) =>
+            group.Items.Add(Item(Labels.Translate(key, Local(zh, en)), action, shortcut));
         file.Items.Insert(file.Items.Count - 2, Item(Local("项目属性", "Project properties"), EditProjectSettings));
         string folder = Local("新建文件夹", "New folder");
         file.Items.Insert(2, Item(folder, () => AskValue(folder, "", value => Change(() => document.NewFolder(value)))));
         edit.Items.Add(new Separator());
-        Add(edit, "剪切", "Cut", () => CopySelection(true), "Ctrl+X");
-        Add(edit, "复制", "Copy", () => CopySelection(false), "Ctrl+C");
-        Add(edit, "粘贴", "Paste", () => PasteSelection(false), "Ctrl+V");
-        Add(edit, "插入粘贴", "Paste insert", () => PasteSelection(true), "Ctrl+Shift+V");
-        Add(edit, "创建副本", "Duplicate", () => RunClip(EditOperation.DuplicateClips), "Ctrl+D");
-        Add(edit, "重命名", "Rename", RenameClip, "F2");
-        Add(edit, "波纹删除", "Ripple delete", () => timeline.DeleteSelection(true), "Shift+Delete");
-        Add(edit, "选择播放头后的片段", "Select after playhead", timeline.SelectAfter);
-        Add(edit, "在播放头处切割", "Split at playhead", SplitTargets, "Ctrl+K");
-        Add(edit, "速度", "Speed", EditSpeed, "Ctrl+R");
-        Add(edit, "默认转场", "Default transition", () => RunClip(EditOperation.AddDefaultTransition), "Ctrl+Shift+D");
-        Add(edit, "左移一帧", "Nudge left", () => Nudge(-1), "Alt+Left");
-        Add(edit, "右移一帧", "Nudge right", () => Nudge(1), "Alt+Right");
-        Add(edit, "嵌套", "Nest", () => RunClip(EditOperation.NestClips));
+        Add(edit, "menu.edit.cut", "剪切", "Cut", () => CopySelection(true), "Ctrl+X");
+        Add(edit, "menu.edit.copy", "复制", "Copy", () => CopySelection(false), "Ctrl+C");
+        Add(edit, "menu.edit.paste", "粘贴", "Paste", () => PasteSelection(false), "Ctrl+V");
+        Add(edit, "menu.edit.paste_insert", "插入粘贴", "Paste insert", () => PasteSelection(true), "Ctrl+Shift+V");
+        Add(edit, "menu.edit.duplicate", "创建副本", "Duplicate", () => RunClip(EditOperation.DuplicateClips), "Ctrl+D");
+        Add(edit, "menu.edit.rename", "重命名", "Rename", RenameClip, "F2");
+        Add(edit, "menu.edit.ripple_delete", "波纹删除", "Ripple delete", () => timeline.DeleteSelection(true), "Shift+Delete");
+        Add(edit, "menu.edit.select_after_playhead", "选择播放头后的片段", "Select after playhead", timeline.SelectAfter);
+        Add(edit, "menu.edit.split", "在播放头处切割", "Split at playhead", SplitTargets, "Ctrl+K");
+        Add(edit, "menu.edit.speed_duration", "速度", "Speed", EditSpeed, "Ctrl+R");
+        Add(edit, "menu.edit.default_transition", "默认转场", "Default transition", () => RunClip(EditOperation.AddDefaultTransition), "Ctrl+Shift+D");
+        Add(edit, "menu.edit.nudge_left", "左移一帧", "Nudge left", () => Nudge(-1), "Alt+Left");
+        Add(edit, "menu.edit.nudge_right", "右移一帧", "Nudge right", () => Nudge(1), "Alt+Right");
+        Add(edit, "menu.edit.nest", "嵌套", "Nest", () => RunClip(EditOperation.NestClips));
         edit.Items.Add(new Separator());
-        Add(edit, "将片段起点修剪到播放头", "Trim in to playhead", () => TrimAtPlayhead(true), "OemOpenBrackets");
-        Add(edit, "将片段终点修剪到播放头", "Trim out to playhead", () => TrimAtPlayhead(false), "OemCloseBrackets");
-        Add(edit, "设置入点", "Mark in", () => SetRange(PlaybackViewer, true), "I");
-        Add(edit, "设置出点", "Mark out", () => SetRange(PlaybackViewer, false), "O");
-        Add(edit, "重置入点", "Reset in", () => SetRange(PlaybackViewer, true, true));
-        Add(edit, "重置出点", "Reset out", () => SetRange(PlaybackViewer, false, true));
-        Add(edit, "清除入出点", "Clear in and out", () => SetRange(PlaybackViewer, null), "G");
-        Add(edit, "删除入出点之间的内容", "Lift range", () => UseRange(true, true));
-        Add(edit, "波纹删除入出点之间的内容", "Extract range", () => UseRange(false, true));
-        Add(edit, "添加标记", "Add marker", () => SetMarker(true), "M");
-        Add(playback, "后退一帧", "Shuttle back one frame", () => PlaybackViewer.TransportKey(Key.J), "J");
-        Add(playback, "暂停", "Pause", () => PlaybackViewer.Pause(), "K");
-        Add(playback, "向前播放", "Play forward", () => PlaybackViewer.TransportKey(Key.L), "L");
-        Add(playback, "播放入点至出点", "Play in to out", () => NavigateRange(PlaybackViewer, Key.Space), "Shift+Space");
+        Add(edit, "menu.edit.move_in_to_playhead", "将片段起点修剪到播放头", "Trim in to playhead", () => TrimAtPlayhead(true), "OemOpenBrackets");
+        Add(edit, "menu.edit.move_out_to_playhead", "将片段终点修剪到播放头", "Trim out to playhead", () => TrimAtPlayhead(false), "OemCloseBrackets");
+        Add(edit, "menu.edit.set_in_point", "设置入点", "Mark in", () => SetRange(PlaybackViewer, true), "I");
+        Add(edit, "menu.edit.set_out_point", "设置出点", "Mark out", () => SetRange(PlaybackViewer, false), "O");
+        Add(edit, "menu.edit.reset_in", "重置入点", "Reset in", () => SetRange(PlaybackViewer, true, true));
+        Add(edit, "menu.edit.reset_out", "重置出点", "Reset out", () => SetRange(PlaybackViewer, false, true));
+        Add(edit, "menu.edit.clear_in_out", "清除入出点", "Clear in and out", () => SetRange(PlaybackViewer, null), "G");
+        Add(edit, "menu.edit.delete_in_out", "删除入出点之间的内容", "Lift range", () => UseRange(true, true));
+        Add(edit, "menu.edit.ripple_delete_in_out", "波纹删除入出点之间的内容", "Extract range", () => UseRange(false, true));
+        Add(edit, "menu.edit.marker", "添加标记", "Add marker", () => SetMarker(true), "M");
+        Add(playback, "menu.playback.shuttle_left", "后退一帧", "Shuttle back one frame", () => PlaybackViewer.TransportKey(Key.J), "J");
+        Add(playback, "menu.playback.shuttle_stop", "暂停", "Pause", () => PlaybackViewer.Pause(), "K");
+        Add(playback, "menu.playback.shuttle_right", "向前播放", "Play forward", () => PlaybackViewer.TransportKey(Key.L), "L");
+        Add(playback, "menu.playback.play_in_to_out", "播放入点至出点", "Play in to out", () => NavigateRange(PlaybackViewer, Key.Space), "Shift+Space");
         var loop = Item(Local("循环播放", "Loop playback"), () => sequenceViewer.LoopPlayback = !sequenceViewer.LoopPlayback);
         loop.ToggleType = MenuItemToggleType.CheckBox;
         loop.IsChecked = sequenceViewer.LoopPlayback;
         playback.Items.Add(loop);
-        Add(playback, "上一个剪辑点", "Previous cut", () => JumpCut(false), "Up");
-        Add(playback, "下一个剪辑点", "Next cut", () => JumpCut(true), "Down");
-        Add(playback, "转到入点", "Go to in", () => NavigateRange(PlaybackViewer, Key.I), "Shift+I");
-        Add(playback, "转到出点", "Go to out", () => NavigateRange(PlaybackViewer, Key.O), "Shift+O");
-        Add(sequence, "删除标记", "Remove marker", () => SetMarker(false));
-        Add(sequence, "移除目标空轨", "Remove empty target track", () =>
-        {
-            if (timeline.Targets.Count != 1) throw new InvalidOperationException(Local("请选择一条目标轨", "Target one track"));
-            Change(() => document.RemoveEmptyTrack(ActiveSequence.Id, timeline.Targets.Single()));
-        });
-        Add(sequence, "多机位设置", "Multicam setup", () => left.Select(2));
-        Add(sequence, "字幕属性", "Subtitle properties", () => right.Select(2));
-        void Audio(string zh, string en, Action<AudioChain> run) => Add(sequence, zh, en, () =>
+        Add(playback, "menu.playback.prev_cut", "上一个剪辑点", "Previous cut", () => JumpCut(false), "Up");
+        Add(playback, "menu.playback.next_cut", "下一个剪辑点", "Next cut", () => JumpCut(true), "Down");
+        Add(playback, "menu.playback.go_to_in", "转到入点", "Go to in", () => NavigateRange(PlaybackViewer, Key.I), "Shift+I");
+        Add(playback, "menu.playback.go_to_out", "转到出点", "Go to out", () => NavigateRange(PlaybackViewer, Key.O), "Shift+O");
+        Add(sequence, "menu.sequence.remove_marker", "删除标记", "Remove marker", () => SetMarker(false));
+        sequence.Items.Add(Item(RemoveTrackLabel, () => AskRemoveTrack(timeline.SelectedTrack ??
+            throw new InvalidOperationException(Local("请先点选轨道头", "Select a track header first")))));
+        Add(sequence, "menu.sequence.set_workarea", "从选区设置工作区", "Set work area from selection", WorkAreaFromSelection);
+        Add(sequence, "menu.sequence.clear_workarea", "清除工作区", "Clear work area", () => MarkRange(null));
+        Add(sequence, "menu.sequence.multicam_wizard", "多机位设置", "Multicam setup", () => left.Select(2));
+        Add(sequence, "menu.sequence.subtitle_properties", "字幕属性", "Subtitle properties", () => right.Select(2));
+        void Audio(string zh, string en, Action<AudioChain> run) => Add(sequence, "avalonia.audio." + en, zh, en, () =>
         {
             var chain = audioChain ?? throw new InvalidOperationException(Local("请先选择音频片段", "Select an audio clip"));
             Change(() => run(chain));
@@ -340,12 +339,10 @@ internal sealed partial class Workspace
         Audio("淡出 0.5 秒", "Fade out 0.5 s", chain => document.SetClipFades(chain, chain.FadeIn, new(1, 2)));
         Audio("添加音量效果", "Add volume", chain => document.AppendAudio(chain, "org.olivevideoeditor.Olive.volume"));
         Audio("添加声像效果", "Add pan", chain => document.AppendAudio(chain, "org.olivevideoeditor.Olive.pan"));
-        Add(sequence, "音频属性", "Audio properties", () => right.Select(0));
-        var windows = Find(Labels.WindowMenu);
+        Add(sequence, "menu.sequence.audio_properties", "音频属性", "Audio properties", () => right.Select(0));
         windows.Items.Add(Item(Labels.Timeline, () => center.Select(0)));
-        Add(windows, "重置默认布局", "Reset default layout", left.ResetGroups);
-        var view = Find(Labels.ViewMenu);
-        Add(view, "全屏序列查看器", "Full screen viewer", () =>
+        Add(windows, "menu.window.reset_layout", "重置默认布局", "Reset default layout", left.ResetGroups);
+        Add(view, "menu.view.full_screen_viewer", "全屏序列查看器", "Full screen viewer", () =>
         {
             var viewer = center.FloatPanel(0);
             viewer.WindowState = WindowState.FullScreen;
@@ -358,9 +355,12 @@ internal sealed partial class Workspace
                 };
             }
         });
-        Add(view, "显示完整时间轴", "Toggle show all", timeline.ToggleFit, "OemBackslash");
-        Add(view, "增大轨道高度", "Increase track height", () => timeline.ResizeTracks(18));
-        Add(view, "减小轨道高度", "Decrease track height", () => timeline.ResizeTracks(-18));
-        Find(Labels.ToolsMenu).Items.Add(Item(Labels.Snap, timeline.ToggleSnap));
+        Add(view, "menu.view.show_all", "显示完整时间轴", "Toggle show all", timeline.ToggleFit, "OemBackslash");
+        Add(view, "menu.view.increase_track_height", "增大轨道高度", "Increase track height", () => timeline.ResizeTracks(18));
+        Add(view, "menu.view.decrease_track_height", "减小轨道高度", "Decrease track height", () => timeline.ResizeTracks(-18));
+        tools.Items.Add(Item(Labels.Snap, timeline.ToggleSnap));
+        Add(tools, "menu.tools.proxy_settings", "代理设置", "Proxy settings", () => Preferences(true));
+        Add(view, "menu.view.preferences", "偏好设置", "Preferences", () => Preferences(false));
+        Add(view, "menu.view.language", "语言", "Language", () => Preferences(false));
     }
 }

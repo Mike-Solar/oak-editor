@@ -51,6 +51,7 @@ internal sealed partial class Workspace
     private void RefreshGraph(bool keepOverlay = false)
     {
         if (!keepOverlay) sequenceViewer.EndOverlay();
+        CancelGraphGesture();
         graph = null;
         audioChain = null;
         outputNode = null;
@@ -346,7 +347,10 @@ internal sealed partial class Workspace
     private static readonly DataFormat<EffectDrag> EffectFormat =
         DataFormat.CreateInProcessFormat<EffectDrag>("oak-effect");
 
-    private void WireEffectDrag(Button button, Action apply, bool caption = false)
+    private void WireEffectDrag(Button button, Action apply, bool caption = false) =>
+        WireDrag(button, () => DataTransferItem.Create(EffectFormat, new EffectDrag(this, apply, caption)));
+
+    private void WireDrag(Button button, Func<DataTransferItem> create)
     {
         (PointerPressedEventArgs Event, Point Position)? press = null;
         button.AddHandler(PointerPressedEvent, (_, e) =>
@@ -366,7 +370,7 @@ internal sealed partial class Workspace
             try
             {
                 var data = new DataTransfer();
-                data.Add(DataTransferItem.Create(EffectFormat, new EffectDrag(this, apply, caption)));
+                data.Add(create());
                 await DragDrop.DoDragDropAsync(start.Event, data, DragDropEffects.Copy);
             }
             catch (Exception ex) { status.Text = ex.Message; }

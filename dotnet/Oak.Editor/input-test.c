@@ -44,16 +44,18 @@ int main(int argc, char **argv) {
     org_kde_kwin_fake_input_pointer_motion(input, wl_fixed_from_int(1), 0);
     if (wl_display_roundtrip(display) < 0) return 5;
     const char *steps[] = {"target", "ruler", "cut", "wheel", "vertical", "undo",
-                           "select", "extend", "delete", "undelete", "reselect", "reextend", "drag", "drop", "restore",
+                           "select", "extend", "delete", "undelete", "reselect", "reextend", "box-start", "box-end", "drag", "drop", "restore",
                            "cancel-drag", "escape", "single", "overlap", "reject",
                            "trim-head", "trim-drop", "trim-undo", "trim-tail", "trim-end", "tail-undo",
                            "effect-drag", "effect-drop", "graph-drag", "graph-drop",
-                           "parameter-jump", "wire-cut", "wire-output", "wire-input", "wire-undo"};
+                           "parameter-jump", "node-start", "node-end", "wire-cut", "wire-output", "wire-input", "wire-undo",
+                           "media-box", "media-select", "media-start", "media-end"};
     for (size_t i = 0; i < sizeof steps / sizeof *steps; ++i) {
         const char *step = steps[i];
         if (!point(step) || wl_display_roundtrip(display) < 0) return 6;
         usleep(60000);
-        if (!strcmp(step, "effect-drag") || !strcmp(step, "graph-drag")) {
+        if (!strcmp(step, "media-box") || !strcmp(step, "media-start") || !strcmp(step, "box-start") || !strcmp(step, "node-start") || !strcmp(step, "wire-output") ||
+            !strcmp(step, "effect-drag") || !strcmp(step, "graph-drag")) {
             org_kde_kwin_fake_input_button(input, BTN_LEFT, WL_POINTER_BUTTON_STATE_PRESSED);
             if (wl_display_roundtrip(display) < 0) return 11;
             usleep(60000);
@@ -70,7 +72,8 @@ int main(int argc, char **argv) {
             if (wl_display_roundtrip(display) < 0) return 9;
             usleep(60000);
             org_kde_kwin_fake_input_button(input, BTN_LEFT, WL_POINTER_BUTTON_STATE_RELEASED);
-        } else if (!strcmp(step, "drop") || !strcmp(step, "reject") ||
+        } else if (!strcmp(step, "media-select") || !strcmp(step, "media-end") || !strcmp(step, "box-end") || !strcmp(step, "node-end") || !strcmp(step, "wire-input") ||
+                   !strcmp(step, "drop") || !strcmp(step, "reject") ||
                    !strcmp(step, "graph-drop") || !strcmp(step, "effect-drop") ||
                    !strcmp(step, "trim-drop") || !strcmp(step, "trim-end")) {
             if (!strcmp(step, "drop")) {
@@ -80,7 +83,7 @@ int main(int argc, char **argv) {
             }
             org_kde_kwin_fake_input_button(input, BTN_LEFT, WL_POINTER_BUTTON_STATE_RELEASED);
         } else if (!strcmp(step, "target") || !strcmp(step, "ruler") || !strcmp(step, "select") || !strcmp(step, "reselect") ||
-                   !strcmp(step, "parameter-jump") || !strcmp(step, "wire-cut") || !strcmp(step, "wire-output") || !strcmp(step, "wire-input") ||
+                   !strcmp(step, "parameter-jump") || !strcmp(step, "wire-cut") ||
                    !strcmp(step, "extend") || !strcmp(step, "reextend") || !strcmp(step, "single")) {
             if (!strcmp(step, "extend") || !strcmp(step, "reextend") || !strcmp(step, "single")) org_kde_kwin_fake_input_keyboard_key(input, KEY_LEFTCTRL, WL_KEYBOARD_KEY_STATE_PRESSED);
             org_kde_kwin_fake_input_button(input, BTN_LEFT, WL_POINTER_BUTTON_STATE_PRESSED);

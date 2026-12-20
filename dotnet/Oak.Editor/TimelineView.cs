@@ -32,6 +32,13 @@ internal sealed partial class TimelineView : DockPanel
     private ulong? current;
     private Captions? captions;
     internal event Action<Guid>? OpenCue;
+    internal Canvas DropSurface => lanes;
+    internal TimelineTrack? TrackAt(Point p)
+    {
+        int row = (int)Math.Floor((p.Y - RulerHeight) / RowHeight);
+        if (p.Y < scroll.Offset.Y + RulerHeight || (uint)row >= trackRows.Count) return null;
+        return snapshot.FirstOrDefault(t => t.Id == trackRows[row]);
+    }
 
     public TimelineView(ProjectDocument document, Action<long> seek, Button addVideo, Button addAudio, Button addCaptionTrack, Button split, Button addTitle)
     {
@@ -68,15 +75,29 @@ internal sealed partial class TimelineView : DockPanel
             Thumbnails.Refresh();
         };
         scroll.AddHandler(PointerWheelChangedEvent, Scroll, Avalonia.Interactivity.RoutingStrategies.Tunnel);
-        lanes.PointerPressed += (_, e) =>
+        BoxSelection.Attach(lanes, preview, () => current != null && drag == null, (area, modifiers, start) =>
         {
-            if (current == null || !e.GetCurrentPoint(lanes).Properties.IsLeftButtonPressed) return;
-            selectedClips.Clear();
-            Inspect?.Invoke(null);
-            PaintSelection();
-            seek(FrameAt(e.GetPosition(lanes).X));
-            e.Handled = true;
-        };
+            if (area is { } box)
+            {
+                var ids = BoxSelection.Hits(lanes, clipButtons, box).ToArray();
+                var unlocked = snapshot.Where(t => !t.Locked).SelectMany(t => t.Blocks).Select(b => b.Id).ToHashSet();
+                var hits = ids.Where(unlocked.Contains).ToArray();
+                if (hits.Length > 0)
+                {
+                    try { hits = project.LinkedSelection(current!.Value, hits); }
+                    catch (InvalidOperationException) { /* Locked partners cannot be moved. */ }
+                }
+                BoxSelection.Update(selectedClips, hits, modifiers);
+                PrimaryClip = ids.Length == 1 ? ids[0] : null;
+                Inspect?.Invoke(selectedClips.Count == 1 ? selectedClips.First() : null);
+                PaintSelection();
+            }
+            else
+            {
+                SelectClips(false);
+                seek(FrameAt(start.X));
+            }
+        });
         Children.Add(scroll);
     }
 
@@ -151,6 +172,7 @@ internal sealed partial class TimelineView : DockPanel
         snapshot = tracks;
         targets = sequence is { } seq ? TargetsFor(seq.Id) : [];
         targets.IntersectWith(tracks.Select(t => t.Id));
+        if (!tracks.Any(t => t.Id == SelectedTrack)) SelectedTrack = null;
         scale.Text = $"{pixelsPerSecond:0} px/s";
         current = sequence?.Id;
         rate = sequence?.FrameRate ?? new Rational(30, 1);
@@ -174,6 +196,10 @@ internal sealed partial class TimelineView : DockPanel
                 MinWidth = 0, Padding = new Thickness(4, 2), ClipToBounds = true,
                 HorizontalContentAlignment = HorizontalAlignment.Left, VerticalContentAlignment = VerticalAlignment.Top
             };
+            clip.Resources["ButtonBackgroundPointerOver"] = Brush.Parse(color switch
+            {
+                "#316F57" => "#1D503E", "#286553" => "#17483C", "#81569D" => "#5B3974", _ => "#383838"
+            });
             AutomationProperties.SetName(clip, label);
             ToolTip.SetTip(clip, label);
             if (clipId is ulong id) WireMove(project, clip, id);

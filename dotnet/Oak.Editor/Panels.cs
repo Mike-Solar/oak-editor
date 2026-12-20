@@ -257,7 +257,10 @@ internal sealed partial class Workspace
         var cameraPanel = BuildCameras();
         left = new Panels((Labels.Source, sourceViewer), (Labels.Project, BuildBrowser()), (Labels.Cameras, cameraPanel), (Labels.Effects, ListPanel(EffectLibrary())));
         transport.LevelsChanged += meter.Set;
-        center = new Panels((Labels.Timeline, sequenceViewer));
+        InitializeGraphGestures();
+        graphScroll = ListPanel(graphTransform);
+        graphTransform.Child = nodeCanvas;
+        center = new Panels((Labels.Timeline, sequenceViewer), (Labels.Nodes, GraphPanel()));
         var monitors = new DockPanel();
         DockPanel.SetDock(meter, Dock.Right);
         monitors.Children.Add(meter);
@@ -278,6 +281,8 @@ internal sealed partial class Workspace
         addAudio = ActionButton(Labels.NewAudio, () => AddTrack(TrackMedia.Audio));
         split = ActionButton(Labels.Split, SplitTargets, "Ctrl+K");
         timeline = new(document, frame => sequenceViewer.Seek(frame), addVideo, addAudio, addCaptionTrack, split, addTitle);
+        AcceptMedia();
+        ConfigureTimelineMenus();
         BindTransport(timeline, sequenceViewer);
         BindTransport(sequenceViewer, sequenceViewer);
         BindTransport(sourceViewer, sourceViewer);
@@ -298,11 +303,9 @@ internal sealed partial class Workspace
                     seq.FrameRate.Numerator, pluginDuration);
         };
         sequenceViewer.PositionChanged += _ => ScheduleCameras();
-        graphScroll = ListPanel(graphTransform);
         AcceptEffects(inspectorScroll);
         AcceptEffects(graphScroll);
-        graphTransform.Child = nodeCanvas;
-        lower = new Panels((Labels.Tracks, timeline), (Labels.Nodes, GraphPanel()));
+        lower = new Panels((Labels.Tracks, timeline));
         Panels[] groups = [left, center, right, lower];
         foreach (var group in groups) group.Configure(this, groups, () =>
         {

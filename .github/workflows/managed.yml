@@ -4,11 +4,13 @@ on:
   push:
     paths:
       - 'dotnet/**'
+      - 'assets/i18n/**'
       - 'ai/schema/tools/**'
       - '.github/workflows/managed.yml'
   pull_request:
     paths:
       - 'dotnet/**'
+      - 'assets/i18n/**'
       - 'ai/schema/tools/**'
       - '.github/workflows/managed.yml'
 

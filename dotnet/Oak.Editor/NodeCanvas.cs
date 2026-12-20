@@ -1,14 +1,106 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Interactivity;
+using Avalonia.VisualTree;
 using Avalonia.Media;
 using Avalonia.Controls.Shapes;
 using Quercus;
 
 internal sealed partial class Workspace
 {
+    private readonly Dictionary<(ulong Clip, ulong Node), Point> nodePositions = [];
+    private sealed record GraphGesture(IPointer Pointer, Point Start, EffectGraph View, ulong Id, Point Anchor,
+        Action? Click, bool Wiring);
+    private GraphGesture? gesture;
+    private readonly Line dragWire = new() { Stroke = Brushes.White, StrokeThickness = 2, IsHitTestVisible = false };
+    private bool graphMoved;
+
+    private void GraphHandle(Control handle, EffectGraph view, ulong id, Point anchor, bool wiring, Action? click = null)
+    {
+        handle.Cursor = new Cursor(wiring ? StandardCursorType.Cross : StandardCursorType.SizeAll);
+        handle.AddHandler(PointerPressedEvent, (_, e) =>
+        {
+            if (!e.GetCurrentPoint(handle).Properties.IsLeftButtonPressed || gesture != null) return;
+            gesture = new(e.Pointer, e.GetPosition(nodeCanvas), view, id, anchor, click, wiring);
+            graphMoved = false;
+            e.Pointer.Capture(nodeCanvas);
+            nodeCanvas.Focus();
+            e.Handled = true;
+        }, RoutingStrategies.Tunnel);
+    }
+
+    private void RedrawGraph(EffectGraph view)
+    {
+        nodeCanvas.Children.Clear();
+        nodeCanvas.Width = 800;
+        nodeCanvas.Height = 240;
+        outputButton = null;
+        outputNode = null;
+        DrawGraph(view, view.Nodes.ToDictionary(n => n.Id));
+    }
+
+    private bool CancelGraphGesture()
+    {
+        if (gesture is not { } g) return false;
+        gesture = null;
+        nodeCanvas.Children.Remove(dragWire);
+        if (g.Pointer.Captured == nodeCanvas) g.Pointer.Capture(null);
+        if (graphMoved && !g.Wiring && graph == g.View)
+        {
+            nodePositions[(g.View.Clip, g.Id)] = g.Anchor;
+            RedrawGraph(g.View);
+        }
+        return true;
+    }
+
+    private void InitializeGraphGestures()
+    {
+        nodeCanvas.Focusable = true;
+        nodeCanvas.PointerCaptureLost += (_, e) =>
+        {
+            if (gesture?.Pointer == e.Pointer) CancelGraphGesture();
+        };
+        nodeCanvas.PointerMoved += (_, e) =>
+        {
+            if (gesture is not { } g || g.Pointer != e.Pointer || graph != g.View) return;
+            var p = e.GetPosition(nodeCanvas);
+            var delta = (Vector)(p - g.Start);
+            if (!graphMoved && delta.Length < 4) return;
+            graphMoved = true;
+            if (g.Wiring)
+            {
+                dragWire.StartPoint = g.Anchor;
+                dragWire.EndPoint = p;
+                if (!nodeCanvas.Children.Contains(dragWire)) nodeCanvas.Children.Add(dragWire);
+            }
+            else
+            {
+                nodePositions[(g.View.Clip, g.Id)] = new(Math.Max(18, g.Anchor.X + delta.X), Math.Max(50, g.Anchor.Y + delta.Y));
+                RedrawGraph(g.View);
+            }
+            e.Handled = true;
+        };
+        nodeCanvas.PointerReleased += (_, e) =>
+        {
+            if (gesture is not { } g || g.Pointer != e.Pointer || e.InitialPressMouseButton != MouseButton.Left) return;
+            var point = e.GetPosition(nodeCanvas);
+            gesture = null;
+            nodeCanvas.Children.Remove(dragWire);
+            e.Pointer.Capture(null);
+            e.Handled = true;
+            if (graph != g.View) return;
+            if (!graphMoved) { if (g.Click != null) Try(g.Click); return; }
+            if (!g.Wiring || nodeCanvas.InputHitTest(point) is not Visual hit) return;
+            var input = hit.GetSelfAndVisualAncestors().OfType<Button>().FirstOrDefault();
+            if (input?.Tag is ValueTuple<ulong, string> port && input.IsEnabled)
+                Try(() => Change(() => document.Connect(g.View, g.Id, port.Item1, port.Item2)));
+        };
+    }
+
     private void DrawGraph(EffectGraph view, Dictionary<ulong, GraphNode> nodes)
     {
-        const double stride = 310, width = 210, top = 58;
+        const double stride = 310, width = 210;
         var output = new Dictionary<ulong, Point>();
         var inputs = new Dictionary<(ulong, string), Point>();
         var order = view.Chain.Append(view.Clip).Concat(view.Nodes.Select(n => n.Id)).Distinct().ToArray();
@@ -32,15 +124,19 @@ internal sealed partial class Workspace
         for (int i = 0; i < order.Length; i++)
         {
             var node = nodes[order[i]];
-            double x = i * stride + 24;
+            var location = nodePositions.GetValueOrDefault((view.Clip, node.Id), new Point(i * stride + 24, 58));
+            double x = location.X, top = location.Y;
+            nodeCanvas.Width = Math.Max(nodeCanvas.Width, x + width + 48);
             var ports = node.Inputs.Where(p => p.Connectable).ToArray();
             double height = 92 + ports.Length * 32;
             nodeCanvas.Height = Math.Max(nodeCanvas.Height, top + height + 75);
-            Place(new Border
+            var body = new Border
             {
                 Background = Brush.Parse("#30343A"), BorderBrush = node.Enabled ? Panels.Accent : Brushes.Gray,
                 BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(5), Width = width, Height = height
-            }, x, top);
+            };
+            GraphHandle(body, view, node.Id, location, false);
+            Place(body, x, top);
             var tint = node.Id == view.Clip ? "#305673" : view.OffStack.Contains(node.Id) ? "#514853" : "#34564D";
             Place(new Border { Background = Brush.Parse(tint), Width = width - 2, Height = 30,
                 CornerRadius = new CornerRadius(4, 4, 0, 0), IsHitTestVisible = false }, x + 1, top + 1);
@@ -54,9 +150,14 @@ internal sealed partial class Workspace
                 jump.MaxWidth = width - 16;
                 jump.Height = 26;
                 jump.Padding = new Thickness(4, 0);
+                GraphHandle(jump, view, node.Id, location, false, () => JumpToParameters(node.Id));
                 Place(jump, x + 8, top + 4);
             }
-            else Place(name, x + 14, top + 10);
+            else
+            {
+                GraphHandle(name, view, node.Id, location, false);
+                Place(name, x + 14, top + 10);
+            }
             if (node.HasOutput && node.Id != view.Clip)
             {
                 var port = new Button { Content = "▶", Width = 32, Height = 28,
@@ -71,6 +172,8 @@ internal sealed partial class Workspace
                     if (outputButton != null) port.Background = Panels.Accent;
                 };
                 output[node.Id] = new(x + width, top + 48);
+                GraphHandle(port, view, node.Id, output[node.Id], true,
+                    () => port.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)));
                 Place(port, x + width - 32, top + 34);
             }
             for (int j = 0; j < ports.Length; j++)

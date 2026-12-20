@@ -77,7 +77,13 @@ public sealed unsafe partial class EditorSession
             if (Native.block_speed(project, block.Id) != 1 || Native.block_reversed(project, block.Id) != 0)
                 throw new InvalidOperationException("Retimed clip");
             ulong footage = Native.block_footage(project, block.Id);
-            if (Native.node_id_is_valid(footage) == 0) throw new InvalidOperationException("No source file");
+            if (Native.node_id_is_valid(footage) == 0)
+            {
+                if (Title(Graph(seq.Id, block.Id)) == null) throw new InvalidOperationException("No source file");
+                // A generated title has no file duration or source preroll.
+                available = Math.Min(available, head ? block.Start : int.MaxValue - block.End);
+                continue;
+            }
             var offset = Native.block_media_in(project, block.Id);
             if (offset.Numerator < 0 || offset.Denominator <= 0)
                 throw new InvalidOperationException("Invalid source offset");

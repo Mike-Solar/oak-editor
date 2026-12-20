@@ -34,6 +34,15 @@ internal static class TextChecks
             return false;
         }
         if (Lit(9) || !Lit(10) || !Lit(69)) throw new Exception("Text render range");
+        foreach (var (head, frame) in new[] { (true, 4L), (true, 14L), (false, 50L), (false, 78L) })
+        {
+            session.PlanTrim(seq, id, head).Apply(session, frame);
+            long start = head ? frame : 10, end = head ? 70 : frame;
+            if (Lit((int)start - 1) || !Lit((int)start) || !Lit((int)end - 1))
+                throw new Exception("Title render after trim");
+            EditHistory.Undo();
+        }
+        graph = session.Graph(seq, id);
         const string revised = "Revised\n标题";
         session.ReviseTitle(graph, source, revised);
         EditHistory.Undo();

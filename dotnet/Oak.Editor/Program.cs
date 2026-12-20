@@ -17,6 +17,7 @@ internal sealed class App : Avalonia.Application
     private static Workspace? workspace;
     private static string? readManifest;
     private static bool editExtension;
+    internal static EditorPreferences Defaults = new();
     internal static bool SdrPreview { get; private set; }
 
     [STAThread]
@@ -89,6 +90,13 @@ internal sealed class App : Avalonia.Application
             base.OnFrameworkInitializationCompleted();
             return;
         }
+        bool smoke = desktop.Args is ["--smoke", _];
+        if (!smoke)
+        {
+            foreach (var failure in OakPaths.Current.Migrate()) Console.Error.WriteLine(failure);
+            Defaults = Workspace.ReadDefaults();
+        }
+        Labels.Packs = new LanguagePacks(smoke ? [] : LanguagePacks.Directories(), Defaults.Language);
         var window = new Workspace { ExtensionManifest = readManifest, AllowEdits = editExtension };
         workspace = window;
         desktop.MainWindow = window;
@@ -129,15 +137,7 @@ internal sealed class App : Avalonia.Application
 
 internal sealed partial class Workspace : Window
 {
-    private static string DataDirectory()
-    {
-        var path = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData,
-            Environment.SpecialFolderOption.DoNotVerify);
-        return Path.IsPathFullyQualified(path) ? path : throw new IOException(Labels.NoData);
-    }
-
-    private readonly string recovery = Path.Combine(
-        DataDirectory(), "oak-nativeaot", "recovery");
+    private readonly string recovery = Path.Combine(OakPaths.Current.State, "recovery");
     private readonly TextBlock status = new() { TextWrapping = Avalonia.Media.TextWrapping.Wrap };
     private readonly StackPanel body = new() { Spacing = 14 };
     private readonly PreviewTransport transport = new();
@@ -329,6 +329,7 @@ internal sealed partial class Workspace : Window
         }
         if (document != null) file.Items.Add(Item(Local("项目信息", "Project information"), ProjectProperties));
         file.Items.Add(new Separator());
+        if (document == null) file.Items.Add(Item(Labels.Translate("menu.view.preferences", "Preferences"), () => Preferences(false)));
         file.Items.Add(Item(Labels.Close, Close));
         menu.Items.Add(file);
         if (document != null)
@@ -344,11 +345,12 @@ internal sealed partial class Workspace : Window
             edit.Items.Add(Item(Labels.ToggleLinks, () => EditSelection(ClipAction.ToggleLinks), "Ctrl+L"));
             edit.Items.Add(Item(Labels.DeleteClips, () => timeline.DeleteSelection()));
             menu.Items.Add(edit);
-            void Group(string header, params (string Name, Action Run)[] commands)
+            MenuItem Group(string header, params (string Name, Action Run)[] commands)
             {
                 var group = new MenuItem { Header = header };
                 foreach (var command in commands) group.Items.Add(Item(command.Name, command.Run));
                 menu.Items.Add(group);
+                return group;
             }
             MenuItem Linked(string label, Button button)
             {
@@ -360,6 +362,7 @@ internal sealed partial class Workspace : Window
                 return entry;
             }
             var sequence = new MenuItem { Header = Labels.SequenceMenu };
+            sequence.Items.Add(Item(Labels.CreateCameras, CreateCameras));
             sequence.Items.Add(Item(Labels.Properties, () => right.Select(4)));
             void NewSequence() { right.Select(4); title.Focus(); title.SelectAll(); }
             sequence.Items.Add(Item(Labels.Create, NewSequence));
@@ -368,7 +371,7 @@ internal sealed partial class Workspace : Window
             file.Items.Insert(file.Items.IndexOf(exportSubtitleMenu), Linked(Labels.ImportCaptions, importCaptions));
             file.Items.Insert(1, Item(Labels.Create, NewSequence));
             file.Items.Insert(2, Item(Local("项目管理器", "Project manager"), () => ProjectCommand("--project-manager")));
-            Group(Labels.ViewMenu, (Labels.ZoomIn, () => timeline.Zoom(2)), (Labels.ZoomOut, () => timeline.Zoom(.5)),
+            var viewMenu = Group(Labels.ViewMenu, (Labels.ZoomIn, () => timeline.Zoom(2)), (Labels.ZoomOut, () => timeline.Zoom(.5)),
                 (Labels.ListView, () => { left.Select(1); SetBrowser(false); }),
                 (Labels.GridView, () => { left.Select(1); SetBrowser(true); }),
                 (Labels.FitGraph, () => ZoomGraph(0)),
@@ -378,14 +381,14 @@ internal sealed partial class Workspace : Window
             foreach (var (name, button) in sequenceViewer.TransportCommands())
                 playback.Items.Add(Linked(name, button));
             menu.Items.Add(playback);
-            Group(Labels.WindowMenu, (Labels.Source, () => left.Select(0)), (Labels.Project, () => left.Select(1)),
+            var windowMenu = Group(Labels.WindowMenu, (Labels.Source, () => left.Select(0)), (Labels.Project, () => left.Select(1)),
                 (Labels.Cameras, () => left.Select(2)), (Labels.Effects, () => left.Select(3)),
                 (Labels.Inspector, () => right.Select(0)), (Labels.Properties, () => right.Select(4)),
                 (Labels.History, () => right.Select(1)), (Labels.Captions, () => right.Select(2)), (Labels.Ai, () => right.Select(3)),
-                (Labels.Tracks, () => lower.Select(0)), (Labels.Nodes, () => lower.Select(1)));
-            Group(Labels.ToolsMenu, (Labels.Effects, () => { left.Select(3); effectSearch.Focus(); }),
+                (Labels.Tracks, () => lower.Select(0)), (Labels.Nodes, () => center.Select(1)));
+            var toolsMenu = Group(Labels.ToolsMenu, (Labels.Effects, () => { left.Select(3); effectSearch.Focus(); }),
                 (Labels.Cameras, () => left.Select(2)), (Labels.Captions, () => right.Select(2)),
-                (Labels.Nodes, () => lower.Select(1)), (Labels.Ai, () => right.Select(3)));
+                (Labels.Nodes, () => center.Select(1)), (Labels.Ai, () => right.Select(3)));
             Group(Labels.HelpMenu, (Labels.ActionSearch, ShowCommands), (Labels.About, () =>
             {
                 var about = new Window { Title = Labels.About, Width = 360, Height = 140,
@@ -394,7 +397,7 @@ internal sealed partial class Workspace : Window
                         Text = "Oak Video Editor\nAvalonia · NativeAOT · Quercus\nGPL-3.0-or-later" } };
                 _ = about.ShowDialog(this);
             }));
-            ExtendMenu(file, edit, sequence, playback);
+            ExtendMenu(file, edit, sequence, playback, viewMenu, windowMenu, toolsMenu);
         }
     }
 
@@ -461,10 +464,8 @@ internal sealed partial class Workspace : Window
         selection ??= sequences.FirstOrDefault().Name != null ? sequences[0].Id : null;
         Fill(sequences.FirstOrDefault(seq => seq.Id == selection) is { Name: not null } found ? found : null, keepSequenceFields);
         var sources = document.Sources;
-        angleSelection.IntersectWith(sources.Where(f => f.Width > 0).Select(f => f.Id));
         if (!sources.Any(item => item.Id == sourceViewer.Id)) sourceViewer.Clear();
         ReloadBrowser(sequences, sources);
-        UpdateCameraButton();
         UpdateHistory();
     }
 
@@ -513,7 +514,6 @@ internal sealed partial class Workspace : Window
         if (value.HasValue)
             sequenceViewer.Load(document, seq.Id, seq.Width, seq.Height, seq.FrameRate, length, true);
         else sequenceViewer.Clear();
-        UpdateCameraButton();
     }
 
     private void ResetSequenceFields(Sequence seq)
@@ -801,6 +801,7 @@ internal sealed partial class Workspace : Window
             e.Handled = true;
             return;
         }
+        if (e.Key == Key.Escape && CancelGraphGesture()) { e.Handled = true; return; }
         if (e.Key == Key.Escape && timeline.CancelDrag()) { e.Handled = true; return; }
         // An empty text undo stack must never fall through to project history.
         if (e.Key is Key.X or Key.C or Key.V or Key.I or Key.O or Key.M or Key.Z or Key.Y or Key.K or Key.A or Key.E or Key.L && (e.Source is TextBox || FocusManager?.GetFocusedElement() is TextBox))
@@ -819,6 +820,8 @@ internal sealed partial class Workspace : Window
             case (ctrl | KeyModifiers.Shift, Key.L): Try(() => ProjectCommand("--open-library")); break;
             case (KeyModifiers.Shift, Key.E) when timeline.IsKeyboardFocusWithin: Try(() => EditSelection(ClipAction.ToggleEnabled)); break;
             case (ctrl, Key.L) when timeline.IsKeyboardFocusWithin: Try(() => EditSelection(ClipAction.ToggleLinks)); break;
+            case (ctrl, Key.A) when mediaScroll.IsKeyboardFocusWithin: SelectAllMedia(true); break;
+            case (ctrl | KeyModifiers.Shift, Key.A) when mediaScroll.IsKeyboardFocusWithin: SelectAllMedia(false); break;
             case (ctrl, Key.A) when timeline.IsEffectivelyVisible: timeline.SelectClips(true); break;
             case (ctrl | KeyModifiers.Shift, Key.A) when timeline.IsEffectivelyVisible: timeline.SelectClips(false); break;
             case (KeyModifiers.None or KeyModifiers.Shift, Key.Delete or Key.Back)

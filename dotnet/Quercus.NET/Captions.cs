@@ -112,6 +112,14 @@ public sealed partial class Captions
         return new(copy);
     }
 
+    public Captions RemoveTrack(int index)
+    {
+        if (Tracks[index].Locked) throw new InvalidOperationException("Track locked");
+        var copy = root.DeepClone();
+        copy["tracks"]!.AsArray().RemoveAt(index);
+        return new Captions(copy);
+    }
+
     public Captions Insert(int index, long start, long end, string text) => Write(index, null, start, end, text);
 
     public Captions Revise(int index, Guid id, long start, long end, string text) =>

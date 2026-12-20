@@ -401,7 +401,7 @@ try
         if (doc.Settings != initialSettings) throw new Exception("Invalid OCIO changed project metadata");
         var delivery = new ProjectSettings("srgb_legacy", "bt2020", "pq", "", 2, root);
         doc.ApplySettings(delivery);
-        if (doc.Settings != delivery || doc.CacheDirectory("unused") != Path.Combine(root, "oak-nativeaot"))
+        if (doc.Settings != delivery || doc.CacheDirectory("unused") != Path.Combine(root, "oak"))
             throw new Exception($"Unexpected color or cache settings {doc.Settings}");
         string settingsFile = Path.Combine(root, "项目属性.ove");
         doc.SaveCopy(settingsFile);
@@ -413,10 +413,10 @@ try
             if (check.ReadSettings() != (delivery with { Gamut = "displayp3" }))
                 throw new Exception($"Legacy settings {check.ReadSettings()}");
         doc.ApplySettings(delivery with { CacheMode = 1, CachePath = "" });
-        if (doc.CacheDirectory("unused") != Path.Combine(root, "oak-nativeaot"))
+        if (doc.CacheDirectory("unused") != Path.Combine(root, "oak"))
             throw new Exception("Project relative cache");
         doc.ApplySettings(initialSettings);
-        if (doc.CacheDirectory("fallback") != Path.Combine("fallback", "oak-nativeaot"))
+        if (doc.CacheDirectory("fallback") != "fallback")
             throw new Exception("Default cache");
         Console.WriteLine("PROJECT_SETTINGS_OK");
         string firstCopy = Path.Combine(root, "独立副本.ove");

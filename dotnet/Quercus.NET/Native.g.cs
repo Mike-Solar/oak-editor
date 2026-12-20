@@ -571,6 +571,10 @@ internal static unsafe partial class Native
     internal static partial void ofx_clear_viewer();
     [LibraryImport("quercus_engine", EntryPoint = "quercus_ofx_take_viewer_seek")]
     internal static partial byte ofx_take_viewer_seek(double* @out);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_core_config_set_int64")]
+    internal static partial byte core_config_set_int64(byte* group, nuint group_len, byte* key, nuint key_len, long value);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_core_config_set_bool")]
+    internal static partial byte core_config_set_bool(byte* group, nuint group_len, byte* key, nuint key_len, int value);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_editor_add_ref")]
     internal static partial void editor_add_ref(SessionHandle session);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_editor_proxy_status")]

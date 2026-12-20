@@ -6,6 +6,7 @@ using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
+using Oak.Application;
 using Quercus;
 
 internal sealed partial class Workspace
@@ -17,7 +18,7 @@ internal sealed partial class Workspace
     private readonly TextBlock mediaCount = new() { Foreground = Brushes.Silver, VerticalAlignment = VerticalAlignment.Center };
     private Panel rows = new StackPanel();
     private Button listMode = null!, gridMode = null!;
-    private bool gridMedia, loadingBins;
+    private bool gridMedia = App.Defaults.Grid, loadingBins;
     private ulong? chosenMedia;
     private IReadOnlyList<Sequence> binSequences = [];
     private IReadOnlyList<Footage> binSources = [];
@@ -43,7 +44,13 @@ internal sealed partial class Workspace
         bins.SelectionChanged += (_, _) => { if (!loadingBins) Try(DrawBrowser); };
         mediaScroll.ScrollChanged += (_, _) => RefreshPosters();
         var top = new StackPanel { Spacing = 4, Children = { tools, bins, mediaSearch } };
-        var bottom = new StackPanel { Spacing = 3, Children = { mediaActions, createCameras } };
+        var bottom = mediaActions;
+        mediaScroll.ContextMenu = new ContextMenu { Items = {
+            Item(Labels.Import, () => Pick(Operation.Import)),
+            Item(Labels.SelectAll, () => SelectAllMedia(true)),
+            Item(Labels.SelectNone, () => SelectAllMedia(false)),
+            Item(Labels.CreateCameras, CreateCameras)
+        } };
         DockPanel.SetDock(top, Dock.Top);
         DockPanel.SetDock(bottom, Dock.Bottom);
         return new DockPanel { Margin = new Thickness(6), Children = { top, bottom, mediaScroll } };
@@ -85,7 +92,14 @@ internal sealed partial class Workspace
         proxyButtons.Clear();
         mediaActions.Children.Clear();
         rows = gridMedia ? new WrapPanel() : new StackPanel { Spacing = 1 };
-        mediaScroll.Content = rows;
+        var overlay = new Canvas { IsHitTestVisible = false };
+        var surface = new Grid { Background = Brushes.Transparent, Children = { rows, overlay } };
+        mediaScroll.Content = surface;
+        BoxSelection.Attach(surface, overlay, () => true, (area, modifiers, _) =>
+        {
+            BoxSelection.Update(mediaSelection, area is { } rect ? BoxSelection.Hits(surface, mediaButtons, rect) : [], modifiers);
+            RefreshSelection();
+        });
         listMode.Background = gridMedia ? Panels.Surface : Panels.Accent;
         gridMode.Background = gridMedia ? Panels.Accent : Panels.Surface;
         string query = mediaSearch.Text?.Trim() ?? "";
@@ -116,8 +130,28 @@ internal sealed partial class Workspace
         {
             string name = Path.GetFileName(item.Path);
             if (!Match(item.Id, name)) continue;
+            var modifiers = KeyModifiers.None;
             var entry = MediaEntry(name, item.Width > 0 ? "▶" : "♫", item.Width > 0 ?
-                $"{item.Width} × {item.Height}" : Path.GetExtension(name), () => ChooseMedia(item), item);
+                $"{item.Width} × {item.Height}" : Path.GetExtension(name), () => SelectMedia(item, modifiers), item);
+            entry.AddHandler(PointerPressedEvent, (_, e) =>
+            {
+                modifiers = e.KeyModifiers;
+                if (e.GetCurrentPoint(entry).Properties.IsRightButtonPressed && !mediaSelection.Contains(item.Id))
+                    ChooseMedia(item);
+            }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
+            entry.KeyDown += (_, e) => modifiers = e.KeyModifiers;
+            entry.ContextMenu = new ContextMenu { Items = {
+                Item(Labels.OpenMedia, () => ShowSource(item)),
+                Item(Local("追加所选素材", "Append selection"), AppendSelectedMedia),
+                Item(Labels.SelectAll, () => SelectAllMedia(true)),
+                Item(Labels.SelectNone, () => SelectAllMedia(false)),
+                Item(Labels.CreateCameras, CreateCameras)
+            } };
+            WireDrag(entry, () =>
+            {
+                if (!mediaSelection.Contains(item.Id)) SelectMedia(item, modifiers);
+                return DataTransferItem.Create(MediaFormat, new MediaDrag(this, SelectedSources()));
+            });
             entry.IsEnabled = item.Width > 0 || item.HasAudio;
             entry.DoubleTapped += (_, _) => Try(() => ShowSource(item));
             entry.KeyDown += (_, e) =>
@@ -126,20 +160,11 @@ internal sealed partial class Workspace
             };
             ToolTip.SetTip(entry, item.Path);
             mediaButtons.Add(item.Id, entry);
-            var row = new DockPanel { LastChildFill = true };
-            if (item.Width > 0)
-            {
-                var angle = AngleSelector(item);
-                DockPanel.SetDock(angle, Dock.Left);
-                row.Children.Add(angle);
-            }
-            row.Children.Add(entry);
-            if (gridMedia) row.Width = 148;
-            rows.Children.Add(row);
+            rows.Children.Add(entry);
         }
         mediaCount.Text = $"  {rows.Children.Count}";
-        if (chosenMedia is ulong id && mediaButtons.ContainsKey(id))
-            ChooseMedia(binSources.First(f => f.Id == id));
+        mediaSelection.IntersectWith(mediaButtons.Keys);
+        RefreshSelection();
         RefreshPosters();
     }
 
@@ -162,7 +187,7 @@ internal sealed partial class Workspace
                 tile.Children.Add(image);
                 posters.Add((video, image));
             }
-            button.Width = source is { Width: > 0 } ? 122 : 146;
+            button.Width = 146;
             button.Content = new StackPanel { Spacing = 4, Children = { tile, label } };
         }
         else
@@ -177,20 +202,97 @@ internal sealed partial class Workspace
         return button;
     }
 
-    private void ChooseMedia(Footage item)
+    private readonly HashSet<ulong> mediaSelection = [];
+    private sealed record MediaDrag(Workspace Owner, Footage[] Sources);
+    private static readonly DataFormat<MediaDrag> MediaFormat = DataFormat.CreateInProcessFormat<MediaDrag>("oak-media");
+
+    private Footage[] SelectedSources() => binSources.Where(f => mediaSelection.Contains(f.Id)).ToArray();
+
+    private void ChooseMedia(Footage item) => SelectMedia(item, KeyModifiers.None);
+
+    private void SelectMedia(Footage item, KeyModifiers modifiers)
     {
-        if (chosenMedia is ulong old && mediaButtons.TryGetValue(old, out var before)) before.Background = Panels.Surface;
-        chosenMedia = item.Id;
+        var order = binSources.Where(f => mediaButtons.TryGetValue(f.Id, out var b) && b.IsEnabled).Select(f => f.Id).ToList();
+        int from = chosenMedia.HasValue ? order.IndexOf(chosenMedia.Value) : -1, to = order.IndexOf(item.Id);
+        if (modifiers.HasFlag(KeyModifiers.Shift) && from >= 0 && to >= 0)
+        {
+            if (!modifiers.HasFlag(KeyModifiers.Control)) mediaSelection.Clear();
+            mediaSelection.UnionWith(order.GetRange(Math.Min(from, to), Math.Abs(to - from) + 1));
+        }
+        else
+        {
+            BoxSelection.Update(mediaSelection, [item.Id], modifiers);
+            chosenMedia = item.Id;
+        }
+        RefreshSelection();
+    }
+
+    private void SelectAllMedia(bool all)
+    {
+        mediaSelection.Clear();
+        if (all) mediaSelection.UnionWith(mediaButtons.Where(pair => pair.Value.IsEnabled).Select(pair => pair.Key));
+        RefreshSelection();
+    }
+
+    private void RefreshSelection()
+    {
+        mediaCount.Text = mediaSelection.Count > 0 ? $"  {mediaSelection.Count}/{mediaButtons.Count}" : $"  {rows.Children.Count}";
+        foreach (var (id, button) in mediaButtons)
+            button.Background = mediaSelection.Contains(id) ? Panels.Accent : Panels.Surface;
         mediaActions.Children.Clear();
         proxyButtons.Clear();
+        if (mediaSelection.Count == 0) { chosenMedia = null; return; }
+        if (!chosenMedia.HasValue || !mediaSelection.Contains(chosenMedia.Value)) chosenMedia = mediaSelection.First();
+        var item = binSources.First(f => f.Id == chosenMedia.Value);
         if (!mediaButtons.TryGetValue(item.Id, out var current) || !current.IsEnabled) return;
-        current.Background = Panels.Accent;
         mediaActions.Children.Add(ActionButton(Labels.OpenMedia, () => ShowSource(item)));
-        var append = ActionButton(item.HasAudio ? item.Width > 0 ? Labels.AppendLinked : Labels.AppendAudio : Labels.Append,
-            () => AppendMedia(item));
+        var append = ActionButton(mediaSelection.Count > 1 ? $"{Labels.Append} ({mediaSelection.Count})" :
+            item.HasAudio ? item.Width > 0 ? Labels.AppendLinked : Labels.AppendAudio : Labels.Append, AppendSelectedMedia);
         append.IsEnabled = selected != null;
         mediaActions.Children.Add(append);
         if (item.Width > 0) mediaActions.Children.Add(ProxyButton(item.Id));
+    }
+
+    private void AppendSelectedMedia()
+    {
+        var items = SelectedSources();
+        if (items.Length == 1) { AppendMedia(items[0]); return; }
+        var seq = ActiveSequence;
+        var first = document.Tracks(seq.Id).First(t => t.Index == 0 &&
+            t.Media == (items.Any(i => i.Width > 0) ? TrackMedia.Video : TrackMedia.Audio));
+        PlaceSelection(items, first.Id, FrameTime.Count(document.Length(seq.Id), seq.FrameRate));
+    }
+
+    private void PlaceSelection(Footage[] items, ulong target, long start)
+    {
+        var seq = ActiveSequence;
+        var plan = items.Select(item =>
+        {
+            var duration = item.Width > 0 ? FrameTime.SourceLength(item.Length, item.Rate) : item.Length;
+            var count = FrameTime.Count(duration, seq.FrameRate);
+            var (offset, length) = sourceViewer.SourceSelection(item.Id, seq.FrameRate, count) ?? (0, count);
+            return (item, offset, length);
+        }).ToArray();
+        Change(() => document.PlaceMedia(seq, target, start, plan));
+    }
+
+    private void AcceptMedia()
+    {
+        DragDrop.SetAllowDrop(timeline.DropSurface, true);
+        void Handle(DragEventArgs e, bool drop)
+        {
+            var data = e.DataTransfer.TryGetValue(MediaFormat);
+            var point = e.GetPosition(timeline.DropSurface);
+            var track = timeline.TrackAt(point);
+            bool valid = data?.Owner == this && data.Sources.Length > 0 && track is { Locked: false, Media: not TrackMedia.Subtitle }
+                && data.Sources.All(item => track.Media == TrackMedia.Video ? item.Width > 0 : item.HasAudio)
+                && (e.DragEffects & DragDropEffects.Copy) != 0;
+            e.DragEffects = valid ? DragDropEffects.Copy : DragDropEffects.None;
+            e.Handled = true;
+            if (drop && valid) Try(() => PlaceSelection(data!.Sources, track!.Id, timeline.FrameAt(point.X)));
+        }
+        DragDrop.AddDragOverHandler(timeline.DropSurface, (_, e) => Handle(e, false));
+        DragDrop.AddDropHandler(timeline.DropSurface, (_, e) => Handle(e, true));
     }
 
     private void StopBrowser()

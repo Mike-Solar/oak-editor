@@ -7,8 +7,6 @@ using Quercus;
 
 internal sealed partial class Workspace
 {
-    private readonly HashSet<ulong> angleSelection = [];
-    private readonly Button createCameras = new() { Content = Labels.CreateCameras };
     private readonly CheckBox cutAngle = new() { Content = Labels.CutAngle };
     private readonly WrapPanel angleButtons = new();
     private readonly TextBlock cameraHint = new() { Text = Labels.CameraHint, TextWrapping = TextWrapping.Wrap };
@@ -22,8 +20,6 @@ internal sealed partial class Workspace
 
     private Control BuildCameras()
     {
-        ToolTip.SetTip(createCameras, Labels.CameraHint);
-        createCameras.Click += (_, _) => Try(CreateCameras);
         mosaic = new Viewer(transport, Labels.Cameras, error => status.Text = error,
             gridClick: point => Try(() => SelectAngle(cameraGrid?.Hit(point.X, point.Y) ?? -1)));
         var footer = new StackPanel { Margin = new Thickness(5), Children = { cameraHint, angleButtons, cutAngle } };
@@ -32,27 +28,14 @@ internal sealed partial class Workspace
         return new DockPanel { Children = { scroll, mosaic } };
     }
 
-    private CheckBox AngleSelector(Footage source)
-    {
-        var selector = new CheckBox { MinWidth = 22, Padding = new Thickness(0), IsChecked = angleSelection.Contains(source.Id) };
-        ToolTip.SetTip(selector, Labels.Angle + " · " + Path.GetFileName(source.Path));
-        Avalonia.Automation.AutomationProperties.SetName(selector, Labels.Angle);
-        selector.IsCheckedChanged += (_, _) =>
-        {
-            if (selector.IsChecked == true) angleSelection.Add(source.Id);
-            else angleSelection.Remove(source.Id);
-            UpdateCameraButton();
-        };
-        return selector;
-    }
-
-    private void UpdateCameraButton() => createCameras.IsEnabled =
-        selected is { } seq && angleSelection.Count >= 2 && document.Length(seq.Id).Numerator == 0;
-
     private void CreateCameras()
     {
-        if (selected is not { } seq || !createCameras.IsEnabled) return;
-        var ids = document.Sources.Where(f => angleSelection.Contains(f.Id)).Select(f => f.Id).ToArray();
+        var items = SelectedSources();
+        if (items.Length < 2 || items.Any(item => item.Width <= 0))
+            throw new InvalidOperationException(Local("请在项目中选择至少两段视频", "Select at least two videos in Project, without audio-only files"));
+        if (selected is not { } seq || document.Length(seq.Id).Numerator != 0)
+            throw new InvalidOperationException(Local("请先选择一条空序列", "Choose an empty sequence first"));
+        var ids = items.Select(f => f.Id).ToArray();
         Change(() => document.CreateMulticam(seq.Id, ids, $"{seq.Name} · {Labels.Cameras}"));
         sequenceViewer.Seek(0);
         left.Select(2);

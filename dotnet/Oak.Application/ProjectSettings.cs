@@ -18,12 +18,12 @@ public sealed partial class ProjectDocument
 
     public string CacheDirectory(string fallback)
     {
-        string root = approvedSettings switch
+        string? root = approvedSettings switch
         {
             { CacheMode: 1 } when SavedPath is { } path => Path.GetDirectoryName(path)!,
             { CacheMode: 2 } custom => custom.CachePath,
-            _ => fallback
+            _ => null
         };
-        return Path.Combine(root, "oak-nativeaot");
+        return root == null ? fallback : Path.Combine(root, "oak");
     }
 }

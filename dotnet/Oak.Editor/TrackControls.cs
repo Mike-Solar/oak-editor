@@ -3,6 +3,9 @@ using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Layout;
+using Avalonia.Media;
+using Avalonia.Input;
+using Avalonia.Interactivity;
 using Quercus;
 
 internal sealed partial class TimelineView
@@ -18,6 +21,14 @@ internal sealed partial class TimelineView
     }
 
     internal IReadOnlySet<ulong> Targets => targets;
+    internal ulong? SelectedTrack { get; private set; }
+    internal Func<TimelineTrack, ContextMenu>? TrackMenu;
+    private void HighlightTrack(ulong id)
+    {
+        SelectedTrack = id;
+        foreach (var row in names.Children.OfType<StackPanel>())
+            row.Background = Equals(row.Tag, id) ? Brush.Parse("#365376") : Brushes.Transparent;
+    }
     internal IReadOnlySet<ulong> SplitSelection(Rational time)
     {
         IReadOnlySet<ulong> requested = targets.Count > 0 ? targets : snapshot.Select(t => t.Id).ToHashSet();
@@ -28,12 +39,22 @@ internal sealed partial class TimelineView
 
     private Control Header(TimelineTrack track, string name)
     {
-        if (track.Media == TrackMedia.Subtitle)
-            return new TextBlock { Text = name, Height = RowHeight, Padding = new Thickness(10, 16) };
         var row = new StackPanel
         {
-            Height = RowHeight, Orientation = Orientation.Horizontal, Spacing = 3, Margin = new Thickness(5, 0)
+            Tag = track.Id, ContextMenu = TrackMenu?.Invoke(track),
+            Background = SelectedTrack == track.Id ? Brush.Parse("#365376") : Brushes.Transparent,
+            Width = 158, Height = RowHeight, Orientation = Orientation.Horizontal, Spacing = 3, Margin = new Thickness(5, 0)
         };
+        row.AddHandler(PointerPressedEvent, (_, e) =>
+        {
+            HighlightTrack(track.Id);
+            SelectClips(false);
+        }, RoutingStrategies.Tunnel);
+        if (track.Media == TrackMedia.Subtitle)
+        {
+            row.Children.Add(new TextBlock { Text = name, Padding = new Thickness(10, 16) });
+            return row;
+        }
         void Add(string text, string hint, bool state, TrackSwitch? control)
         {
             var button = new ToggleButton
@@ -46,6 +67,7 @@ internal sealed partial class TimelineView
             ToolTip.SetTip(button, hint);
             button.Click += (_, _) =>
             {
+                HighlightTrack(track.Id);
                 bool enabled = button.IsChecked == true;
                 if (control is { } flag)
                 {

@@ -70,6 +70,29 @@ public sealed unsafe partial class EditorSession
             }, name);
     }
 
+    public void RemoveTrack(ulong sequence, ulong id)
+    {
+        var track = Tracks(sequence).Single(t => t.Id == id);
+        if (track.Locked) throw new InvalidOperationException("Track locked");
+        if (track.Media == TrackMedia.Subtitle)
+        {
+            var before = ReadCaptions(sequence);
+            ReplaceCaptions(sequence, before, before.RemoveTrack(track.Index));
+            return;
+        }
+        if (track.Blocks.Any(b => !b.IsClip))
+            throw new InvalidOperationException("Remove transitions first");
+        BeginEditGroup("Remove track");
+        try
+        {
+            foreach (var block in track.Blocks.Reverse())
+                RunEdit(EditOperation.DeleteClip, new() { a = block.Id }, "");
+            RunEdit(EditOperation.RemoveTrack, new() { a = id }, "");
+        }
+        catch { FinishEditGroup(false); throw; }
+        FinishEditGroup(true);
+    }
+
     public void RemoveEmptyTrack(ulong sequence, ulong id)
     {
         var track = Tracks(sequence).Single(t => t.Id == id);

@@ -1,0 +1,82 @@
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Layout;
+using Oak.Application;
+
+internal sealed partial class Workspace
+{
+    private static string SettingsFile => Path.Combine(OakPaths.Current.Config, "preferences.json");
+    private EditorPreferences preferences = App.Defaults;
+
+    /// <summary>The selected language is applied before constructing controls at the next launch.</summary>
+    private void Preferences(bool proxies)
+    {
+        string T(string key, string zh, string en) => Labels.Translate(key, Local(zh, en));
+        var packs = new LanguagePacks(LanguagePacks.Directories(), preferences.Language);
+        var codes = new[] { "" }.Concat(packs.Codes).ToArray();
+        var language = new ComboBox
+        {
+            ItemsSource = codes.Select(code => code == "" ? Local("跟随系统", "System default") : $"{packs.Name(code)} ({code})").ToArray(),
+            SelectedIndex = Math.Max(0, Array.IndexOf(codes, preferences.Language))
+        };
+        var grid = new CheckBox { Content = Labels.GridView, IsChecked = preferences.Grid };
+        var general = new StackPanel { Spacing = 10, Margin = new Thickness(12), Children = {
+            Field(T("preferences.language", "语言", "Language"), language),
+            new TextBlock { Text = Local("语言更改将在重启后生效。自定义 YAML 语言包目录", "Restart to apply language changes. Personal YAML directory") },
+            new SelectableTextBlock { Text = LanguagePacks.PersonalDirectory, TextWrapping = Avalonia.Media.TextWrapping.Wrap },
+            grid } };
+        var size = new ComboBox
+        {
+            ItemsSource = new[] { T("proxydialog.resolution.custom", "自定义尺寸", "Custom size"),
+                T("proxydialog.resolution.half", "原始尺寸的 1/2", "Half"),
+                T("proxydialog.resolution.quarter", "原始尺寸的 1/4", "Quarter"),
+                T("proxydialog.resolution.eighth", "原始尺寸的 1/8", "Eighth") },
+            SelectedIndex = Array.IndexOf(new[] { 1, 2, 4, 8 }, preferences.Divider)
+        };
+        static NumericUpDown Number(int value, int min, int max, int step) => new()
+            { Minimum = min, Maximum = max, Value = value, Increment = step, Width = 135, FormatString = "0" };
+        var w = Number(preferences.Width, 16, 8192, 2);
+        var h = Number(preferences.Height, 16, 8192, 2);
+        var crf = Number(preferences.Crf, 0, 51, 1);
+        w.IsEnabled = h.IsEnabled = size.SelectedIndex == 0;
+        size.SelectionChanged += (_, _) => w.IsEnabled = h.IsEnabled = size.SelectedIndex == 0;
+        var audio = new CheckBox { Content = Local("包含音频", "Include audio"), IsChecked = preferences.Audio };
+        var use = new CheckBox { Content = Local("生成后自动启用代理", "Enable newly generated proxies"), IsChecked = preferences.EnableGenerated };
+        var proxy = new StackPanel { Spacing = 8, Margin = new Thickness(12), Children = {
+            Field(T("proxydialog.resolution", "代理分辨率", "Proxy resolution"), size),
+            Row(Field(T("proxydialog.width", "宽度", "Width"), w), Field(T("proxydialog.height", "高度", "Height"), h)),
+            Field(T("proxydialog.crf", "质量 CRF", "CRF"), crf), audio, use,
+            new TextBlock { Text = Local("仅影响之后生成的代理。自定义宽高必须为偶数。", "Applies to future proxies. Custom dimensions must be even.") } } };
+        var tabs = new TabControl { Items = {
+            new TabItem { Header = T("preferences.section.general", "常规", "General"), Content = general },
+            new TabItem { Header = T("preferences.section.proxy", "代理", "Proxy"), Content = proxy } },
+            SelectedIndex = proxies ? 1 : 0 };
+        var save = new Button { Content = Labels.Apply };
+        var cancel = new Button { Content = Local("取消", "Cancel"), IsCancel = true };
+        var error = new TextBlock { TextWrapping = Avalonia.Media.TextWrapping.Wrap };
+        var footer = new StackPanel { Spacing = 8, Children = { error, Row(save, cancel) } };
+        DockPanel.SetDock(footer, Dock.Bottom);
+        var dialog = new Window { Width = 550, Height = 500, Title = T("preferences.title", "偏好设置", "Preferences"),
+            WindowStartupLocation = WindowStartupLocation.CenterOwner, Content = new DockPanel { Margin = new Thickness(12),
+                Children = { footer, new ScrollViewer { Content = tabs } } } };
+        cancel.Click += (_, _) => dialog.Close();
+        save.Click += (_, _) =>
+        {
+            try
+            {
+                static int Read(NumericUpDown field) => field.Value is decimal n && decimal.Truncate(n) == n
+                    ? (int)n : throw new ArgumentException(Local("请输入整数", "Enter whole numbers"));
+                var next = new EditorPreferences(codes[language.SelectedIndex], Read(w), Read(h), 1 << size.SelectedIndex,
+                    Read(crf), audio.IsChecked == true, use.IsChecked == true, grid.IsChecked == true);
+                next.Save(SettingsFile);
+                preferences = App.Defaults = next;
+                if (document != null) SetBrowser(next.Grid);
+                dialog.Close();
+            }
+            catch (Exception ex) { error.Text = ex.Message; }
+        };
+        _ = dialog.ShowDialog(this);
+    }
+
+    internal static EditorPreferences ReadDefaults() => EditorPreferences.Read(SettingsFile);
+}

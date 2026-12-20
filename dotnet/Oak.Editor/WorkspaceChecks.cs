@@ -107,7 +107,7 @@ internal sealed partial class Workspace
     private void VerifyMenuLanguage()
     {
         string title = TestChinese ? "Oak   /   工程" : "Oak   /   Project";
-        string file = TestChinese ? "文件" : "File";
+        string file = TestChinese ? "文件(F)" : "File(F)";
         if (Title != title || menu.Items[0] is not MenuItem item || !Equals(item.Header, file))
             throw new Exception($"Expected {title} and {file}");
     }
@@ -157,13 +157,13 @@ internal sealed partial class Workspace
         UpdateLayout();
         if (!effectLibrary.IsEffectivelyVisible || !effectLibrary.GetVisualAncestors().Contains(right))
             throw new Exception("Dock across groups");
-        WindowPanel(Local("重置默认布局", "Reset default layout"));
+        WindowPanel(Labels.Translate("menu.window.reset_layout", Local("重置默认布局", "Reset default layout")));
         if (!effectLibrary.GetVisualAncestors().Contains(left) || left.SelectedIndex != 0)
             throw new Exception("Default layout was not restored");
         left.Select(0);
         WindowPanel(Labels.Nodes);
         WindowPanel(Labels.Inspector);
-        if (!graphScroll.IsEffectivelyVisible || !inspectorScroll.IsEffectivelyVisible || right.SelectedIndex != 0 || lower.SelectedIndex != 1)
+        if (!graphScroll.IsEffectivelyVisible || !inspectorScroll.IsEffectivelyVisible || right.SelectedIndex != 0 || center.SelectedIndex != 1 || !timeline.IsEffectivelyVisible)
             throw new Exception("Inspector and graph tabs");
         ZoomGraph(1.25);
         if (graphScale != 1.25) throw new Exception("Graph zoom");
@@ -173,6 +173,7 @@ internal sealed partial class Workspace
         if (graphScale * nodeCanvas.Width > graphScroll.Bounds.Width) throw new Exception("Graph fit clipped");
         nodeCanvas.Width = 800;
         ZoomGraph(0);
+        WindowPanel(Labels.Timeline);
         WindowPanel(Labels.Tracks);
         WindowPanel(Labels.Properties);
         if (!apply.IsEnabled) throw new Exception("Selection");
@@ -315,6 +316,8 @@ internal sealed partial class Workspace
         if (rows.Children.Count != 0 || posters.Count != 0) throw new Exception("Project filter");
         mediaSearch.Text = "";
         listMode.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        if (mediaSelection.Count != 0) throw new Exception("Filtered media remained a drag target");
+        SelectAllMedia(true);
         if (rows is not StackPanel || mediaButtons.Count != 1 || mediaActions.Children.Count != 3)
             throw new Exception("Project list selection");
         Console.WriteLine("MEDIA_BROWSER_OK");
@@ -608,6 +611,8 @@ internal sealed partial class Workspace
         var clips = lanes.Children.OfType<Button>().OrderBy(Canvas.GetTop).ThenBy(Canvas.GetLeft).Take(2).ToArray();
         long selectionFrame = sequenceViewer.Position;
         await Step("select", clips[0], new(15, 14), () => timeline.SelectedClipCount == 2);
+        if (timeline.PrimaryClip != originals[0].Id || clips[0].BorderThickness.Left <= 2)
+            throw new Exception("Primary clip not distinct from its linked partner");
         await Step("extend", clips[1], new(15, 14), () => timeline.SelectedClipCount == 4);
         var position = EditHistory.Position;
         if (sequenceViewer.Position != selectionFrame) throw new Exception("Selection moved the playhead");
@@ -621,6 +626,11 @@ internal sealed partial class Workspace
         clips = lanes.Children.OfType<Button>().OrderBy(Canvas.GetTop).ThenBy(Canvas.GetLeft).Take(2).ToArray();
         await Step("reselect", clips[0], new(15, 14), () => timeline.SelectedClipCount == 2);
         await Step("reextend", clips[1], new(15, 14), () => timeline.SelectedClipCount == 4);
+        timeline.SelectClips(false);
+        selectionFrame = sequenceViewer.Position;
+        await Step("box-start", lanes, new(230, Canvas.GetTop(clips[0]) + 8), () => timeline.PreviewCount == 1);
+        await Step("box-end", lanes, new(12, Canvas.GetTop(clips[0]) + 32), () => timeline.SelectedClipCount == 4);
+        if (sequenceViewer.Position != selectionFrame) throw new Exception("Box moved playhead");
         await Step("drag", clips[1], new(15, 14), () => timeline.PreviewCount == 4);
         if (EditHistory.Position != position) throw new Exception("Drag changed the model before release");
         await Step("drop", clips[1], new(63, 14), () => EditHistory.Position == position + 1);
@@ -710,7 +720,7 @@ internal sealed partial class Workspace
         Activate();
         for (int i = 0; i < 100 && !IsActive; i++) await Task.Delay(20);
         await Task.Delay(180);
-        lower.Select(1);
+        center.Select(1);
         await Task.Delay(180);
         await Step("graph-drag", opacity, new(12, 12), () => releases >= 2);
         opacity.PointerCaptureLost -= Released;
@@ -743,6 +753,14 @@ internal sealed partial class Workspace
         var wire = graph!.Edges.Single(e => e.To == graph.Clip);
         var ids = graph.Nodes.Select(n => n.Id).Order().ToArray();
         Button Port(object tag) => nodeCanvas.Children.OfType<Button>().Single(b => Equals(b.Tag, tag));
+        ZoomGraph(0);
+        await Task.Delay(160);
+        await Step("node-start", Port(("parameters", edited)), new(14, 10), () => graphMoved && gesture != null);
+        await Step("node-end", graphScroll, new(415, 399), () => gesture == null);
+        if (!nodePositions.ContainsKey((graph.Clip, edited)) || !graph.Edges.Contains(wire))
+            throw new Exception("Moving a node changed graph topology");
+        ZoomGraph(0);
+        await Task.Delay(160);
         await Step("wire-cut", Port(wire), new(12, 12), () => !graph!.Edges.Contains(wire));
         if (!graph.Nodes.Select(n => n.Id).Order().SequenceEqual(ids)) throw new Exception("Lost detached nodes");
         if (!graph.OffStack.Contains(edited) || !effectStack.Children.OfType<TextBlock>().Any(t => t.Text == Labels.OffStack))
@@ -758,7 +776,9 @@ internal sealed partial class Workspace
         UpdateLayout();
         if (Opacity().Value != "0.65" || graph.Edges.Contains(wire))
             throw new Exception("Detached inspector edit");
-        await Step("wire-output", Port(wire.From), new(12, 12), () => outputNode == wire.From);
+        ZoomGraph(0);
+        await Task.Delay(160);
+        await Step("wire-output", Port(wire.From), new(12, 12), () => gesture is { Wiring: true } && graphMoved);
         await Step("wire-input", Port((wire.To, wire.Input)), new(12, 12), () => graph!.Edges.Contains(wire));
         if (graph.OffStack.Contains(edited) || Opacity().Value != "0.65") throw new Exception("Reconnect lost parameter");
         await Step("wire-undo", graphScroll, new(20, 20), () => !graph!.Edges.Contains(wire));
@@ -775,6 +795,30 @@ internal sealed partial class Workspace
             Click(Port(("remove", mix)));
             if (graph!.Nodes.Any(n => n.Id == mix)) throw new Exception("Mixer still present");
         }
+        // Exercise a real compositor drag. Both files must survive the press
+        // on a selected tile and arrive in browser order in a single edit.
+        center.Select(0);
+        left.Select(1);
+        var second = Path.Combine(Path.GetDirectoryName(Environment.GetEnvironmentVariable("OAK_LINKED_MEDIA")!)!, "blue.mkv");
+        FileAction(Operation.Import, second);
+        SetBrowser(true);
+        SelectAllMedia(false);
+        UpdateLayout();
+        await Task.Delay(250);
+        var surface = (Grid)mediaScroll.Content!;
+        var tiles = mediaButtons.Values.ToArray();
+        if (tiles.Length != 2) throw new Exception("Need two media tiles");
+        var last = tiles[^1].TranslatePoint(new Point(tiles[^1].Bounds.Width - 4, tiles[^1].Bounds.Height), surface)!.Value;
+        await Step("media-box", surface, new(last.X, last.Y + 12), () => ((Canvas)surface.Children[1]).Children.Count == 1);
+        await Step("media-select", tiles[0], new(5, 5), () => mediaSelection.Count == 2);
+        bool captured = false;
+        tiles[0].PointerCaptureLost += (_, _) => captured = true;
+        await Step("media-start", tiles[0], new(15, 15), () => captured);
+        var trackId = document.Tracks(seq.Id).First(t => t.Index == 1 && t.Media == TrackMedia.Video).Id;
+        await Step("media-end", lanes, new(300, 56), () => document.Tracks(seq.Id).Single(t => t.Id == trackId).Blocks.Count == 2);
+        Change(() => document.Undo());
+        if (document.Tracks(seq.Id).Single(t => t.Id == trackId).Blocks.Count != 0)
+            throw new Exception("Media drop did not undo together");
         Console.WriteLine("WAYLAND_INPUT_OK");
     }
 
@@ -854,6 +898,13 @@ internal sealed partial class Workspace
         Click(addVideo);
         Click(addAudio);
         if (document.Tracks(seq.Id).Count != 6) throw new Exception("Failed to create tracks");
+        var lastTrack = document.Tracks(seq.Id).Single(t => t.Media == audio && t.Index == 2);
+        var header = timeline.GetVisualDescendants().OfType<StackPanel>().Single(panel => Equals(panel.Tag, lastTrack.Id));
+        header.ContextMenu!.Items.OfType<MenuItem>().Single(m => Equals(m.Header, RemoveTrackLabel))
+            .RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(MenuItem.ClickEvent));
+        if (document.Tracks(seq.Id).Any(t => t.Id == lastTrack.Id)) throw new Exception("Track deletion");
+        Click(undo);
+        if (!document.Tracks(seq.Id).Any(t => t.Id == lastTrack.Id)) throw new Exception("Track restoration");
         Click(undo);
         Click(undo);
         if (document.Tracks(seq.Id).Count != 4) throw new Exception("Track undo");
@@ -892,7 +943,7 @@ internal sealed partial class Workspace
         if (sequenceViewer.PreviewSignal != "SDR") throw new Exception("SDR timeline submitted as HDR");
         Inspect(First(audio).Blocks.Single().Id);
         left.Select(3);
-        lower.Select(1);
+        center.Select(1);
         UpdateLayout();
         var volume = effectLibrary.Children.OfType<Button>().Single(b => Equals(b.Tag, "org.olivevideoeditor.Olive.volume"));
         if (!volume.IsEffectivelyVisible || !volume.IsEnabled || !videoTitle.IsVisible)
@@ -996,6 +1047,7 @@ internal sealed partial class Workspace
             Click(undo);
         }
         Inspect(null);
+        center.Select(0);
         lower.Select(0);
         left.Select(0);
         UpdateLayout();
@@ -1177,12 +1229,15 @@ internal sealed partial class Workspace
         timeline.Thumbnails.Refresh();
         for (int i = 0; i < 120 && timeline.Thumbnails.Drawn != 2; i++) await Task.Delay(25);
         if (timeline.Thumbnails.Drawn != 2) throw new Exception("Missing restored thumbnail");
+        preferences = new EditorPreferences(Width: 640, Height: 360);
         var proxy = proxyButtons[item.Id];
         if (!proxy.IsEnabled || !Equals(proxy.Content, Labels.GenerateProxy)) throw new Exception("Missing proxy");
         Click(proxy);
         for (int i = 0; i < 400 && proxyCancel != null; i++) await Task.Delay(25);
         if (!Equals(proxy.Content, Labels.DisableProxy) || !document.Proxy(item.Id).Enabled)
             throw new Exception($"Proxy generation {status.Text}");
+        if (!document.Proxy(item.Id).Path.Contains("640x360", StringComparison.Ordinal))
+            throw new Exception($"Proxy dimensions ignored {document.Proxy(item.Id).Path}");
         long current = sequenceViewer.Position;
         Click(proxy);
         if (!Equals(proxy.Content, Labels.EnableProxy) || document.Proxy(item.Id).Enabled)
@@ -1628,17 +1683,37 @@ internal sealed partial class Workspace
         FileAction(Operation.Import, Environment.GetEnvironmentVariable("OAK_CAMERA_LEFT")!);
         FileAction(Operation.Import, Environment.GetEnvironmentVariable("OAK_CAMERA_RIGHT")!);
         left.Select(1);
-        var checks = rows.Children.OfType<DockPanel>().SelectMany(row => row.Children.OfType<CheckBox>()).ToArray();
-        if (checks.Length != 2 || createCameras.IsEnabled) throw new Exception("Missing angle selection");
-        checks[0].IsChecked = true;
-        checks[1].IsChecked = true;
-        if (!createCameras.IsEnabled) throw new Exception("Creation disabled");
-        checks[1].IsChecked = false;
-        if (createCameras.IsEnabled) throw new Exception("Single camera allowed");
-        checks[1].IsChecked = true;
-        createCameras.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        UpdateLayout();
+        var sources = binSources.ToArray();
+        if (mediaButtons.Count != 2 || rows.GetVisualDescendants().OfType<CheckBox>().Any())
+            throw new Exception("Unexpected project browser selection controls");
+        SelectMedia(sources[0], KeyModifiers.None);
+        SelectMedia(sources[1], KeyModifiers.Control);
+        if (mediaSelection.Count != 2) throw new Exception("Add to selection");
+        SelectMedia(sources[1], KeyModifiers.Control);
+        if (mediaSelection.Count != 1) throw new Exception("Remove from selection");
+        try { CreateCameras(); throw new Exception("Single camera allowed"); }
+        catch (InvalidOperationException) { }
+        var tile = mediaButtons[sources[0].Id];
+        if (!tile.Focus()) throw new Exception("Media focus");
+        SendKey(tile, Key.A);
+        if (mediaSelection.Count != 2) throw new Exception("Select all media");
+        SendKey(tile, Key.A, KeyModifiers.Control | KeyModifiers.Shift);
+        if (mediaSelection.Count != 0) throw new Exception("Deselect media");
+        SelectMedia(sources[0], KeyModifiers.None);
+        SelectMedia(sources[1], KeyModifiers.Shift);
+        if (!SelectedSources().SequenceEqual(sources)) throw new Exception("Media range order");
+        var destination = document.Tracks(ActiveSequence.Id).First(t => t.Media == TrackMedia.Video && t.Index == 1);
+        PlaceSelection(SelectedSources(), destination.Id, 3);
+        var placed = document.Tracks(ActiveSequence.Id).Single(t => t.Id == destination.Id).Blocks;
+        if (placed.Count != 2 || FrameTime.Count(placed[0].Start, ActiveSequence.FrameRate) != 3 ||
+            !placed[0].End.Equals(placed[1].Start)) throw new Exception("Multi-source drop order");
+        Change(() => document.Undo());
+        if (document.Length(ActiveSequence.Id).Numerator != 0) throw new Exception("Group undo");
+        mediaButtons[sources[1].Id].ContextMenu!.Items.OfType<MenuItem>().Single(m => Equals(m.Header, Labels.CreateCameras))
+            .RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(MenuItem.ClickEvent));
         await cameraWork;
-        if (displayedCamera?.Current != 0 || angleButtons.Children.Count != 2 || createCameras.IsEnabled)
+        if (displayedCamera?.Current != 0 || angleButtons.Children.Count != 2)
             throw new Exception($"Grid creation failed {status.Text}");
         await sequenceViewer.Pending;
         for (int i = 0; i < 100 && (!mosaic!.Presented || !sequenceViewer.Presented); i++)
@@ -1745,6 +1820,7 @@ internal sealed partial class Workspace
         ReleaseLibrary();
         await RestoreLibrary();
         if (library == null || File.ReadAllText(LastLibrary) != path) throw new Exception("Library restart failed");
+        var expectedProjects = library.Projects.ToArray();
         ReleaseLibrary();
         var oldConfig = Environment.GetEnvironmentVariable("QUERCUS_CONFIG_DIR");
         string config = Directory.CreateTempSubdirectory("oak-default-library-").FullName;
@@ -1753,6 +1829,10 @@ internal sealed partial class Workspace
             File.Copy(path, Path.Combine(config, "library.db"));
             // The closed test fixture can still have committed pages in its WAL.
             if (File.Exists(path + "-wal")) File.Copy(path + "-wal", Path.Combine(config, "library.db-wal"));
+            var testPaths = OakPaths.Unix(config, _ => null) with { Config = config };
+            if (testPaths.Migrate(new(0, 6)).Count > 0) throw new Exception("Library migration failed");
+            using (var migrated = await LibrarySnapshot.CreateAsync(testPaths.Library))
+                if (expectedProjects.Length == 0 || !expectedProjects.SequenceEqual(migrated.Projects)) throw new Exception("Missing migrated WAL rows");
             Environment.SetEnvironmentVariable("QUERCUS_CONFIG_DIR", config);
             File.WriteAllText(LastLibrary, Path.Combine(config, "missing.db"));
             await RestoreLibrary();

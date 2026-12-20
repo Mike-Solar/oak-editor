@@ -32,7 +32,7 @@ internal sealed partial class Workspace
 
     private void ZoomGraph(double factor)
     {
-        lower.Select(1);
+        center.Select(1);
         UpdateLayout();
         graphScale = factor > 0 ? Math.Clamp(factor * graphScale, .1, 3) :
             Math.Min(1, Math.Min(Math.Max(1, graphScroll.Bounds.Width - 24) / nodeCanvas.Width,

@@ -57,7 +57,7 @@ public sealed partial class LibrarySnapshot : IDisposable
     }
 
     private const int ReadOnly = 1, ReadWriteCreate = 2 | 4, Done = 101;
-    private static void Backup(string path, string target, CancellationToken cancel, IProgress<int>? remainingPages)
+    internal static void Backup(string path, string target, CancellationToken cancel, IProgress<int>? remainingPages)
     {
         int result = sqlite3_open_v2(path, out var source, ReadOnly, 0);
         try

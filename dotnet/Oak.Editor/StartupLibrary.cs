@@ -2,7 +2,7 @@ using Quercus;
 
 internal sealed partial class Workspace
 {
-    private static string LastLibrary => Path.Combine(DataDirectory(), "oak-nativeaot", "last-library");
+    private static string LastLibrary => Path.Combine(Oak.Application.OakPaths.Current.State, "last-library");
 
     private static void RememberLibrary(string path)
     {
@@ -64,7 +64,7 @@ internal sealed partial class Workspace
         {
             try
             {
-                if (File.Exists(LastLibrary) && await TryLoad(File.ReadAllText(LastLibrary))) return;
+                if (File.Exists(LastLibrary) && await TryLoad(Oak.Application.OakPaths.Current.ResolveRemembered(File.ReadAllText(LastLibrary)))) return;
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException)
             { status.Text = error.Message; }
@@ -86,10 +86,9 @@ internal sealed partial class Workspace
             }
             if (process.ExitCode != 0 || encoded.Length == 0) return;
             string file = System.Text.Encoding.UTF8.GetString(Convert.FromBase64String(encoded[1..]));
-            if (await TryLoad(file)) return;
             if (encoded[0] == 'D' && Environment.GetEnvironmentVariable("QUERCUS_CONFIG_DIR") == null &&
-                Path.GetFileName(file) == "library.db" && Path.GetFileName(Path.GetDirectoryName(file)) == "quercus")
-                await TryLoad(Path.Combine(Path.GetDirectoryName(file)!, "..", "oak", "library.db"));
+                await TryLoad(Oak.Application.OakPaths.Current.Library)) return;
+            await TryLoad(file);
 
             async Task<bool> TryLoad(string path)
             {

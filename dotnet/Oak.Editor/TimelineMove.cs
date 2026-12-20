@@ -15,6 +15,8 @@ internal sealed partial class TimelineView
     private readonly Canvas preview = new() { IsHitTestVisible = false };
     private readonly Dictionary<ulong, Button> clipButtons = [];
     private readonly HashSet<ulong> selectedClips = [];
+    internal ulong? PrimaryClip { get; private set; }
+    internal Func<ContextMenu>? ClipMenu;
     private sealed record Drag(IPointer Pointer, Point Origin, ulong Clip, ClipMove? Plan, long Anchor, long Tolerance, ClipTrim? Trim, string? Error);
     private Drag? drag;
     private bool moved;
@@ -74,6 +76,7 @@ internal sealed partial class TimelineView
     {
         if (drag != null) return;
         selectedClips.Clear();
+        PrimaryClip = null;
         if (all) selectedClips.UnionWith(clipButtons.Keys);
         Inspect?.Invoke(null);
         PaintSelection();
@@ -89,13 +92,36 @@ internal sealed partial class TimelineView
 
     private void PaintSelection()
     {
+        if (PrimaryClip is { } primary && !selectedClips.Contains(primary)) PrimaryClip = null;
         foreach (var (id, button) in clipButtons)
+        {
+            bool main = PrimaryClip == id;
+            button.BorderThickness = main ? new Thickness(6, 3, 3, 3) : new Thickness(2);
             button.BorderBrush = selectedClips.Contains(id) ? Brushes.White : Brushes.Transparent;
+            button.Resources["ButtonBorderBrushPointerOver"] = button.BorderBrush;
+            button.Resources["ButtonBorderBrushPressed"] = button.BorderBrush;
+            if (button.Content is TextBlock label) label.FontWeight = main ? FontWeight.Bold : FontWeight.Normal;
+        }
     }
 
     private void WireMove(ProjectDocument project, Button button, ulong id)
     {
         clipButtons[id] = button;
+        button.ContextMenu = ClipMenu?.Invoke();
+        button.AddHandler(PointerPressedEvent, (_, e) =>
+        {
+            if (current is not ulong seq || !e.GetCurrentPoint(button).Properties.IsRightButtonPressed) return;
+            try
+            {
+                var group = project.LinkedSelection(seq, [id]);
+                if (!selectedClips.Contains(id)) selectedClips.Clear();
+                selectedClips.UnionWith(group);
+                PrimaryClip = id;
+                PaintSelection();
+                Inspect?.Invoke(id);
+            }
+            catch (InvalidOperationException) { SelectClips(false); }
+        }, RoutingStrategies.Tunnel);
         bool? Edge(double x)
         {
             double zone = Math.Min(9, button.Bounds.Width * .3);
@@ -135,6 +161,7 @@ internal sealed partial class TimelineView
                 }
                 if (edge.HasValue || (!additive && !selectedClips.Contains(id))) selectedClips.Clear();
                 selectedClips.UnionWith(group);
+                PrimaryClip = id;
                 PaintSelection();
                 e.Handled = true;
                 Inspect?.Invoke(id);
