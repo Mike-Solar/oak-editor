@@ -93,6 +93,9 @@ internal static class Labels
     public static string Disconnect => Chinese ? "断开连线，保留节点" : "Disconnect and keep nodes";
     public static string OutputPort => Chinese ? "选择输出端口" : "Select output port";
     public static string InputPort => Chinese ? "连接到此输入" : "Connect to input";
+    public static string Dissolve => Chinese ? "溶解" : "Dissolve";
+    public static string KeyMix => Chinese ? "遮罩混合" : "Key Mix";
+    public static string DisconnectFirst => Chinese ? "请先断开所有连线" : "Disconnect all ports first";
     public static string ConnectHint => Chinese ? "先点输出，再点目标输入。点击连线上的 × 可断开。" : "Select an output then an input. Click × on a wire to disconnect.";
     public static string Captions => Chinese ? "字幕" : "Captions";
     public static string ImportCaptions => Chinese ? "导入字幕" : "Import subtitles";

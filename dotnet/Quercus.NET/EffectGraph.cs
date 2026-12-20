@@ -16,7 +16,7 @@ public enum GraphRole { Effect, Sequence, Clip, Footage, Input, Output }
 public sealed record EffectType(string Id, string Name, bool OpenFx = false);
 public sealed record GraphPort(string Id, string Label, int MediaType, bool Connectable, bool Connected);
 public sealed record GraphNode(ulong Id, GraphRole Role, string Type, string Label, bool Enabled,
-    bool Protected, bool HasOutput, bool CanStack, IReadOnlyList<GraphPort> Inputs);
+    bool Protected, bool HasOutput, bool CanStack, IReadOnlyList<GraphPort> Inputs, bool OutputConnected = false);
 public sealed record GraphEdge(ulong From, ulong To, string Input, int Element, bool Synthetic);
 
 /// <summary>Snapshot for a video clip. Changes require a fresh view after each edit.</summary>
@@ -33,6 +33,10 @@ public sealed class EffectGraph
     public IReadOnlyList<ulong> Effects { get; }
     // Disconnected nodes and side branches remain editable, but have no stack index.
     public IReadOnlyList<ulong> OffStack { get; }
+    public bool IsConnected(ulong id) =>
+        Nodes.Any(n => n.Id == id && (n.OutputConnected || n.Inputs.Any(i => i.Connected))) ||
+        Edges.Any(e => !e.Synthetic && (e.From == id || e.To == id));
+
     internal int SourceOffset { get; }
 
     internal EffectGraph(EditorSession owner, ulong sequence, ulong clip, long revision, bool locked,
@@ -56,7 +60,7 @@ public sealed class EffectGraph
         Effects = Array.AsReadOnly(stack[SourceOffset..]);
         var connected = chain.ToHashSet();
         OffStack = Array.AsReadOnly(nodes.Where(n => n.Role == GraphRole.Effect && !n.Protected &&
-            !connected.Contains(n.Id) && !generators.Contains(n.Id)).Select(n => n.Id).ToArray());
+            (!connected.Contains(n.Id) || !n.CanStack) && !generators.Contains(n.Id)).Select(n => n.Id).ToArray());
     }
 
     internal void Validate(EditorSession editor)
@@ -65,8 +69,8 @@ public sealed class EffectGraph
         var live = editor.Graph(Sequence, Clip);
         // Undo then edit can reuse an index. Compare identities and connections too.
         if (live.Locked || Revision != live.Revision || !Chain.SequenceEqual(live.Chain) ||
-            !Edges.SequenceEqual(live.Edges) || !Nodes.Select(n => (n.Id, n.Enabled)).SequenceEqual(
-                live.Nodes.Select(n => (n.Id, n.Enabled))))
+            !Edges.SequenceEqual(live.Edges) || !Nodes.Select(n => (n.Id, n.Enabled, n.OutputConnected)).SequenceEqual(
+                live.Nodes.Select(n => (n.Id, n.Enabled, n.OutputConnected))))
             throw new InvalidOperationException("Graph changed");
     }
 }
@@ -130,7 +134,7 @@ public sealed unsafe partial class EditorSession
             nodes[i] = new(raw.id, (GraphRole)raw.role,
                 GraphText((p, n) => Native.editor_graph_node_type_at(graph, i, p, n)),
                 GraphText((p, n) => Native.editor_graph_node_label_at(graph, i, p, n)),
-                raw.enabled != 0, raw.protected_ != 0, raw.has_output != 0, Native.effect_input_id(project, raw.id, null, 0) > 0, Array.AsReadOnly(inputs));
+                raw.enabled != 0, raw.protected_ != 0, raw.has_output != 0, Native.effect_input_id(project, raw.id, null, 0) > 0, Array.AsReadOnly(inputs), raw.output_connected != 0);
         }
         var edges = new GraphEdge[Native.editor_graph_edge_count(graph)];
         for (int i = 0; i < edges.Length; i++)
@@ -200,6 +204,25 @@ public sealed unsafe partial class EditorSession
 
     internal void ConnectNodes(ulong from, ulong to, string input) =>
         RunEdit(EditOperation.Connect, new() { a = from, b = to }, input);
+
+    public const string Dissolve = "org.olivevideoeditor.Olive.dissolve";
+    public const string KeyMix = "org.olivevideoeditor.Olive.keymix";
+
+    public ulong AddMixNode(EffectGraph graph, string type)
+    {
+        graph.Validate(this);
+        if (type is not (Dissolve or KeyMix)) throw new ArgumentException("Expected a mixer");
+        return RunEdit(EditOperation.CreateNode, new() { a = graph.Clip, x = 310 * graph.Nodes.Count, y = 58 }, type).primary;
+    }
+
+    public void RemoveMixNode(EffectGraph graph, ulong id)
+    {
+        graph.Validate(this);
+        if (!graph.OffStack.Contains(id) || graph.IsConnected(id) ||
+            !graph.Nodes.Any(n => n.Id == id && n.Type is Dissolve or KeyMix))
+            throw new ArgumentException("Disconnect the mixer first");
+        RunEdit(EditOperation.RemoveNode, new() { a = id }, "");
+    }
 
     public ulong InsertEffect(EffectGraph graph, string type)
     {

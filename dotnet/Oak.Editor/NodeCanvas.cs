@@ -19,7 +19,16 @@ internal sealed partial class Workspace
             Canvas.SetTop(c, y);
             nodeCanvas.Children.Add(c);
         }
-        Place(new TextBlock { Text = Labels.ConnectHint }, 16, 12);
+        void AddMixer(string label, string type, double x)
+        {
+            var add = ActionButton("+ " + label, () => Change(() => document.AddMixNode(view, type)));
+            add.Tag = type;
+            add.IsEnabled = !view.Locked;
+            Place(add, x, 8);
+        }
+        AddMixer(Labels.Dissolve, EditorSession.Dissolve, 16);
+        AddMixer(Labels.KeyMix, EditorSession.KeyMix, 128);
+        Place(new TextBlock { Text = Labels.ConnectHint }, 254, 14);
         for (int i = 0; i < order.Length; i++)
         {
             var node = nodes[order[i]];
@@ -79,6 +88,8 @@ internal sealed partial class Workspace
             }
             if (view.Effects.Contains(node.Id) || (node.CanStack && view.OffStack.Contains(node.Id)))
                 Place(EffectActions(view, node), x + 10, top + height - 40);
+            else if (node.Type is EditorSession.Dissolve or EditorSession.KeyMix && view.OffStack.Contains(node.Id))
+                Place(RemoveMixer(view, node), x + 10, top + height - 40);
         }
         int routed = 0;
         foreach (var edge in view.Edges)

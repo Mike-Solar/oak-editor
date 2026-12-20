@@ -225,6 +225,8 @@ public sealed partial class ProjectDocument : IDisposable
     public void RemoveKey(EffectGraph graph, ulong node, EffectParameter field, Rational time) =>
         Change(() => session.RemoveKey(graph, node, field.Id, field.Element, time));
 
+    public void AddMixNode(EffectGraph graph, string type) => Change(() => session.AddMixNode(graph, type));
+    public void RemoveMixNode(EffectGraph graph, ulong id) => Change(() => session.RemoveMixNode(graph, id));
     public void InsertEffect(EffectGraph graph, string type) => Change(() => session.InsertEffect(graph, type));
     public void ChangeEffect(EffectGraph graph, ulong id, EditOperation op, int index = 0, bool enabled = true) =>
         Change(() => session.ChangeEffect(graph, id, op, index, enabled));

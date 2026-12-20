@@ -27,6 +27,16 @@ internal sealed partial class Workspace
         if (graph != null || audioChain != null) right.Select(0);
     }
 
+    private Button RemoveMixer(EffectGraph view, GraphNode node)
+    {
+        bool wired = view.IsConnected(node.Id);
+        var remove = ActionButton(Labels.DeleteEffect, () => Change(() => document.RemoveMixNode(view, node.Id)),
+            wired ? Labels.DisconnectFirst : Labels.DeleteEffect);
+        remove.Tag = ("remove", node.Id);
+        remove.IsEnabled = !view.Locked && !wired;
+        return remove;
+    }
+
     private void RefreshGraph(bool keepOverlay = false)
     {
         if (!keepOverlay) sequenceViewer.EndOverlay();
@@ -95,6 +105,8 @@ internal sealed partial class Workspace
                 var node = nodes[id];
                 effectStack.Children.Add(new TextBlock { Text = $"{node.Label}  #{id}" });
                 if (node.CanStack) effectStack.Children.Add(EffectActions(view, node));
+                else if (node.Type is EditorSession.Dissolve or EditorSession.KeyMix)
+                    effectStack.Children.Add(RemoveMixer(view, node));
                 AddParameters(view, node);
             }
         }

@@ -42,6 +42,8 @@ public enum EditOperation : uint
     EffectMove = 56,
     EffectRemove = 55,
     EffectSetEnabled = 57,
+    CreateNode = 74,
+    RemoveNode = 42,
     Connect = 43,
     Disconnect = 44,
     SetNodeStandardValue = 58,

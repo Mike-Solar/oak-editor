@@ -150,6 +150,81 @@ internal static class GraphChecks
         EditHistory.Undo();
         if (!Read().Edges.Contains(edge)) throw new Exception("Undo input replacement");
 
+        try { editor.AddMixNode(Read(), EditorSession.TextType); throw new Exception("Added non-mixer"); }
+        catch (ArgumentException) { }
+        foreach (var type in new[] { EditorSession.Dissolve, EditorSession.KeyMix })
+        {
+            long startPos = EditHistory.Position;
+            var mix = editor.AddMixNode(Read(), type);
+            var fresh = Read();
+            var node = fresh.Nodes.Single(n => n.Id == mix);
+            if (!fresh.OffStack.Contains(mix) || node.Inputs.Count != (type == EditorSession.KeyMix ? 3 : 2))
+                throw new Exception($"Missing {type} ports");
+            if (type == EditorSession.Dissolve)
+            {
+                var hidden = new EffectGraph(editor, seq, clip, fresh.Revision, false, fresh.Nodes.ToArray(),
+                    [..fresh.Edges, new(source, mix, "mix_in", -1, false)], fresh.Chain.ToArray());
+                if (!hidden.IsConnected(mix)) throw new Exception("Non-media incoming edge ignored");
+            }
+            editor.RemoveMixNode(fresh, mix);
+            if (Read().Nodes.Any(n => n.Id == mix)) throw new Exception("Mixer still present");
+            EditHistory.Undo();
+            editor.Connect(Read(), source, mix, "tex_in");
+            editor.Connect(Read(), effect, mix, "blend_in");
+            if (type == EditorSession.KeyMix) editor.Connect(Read(), source, mix, "mask_in");
+            editor.Connect(Read(), mix, clip, edge.Input);
+            try { editor.RemoveMixNode(Read(), mix); throw new Exception("Removed connected mixer"); }
+            catch (ArgumentException) { }
+            var connected = Read();
+            if (!connected.OffStack.Contains(mix) || !connected.Nodes.Single(n => n.Id == mix).Inputs.All(i => i.Connected))
+                throw new Exception("Lost input connections");
+            if (type == EditorSession.Dissolve)
+            {
+                var control = editor.Parameters(connected, mix).Single(p => p.Id == "mix_in");
+                editor.SetParameter(connected, mix, control.Id, control.Element, "0.5");
+            }
+            float expected = type == EditorSession.Dissolve ? .8125f : .625f;
+            void CheckAlpha(float alpha)
+            {
+                if (!float.IsFinite(alpha) || Math.Abs(alpha - expected) > .015)
+                    throw new Exception($"Unexpected {type} alpha {alpha}");
+            }
+            CheckAlpha(Pixel(zero));
+            var folder = Directory.CreateTempSubdirectory();
+            try
+            {
+                string file = Path.Combine(folder.FullName, "混合.ove");
+                editor.Save(file);
+                using var restored = EditorSession.Open(file);
+                var sequence = restored.VideoSequences().Single().Id;
+                CheckAlpha(restored.RenderAsync(sequence, zero, 64, 32).GetAwaiter().GetResult().Pixels.Span[3]);
+            }
+            finally { folder.Delete(true); }
+            if (type == EditorSession.KeyMix)
+            {
+                editor.Connect(Read(), effect, mix, "mask_in");
+                editor.SetParameter(Read(), effect, alpha.Id, alpha.Element, "0");
+                float masked = Pixel(zero);
+                if (!float.IsFinite(masked) || Math.Abs(masked - 1) > .015)
+                    throw new Exception($"Transparent mask did not select base {masked}");
+                EditHistory.Undo();
+                EditHistory.Undo();
+                CheckAlpha(Pixel(zero));
+            }
+            var branch = Read().Edges.Single(e => e.To == mix && e.Input == "blend_in");
+            try { editor.Connect(Read(), mix, effect, "tex_in"); throw new Exception("Cycle accepted"); }
+            catch (InvalidOperationException) { }
+            editor.Disconnect(Read(), branch);
+            if (Read().Edges.Contains(branch) || !Read().Nodes.Any(n => n.Id == effect))
+                throw new Exception("Disconnect branch");
+            EditHistory.Undo();
+            if (!Read().Edges.Contains(branch)) throw new Exception("Undo disconnect");
+            CheckAlpha(Pixel(zero));
+            while (EditHistory.Position > startPos) EditHistory.Undo();
+            if (!Read().Edges.Contains(edge) || Read().Nodes.Any(n => n.Id == mix))
+                throw new Exception("Mixer undo");
+        }
+
         editor.AddTrack(TrackMedia.Video);
         var other = editor.PlaceVideo(source, 1, 0, 29);
         var otherTrack = editor.Tracks(seq).Single(t => t.Blocks.Any(b => b.Id == other));

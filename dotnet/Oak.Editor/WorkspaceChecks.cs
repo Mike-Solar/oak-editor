@@ -542,6 +542,19 @@ internal sealed partial class Workspace
         await Step("wire-input", Port((wire.To, wire.Input)), new(12, 12), () => graph!.Edges.Contains(wire));
         if (graph.OffStack.Contains(edited) || Opacity().Value != "0.65") throw new Exception("Reconnect lost parameter");
         await Step("wire-undo", graphScroll, new(20, 20), () => !graph!.Edges.Contains(wire));
+        foreach (string type in new[] { EditorSession.Dissolve, EditorSession.KeyMix })
+        {
+            Click(Port(type));
+            ulong mix = graph!.Nodes.Single(n => n.Type == type).Id;
+            Click(Port(wire.From));
+            Click(Port((mix, "blend_in")));
+            var branch = graph!.Edges.Single(e => e.To == mix && e.Input == "blend_in");
+            if (Port(("remove", mix)).IsEnabled) throw new Exception("Connected mixer removable");
+            Click(Port(branch));
+            if (!Port(("remove", mix)).IsEnabled) throw new Exception("Mixer still connected");
+            Click(Port(("remove", mix)));
+            if (graph!.Nodes.Any(n => n.Id == mix)) throw new Exception("Mixer still present");
+        }
         Console.WriteLine("WAYLAND_INPUT_OK");
     }
 

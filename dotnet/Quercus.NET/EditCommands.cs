@@ -78,7 +78,7 @@ public sealed unsafe partial class EditorSession
                 parameters.input_id = (nint)data;
                 parameters.input_id_len = (nuint)bytes.Length;
             }
-            else if (op is EditOperation.ImportFootage or EditOperation.EffectInsert)
+            else if (op is EditOperation.ImportFootage or EditOperation.EffectInsert or EditOperation.CreateNode)
             {
                 parameters.path = (nint)data;
                 parameters.path_len = (nuint)bytes.Length;
@@ -96,7 +96,7 @@ public sealed unsafe partial class EditorSession
                 var reason = Encoding.UTF8.GetString(length < 0 ? error : error[..length]);
                 throw new EditException(code, $"{op} failed ({code}) {reason}");
             }
-            if ((op is EditOperation.AddTrack or EditOperation.CreateSequence or EditOperation.CreateFolder or EditOperation.ImportFootage or EditOperation.PlaceFootageClip or EditOperation.CreateTextFootage or EditOperation.PlaceTextClip) && Native.node_id_is_valid(result.primary) == 0)
+            if ((op is EditOperation.CreateNode or EditOperation.AddTrack or EditOperation.CreateSequence or EditOperation.CreateFolder or EditOperation.ImportFootage or EditOperation.PlaceFootageClip or EditOperation.CreateTextFootage or EditOperation.PlaceTextClip) && Native.node_id_is_valid(result.primary) == 0)
                 throw new InvalidDataException("Command returned an invalid node");
             return result;
         }
