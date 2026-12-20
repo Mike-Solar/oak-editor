@@ -33,6 +33,16 @@ public sealed class EffectLabelTests
         Assert.Equal("Fallback", EffectLabels.Parameter(null, linear, "unknown", "Fallback"));
     }
 
+    [Theory]
+    [InlineData("zh-CN", "等比缩放", "裁剪后填满画面")]
+    [InlineData("en-US", "Uniform Scale", "Scale to fill")]
+    public void TransformAndCropSwitchesUseShippedNames(string code, string uniform, string fill)
+    {
+        var packs = new LanguagePacks([], code);
+        Assert.Equal(uniform, EffectLabels.Parameter(packs, "org.olivevideoeditor.Olive.transform", "uniform_scale_in", ""));
+        Assert.Equal(fill, EffectLabels.Parameter(packs, "org.olivevideoeditor.Olive.crop", "fill_in", ""));
+    }
+
     [Fact]
     public void ThirdPartyLabelsUseTranslationsWhenProvided()
     {

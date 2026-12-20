@@ -39,6 +39,9 @@ internal sealed partial class Workspace
             fields.FirstOrDefault(field => field.Id == id && field.Kind == ParameterKind.Color)).ToArray();
         string[] wheelIds = bands.All(field => field != null) ? ThreeWayColorIds : [];
 
+        bool matrix = node.Type is "org.olivevideoeditor.Olive.transform" or "org.olivevideoeditor.Olive.ortho";
+        CheckBox? uniformScale = null;
+        Action? updateScale = null;
         foreach (var field in fields)
         {
             string translated = Labels.ParameterName(node.Type, field.Id, field.Label);
@@ -213,6 +216,7 @@ internal sealed partial class Workspace
                         string[] values = SplitComponents(text, components.Length);
                         Array.Copy(values, components, components.Length);
                         for (int i = 0; i < componentBoxes.Count; i++) componentBoxes[i].Text = components[i];
+                        if (matrix && field.Id == "scale_in") updateScale?.Invoke();
                     }
                     SyncVisual(text);
                 }
@@ -312,6 +316,7 @@ internal sealed partial class Workspace
                     {
                         components![component] = edit.Text ?? "";
                         current = string.Join(" ", components);
+                        if (component == 0 && matrix && field.Id == "scale_in") updateScale?.Invoke();
                         return;
                     }
                     current = edit.Text ?? "";
@@ -349,8 +354,24 @@ internal sealed partial class Workspace
             if (box != null) WireTextEditor(box, numeric, -1);
             for (int i = 0; i < componentBoxes.Count; i++) WireTextEditor(componentBoxes[i], false, i);
 
+            if (matrix && field.Id == "scale_in" && components is { Length: 2 })
+            {
+                // Quercus uses X twice when linked. Mirror only the displayed Y,
+                // preserving its independent value (including each key's Y) for unlink.
+                updateScale = () =>
+                {
+                    bool linked = uniformScale?.IsChecked == true;
+                    componentBoxes[1].IsEnabled = !view.Locked && !linked;
+                    bool wasSyncing = syncing;
+                    syncing = true;
+                    try { componentBoxes[1].Text = components[linked ? 0 : 1]; }
+                    finally { syncing = wasSyncing; }
+                };
+            }
+
             if (check != null)
             {
+                if (matrix && field.Id == "uniform_scale_in") uniformScale = check;
                 check.IsCheckedChanged += (_, _) =>
                 {
                     if (syncing || view.Locked) return;
@@ -466,6 +487,11 @@ internal sealed partial class Workspace
             AddKeys(field.Keys, view.Locked, Labels.MediaTime, key => SetText(key.Value),
                 (time, mode) => EditParameter(() => document.SetParameter(view, node.Id, field, Value(), time, mode)),
                 time => EditParameter(() => document.RemoveKey(view, node.Id, field, time)), editorColumn, collapseEmpty: true);
+        }
+        if (uniformScale != null && updateScale != null)
+        {
+            updateScale();
+            uniformScale.IsCheckedChanged += (_, _) => updateScale();
         }
     }
 

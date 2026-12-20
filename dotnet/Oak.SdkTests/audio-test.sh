@@ -8,6 +8,26 @@ if [[ ${1:-} == --dual-av ]]; then
     export OAK_INPUT_DIR
     test -r "$OAK_INPUT_DIR/1.mov" && test -r "$OAK_INPUT_DIR/2.mov" || exit 1
 fi
+if [[ ${1:-} == --multitrack ]]; then
+    : "${OAK_INPUT_DIR:?Set OAK_INPUT_DIR to the six 30-second UHD streams}"
+    OAK_INPUT_DIR=$(realpath -e "$OAK_INPUT_DIR")
+    export OAK_INPUT_DIR
+    # Reading past EOF repeatedly seeks back into the final GOP. That
+    # measures decoder recovery, not continuous multitrack presentation.
+    for i in {1..6}; do
+        rate=30
+        if (( i > 4 )); then rate=60; fi
+        src="$OAK_INPUT_DIR/$i.mp4"
+        ffprobe -v error -select_streams v:0 -show_entries stream=width,height,avg_frame_rate,duration \
+            -of default=noprint_wrappers=1 "$src" | awk -F= -v rate="$rate" '
+            { v[$1]=$2 }
+            END { exit !(v["width"] == 3840 && v["height"] == 2160 &&
+                v["duration"]+0 >= 30 && v["avg_frame_rate"] == rate "/1") }' || {
+            echo "Expected at least 30 seconds of 3840x2160 at $rate fps in $src" >&2
+            exit 1
+        }
+    done
+fi
 cd "$(dirname "$0")"
 runtime=$(mktemp -d)
 trap 'rm -rf -- "$runtime"' EXIT

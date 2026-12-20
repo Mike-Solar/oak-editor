@@ -2277,7 +2277,7 @@ internal sealed partial class Workspace
         Click(redo);
         if (timeline.BlockCount != 4) throw new Exception("Incomplete split redo");
         timeline.Zoom(2);
-        timeline.GetVisualDescendants().OfType<ScrollViewer>().Single().Offset = default;
+        timeline.Children.OfType<ScrollViewer>().Single().Offset = default;
         for (int i = 0; i < 120 && (timeline.Waves.Columns < 165 || timeline.Thumbnails.Drawn != 2); i++) await Task.Delay(25);
         if (timeline.Waves.Columns < 165 || timeline.Waves.Extractions != 1)
             throw new Exception($"Split waveform {timeline.Waves.Columns}, reads {timeline.Waves.Extractions}");
@@ -2687,6 +2687,11 @@ internal sealed partial class Workspace
         Change(() => document.Undo());
         Change(() => document.Undo());
         Console.WriteLine("GENERATOR_UI_OK");
+        UpdateLayout();
+        if (addTitle.Parent is not Grid toolbar || Grid.GetColumn(addTitle) != 0 ||
+            !toolbar.Children.OfType<ScrollViewer>().Any() || !addTitle.IsEnabled ||
+            AutomationProperties.GetName(addTitle) != Labels.AddTextClip)
+            throw new Exception("Text clip action must stay outside the scrolling tool strip");
         Click(addTitle);
         await Task.Delay(40);
         var createText = TextWindow(Labels.AddTextClip);
@@ -4016,7 +4021,7 @@ internal sealed partial class Workspace
             if (format.SelectedIndex != 0 || captions.IsChecked != true ||
                 mode.SelectedIndex != 0 || quality.Text != "18")
                 throw new Exception("Default H264 export changed");
-            Press(Tagged<Button>(dialog, "export-confirm"));
+            Press(Tagged<Button>(dialog, "export-queue"));
             await Wait(true);
             if (exports.Count != 1 || !requested.SequenceEqual([Operation.Video]))
                 throw new Exception("Default H264 export did not start");
@@ -4034,7 +4039,7 @@ internal sealed partial class Workspace
 
             requested.Clear();
             dialog = await OpenSequenceDialog();
-            Press(Tagged<Button>(dialog, "export-confirm"));
+            Press(Tagged<Button>(dialog, "export-queue"));
             await Until(() => !dialog.IsVisible && !picking && exports.Count == 1, "Missing video export");
             dialog = await OpenSequenceDialog();
             format = Tagged<ComboBox>(dialog, "export-format");
@@ -4044,7 +4049,7 @@ internal sealed partial class Workspace
             if (captions.IsEnabled || captions.IsChecked != false ||
                 Tagged<TextBox>(dialog, "export-quality-value").IsEffectivelyVisible)
                 throw new Exception("Wave export options");
-            Press(Tagged<Button>(dialog, "export-confirm"));
+            Press(Tagged<Button>(dialog, "export-queue"));
             await Until(() => !dialog.IsVisible && !picking && exports.Count == 2, "Missing queued audio");
             if (exports.Count != 2) throw new Exception("Missing queued audio");
             exports.Keys.Single(b => Equals(ToolTip.GetTip(b), audio))
@@ -4174,6 +4179,7 @@ internal sealed partial class Workspace
             if (waiting.State != ExportState.Cancelled || File.Exists(waiting.Path))
                 throw new Exception("Cancel queued job");
             queueWindow.Close();
+            await VerifyHandles(id);
             Console.WriteLine("EXPORT_UI_OK");
         }
         finally { chooseFile = ChooseFile; folder.Delete(true); }

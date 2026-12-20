@@ -13,7 +13,7 @@ internal sealed partial class Viewer
     private Sequence sequence;
     private IPointer? pen;
     private Point lastPoint;
-    internal bool EditingOverlay => overlay != null;
+    internal bool EditingOverlay => overlay != null || handles != null;
     internal bool DraggingOverlay => pen != null;
     internal ulong? OverlayEffect { get; private set; }
     internal event Action? OverlayIdle;
@@ -59,12 +59,16 @@ internal sealed partial class Viewer
 
     internal void EndOverlay()
     {
-        if (overlay is not { } control) return;
-        ReleasePen(control);
+        if (!EditingOverlay) return;
+        if (overlay is { } control) ReleasePen(control);
+        handles = null;
+        handleValues = null;
+        applyHandles = null;
+        CancelHandleDrag();
+        overlay?.Dispose();
         overlay = null;
         OverlayEffect = null;
         exit = changed = null;
-        control.Dispose();
         surface.Focusable = false;
         surface.Cursor = null;
         cross?.Dispose();
@@ -123,6 +127,7 @@ internal sealed partial class Viewer
     private void AttachOverlayInput(Border screen)
     {
         surface = screen;
+        AttachHandleInput(screen);
         screen.PointerPressed += (_, e) =>
         {
             if (overlay == null || !HasOverlayCpuFrame() || pen != null ||
@@ -178,7 +183,7 @@ internal sealed partial class Viewer
         };
         screen.KeyDown += (_, e) =>
         {
-            if (overlay != null && e.Key == Key.Escape)
+            if (EditingOverlay && e.Key == Key.Escape)
             {
                 e.Handled = true;
                 var done = exit;

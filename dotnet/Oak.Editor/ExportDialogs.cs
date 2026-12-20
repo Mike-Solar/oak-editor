@@ -381,6 +381,27 @@ internal sealed partial class Workspace
         _ => throw new ArgumentOutOfRangeException(nameof(preset)),
     };
 
+    private async Task<bool> WaitForExportPreview()
+    {
+        if (!document.PreviewPending) return true;
+        using var cancel = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        copying = cancel;
+        status.Text = Local("等待预览完成，按 Esc 取消", "Waiting for preview · Esc to cancel");
+        try
+        {
+            while (document.PreviewPending) await Task.Delay(40, cancel.Token);
+            cancel.Token.ThrowIfCancellationRequested();
+            status.Text = "";
+            return true;
+        }
+        catch (OperationCanceledException)
+        {
+            status.Text = Labels.Cancelled;
+            return false;
+        }
+        finally { copying = null; }
+    }
+
     private async Task StartSequenceExport(ulong sequence, ExportPreset preset, bool burnCaptions,
         VideoQuality? quality, ExportSettings settings, string? target, bool queueOnly)
     {
@@ -391,7 +412,7 @@ internal sealed partial class Workspace
         {
             string? path = target ?? await chooseFile(ExportOperation(preset, burnCaptions));
             if (path == null) return;
-            while (document.PreviewPending) await Task.Delay(40);
+            if (!await WaitForExportPreview()) return;
             _ = Export(sequence, path, preset, burnCaptions, quality, settings, queueOnly: queueOnly);
         }
         catch (Exception error)

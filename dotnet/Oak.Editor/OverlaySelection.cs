@@ -47,10 +47,13 @@ internal sealed partial class Workspace
         }
     }
 
+    private static bool HasHandles(string type) =>
+        type is "org.olivevideoeditor.Olive.transform" or "org.olivevideoeditor.Olive.crop";
+
     private bool EffectOverlayEligible(EffectGraph view, GraphNode node) =>
         selected?.Id == view.Sequence && inspectedClip == view.Clip && selectedEffect == node.Id &&
-        view.Effects.Contains(node.Id) && node.Enabled && !view.Locked && EditorSession.OpenFxEnabled &&
-        EditorSession.VideoEffects().Any(type => type.Id == node.Type && type.OpenFx);
+        view.Effects.Contains(node.Id) && node.Enabled && !view.Locked && (HasHandles(node.Type) || EditorSession.OpenFxEnabled &&
+        EditorSession.VideoEffects().Any(type => type.Id == node.Type && type.OpenFx));
 
     private void SuppressEffectOverlay(bool refresh)
     {
@@ -117,6 +120,25 @@ internal sealed partial class Workspace
         var attempt = (view.Clip, node.Id, view.Revision, sequenceViewer.RequestedTag);
         if (!manual && effectOverlayAttempt == attempt) return;
         effectOverlayAttempt = attempt;
+        if (HasHandles(node.Type))
+        {
+            var block = document.Tracks(sequence.Id).SelectMany(t => t.Blocks)
+                .Single(b => b.Id == view.Clip && b.IsClip);
+            var time = SequenceTime(sequence, sequenceViewer.Position);
+            if (!block.Enabled || (Int128)time.Numerator * block.Start.Denominator < (Int128)block.Start.Numerator * time.Denominator ||
+                (Int128)time.Numerator * block.End.Denominator >= (Int128)block.End.Numerator * time.Denominator) return;
+            var fields = document.Parameters(view, node.Id);
+            if (fields.Any(f => f.Keys.Count != 0 || node.Inputs.Any(i => i.Id == f.Id && i.Connected)))
+            {
+                if (manual) status.Text = Local("请在检查器中编辑动画或已连接的参数", "Edit animated or connected parameters in the inspector");
+                return;
+            }
+            sequenceViewer.BeginHandles(sequence, node.Id, node.Type.EndsWith(".crop", StringComparison.Ordinal),
+                fields.ToDictionary(f => f.Id, f => f.Value), () => SuppressEffectOverlay(false),
+                values => Try(() => ChangeVideoEffect(() => document.ApplyHandleEdit(view, node.Id,
+                    Labels.EffectName(node.Type, node.Label), values))));
+            return;
+        }
         var overlay = document.OpenOverlay(view, node.Id);
         if (overlay == null)
         {

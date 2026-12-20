@@ -173,7 +173,7 @@ internal sealed partial class Workspace
             Action("↑", Labels.Earlier, EditOperation.EffectMove, index - 1),
             Action("↓", Labels.Later, EditOperation.EffectMove, index + 1),
             Action("×", Labels.DeleteEffect, EditOperation.EffectRemove));
-        if (EditorSession.OpenFxEnabled && EditorSession.VideoEffects().Any(t => t.Id == node.Type && t.OpenFx))
+        if (HasHandles(node.Type) || EditorSession.OpenFxEnabled && EditorSession.VideoEffects().Any(t => t.Id == node.Type && t.OpenFx))
         {
             var controls = ActionButton(Labels.Overlay, () => ToggleEffectOverlay(view, node), Labels.OverlayHelp);
             controls.Tag = node.Id;
@@ -437,6 +437,8 @@ internal sealed partial class Workspace
                 }
                 if (graph is not { Locked: false } view) throw new InvalidOperationException(Labels.ChooseClip);
                 ChangeVideoEffect(() => document.InsertEffect(view, type.Id));
+                if (HasHandles(type.Id) && graph is { } updated &&
+                    updated.Effects.Except(view.Effects).ToArray() is [var added]) SelectEffect(added);
             }
             var button = ActionButton(Labels.EffectName(type.Id, type.Name), Insert, Labels.AddEffect);
             button.Tag = type.Id;

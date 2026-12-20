@@ -50,11 +50,37 @@ internal sealed partial class TimelineView : DockPanel
         InitializeDrag();
         DetachedFromVisualTree += (_, _) => revalidateSources?.Stop();
         lanes.AddHandler(PointerPressedEvent, (_, _) => Focus(), Avalonia.Interactivity.RoutingStrategies.Tunnel);
-        var tools = new StackPanel
+        var strip = new StackPanel
         {
             Orientation = Orientation.Horizontal, Spacing = 6,
-            Children = { toolPicker, addVideo, addAudio, addCaptionTrack, split, addTitle, magnet, ZoomButton("−", Labels.ZoomOut, .5), ZoomButton("+", Labels.ZoomIn, 2), scale }
+            Children = { toolPicker, addVideo, addAudio, addCaptionTrack, split, magnet, ZoomButton("−", Labels.ZoomOut, .5), ZoomButton("+", Labels.ZoomIn, 2), scale }
         };
+        // Keep text creation accessible even in a narrow detached timeline.
+        // Scroll the other tools independently of the tracks and playhead.
+        var overflow = new ScrollViewer
+        {
+            Content = strip, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Disabled
+        };
+        overflow.AddHandler(PointerWheelChangedEvent, (_, e) =>
+        {
+            double limit = overflow.Extent.Width - overflow.Viewport.Width;
+            if (limit <= 0) return;
+            double delta = Math.Abs(e.Delta.X) > Math.Abs(e.Delta.Y) ? e.Delta.X : e.Delta.Y;
+            overflow.Offset = new Vector(Math.Clamp(overflow.Offset.X - delta * 48, 0, limit), 0);
+            e.Handled = true;
+        }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
+        addTitle.HorizontalAlignment = HorizontalAlignment.Stretch;
+        addTitle.HorizontalContentAlignment = HorizontalAlignment.Center;
+        addTitle.FontWeight = FontWeight.SemiBold;
+        addTitle.Tag = "timeline-add-text";
+        AutomationProperties.SetName(addTitle, Labels.AddTextClip);
+        var tools = new Grid
+        {
+            ColumnDefinitions = new("Auto,*"), ColumnSpacing = 6,
+            Children = { addTitle, overflow }
+        };
+        Grid.SetColumn(overflow, 1);
         SetDock(tools, Dock.Top);
         Children.Add(tools);
         headers = new Border

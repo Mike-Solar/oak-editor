@@ -1011,7 +1011,7 @@ internal sealed partial class Workspace : Window
             if (path == null) return;
             if (IsExport(op))
             {
-                while (document.PreviewPending) await Task.Delay(40);
+                if (!await WaitForExportPreview()) return;
                 _ = Export(selected!.Value.Id, path, op);
             }
             else if (op is Operation.Otio or Operation.Fcpxml ||
