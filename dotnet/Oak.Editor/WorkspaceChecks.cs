@@ -2476,9 +2476,11 @@ internal sealed partial class Workspace
             if (status.Text != "Choose a new .ove file") throw new Exception("Export replaced existing file");
             chooseFile = ChooseFile;
             RowMenu(3);
+            await opening!;
             ConfirmButton(true);
             if (!library.Projects.Any(p => p.Uuid == rowId)) throw new Exception("Default must cancel deletion");
             RowMenu(3);
+            await opening!;
             ConfirmButton(false);
             await opening!;
             if (library!.Projects.Count != 4 || library.Projects.Any(p => p.Uuid == rowId) ||
