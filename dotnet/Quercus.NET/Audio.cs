@@ -66,7 +66,7 @@ public sealed unsafe partial class EditorSession
 
 /// <summary>Process-wide 48 kHz stereo output. All operations, including
 /// Dispose, run on the owner thread. The native clock counts consumed frames.</summary>
-public sealed unsafe class AudioOutput : IDisposable
+public sealed unsafe partial class AudioOutput : IDisposable
 {
     private static int active;
     private readonly int owner = Environment.CurrentManagedThreadId;

@@ -10,15 +10,26 @@ internal sealed class PreviewTransport : IDisposable
     internal Bounds PlaybackRange { get; private set; }
     internal long ClockFrame { get; private set; }
     internal long ClockSample { get; private set; }
-    internal long Queued => output?.QueuedFrames ?? 0;
+    internal long Queued { get; private set; }
     public Viewer? Active { get; private set; }
     private CancellationTokenSource? current;
-    private AudioOutput? output;
+    private AudioThread? output;
     internal Task Completion { get; private set; } = Task.CompletedTask;
+
+    internal void ResetDevices()
+    {
+        Stop();
+        output?.Stop(release: true);
+    }
 
     public void Start(Viewer viewer, ProjectDocument document, ulong id, long frame, Rational rate,
         long end, bool audio, Action<string> report, long? resumeSample = null, long loopFrame = 0)
     {
+        if (!Drained.IsCompletedSuccessfully)
+        {
+            report("Waiting for audio output shutdown");
+            return;
+        }
         Stop();
         ClockSample = resumeSample ?? FrameTime.FirstSample(frame, rate);
         PlaybackRange = new(loopFrame, end);
@@ -38,14 +49,15 @@ internal sealed class PreviewTransport : IDisposable
         var previous = current;
         current = null;
         previous?.Cancel();
-        try { output?.Stop(); }
-        catch (IOException error) { Console.Error.WriteLine(error.Message); }
+        Queued = 0;
+        output?.Stop();
     }
 
     private async Task Run(Viewer viewer, ProjectDocument document, ulong id, long start, Rational rate,
         long end, bool audio, CancellationTokenSource run, Action<string> report, long loopFrame)
     {
         var token = run.Token;
+        bool configured = false;
         Task<float[]>? pending = null;
         try
         {
@@ -63,7 +75,18 @@ internal sealed class PreviewTransport : IDisposable
             }
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
-        catch (Exception error) { if (!token.IsCancellationRequested) report(error.Message); }
+        catch (Exception error)
+        {
+            if (!token.IsCancellationRequested)
+            {
+                if (audio && current == run)
+                {
+                    try { ResetDevices(); }
+                    catch (IOException cleanup) { Console.Error.WriteLine(cleanup.Message); }
+                }
+                report(error.Message);
+            }
+        }
         finally
         {
             if (current == run) Stop();
@@ -85,15 +108,17 @@ internal sealed class PreviewTransport : IDisposable
             token.ThrowIfCancellationRequested();
             if (audio)
             {
-                output ??= new AudioOutput();
                 int first = (int)Math.Min(24000, end - cursor);
                 var block = await document.MixAsync(id, cursor, first, token);
                 token.ThrowIfCancellationRequested();
-                output.Stop();
-                output.Push(block);
+                output ??= new AudioThread();
+                // Ignore idle-stream underruns before the first push. Resolve a
+                // saved USB interface on each play, but not on each loop.
+                var initial = await output.Exchange(block, false, true, configured ? null : App.Defaults, token);
+                token.ThrowIfCancellationRequested();
+                configured = true;
+                Queued = initial;
                 levels.Append(cursor, block);
-                // Ignore silence from the idle stream before this first push.
-                output.TakeUnderrunFrames();
                 cursor += first;
             }
             var elapsed = Stopwatch.StartNew();
@@ -102,9 +127,13 @@ internal sealed class PreviewTransport : IDisposable
             while (true)
             {
                 token.ThrowIfCancellationRequested();
-                if (audio && cursor < end && output!.TakeUnderrunFrames() > 0)
-                    throw new IOException("Audio buffer underrun");
-                long sample = audio ? cursor - output!.QueuedFrames :
+                if (audio)
+                {
+                    var queued = await output!.Exchange(null, cursor < end, false, null, token);
+                    token.ThrowIfCancellationRequested();
+                    Queued = queued;
+                }
+                long sample = audio ? cursor - Queued :
                     start + (long)(elapsed.Elapsed.TotalSeconds * 48000);
                 if (sample != lastSample) progress.Restart();
                 if (progress.Elapsed.TotalSeconds > 2) throw new IOException("Audio output stalled");
@@ -135,10 +164,10 @@ internal sealed class PreviewTransport : IDisposable
                         pending = null;
                         var block = await ready;
                         token.ThrowIfCancellationRequested();
-                        output!.Push(block);
+                        var remaining = await output!.Exchange(block, true, false, null, token);
+                        token.ThrowIfCancellationRequested();
+                        Queued = remaining;
                         levels.Append(cursor, block);
-                        if (output.TakeUnderrunFrames() > 0)
-                            throw new IOException("Audio buffer underrun");
                         cursor += count;
                     }
                 }
@@ -153,9 +182,14 @@ internal sealed class PreviewTransport : IDisposable
         }
     }
 
+    internal Task Drained { get; private set; } = Task.CompletedTask;
+
     public void Dispose()
     {
-        try { Stop(); }
-        finally { output?.Dispose(); }
+        Stop();
+        if (output == null) return;
+        output.Dispose();
+        Drained = output.Finished;
+        output = null;
     }
 }

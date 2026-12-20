@@ -48,9 +48,10 @@ internal sealed partial class Workspace
             Field(T("proxydialog.crf", "质量 CRF", "CRF"), crf), audio, use,
             new TextBlock { Text = Local("仅影响之后生成的代理。自定义宽高必须为偶数。", "Applies to future proxies. Custom dimensions must be even.") } } };
         var keyboard = KeyboardPreferences();
+        var devices = AudioPreferences();
         var tabs = new TabControl { Items = {
             new TabItem { Header = T("preferences.section.general", "常规", "General"), Content = general },
-            new TabItem { Header = T("preferences.section.proxy", "代理", "Proxy"), Content = proxy }, keyboard.Tab },
+            new TabItem { Header = T("preferences.section.proxy", "代理", "Proxy"), Content = proxy }, keyboard.Tab, devices.Tab },
             SelectedIndex = proxies ? 1 : 0 };
         var save = new Button { Content = Labels.Apply };
         var cancel = new Button { Content = Local("取消", "Cancel"), IsCancel = true };
@@ -68,10 +69,13 @@ internal sealed partial class Workspace
                 static int Read(NumericUpDown field) => field.Value is decimal n && decimal.Truncate(n) == n
                     ? (int)n : throw new ArgumentException(Local("请输入整数", "Enter whole numbers"));
                 var next = new EditorPreferences(codes[language.SelectedIndex], Read(w), Read(h), 1 << size.SelectedIndex,
-                    Read(crf), audio.IsChecked == true, use.IsChecked == true, grid.IsChecked == true, preferences.Light);
+                    Read(crf), audio.IsChecked == true, use.IsChecked == true, grid.IsChecked == true, preferences.Light,
+                    devices.Output(), devices.Input());
                 if (App.Smoke) next.Validate();
                 else next.Save(SettingsFile);
                 keyboard.Apply();
+                if (next.OutputDevice != preferences.OutputDevice || next.InputDevice != preferences.InputDevice)
+                    transport.ResetDevices();
                 preferences = App.Defaults = next;
                 if (document != null) SetBrowser(next.Grid);
                 dialog.Close();

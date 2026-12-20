@@ -20,6 +20,22 @@ internal static class AudioChecks
         if (Environment.GetEnvironmentVariable("OAK_TEST_OUTPUT") == "private")
         {
             using var output = new AudioOutput();
+            var missing = Task.Run(() => AudioOutput.ResolveDevices("missing-oak-test", "missing-oak-test")).GetAwaiter().GetResult();
+            if (missing != (-1, -1) || AudioOutput.ResolveDevices("", "") != missing)
+                throw new Exception("Audio fallback");
+            var names = AudioOutput.DeviceNames(true);
+            if (names.Length != 0)
+            {
+                var resolved = AudioOutput.ResolveDevices(names[0], "");
+                if (resolved != (0, -1)) throw new Exception("Audio device order");
+                output.SelectDevices(resolved);
+            }
+            output.SelectDevices(missing);
+            foreach (var pair in new[] { (-2, -1), (-1, -2) })
+            {
+                try { output.SelectDevices(pair); throw new Exception("Invalid audio index"); }
+                catch (ArgumentOutOfRangeException) { }
+            }
             try { using var duplicate = new AudioOutput(); throw new Exception("Two output owners"); }
             catch (InvalidOperationException) { }
             foreach (int size in new[] { 0, 1, 3 })

@@ -187,6 +187,19 @@ internal sealed partial class Workspace
         tabs.SelectedIndex = 2;
         prefs.UpdateLayout();
         await VerifyShortcutEditor(prefs);
+        tabs.SelectedIndex = 3;
+        prefs.UpdateLayout();
+        var devices = prefs.GetVisualDescendants().OfType<ComboBox>()
+            .Where(box => box.Tag is "output-device" or "input-device").ToArray();
+        for (int i = 0; devices.Any(d => d.ItemsSource == null) && i < 200; i++) await Task.Delay(25);
+        if (devices.Length != 2 || devices.Any(d => d.SelectedIndex != 0 || d.ItemCount < 1))
+            throw new Exception("Audio device defaults");
+        if (Environment.GetEnvironmentVariable("OAK_TEST_OUTPUT") == "private")
+        {
+            var output = devices.Single(d => Equals(d.Tag, "output-device"));
+            if (output.ItemCount > 1) output.SelectedIndex = 1;
+        }
+        Console.WriteLine($"AUDIO_DEVICES_OK {devices[0].ItemCount - 1}/{devices[1].ItemCount - 1}");
         tabs.SelectedIndex = 1;
         prefs.UpdateLayout();
         var numbers = prefs.GetVisualDescendants().OfType<NumericUpDown>().ToArray();
@@ -989,6 +1002,11 @@ internal sealed partial class Workspace
             for (int i = 0; switching && i < 100; i++) await Task.Delay(20);
             if (switching) throw new Exception("Revert did not finish");
         }
+        SwitchProject(false);
+        var closing = OwnedWindows.Single(w => w.Title == Local("关闭项目", "Close project"));
+        closing.Close(false);
+        for (int i = 0; switching && i < 100; i++) await Task.Delay(20);
+        if (switching || windowClosed || !document.Dirty) throw new Exception("Dirty close cancellation");
         await Revert(false);
         if (windowClosed || title.Text != "Unsaved") throw new Exception("Cancelled revert changed project");
         byte[] original = File.ReadAllBytes(path);
@@ -1016,6 +1034,17 @@ internal sealed partial class Workspace
             throw new Exception("Stale recovery entry");
         manager.ProjectCommand("--new-project");
         if (manager.document == null || EditHistory.CanUndo || manager.RevertPath != null) throw new Exception("History leaked");
+        SendKey(manager, Key.F12, KeyModifiers.None);
+        if (manager.switching || manager.OwnedWindows.Count != 0) throw new Exception("Reverted unsaved document");
+        manager.right.Select(4);
+        manager.UpdateLayout();
+        manager.title.Focus();
+        if (TopLevel.GetTopLevel(manager.title) != manager) throw new Exception("Detached project title");
+        manager.SetShortcuts(ShortcutFile.Parse("exit\talt-f8"));
+        SendKey(manager.title, Key.Q);
+        if (manager.windowClosed) throw new Exception("Old quit shortcut active");
+        SendKey(manager.title, Key.F8, KeyModifiers.Alt);
+        if (!manager.windowClosed) throw new Exception("Rebound quit shortcut");
         Console.WriteLine("PROJECT_SWITCH_OK");
     }
 
@@ -1338,6 +1367,17 @@ internal sealed partial class Workspace
         Click(undo);
         Click(undo);
         split.Focus();
+        await CacheSequence(true);
+        if (sequenceViewer.CachedFrames != 0) throw new Exception("Unmarked range cached");
+        foreach (var (start, end) in new[] { (-1L, 2L), (1L, 1L), (0L, long.MaxValue) })
+        {
+            try
+            {
+                await sequenceViewer.CacheFrames(start, end, _ => { }, default);
+                throw new Exception("Invalid cache range accepted");
+            }
+            catch (InvalidOperationException) { }
+        }
         SendKey(split, Key.I, KeyModifiers.None);
         sequenceViewer.Seek(9);
         SendKey(split, Key.O, KeyModifiers.None);

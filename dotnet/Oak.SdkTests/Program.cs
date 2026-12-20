@@ -394,6 +394,24 @@ try
         if (!doc.Media.Contains(Path.GetFullPath(fixture)) || !doc.Flush() || doc.Flush())
             throw new Exception("Document checkpoint");
         Expect<InvalidOperationException>(doc.Save);
+        var placement = doc.Sequences.Single();
+        var dropLane = doc.Tracks(id).First(t => t.Media == TrackMedia.Video).Id;
+        var sourceItem = doc.Sources.Single();
+        long revision = doc.Revision;
+        Expect<ArgumentOutOfRangeException>(() => doc.PlaceMedia(placement, dropLane, 0, []));
+        Expect<ArgumentOutOfRangeException>(() => doc.PlaceMedia(placement, dropLane, -1, [(sourceItem, 0, 1)]));
+        foreach (var invalid in new[] { sourceItem with { Id = ulong.MaxValue }, sourceItem with { Path = "relinked" } })
+        {
+            Expect<InvalidOperationException>(() => doc.PlaceMedia(placement, dropLane, 0, [(sourceItem, 0, 1), (invalid, 0, 1)]));
+            Expect<InvalidOperationException>(() => doc.EditSource(placement, invalid, dropLane, null, 0, 1, 0, false));
+        }
+        foreach (var (offset, length) in new[] { (0L, 0L), (-1L, 1L), (0L, long.MaxValue) })
+            Expect<InvalidOperationException>(() => doc.PlaceMedia(placement, dropLane, 0, [(sourceItem, offset, length)]));
+        Expect<OverflowException>(() => doc.PlaceMedia(placement, dropLane, long.MaxValue, [(sourceItem, 0, 1)]));
+        Expect<OverflowException>(() => doc.EditSource(placement, sourceItem, dropLane, null, 0, 1, long.MaxValue, true));
+        Expect<InvalidOperationException>(() => doc.EditSource(placement, sourceItem, dropLane, null, 0, long.MaxValue, 0, true));
+        if (doc.Revision != revision || doc.Length(id).Numerator != 0)
+            throw new Exception("Rejected batch partially placed media");
         var initialSettings = doc.Settings;
         var invalidConfig = Path.Combine(root, "invalid.ocio");
         File.WriteAllText(invalidConfig, "invalid config");

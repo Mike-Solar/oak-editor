@@ -947,6 +947,16 @@ internal static unsafe partial class Native
     internal static partial long audio_manager_output_queued_frames();
     [LibraryImport("quercus_engine", EntryPoint = "quercus_audio_manager_take_output_underrun_frames")]
     internal static partial long audio_manager_take_output_underrun_frames();
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_audio_manager_input_device_names")]
+    internal static partial nint audio_manager_input_device_names();
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_audio_manager_output_device_names")]
+    internal static partial nint audio_manager_output_device_names();
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_audio_manager_set_input_device")]
+    internal static partial byte audio_manager_set_input_device(int device);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_audio_manager_set_output_device")]
+    internal static partial byte audio_manager_set_output_device(int device);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_audio_manager_device_index_by_name")]
+    internal static partial int audio_manager_device_index_by_name(byte* name, nuint len, byte is_output);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_audio_levelmeter_analyze")]
     internal static partial byte audio_levelmeter_analyze(float** planar, nuint samples_per_channel, nuint channels, ChannelStats* channel_stats, QuercusLevelStats* @out);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_undo_group_begin")]

@@ -8,7 +8,8 @@ namespace Oak.Application;
 /// leave the previous language and encoder settings together on disk.
 /// </summary>
 public sealed record EditorPreferences(string Language = "", int Width = 1280, int Height = 720,
-    int Divider = 1, int Crf = 23, bool Audio = true, bool EnableGenerated = true, bool Grid = false, bool Light = false)
+    int Divider = 1, int Crf = 23, bool Audio = true, bool EnableGenerated = true, bool Grid = false, bool Light = false,
+    string OutputDevice = "", string InputDevice = "")
 {
     public static EditorPreferences Read(string file)
     {
@@ -17,7 +18,7 @@ public sealed record EditorPreferences(string Language = "", int Width = 1280, i
             var json = JsonNode.Parse(File.ReadAllText(file))!.AsObject();
             var settings = new EditorPreferences((string)json["language"]!, (int)json["width"]!, (int)json["height"]!,
                 (int)json["divider"]!, (int)json["crf"]!, (bool)json["audio"]!, (bool)json["enabled"]!, (bool)json["grid"]!,
-                (bool?)json["light"] ?? false);
+                (bool?)json["light"] ?? false, (string?)json["outputDevice"] ?? "", (string?)json["inputDevice"] ?? "");
             settings.Validate();
             return settings;
         }
@@ -28,6 +29,8 @@ public sealed record EditorPreferences(string Language = "", int Width = 1280, i
 
     public void Validate()
     {
+        if (OutputDevice == null || InputDevice == null || OutputDevice.Contains('\0') || InputDevice.Contains('\0'))
+            throw new ArgumentException("Invalid audio device name");
         if (Language == null || (Language.Length != 0 && !LanguagePacks.ValidCode(Language)) ||
             Width is < 16 or > 8192 || Height is < 16 or > 8192 || ((Width | Height) & 1) != 0 ||
             Divider is not (1 or 2 or 4 or 8) || Crf is < 0 or > 51)
@@ -40,7 +43,8 @@ public sealed record EditorPreferences(string Language = "", int Width = 1280, i
         var json = new JsonObject
         {
             ["language"] = Language, ["width"] = Width, ["height"] = Height, ["divider"] = Divider,
-            ["crf"] = Crf, ["audio"] = Audio, ["enabled"] = EnableGenerated, ["grid"] = Grid, ["light"] = Light
+            ["crf"] = Crf, ["audio"] = Audio, ["enabled"] = EnableGenerated, ["grid"] = Grid, ["light"] = Light,
+            ["outputDevice"] = OutputDevice, ["inputDevice"] = InputDevice
         };
         Directory.CreateDirectory(Path.GetDirectoryName(file)!);
         string temp = file + "." + Guid.NewGuid().ToString("N");

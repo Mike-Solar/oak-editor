@@ -61,7 +61,12 @@ internal sealed class App : Avalonia.Application
         finally
         {
             bool clientsStopped = false;
-            try { clientsStopped = workspace?.StopClients() ?? true; }
+            try
+            {
+                // The desktop loop has stopped. Never tear down native state
+                // while a device call on the audio owner is still in progress.
+                clientsStopped = workspace == null || workspace.StopClients() && workspace.AudioDrained();
+            }
             finally
             {
                 workspace = null;
@@ -276,6 +281,12 @@ internal sealed partial class Workspace : Window
 
     // Also called if the desktop loop unwinds before Closed is delivered.
     private readonly ClientShutdown shutdown = new();
+
+    internal bool AudioDrained()
+    {
+        try { return transport.Drained.Wait(TimeSpan.FromSeconds(5)); }
+        catch (AggregateException error) { Console.Error.WriteLine(error.Message); return false; }
+    }
 
     internal bool StopClients()
     {

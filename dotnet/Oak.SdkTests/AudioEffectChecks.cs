@@ -48,6 +48,19 @@ internal static class AudioEffectChecks
         var clip = track.Blocks[0].Id;
         AudioChain Read() => editor.AudioEffects(seq, clip);
         float Peak() => editor.MixAsync(seq, 0, 4800).GetAwaiter().GetResult().Max();
+        void Reject(Action edit)
+        {
+            long position = EditHistory.Position;
+            try { edit(); throw new Exception("Invalid audio automation accepted"); }
+            catch (ArgumentException) { }
+            if (EditHistory.Position != position) throw new Exception("Rejected automation created undo history");
+        }
+        Reject(() => editor.ClipGainKey(Read(), new(0, 1), null));
+        Reject(() => editor.ClipGainKey(Read(), new(0, 1), 1, (CurveMode)99));
+        Reject(() => editor.AudioKey(Read(), -1, new(0, 1), 1));
+        Reject(() => editor.SetClipGain(Read(), -1));
+        Reject(() => editor.SetClipPan(Read(), double.PositiveInfinity));
+        Reject(() => editor.SetClipPan(Read(), 1.01));
         float dry = Peak();
         if (!float.IsFinite(dry) || dry < .01f) throw new Exception("Missing dry signal");
         void Expect(double fraction)

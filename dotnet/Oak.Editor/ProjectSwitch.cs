@@ -63,6 +63,19 @@ internal sealed partial class Workspace
                 return;
             }
             pending = path == null ? null : EditorSession.RestoreOve(File.ReadAllBytes(path));
+            picking = true;
+            menu.IsEnabled = shellBody.IsEnabled = false;
+            try
+            {
+                transport.Dispose();
+                await transport.Drained.WaitAsync(TimeSpan.FromSeconds(5));
+            }
+            finally
+            {
+                picking = false;
+                menu.IsEnabled = shellBody.IsEnabled = true;
+            }
+            if (windowClosed) return;
             document.Flush();
             next = new Workspace { Width = Width, Height = Height, Position = Position,
                 WindowState = WindowState, ExtensionManifest = ExtensionManifest, AllowEdits = AllowEdits };
