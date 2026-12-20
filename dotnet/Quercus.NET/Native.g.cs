@@ -794,6 +794,12 @@ internal static unsafe partial class Native
     internal static partial int storage_library_import(byte* uri, nuint uri_len, byte* file_uri, nuint file_uri_len, byte* new_uuid_buf, nuint new_uuid_buf_len);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_storage_library_duplicate")]
     internal static partial int storage_library_duplicate(byte* uri, nuint uri_len, byte* uuid, nuint uuid_len, byte* new_uuid_buf, nuint new_uuid_buf_len);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_storage_library_rename_if_named")]
+    internal static partial int storage_library_rename_if_named(byte* uri, nuint uri_len, byte* uuid, nuint uuid_len, byte* expected, nuint expected_len, byte* new_name, nuint new_name_len);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_storage_library_delete_if_named")]
+    internal static partial int storage_library_delete_if_named(byte* uri, nuint uri_len, byte* uuid, nuint uuid_len, byte* expected, nuint expected_len);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_storage_library_export")]
+    internal static partial int storage_library_export(byte* uri, nuint uri_len, byte* uuid, nuint uuid_len, byte* file_uri, nuint file_uri_len);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_project_release")]
     internal static partial void project_release(nint project);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_project_node_count")]

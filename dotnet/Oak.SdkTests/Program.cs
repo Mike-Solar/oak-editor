@@ -283,6 +283,15 @@ unsafe
         var absent = path + ".missing";
         Expect<InvalidDataException>(() => EditorSession.CreateLibraryEntry(absent, "New"));
         if (File.Exists(absent)) throw new Exception("Library write created missing database");
+        Expect<ArgumentException>(() => EditorSession.RenameLibraryEntry(path, new(key, "测试 🎬"), " "));
+        Expect<ArgumentException>(() => EditorSession.RenameLibraryEntry(path, new(key, "测试 🎬"), "a\0b"));
+        Expect<ArgumentException>(() => EditorSession.DeleteLibraryEntry(path, new("wrong", "")));
+        Expect<IOException>(() => EditorSession.DeleteLibraryEntry(path, new(Guid.NewGuid().ToString(), "")));
+        Expect<InvalidDataException>(() => EditorSession.RenameLibraryEntry(absent, new(key, ""), "missing"));
+        Expect<IOException>(() => EditorSession.ExportLibraryEntry(path, key, "bad.mp4"));
+        Expect<IOException>(() => EditorSession.DeleteLibraryEntry(path, new(key, "测试 🎬"), () => throw new IOException()));
+        Expect<IOException>(() => EditorSession.RenameLibraryEntry(path, new(key, "stale"), "Wrong"));
+        Expect<IOException>(() => EditorSession.DeleteLibraryEntry(path, new(key, "stale")));
         var createdId = EditorSession.CreateLibraryEntry(path, "新建");
         var duplicateId = EditorSession.DuplicateLibraryEntry(path, key);
         using var unsaved = EditorSession.Create();

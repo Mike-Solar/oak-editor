@@ -20,6 +20,8 @@ internal sealed partial class Workspace
             void Verify() => LibraryTarget.VerifyExpected(path, expected);
             string id = action switch
             {
+                "rename" => EditorSession.RenameLibraryEntry(path, new(value, input.ReadString()), input.ReadString(), Verify),
+                "delete" => EditorSession.DeleteLibraryEntry(path, new(value, input.ReadString()), Verify),
                 "new" => EditorSession.CreateLibraryEntry(path, value, Verify),
                 "duplicate" => EditorSession.DuplicateLibraryEntry(path, value, Verify),
                 "import" => EditorSession.ImportLibraryEntry(path, value, Verify),
@@ -32,7 +34,7 @@ internal sealed partial class Workspace
         catch (Exception error) { Console.Error.WriteLine(error.Message); return 1; }
     }
 
-    private static async Task<string> AddRow(LibraryTarget target, string action, string value, byte[]? snapshot)
+    private static async Task<string> ApplyRow(LibraryTarget target, string action, string value, byte[]? snapshot, string? name, string? expected)
     {
         target.Verify();
         var start = EditorProcess();
@@ -51,6 +53,8 @@ internal sealed partial class Workspace
             var identity = target.Identity;
             writer.Write(identity.Volume);
             writer.Write(identity.File);
+            if (action is "rename" or "delete") writer.Write(expected ?? throw new InvalidDataException());
+            if (action == "rename") writer.Write(name ?? throw new InvalidDataException());
             if (snapshot != null) writer.Write(snapshot.Length);
             await stream.WriteAsync(header.ToArray());
             if (snapshot != null) await stream.WriteAsync(snapshot);
@@ -70,8 +74,8 @@ internal sealed partial class Workspace
         var import = ActionButton(Local("导入 OVE 副本", "Import OVE copy"), () => opening = ImportLibrary(path));
         return new StackPanel { Spacing = 6, Children = {
             new TextBlock { Text = path, TextWrapping = Avalonia.Media.TextWrapping.Wrap },
-            new TextBlock { Text = Local("新建、导入与复制会写入此数据库，可能升级其格式。打开项目仍使用独立副本。",
-                "Creating, importing or duplicating writes to this database and may upgrade its format. Projects open as independent copies."),
+            new TextBlock { Text = Local("新建、导入、复制、重命名和删除会写入此数据库，可能升级其格式。打开项目仍使用独立副本。",
+                "Creating, importing, duplicating, renaming or deleting writes to this database and may upgrade its format. Projects open as independent copies."),
                 TextWrapping = Avalonia.Media.TextWrapping.Wrap },
             Row(create, import) } };
     }
@@ -92,7 +96,7 @@ internal sealed partial class Workspace
 
     // A write cannot be retried or cancelled once handed to Quercus. Report
     // an already-committed UUID even when refreshing the SQLite snapshot fails.
-    private async Task WriteLibrary(string path, string action, string value, byte[]? snapshot = null)
+    private async Task WriteLibrary(string path, string action, string value, byte[]? snapshot = null, string? name = null, string? expected = null)
     {
         if (picking || windowClosed || targetLibrary is not { } target || path != target.Path) return;
         picking = true;
@@ -102,8 +106,19 @@ internal sealed partial class Workspace
         {
             status.Text = Local("正在写入项目库", "Writing to library");
             var backup = await target.BackupAsync(Path.Combine(OakPaths.Current.State, "library-backups"));
-            id = await AddRow(target, action, value, snapshot);
-            if (document == null) await LoadLibrary(path);
+            // Once a write starts its outcome may be unknown even on IPC
+            // failure. Never leave an obsolete snapshot open for more edits.
+            if (document == null) ReleaseLibrary();
+            try { id = await ApplyRow(target, action, value, snapshot, name, expected); }
+            finally
+            {
+                if (document == null)
+                {
+                    await LoadLibrary(path);
+                    if (library == null)
+                        throw new IOException(Local("刷新已取消，请重新打开项目库。", "Refresh cancelled. Reopen the library."));
+                }
+            }
             status.Text = $"{Labels.Saved}   {path}   {id}   ·   {backup}";
         }
         catch (Exception error)

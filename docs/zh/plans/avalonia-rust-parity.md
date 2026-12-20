@@ -4,6 +4,7 @@
 
 表中“已接入”表示存在可调用的编辑路径。它仍需工程对照、平台测试和异常路径验收。覆盖率衡量代码执行情况，不能换算成功能完成率。
 
+项目库条件重命名和删除需要 Quercus 迁移分支 `8e45b29` 或后续版本。
 录音需要 Quercus 迁移分支的 `8cf1b47` 或后续版本。`Oak.SdkTests/audio-test.sh` 在独立 PipeWire 服务中检查合成信号、插入区间及撤销重做。
 
 生成器放置需要 Quercus 迁移分支的 `1e607134` 或包含该修复的后续版本。旧库虽有操作码 17，但无法将节点创建加入片段的撤销组。使用 `Oak.SdkTests --graph <含音视频的测试素材>` 验证四类视频生成器及测试音的撤销、重做、修剪、重开、视频像素和测试音混音结果。
@@ -12,7 +13,7 @@
 
 | Rust 动作 | Avalonia 入口与限制 |
 | --- | --- |
-| NewProject、OpenProject、OpenFromLibrary、ProjectManager、NewSequence、NewFolder | 文件菜单和启动页。项目使用独立进程，库以 SQLite 快照打开。支持在已打开的 SQLite 库中新建、复制、导入 OVE 和将当前编辑另存为新项目。原项目自动回写、项目锁和多用户协作尚未对等。 |
+| NewProject、OpenProject、OpenFromLibrary、ProjectManager、NewSequence、NewFolder | 文件菜单和启动页。项目使用独立进程，库以 SQLite 快照打开。支持在已打开的 SQLite 库中新建、复制、导入 OVE 和将当前编辑另存为新项目。项目库右键可导出当前快照到新 OVE 文件、重命名库内名称或确认删除。重命名和删除前备份数据库，在数据库语句内同时检查 UUID 和原名称。原项目自动回写、项目锁和多用户协作尚未对等。 |
 | SaveProject、SaveProjectAs、ClearOpenRecent、CloseProject、Exit、Revert | 可保存新副本、继续保存该副本、清空最近项目、关闭窗口。F12 还原已打开的 OVE 或最近保存的副本。关闭项目后在同一进程重建工作区，返回管理器；退出则关闭进程。 |
 | Import、ImportSubtitles、ExportSubtitles、Export、ProjectProperties | 可导入素材和字幕、导出视频、音频、字幕、OTIO 和 FCPXML。时间线交换仅覆盖基础剪辑。 |
 | CaptionTracks、ConvertText、SubtitleProperties | 有字幕面板和轨道样式。可将选中的无特效静态文字批量转到新建或已有字幕轨，原片段停用，可撤销。字幕导入支持选择已有轨或新建轨、按播放头偏移、预览目标轨和重叠分轨。 |

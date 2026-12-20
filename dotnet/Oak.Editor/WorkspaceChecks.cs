@@ -2405,12 +2405,52 @@ internal sealed partial class Workspace
                 if (library?.Projects.Count != 5 || !library.Projects.Any(p => p.Name == "Snapshot"))
                     throw new Exception($"Copy failed {status.Text}");
             }
+            string rowId = library.Projects.Single(p => p.Name == "Snapshot").Uuid;
+            void RowMenu(int action)
+            {
+                int i = library!.Projects.ToList().FindIndex(p => p.Uuid == rowId);
+                var button = (Button)projects.Children[i + 1];
+                ((MenuItem)button.ContextMenu!.Items[action]!).RaiseEvent(
+                    new Avalonia.Interactivity.RoutedEventArgs(MenuItem.ClickEvent));
+            }
+            void ConfirmButton(bool primary)
+            {
+                var modal = OwnedWindows.Single();
+                modal.UpdateLayout();
+                modal.GetVisualDescendants().OfType<Button>().Single(b => b.IsDefault == primary)
+                    .RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+            }
+            RowMenu(1);
+            OwnedWindows.Single().UpdateLayout();
+            OwnedWindows.Single().GetVisualDescendants().OfType<TextBox>().Single().Text = "测试改名 🎞";
+            ConfirmButton(true);
+            await opening!;
+            if (library!.Projects.Single(p => p.Uuid == rowId).Name != "测试改名 🎞")
+                throw new Exception("Library rename " + status.Text);
+            string exported = Path.Combine(config, "导出.ove");
+            chooseFile = _ => Task.FromResult<string?>(exported);
+            RowMenu(2);
+            await opening!;
+            using (var check = EditorSession.RestoreOve(File.ReadAllBytes(exported)))
+                if (check.VideoSequences().Single().Name != "Import") throw new Exception("Library export");
+            RowMenu(2);
+            await opening!;
+            if (status.Text != "Choose a new .ove file") throw new Exception("Export replaced existing file");
+            chooseFile = ChooseFile;
+            RowMenu(3);
+            ConfirmButton(true);
+            if (!library.Projects.Any(p => p.Uuid == rowId)) throw new Exception("Default must cancel deletion");
+            RowMenu(3);
+            ConfirmButton(false);
+            await opening!;
+            if (library!.Projects.Count != 4 || library.Projects.Any(p => p.Uuid == rowId) ||
+                !library.Projects.Contains(stored)) throw new Exception("Delete wrong row " + status.Text);
             var backups = Directory.GetFiles(Path.Combine(OakPaths.Current.State, "library-backups"), "*.db");
-            if (backups.Length < 4) throw new Exception("Missing backups");
+            if (backups.Length < 6) throw new Exception("Missing backups");
             File.Move(destination, destination + ".old");
             File.Copy(path, destination);
             await WriteLibrary(destination, "new", "Wrong target");
-            if (library?.Projects.Count != 5 || status.Text?.Contains("replaced") != true)
+            if (library?.Projects.Count != 4 || status.Text?.Contains("replaced") != true)
                 throw new Exception($"Replacement not detected {status.Text}");
             Console.WriteLine("LIBRARY_COMMANDS_OK");
             ReleaseLibrary();

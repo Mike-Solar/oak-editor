@@ -721,9 +721,7 @@ internal sealed partial class Workspace : Window
                 var entry = result.Projects[i];
                 var button = ActionButton($"{entry.Name}    {entry.Uuid}", () => opening = OpenEntry(result, index));
 
-                button.ContextMenu = new ContextMenu { Items = {
-                    Item(Local("在此库中复制项目", "Duplicate in this library"), () =>
-                        opening = WriteLibrary(target.Path, "duplicate", entry.Uuid)) } };
+                button.ContextMenu = LibraryMenu(result, target, index);
                 projects.Children.Add(button);
             }
             status.Text = result.Projects.Count == 0 ? Labels.Empty : Labels.WorkingCopy;

@@ -45,6 +45,12 @@ public sealed partial class LibrarySnapshot : IDisposable
         return source.CaptureOve();
     }
 
+    public void ExportProject(int index, string path)
+    {
+        ObjectDisposedException.ThrowIf(disposed, this);
+        EditorSession.ExportLibraryEntry(copy, Projects[index].Uuid, path);
+    }
+
     public void Dispose()
     {
         if (disposed) return;
