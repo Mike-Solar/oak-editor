@@ -8,17 +8,22 @@ internal sealed partial class Workspace
     private readonly StackPanel exportRows = new() { Spacing = 3 };
     private readonly ScrollViewer exportPanel = new() { MaxHeight = 150, IsVisible = false };
 
+    private static bool IsExport(Operation op) =>
+        op is Operation.Video or Operation.CleanVideo or Operation.ProRes or Operation.Wave;
+
+    private static (ExportPreset Preset, bool Captions, string Title) Profile(Operation op) => op switch
+    {
+        Operation.Video => (ExportPreset.H264, true, Labels.VideoExport),
+        Operation.CleanVideo => (ExportPreset.H264, false, Labels.CleanExport),
+        Operation.ProRes => (ExportPreset.ProRes, true, Labels.ProResExport),
+        Operation.Wave => (ExportPreset.Wave, false, Labels.WaveExport),
+        _ => throw new ArgumentOutOfRangeException(nameof(op))
+    };
+
     private async Task<string?> ChooseExport(Operation operation)
     {
-        bool video = operation != Operation.Wave;
-        string ext = video ? "mp4" : "wav";
-        string title = operation switch
-        {
-            Operation.Video => Labels.VideoExport,
-            Operation.CleanVideo => Labels.CleanExport,
-            Operation.Wave => Labels.WaveExport,
-            _ => throw new ArgumentOutOfRangeException(nameof(operation))
-        };
+        var (preset, _, title) = Profile(operation);
+        string ext = EditorSession.ExportExtension(preset)[1..];
         using var file = await StorageProvider.SaveFilePickerAsync(new()
         {
             Title = title, DefaultExtension = ext,
@@ -47,8 +52,8 @@ internal sealed partial class Workspace
                 if (!windowClosed && exports.ContainsKey(row) && !cancel.IsCancellationRequested)
                     row.Content = $"{Labels.CancelExport} · {name} · {value:P0}";
             });
-            var preset = operation == Operation.Wave ? ExportPreset.Wave : ExportPreset.H264;
-            var work = document.ExportAsync(sequence, path, preset, progress, cancel.Token, burnCaptions: operation == Operation.Video);
+            var (preset, captions, _) = Profile(operation);
+            var work = document.ExportAsync(sequence, path, preset, progress, cancel.Token, burnCaptions: captions);
             exports.Add(row, cancel);
             exportRows.Children.Add(row);
             exportPanel.IsVisible = true;

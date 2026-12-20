@@ -4,6 +4,7 @@ using System.Runtime.InteropServices;
 
 if (args is ["--rust-parity", var parityFolder]) { RustParity.Run(parityFolder); return; }
 if (args is ["--exchange", var sourceFile, var exchangeFile]) { ExchangeChecks.Run(sourceFile, exchangeFile); return; }
+if (args is ["--prores-ramp", var rampSource, var rampFile]) { ExportChecks.Ramp(rampSource, rampFile); return; }
 if (args is ["--export", var exportSource, var destination, .. var remaining] && remaining.Length <= 1) { ExportChecks.Run(exportSource, destination, remaining.SingleOrDefault()); return; }
 if (args is ["--shadertoy", var shaderWorker]) { OpenFxChecks.Shadertoy(shaderWorker); return; }
 if (args is ["--ofx", var worker]) { OpenFxChecks.Run(worker); return; }

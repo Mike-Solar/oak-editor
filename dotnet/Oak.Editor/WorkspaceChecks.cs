@@ -1559,6 +1559,7 @@ internal sealed partial class Workspace
             string video = Path.Combine(folder.FullName, "测试.mp4");
             string audio = Path.Combine(folder.FullName, "测试.wav");
             string clean = Path.Combine(folder.FullName, "无字幕.mp4");
+            string master = Path.Combine(folder.FullName, "母版.mov");
             ulong id = selected!.Value.Id;
             var empty = document.ReadCaptions(id);
             Change(() => document.ReplaceCaptions(id, empty, empty.AddTrack("Titles", "en").Insert(0, 0, 15, "Oak export")));
@@ -1568,6 +1569,7 @@ internal sealed partial class Workspace
             {
                 Operation.Video => video,
                 Operation.CleanVideo => clean,
+                Operation.ProRes => master,
                 Operation.Wave => audio,
                 _ => throw new Exception("Unexpected export")
             });
@@ -1610,6 +1612,10 @@ internal sealed partial class Workspace
                 });
                 return white;
             }
+            file.Items.OfType<MenuItem>().Single(item => Equals(item.Header, Labels.ProResExport))
+                .RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(MenuItem.ClickEvent));
+            await Wait();
+            if (WhitePixels(master) < 60) throw new Exception("Missing MOV captions");
             var after = document.ReadCaptions(id).Tracks.Single();
             if (WhitePixels(video) < 60 || WhitePixels(clean) != 0 || position != EditHistory.Position ||
                 original.Id != after.Id || original.Visible != after.Visible || !original.Cues.SequenceEqual(after.Cues))
@@ -1619,7 +1625,7 @@ internal sealed partial class Workspace
             if (new FileInfo(audio).Length == 0 || !status.Text!.Contains(audio)) throw new Exception("Audio export");
             Pick(Operation.Wave);
             await Wait();
-            if (status.Text!.Contains(Labels.Exported) || folder.EnumerateFileSystemInfos().Count() != 3)
+            if (status.Text!.Contains(Labels.Exported) || folder.EnumerateFileSystemInfos().Count() != 4)
                 throw new Exception("Overwrote or leaked files");
             Console.WriteLine("EXPORT_UI_OK");
         }

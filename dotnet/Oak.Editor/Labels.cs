@@ -30,6 +30,7 @@ internal static class Labels
     public static string ExchangeBusy => Chinese ? "正在交换时间线，按 Esc 取消" : "Transferring timelines · Esc to cancel";
     public static string VideoExport => Chinese ? "导出 MP4（H.264、AAC，烧录可见字幕）" : "Export MP4 (H.264, AAC, burn visible captions)";
     public static string CleanExport => Chinese ? "导出 MP4（H.264、AAC，不烧录字幕轨）" : "Export MP4 (H.264, AAC, omit caption tracks)";
+    public static string ProResExport => Chinese ? "导出 MOV（ProRes 4:2:2、PCM，烧录可见字幕）" : "Export MOV (ProRes 4:2:2, PCM, burn visible captions)";
     public static string WaveExport => Chinese ? "导出 WAV（48 kHz 立体声）" : "Export WAV (48 kHz stereo)";
     public static string CancelExport => Chinese ? "取消导出" : "Cancel export";
     public static string Exported => Chinese ? "已导出" : "Exported";

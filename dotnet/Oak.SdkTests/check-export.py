@@ -35,6 +35,18 @@ if sys.argv[2:] == ["--exchange"]:
     sys.exit(0)
 
 
+# Read native luma values before RGB conversion. Sample one point per
+# constant block so compression artifacts at edges do not inflate the count.
+ramp = array.array("H", decode(str(base) + "-ramp.mov", "-an", "-frames:v", "1",
+                              "-pix_fmt", "yuv422p10le", "-f", "rawvideo"))
+if sys.byteorder == "big":
+    ramp.byteswap()
+levels = ramp[4096 * 16 + 4:4096 * 17:8]
+print("ProRes luma", len(set(levels)), min(levels), max(levels))
+assert len(levels) == 512 and len(set(levels)) > 300
+assert all(a <= b + 2 for a, b in zip(levels, levels[1:]))
+assert levels[-1] - levels[0] > 700
+
 streams = probe(video)
 assert streams["video"]["codec_name"] == "h264"
 assert streams["audio"]["codec_name"] == "aac"
@@ -44,13 +56,22 @@ assert streams["video"]["avg_frame_rate"] == "30/1"
 for track in (streams["audio"], probe(audio)["audio"]):
     assert track["sample_rate"] == "48000" and track["channels"] == 2
 frame = 640 * 360 * 3
-data = decode(video, "-pix_fmt", "rgb24", "-f", "rawvideo")
-assert len(data) == 30 * frame
-for i in range(30):
-    rgb = data[i * frame:(i + 1) * frame]
-    assert rgb[0] > 190 and rgb[1] < 40 and rgb[2] < 40
-    white = sum(g > 180 for g in rgb[1::3])
-    assert (white > 60 if i < 15 or 20 <= i < 25 else white == 0), (i, white)
+master = str(base) + ".mov"
+mov = probe(master)
+assert mov["video"]["codec_name"] == "prores"
+assert mov["video"]["pix_fmt"] == "yuv422p10le"
+assert mov["video"]["avg_frame_rate"] == "30/1"
+assert (mov["video"]["width"], mov["video"]["height"]) == (640, 360)
+assert mov["audio"]["codec_name"] == "pcm_s16le"
+assert mov["audio"]["sample_rate"] == "48000" and mov["audio"]["channels"] == 2
+for file in (video, master):
+    data = decode(file, "-pix_fmt", "rgb24", "-f", "rawvideo")
+    assert len(data) == 30 * frame
+    for i in range(30):
+        rgb = data[i * frame:(i + 1) * frame]
+        assert rgb[0] > 190 and rgb[1] < 40 and rgb[2] < 40
+        white = sum(g > 180 for g in rgb[1::3])
+        assert (white > 60 if i < 15 or 20 <= i < 25 else white == 0), (i, white)
 
 clean = decode(str(base) + "-clean.mp4", "-pix_fmt", "rgb24", "-f", "rawvideo")
 assert len(clean) == 30 * frame
@@ -68,7 +89,7 @@ for i in range(30):
     r, g, b = original[i * frame:i * frame + 3]
     assert r > 190 and max(g, b) < 40, ("proxy leaked into export", i, r, g, b)
 
-for file in (video, audio, proxy_video, str(base) + "-proxy.wav"):
+for file in (master, video, audio, proxy_video, str(base) + "-proxy.wav"):
     samples = array.array("f", decode(file, "-vn", "-ac", "1", "-ar", "48000", "-f", "f32le"))
     if sys.byteorder == "big":
         samples.byteswap()

@@ -11,6 +11,20 @@ internal static class ExportChecks
         }
     }
 
+    internal static void Ramp(string source, string destination)
+    {
+        try
+        {
+            using var session = EditorSession.Create();
+            var sequence = session.CreateSequence("Ramp", 4096, 32, new(30, 1));
+            session.Import(Path.GetFullPath(source));
+            session.SelectSequence(sequence);
+            session.PlaceLinked(session.MediaItems().Single().Id, 0, 2);
+            session.ExportAsync(sequence, destination, ExportPreset.ProRes, true).GetAwaiter().GetResult();
+        }
+        finally { if (!EngineLifetime.Shutdown()) throw new Exception("Shutdown after ramp"); }
+    }
+
     internal static void Run(string source, string destination, string? proxyFixture)
     {
         try
@@ -46,6 +60,8 @@ internal static class ExportChecks
             var captions = original.AddTrack("Titles", "en").Insert(0, 0, 15, "Oak export");
             session.ReplaceCaptions(sequence, original, captions);
             session.ExportAsync(sequence, destination + "-clean.mp4", ExportPreset.H264, false).GetAwaiter().GetResult();
+            Expect<ArgumentException>(() => session.ExportAsync(sequence, video, ExportPreset.ProRes, true));
+            session.ExportAsync(sequence, destination + ".mov", ExportPreset.ProRes, true).GetAwaiter().GetResult();
             var work = session.ExportAsync(sequence, video, ExportPreset.H264, true);
             session.ReplaceCaptions(sequence, captions, original);
             work.GetAwaiter().GetResult();

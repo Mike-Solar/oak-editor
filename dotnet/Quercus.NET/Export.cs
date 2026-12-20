@@ -1,9 +1,17 @@
 namespace Quercus;
 
-public enum ExportPreset { H264, Wave }
+public enum ExportPreset { H264, Wave, ProRes }
 
 public sealed unsafe partial class EditorSession
 {
+    public static string ExportExtension(ExportPreset preset) => preset switch
+    {
+        ExportPreset.H264 => ".mp4",
+        ExportPreset.Wave => ".wav",
+        ExportPreset.ProRes => ".mov",
+        _ => throw new ArgumentOutOfRangeException(nameof(preset))
+    };
+
     private readonly ExportQueue exports = new();
 
     public Task ExportAsync(ulong id, string destination, ExportPreset preset, bool captions,
@@ -12,25 +20,28 @@ public sealed unsafe partial class EditorSession
         CheckAccess();
         cancel.ThrowIfCancellationRequested();
         string path = Path.GetFullPath(destination);
-        bool video = preset == ExportPreset.H264;
-        if (!Enum.IsDefined(preset) || !Path.GetExtension(path).Equals(video ? ".mp4" : ".wav", StringComparison.OrdinalIgnoreCase))
+        bool video = preset != ExportPreset.Wave;
+        bool proRes = preset == ExportPreset.ProRes;
+        if (!Path.GetExtension(path).Equals(ExportExtension(preset), StringComparison.OrdinalIgnoreCase))
             throw new ArgumentException("Invalid export extension");
         if (File.Exists(path) || Directory.Exists(path)) throw new IOException("Output already exists");
         var sequence = VideoSequences().Single(s => s.Id == id);
         var length = SequenceLength(id);
         if (length.Numerator <= 0 || length.Denominator <= 0) throw new InvalidOperationException("Empty sequence");
         if (video && ((sequence.Width | sequence.Height) & 1) != 0)
-            throw new InvalidOperationException("H.264 requires even dimensions");
+            throw new InvalidOperationException("Video export requires even dimensions");
         var options = new EncodingParams
         {
-            format = video ? 2 : 7, video_enabled = video ? (byte)1 : (byte)0,
-            video_codec = 1, video_width = sequence.Width, video_height = sequence.Height,
+            format = proRes ? 4 : video ? 2 : 7, video_enabled = video ? (byte)1 : (byte)0,
+            video_codec = proRes ? 6 : 1, video_width = sequence.Width, video_height = sequence.Height,
             video_time_base_num = checked((int)sequence.FrameRate.Denominator),
             video_time_base_den = checked((int)sequence.FrameRate.Numerator),
-            video_pixel_format = 0, audio_enabled = 1, audio_codec = video ? 12 : 13,
+            // U10 asks the GPU pack pass for a 16-bit container. Quercus
+            // chooses YUV422P10LE as the ProRes encoder input.
+            video_pixel_format = proRes ? 1 : 0, audio_enabled = 1, audio_codec = preset == ExportPreset.H264 ? 12 : 13,
             audio_sample_rate = 48000, audio_channel_layout = 3, audio_bit_rate = 192000,
             export_length_num = checked((int)length.Numerator), export_length_den = checked((int)length.Denominator),
-            video_rate_control = 1, video_quality = 18
+            video_rate_control = proRes ? 0 : 1, video_quality = proRes ? 0 : 18
         };
         byte[]? frozen = null;
         if (video)
@@ -76,12 +87,21 @@ public sealed unsafe partial class EditorSession
         }
     }
 
+    // The native codec stores the staged output path in a 1024-byte C string.
+    internal static byte[] ExportPath(string file)
+    {
+        if (file.Length == 0 || file.Contains('\0')) throw new ArgumentException("Invalid export path", nameof(file));
+        byte[] path = Utf8.GetBytes(file);
+        if (path.Length >= 1024) throw new PathTooLongException("The export staging path exceeds 1023 UTF-8 bytes");
+        return path;
+    }
+
     private static void Encode(ProjectHandle project, ulong id, string file, EncodingParams options,
         byte[]? captions, IProgress<double>? progress, CancellationToken cancel)
     {
+        var path = ExportPath(file);
         if (Native.render_manager_is_initialized() == 0 && Native.render_manager_init(1) == 0)
             throw new InvalidOperationException("Cannot start renderer");
-        var path = Utf8.GetBytes(file);
         ulong task;
         fixed (byte* p = path, c = captions)
             task = captions == null ? Native.task_export(project, id, p, (nuint)path.Length, &options)
