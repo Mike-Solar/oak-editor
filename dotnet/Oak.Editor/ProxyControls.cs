@@ -62,7 +62,7 @@ internal sealed partial class Workspace
         {
             string root = Environment.GetEnvironmentVariable("XDG_CACHE_HOME") ?? "";
             if (!Path.IsPathFullyQualified(root)) root = Path.Combine(DataDirectory(), "cache");
-            var job = document.GenerateProxyAsync(id, Path.Combine(root, "oak-nativeaot"), cancel.Token);
+            var job = document.GenerateProxyAsync(id, document.CacheDirectory(root), cancel.Token);
             UpdateProxyButtons();
             await job;
             if (!windowClosed) status.Text = Labels.ProxyReady;

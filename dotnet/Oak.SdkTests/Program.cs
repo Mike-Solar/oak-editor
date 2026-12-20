@@ -394,6 +394,31 @@ try
         if (!doc.Media.Contains(Path.GetFullPath(fixture)) || !doc.Flush() || doc.Flush())
             throw new Exception("Document checkpoint");
         Expect<InvalidOperationException>(doc.Save);
+        var initialSettings = doc.Settings;
+        var invalidConfig = Path.Combine(root, "invalid.ocio");
+        File.WriteAllText(invalidConfig, "invalid config");
+        Expect<InvalidDataException>(() => doc.ApplySettings(initialSettings with { Config = invalidConfig }));
+        if (doc.Settings != initialSettings) throw new Exception("Invalid OCIO changed project metadata");
+        var delivery = new ProjectSettings("srgb_legacy", "bt2020", "pq", "", 2, root);
+        doc.ApplySettings(delivery);
+        if (doc.Settings != delivery || doc.CacheDirectory("unused") != Path.Combine(root, "oak-nativeaot"))
+            throw new Exception($"Unexpected color or cache settings {doc.Settings}");
+        string settingsFile = Path.Combine(root, "项目属性.ove");
+        doc.SaveCopy(settingsFile);
+        using (var check = EditorSession.RestoreOve(File.ReadAllBytes(settingsFile)))
+            if (check.ReadSettings() != delivery) throw new Exception($"Settings not restored {check.ReadSettings()}");
+        string legacy = File.ReadAllText(settingsFile).Replace("srgb_legacy", "legacy")
+            .Replace("bt2020", "p3").Replace(">pq<", ">st2084<");
+        using (var check = EditorSession.RestoreOve(System.Text.Encoding.UTF8.GetBytes(legacy)))
+            if (check.ReadSettings() != (delivery with { Gamut = "displayp3" }))
+                throw new Exception($"Legacy settings {check.ReadSettings()}");
+        doc.ApplySettings(delivery with { CacheMode = 1, CachePath = "" });
+        if (doc.CacheDirectory("unused") != Path.Combine(root, "oak-nativeaot"))
+            throw new Exception("Project relative cache");
+        doc.ApplySettings(initialSettings);
+        if (doc.CacheDirectory("fallback") != Path.Combine("fallback", "oak-nativeaot"))
+            throw new Exception("Default cache");
+        Console.WriteLine("PROJECT_SETTINGS_OK");
         string firstCopy = Path.Combine(root, "独立副本.ove");
         doc.SaveCopy(firstCopy);
         var old = File.ReadAllBytes(firstCopy);

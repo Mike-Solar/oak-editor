@@ -26,6 +26,7 @@ internal sealed class ThumbnailLayer(ProjectDocument document, ScrollViewer scro
     }
     private CancellationTokenSource? active;
     private bool stopped;
+    internal int Generated { get; private set; }
     internal int Drawn { get; private set; }
 
     internal void Reset()
@@ -86,6 +87,7 @@ internal sealed class ThumbnailLayer(ProjectDocument document, ScrollViewer scro
                     token.ThrowIfCancellationRequested();
                     if (current != version) continue;
                     cache[source] = (version.Value, Create(frame));
+                    Generated++;
                     InvalidateVisual();
                 }
                 catch (InvalidDataException) when (!token.IsCancellationRequested)
@@ -121,7 +123,13 @@ internal sealed class ThumbnailLayer(ProjectDocument document, ScrollViewer scro
     internal void Stop()
     {
         stopped = true;
+        ClearImages();
+    }
+
+    internal void ClearImages()
+    {
         active?.Cancel();
+        Drawn = 0;
         foreach (var item in cache.Values) item.Image.Dispose();
         cache.Clear();
     }

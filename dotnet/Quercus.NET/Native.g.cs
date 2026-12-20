@@ -827,6 +827,18 @@ internal static unsafe partial class Native
     internal static partial Rational sequence_length(ProjectHandle project, ulong id);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_project_setting")]
     internal static partial int project_setting(ProjectHandle project, byte* key, nuint key_len, byte* buf, nuint buf_len);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_project_set_setting")]
+    internal static partial byte project_set_setting(ProjectHandle project, byte* key, nuint key_len, byte* value, nuint value_len);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_project_cache_location")]
+    internal static partial int project_cache_location(ProjectHandle project, int* setting, byte* path, nuint path_len);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_project_set_cache_location")]
+    internal static partial byte project_set_cache_location(ProjectHandle project, int setting, byte* path, nuint path_len);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_project_set_working_color_space")]
+    internal static partial byte project_set_working_color_space(ProjectHandle project, byte* setting, nuint setting_len);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_project_set_output_color_spec")]
+    internal static partial byte project_set_output_color_spec(ProjectHandle project, byte* gamut, nuint gamut_len, byte* transfer, nuint transfer_len);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_core_color_set_up_default_config_from")]
+    internal static partial byte core_color_set_up_default_config_from(byte* path, nuint path_len);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_render_frame_f32")]
     internal static partial int render_frame_f32(ProjectHandle project, ulong viewer, Rational time, int width, int height, float* dst, nuint dst_capacity);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_render_preview_f32")]

@@ -362,6 +362,32 @@ internal sealed partial class Workspace
             if (!propertiesDialog.GetVisualDescendants().OfType<SelectableTextBlock>().Any(t => t.Text == path))
                 throw new Exception("No project path");
             propertiesDialog.Close();
+            timeline.Zoom(8, 0);
+            for (int i = 0; i < 120 && timeline.Thumbnails.Drawn == 0; i++) await Task.Delay(25);
+            if (timeline.Thumbnails.Drawn == 0) throw new Exception("No thumbnail before color change");
+            EditProjectSettings();
+            var settingsDialog = OwnedWindows.Single(w => w.Title == Local("项目属性", "Project properties"));
+            settingsDialog.UpdateLayout();
+            var boxes = settingsDialog.GetVisualDescendants().OfType<ComboBox>().ToArray();
+            if (boxes.Length != 4) throw new Exception("Project settings controls");
+            var before = document.Settings;
+            boxes[1].SelectedIndex = 1;
+            boxes[3].SelectedIndex = 2;
+            var confirm = settingsDialog.GetVisualDescendants().OfType<Button>().Single(b => b.IsDefault);
+            void Confirm() => confirm.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+            Confirm();
+            if (!settingsDialog.IsVisible || document.Settings != before) throw new Exception("Invalid cache accepted");
+            boxes[3].SelectedIndex = 0;
+            while (document.PreviewPending) await Task.Delay(20);
+            int generated = timeline.Thumbnails.Generated;
+            Confirm();
+            if (settingsDialog.IsVisible || document.Settings.Gamut != "displayp3")
+                throw new Exception($"Cannot apply properties {document.Settings}");
+            for (int i = 0; i < 120 && timeline.Thumbnails.Generated == generated; i++) await Task.Delay(25);
+            if (timeline.Thumbnails.Generated == generated) throw new Exception("Stale thumbnail after project color change");
+            while (document.PreviewPending) await Task.Delay(20);
+            document.ApplySettings(before);
+            timeline.Zoom(.125, 0);
             using var copy = EditorSession.RestoreOve(File.ReadAllBytes(path));
             using var restored = RecoveryJournal.Recover(recovery, document.Id);
             if (copy.VideoSequences().Single().Name != "Saved from keyboard" || !copy.FootagePaths().Contains(media) || copy.VideoSequences().Single().Width != 1280 || restored.VideoSequences().Single().Width != 1280)

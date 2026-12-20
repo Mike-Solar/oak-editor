@@ -272,6 +272,7 @@ internal sealed partial class Workspace
         MenuItem Find(string header) => menu.Items.OfType<MenuItem>().Single(m => Equals(m.Header, header));
         void Add(MenuItem group, string zh, string en, Action action, string? shortcut = null) =>
             group.Items.Add(Item(Local(zh, en), action, shortcut));
+        file.Items.Insert(file.Items.Count - 2, Item(Local("项目属性", "Project properties"), EditProjectSettings));
         string folder = Local("新建文件夹", "New folder");
         file.Items.Insert(2, Item(folder, () => AskValue(folder, "", value => Change(() => document.NewFolder(value)))));
         edit.Items.Add(new Separator());
