@@ -65,6 +65,36 @@ internal sealed partial class Workspace
         return panel;
     }
 
+    private StackPanel SidechainControl(AudioChain chain, int index)
+    {
+        var selectedTrack = chain.Effects[index].SidechainTrack;
+        var choices = new List<(ulong? Id, string Label)> { (null, Labels.Accumulator) };
+        foreach (var track in document.Tracks(chain.Sequence))
+            if (track.Media == TrackMedia.Audio && track.Id != chain.Track)
+                choices.Add((track.Id, $"A{track.Index + 1}"));
+        int current = choices.FindIndex(c => c.Id == selectedTrack);
+        if (current == -1)
+        {
+            current = choices.Count;
+            choices.Add((selectedTrack, Labels.MissingSidechain));
+        }
+        var picker = new ComboBox
+        {
+            ItemsSource = choices.Select(c => c.Label).ToArray(), SelectedIndex = current,
+            MaxWidth = 155, IsEnabled = !chain.Locked
+        };
+        AutomationProperties.SetName(picker, Labels.Sidechain);
+        ToolTip.SetTip(picker, Labels.Sidechain);
+        picker.SelectionChanged += (_, _) =>
+        {
+            int choice = picker.SelectedIndex;
+            if (choice < 0 || choice == current || audioChain != chain || chain.Locked) return;
+            Try(() => Change(() => document.SetSidechain(chain, index, choices[choice].Id)));
+            if (audioChain == chain) picker.SelectedIndex = current;
+        };
+        return Field(Labels.Sidechain, picker);
+    }
+
     private void DrawAudio(AudioChain chain)
     {
         effectStack.Children.Add(ClipMixPanel(chain));
@@ -99,6 +129,7 @@ internal sealed partial class Workspace
             }
             effectStack.Children.Add(new TextBlock { Text = title });
             effectStack.Children.Add(Actions());
+            if (effect.Type == AudioEffect.Ducking) effectStack.Children.Add(SidechainControl(chain, index));
             foreach (var control in AudioChain.Controls(effect.Type))
             {
                 var box = new TextBox { Width = 120, Text = effect.Values[control.Id].ToString("R", CultureInfo.InvariantCulture) };
@@ -133,6 +164,7 @@ internal sealed partial class Workspace
             var jump = ActionButton(title + "  ↗", () => JumpToParameters((ulong)index), Labels.EditParameters);
             jump.IsEnabled = effect.Values.Count > 0;
             var card = new StackPanel { Spacing = 4, Children = { jump, Actions() } };
+            if (effect.Type == AudioEffect.Ducking) card.Children.Add(SidechainControl(chain, index));
             strip.Children.Add(new Border
             {
                 Width = 175, Background = Brush.Parse("#30343A"), Padding = new Thickness(6),

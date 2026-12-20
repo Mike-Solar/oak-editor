@@ -736,6 +736,23 @@ internal sealed partial class Workspace
         {
             Click(button);
             if (audioChain!.Effects.Single().Type != (string)button.Tag!) throw new Exception("Audio type");
+            if (audioChain.Effects.Single().Type == AudioEffect.Ducking)
+            {
+                ComboBox Picker(Control panel) => panel.GetVisualDescendants().OfType<ComboBox>()
+                    .Single(c => AutomationProperties.GetName(c) == Labels.Sidechain);
+                UpdateLayout();
+                Picker(nodeCanvas).SelectedIndex = 1;
+                UpdateLayout();
+                var trigger = document.Tracks(seq.Id).Single(t => t.Media == audio && t.Index == 1);
+                if (Picker(effectStack).SelectedIndex != 1 || audioChain!.Effects.Single().SidechainTrack != trigger.Id)
+                    throw new Exception("Sidechain trigger");
+                Picker(effectStack).SelectedIndex = 0;
+                UpdateLayout();
+                if (Picker(nodeCanvas).SelectedIndex != 0 || audioChain!.Effects.Single().SidechainTrack != null)
+                    throw new Exception("Sidechain reset");
+                Click(undo);
+                Click(undo);
+            }
             Click(undo);
         }
         Inspect(null);

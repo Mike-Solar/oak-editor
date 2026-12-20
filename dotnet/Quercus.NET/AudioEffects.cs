@@ -10,7 +10,11 @@ public sealed record AudioControl(string Id, double Default, double Minimum, dou
 }
 
 public sealed record AudioEffect(string Type, bool Enabled, IReadOnlyDictionary<string, double> Values,
-    IReadOnlyList<EffectKey> Keys);
+    IReadOnlyList<EffectKey> Keys)
+{
+    public const string Ducking = "org.olivevideoeditor.Olive.ducking";
+    public ulong? SidechainTrack { get; init; }
+}
 
 public sealed class AudioChain
 {
@@ -19,6 +23,7 @@ public sealed class AudioChain
     public ulong Sequence { get; }
     public ulong Clip { get; }
     public bool Locked { get; }
+    public ulong Track { get; }
     public double Gain { get; }
     public double Pan { get; }
     public Rational FadeIn { get; }
@@ -29,13 +34,14 @@ public sealed class AudioChain
     public static AudioControl ClipPan { get; } = new("audio_pan", 0, -1, 1);
     public IReadOnlyList<AudioEffect> Effects { get; }
 
-    internal AudioChain(EditorSession owner, ulong sequence, ulong clip, bool locked, AudioEffect[] effects,
+    internal AudioChain(EditorSession owner, ulong sequence, ulong clip, TimelineTrack track, AudioEffect[] effects,
         QuercusClipAudioState state, IReadOnlyList<EffectKey>? gainKeys)
     {
         Owner = owner;
         Sequence = sequence;
         Clip = clip;
-        Locked = locked;
+        Locked = track.Locked;
+        Track = track.Id;
         Gain = state.gain;
         Pan = state.pan;
         FadeIn = new(state.fade_in_num, state.fade_in_den);
@@ -69,9 +75,10 @@ public sealed class AudioChain
         if (Owner != editor || Locked || Revision != EditHistory.Position)
             throw new InvalidOperationException("Foreign, locked or stale chain");
         var live = editor.AudioEffects(Sequence, Clip);
-        if (live.Locked || GainAutomationAvailable != live.GainAutomationAvailable || Gain != live.Gain || Pan != live.Pan ||
+        if (live.Locked || live.Track != Track || GainAutomationAvailable != live.GainAutomationAvailable || Gain != live.Gain || Pan != live.Pan ||
             !FadeIn.Equals(live.FadeIn) || !FadeOut.Equals(live.FadeOut) || !GainKeys.SequenceEqual(live.GainKeys) ||
             Effects.Count != live.Effects.Count || Effects.Zip(live.Effects).Any(pair =>
+            pair.First.SidechainTrack != pair.Second.SidechainTrack ||
             pair.First.Type != pair.Second.Type || pair.First.Enabled != pair.Second.Enabled ||
             !pair.First.Values.SequenceEqual(pair.Second.Values) || !pair.First.Keys.SequenceEqual(pair.Second.Keys)))
             throw new InvalidOperationException("Audio chain changed");
@@ -104,9 +111,16 @@ public sealed unsafe partial class EditorSession
                         (nuint)input.Length, &value) != 0 ? value : control.Default);
             }
             var keys = values.Count == 1 ? AudioKeys(clip, i, values.Keys.Single()) ?? throw new InvalidDataException("Missing automation lane") : [];
-            effects[i] = new(type, info.enabled != 0, values.AsReadOnly(), keys);
+            ulong source = 0;
+            if (type == AudioEffect.Ducking &&
+                Native.editor_clip_audio_effect_sidechain_track(session, clip, i, &source) == 0)
+                throw new InvalidDataException("Missing sidechain routing");
+            effects[i] = new(type, info.enabled != 0, values.AsReadOnly(), keys)
+            {
+                SidechainTrack = source == 0 ? null : source
+            };
         }
-        return new(this, sequence, clip, track.Locked, effects, state, AudioKeys(clip, -1, AudioChain.ClipGain.Id));
+        return new(this, sequence, clip, track, effects, state, AudioKeys(clip, -1, AudioChain.ClipGain.Id));
     }
 
     private IReadOnlyList<EffectKey>? AudioKeys(ulong clip, int index, string id)
@@ -140,6 +154,19 @@ public sealed unsafe partial class EditorSession
         lock (sessionGate)
             if (Native.editor_move_clip_audio_effect(session, view.Clip, index, destination) == 0)
                 throw new InvalidOperationException("Cannot move audio effect");
+    }
+
+    /// <summary>Use another audio track as the ducking trigger, or null for the previously mixed tracks.</summary>
+    public void SetSidechain(AudioChain view, int index, ulong? track)
+    {
+        CheckAccess();
+        view.Validate(this);
+        if (view.Effects[index].Type != AudioEffect.Ducking || track == 0 || track == view.Track)
+            throw new ArgumentException("Invalid ducking route");
+        if (view.Effects[index].SidechainTrack == track) return;
+        lock (sessionGate)
+            if (Native.editor_set_clip_audio_effect_sidechain_track(session, view.Clip, index, track ?? 0) == 0)
+                throw new InvalidOperationException("Cannot set ducking source");
     }
 
     public void SetClipGain(AudioChain view, double gain)

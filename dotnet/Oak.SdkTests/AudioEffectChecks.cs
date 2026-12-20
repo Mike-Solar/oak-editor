@@ -22,6 +22,26 @@ internal static class AudioEffectChecks
         Console.WriteLine("LEGACY_GAIN_OK");
     }
 
+    internal static void CrossSequence(string path)
+    {
+        using var editor = EditorSession.Create();
+        ulong footage = editor.Import(path);
+        ulong seq = editor.CreateSequence("Route", 64, 32, new(30, 1));
+        editor.SelectSequence(seq);
+        editor.PlaceLinked(footage, 0, 29);
+        var target = editor.Tracks(seq).Single(t => t.Media == TrackMedia.Audio && t.Blocks.Count > 0);
+        AudioChain Read() => editor.AudioEffects(seq, target.Blocks.Single().Id);
+        editor.AppendAudio(Read(), AudioEffect.Ducking);
+        ulong foreign = editor.CreateSequence("Other sequence", 64, 32, new(30, 1));
+        editor.SelectSequence(seq);
+        ulong external = editor.Tracks(foreign).First(t => t.Media == TrackMedia.Audio).Id;
+        long created = EditHistory.Position;
+        try { editor.SetSidechain(Read(), 0, external); throw new Exception("Cross-sequence source"); }
+        catch (InvalidOperationException) { }
+        if (EditHistory.Position != created || Read().Effects.Single().SidechainTrack != null)
+            throw new Exception("Rejected cross-sequence edit changed routing or history");
+    }
+
     public static void Run(EditorSession editor, ulong seq)
     {
         var track = editor.Tracks(seq).Single(t => t.Media == TrackMedia.Audio && t.Blocks.Count > 0);
@@ -56,6 +76,52 @@ internal static class AudioEffectChecks
         editor.SetClipFades(Read(), new(0, 1), new(1, 2));
         float tail = editor.MixAsync(seq, 41600, 4800).GetAwaiter().GetResult().Max() / dry;
         if (!float.IsFinite(tail) || tail is < .08f or > .11f) throw new Exception($"Clip tail {tail}");
+        while (EditHistory.Position > before) EditHistory.Undo();
+        Expect(1);
+        var other = editor.Tracks(seq).Single(t => t.Media == TrackMedia.Audio && t.Index == 1);
+        editor.PlaceAudio(track.Blocks[0].FootageId!.Value, 1, 0, 29);
+        editor.SetClipPan(Read(), -1);
+        AudioChain Trigger() => editor.AudioEffects(seq, editor.Tracks(seq).Single(t => t.Id == other.Id).Blocks.Single().Id);
+        editor.SetClipPan(Trigger(), 1);
+        editor.AppendAudio(Read(), AudioEffect.Ducking);
+        editor.SetAudioValue(Read(), 0, "threshold_db", -60);
+        float LeftPeak() => editor.MixAsync(seq, 0, 24000).GetAwaiter().GetResult()
+            .Skip(38400).Where((_, i) => i % 2 == 0).Max();
+        var untriggered = LeftPeak();
+        long routeStart = EditHistory.Position;
+        try { editor.SetSidechain(Read(), 0, track.Id); throw new Exception("Self sidechain"); }
+        catch (ArgumentException) { }
+        try { editor.SetSidechain(Read(), 0, 0); throw new Exception("Zero sidechain"); }
+        catch (ArgumentException) { }
+        try { editor.SetSidechain(Read(), 0, editor.Tracks(seq).First(t => t.Media == TrackMedia.Video).Id);
+            throw new Exception("Video sidechain"); }
+        catch (InvalidOperationException) { }
+        if (EditHistory.Position != routeStart) throw new Exception("Rejected route changed history");
+        editor.SetSidechain(Read(), 0, other.Id);
+        editor.SetSidechain(Read(), 0, other.Id);
+        if (Read().Effects.Single().SidechainTrack != other.Id || EditHistory.Position != routeStart + 1)
+            throw new Exception("Sidechain selection");
+        var ducked = LeftPeak();
+        if (!float.IsFinite(ducked) || !float.IsFinite(untriggered) || ducked <= 0 || ducked >= .6 * untriggered)
+            throw new Exception($"Sidechain mix {untriggered} -> {ducked}");
+        var routeFolder = Directory.CreateTempSubdirectory();
+        try
+        {
+            string routeFile = Path.Combine(routeFolder.FullName, "侧链.ove");
+            editor.Save(routeFile);
+            using var reopened = EditorSession.Open(routeFile);
+            ulong savedSeq = reopened.VideoSequences().Single().Id;
+            var tracks = reopened.Tracks(savedSeq).Where(t => t.Media == TrackMedia.Audio).ToArray();
+            var target = tracks.Single(t => t.Index == 0).Blocks.Single();
+            var trigger = tracks.Single(t => t.Index == 1);
+            if (reopened.AudioEffects(savedSeq, target.Id).Effects.Single().SidechainTrack != trigger.Id)
+                throw new Exception("Missing saved sidechain");
+        }
+        finally { routeFolder.Delete(true); }
+        editor.SetSidechain(Read(), 0, null);
+        if (Read().Effects.Single().SidechainTrack != null) throw new Exception("Failed to clear route");
+        EditHistory.Undo();
+        if (Read().Effects.Single().SidechainTrack != other.Id) throw new Exception("Sidechain undo");
         while (EditHistory.Position > before) EditHistory.Undo();
         Expect(1);
         var stale = Read();

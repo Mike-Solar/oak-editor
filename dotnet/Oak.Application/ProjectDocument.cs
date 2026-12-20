@@ -216,6 +216,8 @@ public sealed partial class ProjectDocument : IDisposable
     public void AppendAudio(AudioChain chain, string type) => Change(() => session.AppendAudio(chain, type));
     public void MoveAudio(AudioChain chain, int index, int destination) =>
         Change(() => session.MoveAudio(chain, index, destination));
+    public void SetSidechain(AudioChain view, int index, ulong? track) =>
+        Change(() => session.SetSidechain(view, index, track));
     public void SetClipGain(AudioChain view, double gain) => Change(() => session.SetClipGain(view, gain));
     public void SetClipPan(AudioChain view, double pan) => Change(() => session.SetClipPan(view, pan));
     public void SetClipFades(AudioChain view, Rational fadeIn, Rational fadeOut) =>

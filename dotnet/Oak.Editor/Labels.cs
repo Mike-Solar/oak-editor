@@ -56,6 +56,9 @@ internal static class Labels
     public static string OffStack => Chinese ? "主效果栈外的节点" : "Nodes outside the main stack";
     public static string VideoEffects => Chinese ? "视频效果" : "Video effects";
     public static string UpdateGain => Chinese ? "请更新 Quercus 以编辑片段增益。" : "Update Quercus to edit clip gain.";
+    public static string Sidechain => Chinese ? "侧链触发轨道" : "Sidechain source";
+    public static string Accumulator => Chinese ? "此前已混合的音轨" : "Previously mixed tracks";
+    public static string MissingSidechain => Chinese ? "轨道已丢失" : "Missing track";
     public static string ClipMix => Chinese ? "片段音频" : "Clip audio";
     public static string ClipGain => Chinese ? "片段增益（倍数）" : "Clip gain (×)";
     public static string ClipPan => Chinese ? "片段声像" : "Clip pan";

@@ -405,6 +405,10 @@ internal static unsafe partial class Native
     internal static partial byte editor_set_clip_pan(SessionHandle session, ulong clip, double pan);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_editor_set_clip_fade")]
     internal static partial byte editor_set_clip_fade(SessionHandle session, ulong clip, long fade_in_num, long fade_in_den, long fade_out_num, long fade_out_den);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_editor_clip_audio_effect_sidechain_track")]
+    internal static partial byte editor_clip_audio_effect_sidechain_track(SessionHandle session, ulong clip, int index, ulong* out_track);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_editor_set_clip_audio_effect_sidechain_track")]
+    internal static partial byte editor_set_clip_audio_effect_sidechain_track(SessionHandle session, ulong clip, int index, ulong sidechain_track);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_editor_clip_audio_effect_keys")]
     internal static partial int editor_clip_audio_effect_keys(SessionHandle session, ulong clip, int index, byte* input, nuint input_len, KeyframeRaw* @out, nuint capacity);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_editor_move_clip_audio_effect")]
