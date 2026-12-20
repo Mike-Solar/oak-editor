@@ -26,7 +26,7 @@
 | AddVideoTrack、AddAudioTrack、RemoveTrack、SequenceSettings | 序列菜单、轨头右键和序列属性面板。还可创建字幕轨。 |
 | AudioGain50、AudioGain100、AudioGain200、AudioPanLeft、AudioPanCenter、AudioPanRight、AudioFadeIn、AudioFadeOut、AudioAddVolume、AudioAddPan、AudioProperties | 序列音频命令和检查器。音频效果链的节点表示仍有别于视频图。 |
 | SeqCache、SeqCacheInOut、SeqCacheClear | 支持全序列或入出点范围的浮点画面缓存、Esc 取消和手动清除。超过 4 GiB 会先确认。当前仅保存一个区间，切换序列、重新载入或关闭查看器时删除。 |
-| FocusProject、FocusSourceViewer、FocusProgramViewer、FocusNodeEditor、FocusInspector、FocusHistory、FocusCaptions、FocusTimeline、FocusEffectLibrary、FocusMulticam、FocusAiAssistant、MulticamWizard、MaximizePanel、ResetDefaultLayout | 窗口菜单、面板拖动、拆窗、反引号最大化。重启后的布局还原待验收。 |
+| FocusProject、FocusSourceViewer、FocusProgramViewer、FocusNodeEditor、FocusInspector、FocusHistory、FocusCaptions、FocusTimeline、FocusEffectLibrary、FocusMulticam、FocusAiAssistant、MulticamWizard、MaximizePanel、ResetDefaultLayout | 窗口菜单、面板拖动、拆窗、反引号最大化。关闭工程后在状态目录保存标签顺序、停靠分组、活动页和浮窗尺寸。再次打开工程时恢复，浮窗居中以适应显示器变更。无效布局回退默认值。 |
 | PointerTool、TrackSelectTool、RippleTool、RollingTool、RazorTool、SlipTool、SlideTool、ZoomTool、HandTool、TransitionTool、Snapping | 时间轴工具选择器和快捷键。拖动、切割、框选、锁轨和撤销有回归测试。 |
 | EditTool、AddTool、RecordTool、AddEmpty、AddBars、AddShape、AddSolid、AddTone、AddTitle、AddSubtitle | 已有标题和字幕入口。空片段（透明纯色）、彩条、形状、纯色可从工具菜单或视频效果库添加，也可拖到未锁定的视频轨，默认五秒。测试音约五秒，按序列帧率取整，至少一帧，要求帧率不低于 0.1 fps。将 1 kHz、−20 dBFS 立体声 WAV 保存到用户选择的新文件，并在播放头位置新建音轨放置。撤销保留源文件。X 选择关联片段并打开检查器，标题可直接编辑。A 在点击位置打开视频轨标题对话框。R 在音轨上请求录音，默认禁用输入。须在偏好设置选择输入设备并明确选择新文件后才启动输入。以设备采样率保存单声道 PCM16 WAV，最多 1 GiB，只插入完整帧，目标区间冲突时保留文件。 |
 | UseProxyMedia、ProxySettings | 全局预览开关与逐素材代理状态独立。已用不同颜色的原片和代理验证两个查看器，支持批量开关和设置生成参数。代理和序列缓存优先使用项目路径，其次为全局缓存目录。 |

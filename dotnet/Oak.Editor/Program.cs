@@ -266,6 +266,7 @@ internal sealed partial class Workspace : Window
                     return;
                 }
                 document.Flush();
+                DockState(left.SaveGroups, false);
             }
             catch (Exception error) { status.Text = error.Message; e.Cancel = true; }
         };
@@ -496,6 +497,7 @@ internal sealed partial class Workspace : Window
         UpdateMenu();
         status.Text = Labels.WorkingCopy;
         Refresh();
+        DockState(left.LoadGroups, true);
         timer.Start();
         if (ExtensionManifest != null) Try(() => StartExtension(ExtensionManifest));
         StartPluginTimer();

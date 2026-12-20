@@ -96,7 +96,7 @@ internal sealed partial class Workspace
                 string.IsNullOrWhiteSpace(label) || label.Length > 128 || label.Any(char.IsControl))
                 return Error(-32602, "Expected label");
             if (picking || !IsEnabled || selected == null || proxyCancel != null || exports.Count != 0 ||
-                OwnedWindows.Count != 0 || sequenceViewer.EditingOverlay)
+                OwnedWindows.Any(w => w.Tag is not Panels) || sequenceViewer.EditingOverlay)
                 return Error(-32008, "Editor busy");
             try
             {

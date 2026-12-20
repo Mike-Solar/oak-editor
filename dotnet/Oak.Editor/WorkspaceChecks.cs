@@ -294,6 +294,40 @@ internal sealed partial class Workspace
         UpdateLayout();
         if (!effectLibrary.IsEffectivelyVisible || !effectLibrary.GetVisualAncestors().Contains(right))
             throw new Exception("Dock across groups");
+        var dockFile = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N") + ".json");
+        try
+        {
+            var detachedHistory = right.FloatPanel(1);
+            var detachedCaptions = right.FloatPanel(2);
+            left.MovePanel(3, right, 1); // A no-op drag must keep the hidden slots after Effects.
+            detachedCaptions.UpdateLayout();
+            detachedHistory.UpdateLayout();
+            left.SaveGroups(dockFile);
+            left.ResetGroups();
+            left.LoadGroups(dockFile);
+            UpdateLayout();
+            var restored = OwnedWindows.Single(w => w.Title == Labels.History);
+            if (!effectLibrary.IsEffectivelyVisible || !effectLibrary.GetVisualAncestors().Contains(right) ||
+                TopLevel.GetTopLevel(history) != restored) throw new Exception("Panel layout restore");
+            var restoredCaptions = OwnedWindows.Single(w => w.Title == Labels.Captions);
+            restored.Close();
+            restoredCaptions.Close();
+            void CheckOrder()
+            {
+                left.SaveGroups(dockFile);
+                var saved = DockLayout.Load(dockFile, [4, 2, 5, 1]);
+                if (!saved.Groups[2].Select(t => (t.Home, t.Panel)).SequenceEqual(
+                    [(2, 0), (0, 3), (2, 1), (2, 2), (2, 3), (2, 4)]))
+                    throw new Exception("Reversed floating tab order");
+            }
+            CheckOrder();
+            var firstWindow = right.FloatPanel(1);
+            right.FloatPanel(2).Close();
+            firstWindow.Close();
+            CheckOrder();
+            Console.WriteLine("DOCK_RESTORE_OK");
+        }
+        finally { File.Delete(dockFile); }
         WindowPanel(Labels.Translate("menu.window.reset_layout", Local("重置默认布局", "Reset default layout")));
         if (!effectLibrary.GetVisualAncestors().Contains(left) || left.SelectedIndex != 0)
             throw new Exception("Default layout was not restored");
@@ -2594,8 +2628,10 @@ internal sealed partial class Workspace
             if (document.Tracks(seq).Count != initial.Count ||
                 document.Tracks(seq).SelectMany(t => t.Blocks).Count(b => b.IsClip) != 2)
                 throw new Exception("Extension undo");
+            var floatingPanel = right.FloatPanel(1);
             var open = await DispatchExtension("""{"id":1,"method":"edit.begin","params":{"label":"Expiry"}}""");
-            if (extensionToken == null) throw new Exception(open);
+            if (extensionToken == null || floatingPanel.IsEnabled) throw new Exception(open);
+            floatingPanel.Close();
             string saved = extensionToken;
             string add = """{"id":3,"method":"timeline.add_track","params":{"txn":"TOKEN","sequence":"SEQ","type":"video"}}"""
                 .Replace("TOKEN", saved).Replace("SEQ", seq.ToString(System.Globalization.CultureInfo.InvariantCulture));

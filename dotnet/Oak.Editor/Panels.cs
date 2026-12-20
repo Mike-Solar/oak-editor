@@ -7,7 +7,7 @@ using Avalonia.Layout;
 using Avalonia.Media;
 using Quercus;
 
-internal sealed class Panels : DockPanel
+internal sealed partial class Panels : DockPanel
 {
     private static readonly IBrush DarkSurface = Brush.Parse("#242424"), LightSurface = Brush.Parse("#ECECEC");
     internal static IBrush Surface => App.Defaults.Light ? LightSurface : DarkSurface;
@@ -26,6 +26,9 @@ internal sealed class Panels : DockPanel
     }
 
     private readonly List<Tab> original = [], items = [];
+    // Unlike items, order includes placeholders for all floating tabs. The
+    // user may redock several windows in any order or drag their neighbours.
+    private readonly List<Tab> order = [];
     private Tab? active;
     private Workspace owner = null!;
     private Panels[] targets = [];
@@ -55,6 +58,7 @@ internal sealed class Panels : DockPanel
             ToolTip.SetTip(button, title + " · " + Labels.DockHint);
             var tab = new Tab(this, original.Count, button, panel);
             original.Add(tab);
+            order.Add(tab);
             items.Add(tab);
             button.Click += (_, _) => tab.Group.Activate(tab);
             button.KeyDown += (_, e) =>
@@ -196,12 +200,15 @@ internal sealed class Panels : DockPanel
         var source = tab.Group;
         int previous = source.items.IndexOf(tab);
         if (source == target && previous < at) at--;
+        if (source == target && previous == at) { target.Activate(tab); return; }
+        source.order.Remove(tab);
         source.items.Remove(tab);
         source.strip.Children.Remove(tab.Button);
         source.host.Children.Remove(tab.Content);
         if (source.active == tab) source.active = null;
         tab.Group = target;
         at = Math.Clamp(at, 0, target.items.Count);
+        target.order.Insert(at == target.items.Count ? target.order.Count : target.order.IndexOf(target.items[at]), tab);
         target.items.Insert(at, tab);
         target.strip.Children.Insert(at, tab.Button);
         target.host.Children.Insert(at, tab.Content);
@@ -219,7 +226,6 @@ internal sealed class Panels : DockPanel
             WindowStartupLocation = WindowStartupLocation.CenterOwner, Background = Surface
         };
         var source = tab.Group;
-        int previous = source.items.IndexOf(tab);
         source.items.Remove(tab);
         source.strip.Children.Remove(tab.Button);
         source.host.Children.Remove(tab.Content);
@@ -236,7 +242,7 @@ internal sealed class Panels : DockPanel
             enabled.Dispose();
             window.Content = null;
             tab.Floating = null;
-            int at = Math.Min(previous, source.items.Count);
+            int at = source.order.TakeWhile(t => t != tab).Count(t => t.Floating == null);
             source.items.Insert(at, tab);
             source.strip.Children.Insert(at, tab.Button);
             source.host.Children.Insert(at, tab.Content);
