@@ -738,19 +738,10 @@ static int initialize_slot(struct context *context, uint32_t slot_index)
                                          slot->producer_fence);
     if (result != 0)
         return result;
-    result = initialize_image_layout(&context->consumer,
-                                     context->consumer.commands[slot_index],
-                                     slot->consumer_image,
-                                     VK_ACCESS_TRANSFER_READ_BIT,
-                                     slot->consumer_fence);
-    if (result != 0)
-        return result;
-    result = wait_fence(&context->producer, slot->producer_fence,
-                        "producer initial-layout fence timed out after 5 seconds");
-    if (result != 0)
-        return result;
-    return wait_fence(&context->consumer, slot->consumer_fence,
-                      "consumer initial-layout fence timed out after 5 seconds");
+    /* Both images alias one allocation. Only the producer may discard
+     * its previous contents. The consumer acquires GENERAL after ready. */
+    return wait_fence(&context->producer, slot->producer_fence,
+                      "producer initial-layout fence timed out after 5 seconds");
 }
 
 static void frame_rgba(uint32_t frame_id, float rgba[4])

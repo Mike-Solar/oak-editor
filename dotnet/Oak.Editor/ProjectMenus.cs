@@ -37,8 +37,7 @@ internal sealed partial class Workspace
         if (!File.Exists(path)) throw new FileNotFoundException(path);
         if (document == null) { FileAction(Operation.Open, path); return; }
         // Give each open project its own undo history and native resources.
-        var start = EditorProcess();
-        if (App.SdrPreview) start.ArgumentList.Add("--sdr-preview");
+        var start = ProjectEditorProcess();
         start.ArgumentList.Add("--open-ove");
         start.ArgumentList.Add(path);
         launchProject(start, null);

@@ -23,6 +23,27 @@ internal sealed class App : Avalonia.Application
     internal static bool SdrPreview { get; private set; }
     internal static bool NoOpenFx { get; private set; }
 
+    // Native descriptor callbacks can abort or hang before managed exception
+    // handling runs. Probe the same installation in a disposable process
+    // before letting the editor construct its own in-process descriptors.
+    private const int ProbeSuccess = 42;
+    private static void CheckOpenFxStartup()
+    {
+        var start = Workspace.EditorProcess();
+        start.ArgumentList.Add("--probe-ofx");
+        start.RedirectStandardInput = true;
+        using var child = System.Diagnostics.Process.Start(start) ?? throw new IOException("OpenFX probe");
+        child.StandardInput.Close();
+        if (!child.WaitForExit(15000))
+        {
+            try { child.Kill(entireProcessTree: true); }
+            catch (InvalidOperationException) when (child.HasExited) { }
+            throw new TimeoutException("OpenFX discovery timed out");
+        }
+        if (child.ExitCode != ProbeSuccess)
+            throw new IOException($"OpenFX discovery failed ({child.ExitCode})");
+    }
+
     [STAThread]
     public static int Main(string[] args)
     {
@@ -30,6 +51,17 @@ internal sealed class App : Avalonia.Application
         if (args is ["--smoke", "surface"])
             return new WindowBackend().Configure(AppBuilder.Configure<SurfaceSmoke>()).StartWithClassicDesktopLifetime(args);
 #endif
+        if (args is ["--probe-ofx"] && Console.IsInputRedirected)
+        {
+            try
+            {
+                EditorSession.EnableOpenFx(Path.Combine(AppContext.BaseDirectory,
+                    OperatingSystem.IsWindows() ? "quercus-worker.exe" : "quercus-worker"));
+                return ProbeSuccess;
+            }
+            catch (Exception error) { Console.Error.WriteLine(error.Message); return 1; }
+            finally { EngineLifetime.Shutdown(); }
+        }
         var openFx = OpenFxStartup.Disabled;
         try
         {
@@ -52,7 +84,8 @@ internal sealed class App : Avalonia.Application
             }
             var options = EditorOptions.Parse(args);
             SdrPreview = options.SdrPreview;
-            NoOpenFx = options.OpenFx == OpenFxStartup.Disabled && options.Remaining is not ["--smoke", _];
+            NoOpenFx = options.OpenFx == OpenFxStartup.Disabled &&
+                (options.Remaining is not ["--smoke", _] || args.Contains("--no-ofx"));
             readManifest = options.ReadManifest;
             editExtension = options.AllowEdits;
             openFx = options.OpenFx;
@@ -70,6 +103,7 @@ internal sealed class App : Avalonia.Application
                 try
                 {
                     var worker = Path.Combine(AppContext.BaseDirectory, OperatingSystem.IsWindows() ? "quercus-worker.exe" : "quercus-worker");
+                    if (openFx == OpenFxStartup.Automatic) CheckOpenFxStartup();
                     int count = EditorSession.EnableOpenFx(worker);
                     Console.WriteLine($"OpenFX registered {count} plugin types");
                 }
@@ -208,6 +242,18 @@ internal sealed partial class Workspace : Window
     private readonly TextBox height = new() { Text = "1080", Width = 86 };
     private readonly TextBox numerator = new() { Text = "30", Width = 90 };
     private readonly TextBox denominator = new() { Text = "1", Width = 80 };
+    private readonly ComboBox resolutionPreset = new()
+    {
+        ItemsSource = PropertyDetails.ResolutionPresets(), SelectedIndex = PropertyDetails.ResolutionIndex(1920, 1080),
+        HorizontalAlignment = HorizontalAlignment.Stretch
+    };
+    private readonly ComboBox frameRatePreset = new()
+    {
+        ItemsSource = PropertyDetails.FrameRatePresets(), SelectedIndex = PropertyDetails.FrameRateIndex(new Rational(30, 1)),
+        HorizontalAlignment = HorizontalAlignment.Stretch
+    };
+    private readonly PropertyDetails sequenceInformation = new();
+    private bool updatingSequenceFields;
     private readonly CheckBox interlaced = new() { Content = Labels.Interlaced };
     private double pluginDuration;
     private readonly Button cancelPlugin;
@@ -222,7 +268,7 @@ internal sealed partial class Workspace : Window
     private Sequence? selected;
     private long selectionRevision;
     private bool picking;
-    private readonly StackPanel projects = new() { Spacing = 6 };
+    private readonly ProjectHubPanel projects = new();
     private LibrarySnapshot? library;
     private CancellationTokenSource? copying;
 
@@ -283,6 +329,8 @@ internal sealed partial class Workspace : Window
                 () => opening = RestoreLibrary(useDefault: true))));
         body.Children.Add(ActionButton(Local("连接 PostgreSQL 项目库", "Connect PostgreSQL library"), ConnectPostgres));
         if (!EditorSession.OpenFxEnabled) body.Children.Add(launchPlugins = PluginButton());
+        BuildProjectHub();
+        body.Children.Add(projectHub);
         body.Children.Add(projects);
         body.Children.Add(recoveries);
         RefreshRecoveries();
@@ -653,24 +701,67 @@ internal sealed partial class Workspace : Window
         RefreshGraph();
         FillCaptions(value, captions);
         var tracks = value.HasValue ? document.Tracks(seq.Id) : [];
+        sequenceInformation.Children.Clear();
+        sequenceInformation.IsVisible = value.HasValue;
+        if (value.HasValue)
+        {
+            sequenceInformation.Section(PropertyDetails.Text("序列概览", "Sequence overview"));
+            sequenceInformation.AddSequence(seq, FrameTime.Count(length, seq.FrameRate), tracks, captions!, document.Settings);
+        }
         timeline.Load(value, tracks, length, captions);
         if (value.HasValue)
             sequenceViewer.Load(document, seq.Id, seq.Width, seq.Height, seq.FrameRate, length, true, SequenceProxy(seq, tracks));
         else sequenceViewer.Clear();
     }
 
+    private void MatchResolutionPreset()
+    {
+        if (updatingSequenceFields) return;
+        updatingSequenceFields = true;
+        try
+        {
+            resolutionPreset.SelectedIndex = int.TryParse(width.Text, out int w) && int.TryParse(height.Text, out int h)
+                ? PropertyDetails.ResolutionIndex(w, h) : 0;
+        }
+        finally { updatingSequenceFields = false; }
+    }
+
+    private void MatchFrameRatePreset()
+    {
+        if (updatingSequenceFields) return;
+        updatingSequenceFields = true;
+        try
+        {
+            frameRatePreset.SelectedIndex = long.TryParse(numerator.Text, out long n) && long.TryParse(denominator.Text, out long d)
+                ? PropertyDetails.FrameRateIndex(new Rational(n, d)) : 0;
+        }
+        catch (ArgumentOutOfRangeException) { frameRatePreset.SelectedIndex = 0; }
+        finally { updatingSequenceFields = false; }
+    }
+
     private void ResetSequenceFields(Sequence seq)
     {
         // A field's local undo history must not reach into a different sequence.
         TextBox[] fields = [title, width, height, numerator, denominator];
-        foreach (var field in fields) field.IsUndoEnabled = false;
-        title.Text = seq.Name;
-        width.Text = seq.Width.ToString();
-        height.Text = seq.Height.ToString();
-        numerator.Text = seq.FrameRate.Numerator.ToString();
-        denominator.Text = seq.FrameRate.Denominator.ToString();
-        foreach (var field in fields) field.IsUndoEnabled = true;
-        interlaced.IsChecked = seq.Interlaced;
+        updatingSequenceFields = true;
+        try
+        {
+            foreach (var field in fields) field.IsUndoEnabled = false;
+            title.Text = seq.Name;
+            width.Text = seq.Width.ToString();
+            height.Text = seq.Height.ToString();
+            numerator.Text = seq.FrameRate.Numerator.ToString();
+            denominator.Text = seq.FrameRate.Denominator.ToString();
+            resolutionPreset.SelectedIndex = PropertyDetails.ResolutionIndex(seq.Width, seq.Height);
+            frameRatePreset.SelectedIndex = PropertyDetails.FrameRateIndex(seq.FrameRate);
+            foreach (var field in fields) field.IsUndoEnabled = true;
+            interlaced.IsChecked = seq.Interlaced;
+        }
+        finally
+        {
+            foreach (var field in fields) field.IsUndoEnabled = true;
+            updatingSequenceFields = false;
+        }
     }
 
     private void EnsureApplied()
@@ -722,7 +813,7 @@ internal sealed partial class Workspace : Window
 
     private void ReleaseLibrary()
     {
-        projects.Children.Clear();
+        ClearProjectHub();
         var previous = library;
         library = null;
         try { previous?.Dispose(); }
@@ -781,7 +872,7 @@ internal sealed partial class Workspace : Window
             targetLibrary?.Dispose();
             targetLibrary = target;
             library = result;
-            projects.Children.Add(LibraryHeader(target.Path));
+            BeginProjectHub(LibraryHeader(target.Path), target.Path);
             for (int i = 0; i < result.Projects.Count; i++)
             {
                 int index = i;
@@ -789,9 +880,10 @@ internal sealed partial class Workspace : Window
                 var button = ActionButton($"{entry.Name}    {entry.Uuid}", () => opening = OpenLive(result, target, index));
 
                 button.ContextMenu = LibraryMenu(button, target, entry, result, index);
-                projects.Children.Add(button);
+                AddProjectHubRow(button, entry);
             }
-            status.Text = result.Projects.Count == 0 ? Labels.Empty : Local("单击项目打开并自动保存", "Click a project to open with autosave");
+            CompleteProjectHub();
+            status.Text = result.Projects.Count == 0 ? Labels.Empty : string.Empty;
             if (remember)
             {
                 try { RememberLibrary(path); }

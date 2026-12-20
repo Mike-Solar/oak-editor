@@ -322,11 +322,42 @@ internal sealed partial class Workspace
 
     private void BuildLayout()
     {
+        resolutionPreset.SelectionChanged += (_, _) =>
+        {
+            if (updatingSequenceFields || resolutionPreset.SelectedItem is not PropertyDetails.ResolutionPreset preset ||
+                preset.Width == 0) return;
+            updatingSequenceFields = true;
+            try
+            {
+                width.Text = preset.Width.ToString();
+                height.Text = preset.Height.ToString();
+            }
+            finally { updatingSequenceFields = false; }
+        };
+        frameRatePreset.SelectionChanged += (_, _) =>
+        {
+            if (updatingSequenceFields || frameRatePreset.SelectedItem is not PropertyDetails.FrameRatePreset preset ||
+                preset.Rate.Denominator == 0) return;
+            updatingSequenceFields = true;
+            try
+            {
+                numerator.Text = preset.Rate.Numerator.ToString();
+                denominator.Text = preset.Rate.Denominator.ToString();
+            }
+            finally { updatingSequenceFields = false; }
+        };
+        width.TextChanging += (_, _) => MatchResolutionPreset();
+        height.TextChanging += (_, _) => MatchResolutionPreset();
+        numerator.TextChanging += (_, _) => MatchFrameRatePreset();
+        denominator.TextChanging += (_, _) => MatchFrameRatePreset();
         var properties = new StackPanel
         {
             Spacing = 12,
             Children =
             {
+                sequenceInformation,
+                Field(PropertyDetails.Text("分辨率预设", "Resolution preset"), resolutionPreset),
+                Field(PropertyDetails.Text("帧率预设", "Frame rate preset"), frameRatePreset),
                 Field(Labels.Name, title), Row(Field(Labels.Width, width), Field(Labels.Height, height)),
                 Row(Field(Labels.Numerator, numerator), Field(Labels.Denominator, denominator)), interlaced,
                 Row(ActionButton(Labels.Create, Create), apply),

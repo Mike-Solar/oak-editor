@@ -59,8 +59,8 @@ internal sealed partial class Workspace
             _ = prompt.ShowDialog(this);
             cancel.Focus();
         }
-        return new ContextMenu { Items = {
-            Item(Local("在此库中复制项目", "Duplicate in this library"), () =>
+        var actions = new ContextMenu { Items = {
+            Item(Label("duplicate", Local("在此库中复制项目", "Duplicate in this library")), () =>
             {
                 if (Current()) opening = WriteLibrary(target.Path, "duplicate", entry.Uuid);
             }),
@@ -74,10 +74,13 @@ internal sealed partial class Workspace
             {
                 if (Current()) opening = snapshot == null ? OpenRemote(target, entry, false) : OpenEntry(snapshot, index);
             }),
-            Item(Local("显示项目详情", "Show project details"), () =>
+            Item(Label("details", Local("显示项目详情", "Show project details")), () =>
             {
                 if (Current()) opening = ShowDetails(snapshot, index, target, entry, button);
             }) } };
+        foreach (int action in new[] { DuplicateProjectAction, RenameProjectAction, DeleteProjectAction })
+            ((MenuItem)actions.Items[action]!).Tag = action;
+        return actions;
     }
 
     // Deriving stats can replay the project journal. Do this only for a

@@ -60,9 +60,7 @@ internal sealed partial class Workspace
             return;
         }
         // Undo and GPU lifetime are process-wide. Keep each project isolated.
-        var start = EditorProcess();
-        if (App.SdrPreview) start.ArgumentList.Add("--sdr-preview");
-        if (App.NoOpenFx) start.ArgumentList.Add("--no-ofx");
+        var start = ProjectEditorProcess();
         if (command == "--new-project" && targetLibrary != null)
         {
             start.RedirectStandardInput = true;
@@ -132,12 +130,20 @@ internal sealed partial class Workspace
         finally { picking = false; menu.IsEnabled = shellBody.IsEnabled = true; }
     }
 
-    private static System.Diagnostics.ProcessStartInfo EditorProcess()
+    internal static System.Diagnostics.ProcessStartInfo EditorProcess()
     {
         var start = new System.Diagnostics.ProcessStartInfo(Environment.ProcessPath!)
             { UseShellExecute = false, CreateNoWindow = true };
         if (Path.GetFileNameWithoutExtension(start.FileName).Equals("dotnet", StringComparison.OrdinalIgnoreCase))
             start.ArgumentList.Add(Environment.GetCommandLineArgs()[0]);
+        return start;
+    }
+
+    private static System.Diagnostics.ProcessStartInfo ProjectEditorProcess()
+    {
+        var start = EditorProcess();
+        if (App.SdrPreview) start.ArgumentList.Add("--sdr-preview");
+        if (App.NoOpenFx) start.ArgumentList.Add("--no-ofx");
         return start;
     }
 

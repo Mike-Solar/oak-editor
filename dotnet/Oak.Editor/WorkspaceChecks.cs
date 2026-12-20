@@ -106,7 +106,7 @@ internal sealed partial class Workspace
 
     private void VerifyMenuLanguage()
     {
-        string title = TestChinese ? "Oak   /   工程" : "Oak   /   Project";
+        string title = "Oak";
         string file = TestChinese ? "文件(F)" : "File(F)";
         if (Title != title || menu.Items[0] is not MenuItem item || !Equals(item.Header, file))
             throw new Exception($"Expected {title} and {file}");
@@ -281,14 +281,25 @@ internal sealed partial class Workspace
         Begin(EditorSession.Create());
         var originalProject = document;
         var launch = launchProject;
-        var commands = new List<string>();
-        launchProject = (start, _) => commands.Add(start.ArgumentList.Last());
+        var launches = new List<string[]>();
+        launchProject = (start, _) => launches.Add(start.ArgumentList.ToArray());
+        void ExpectLaunch(string[] actual, params string[] tail)
+        {
+            var expected = new List<string>();
+            if (App.SdrPreview) expected.Add("--sdr-preview");
+            if (App.NoOpenFx) expected.Add("--no-ofx");
+            expected.AddRange(tail);
+            if (!actual.SequenceEqual(expected))
+                throw new Exception($"Unexpected project launch arguments: {string.Join(' ', actual)}");
+        }
         SendKey(this, Key.N);
         SendKey(this, Key.O);
         SendKey(this, Key.L, KeyModifiers.Control | KeyModifiers.Shift);
         launchProject = launch;
-        if (document != originalProject || !commands.SequenceEqual(["--new-project", "--open-project", "--open-library"]))
+        string[] commands = ["--new-project", "--open-project", "--open-library"];
+        if (document != originalProject || launches.Count != commands.Length)
             throw new Exception("Opening another project must preserve the working session");
+        for (int i = 0; i < commands.Length; i++) ExpectLaunch(launches[i], commands[i]);
         SendKey(this, Key.I);
         SendKey(this, Key.S);
         SendKey(this, Key.S, KeyModifiers.Control | KeyModifiers.Shift);
@@ -557,11 +568,12 @@ internal sealed partial class Workspace
             if (prompted || document.SavedPath != path || status.Text?.Contains(path) != true)
                 throw new Exception("Ctrl+S did not save the active copy");
             var priorLaunch = launchProject;
-            string? reopened = null;
-            launchProject = (start, _) => reopened = start.ArgumentList.Last();
+            string[]? reopened = null;
+            launchProject = (start, _) => reopened = start.ArgumentList.ToArray();
             OpenRecent(path);
             launchProject = priorLaunch;
-            if (reopened != path) throw new Exception("Recent project launch");
+            if (reopened == null) throw new Exception("Recent project launch");
+            ExpectLaunch(reopened, "--open-ove", path);
             ProjectProperties();
             var propertiesDialog = OwnedWindows.Single(w => w.Title == Local("项目信息", "Project information"));
             propertiesDialog.UpdateLayout();
@@ -1297,6 +1309,7 @@ internal sealed partial class Workspace
         height.Text = "32";
         Create();
         var seq = selected!.Value;
+        VerifyPropertyDetails();
         void Click(Button button) => button.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
         timeline.VerifyTrackAlignmentAfterRemoval();
         await VerifyColorEditors();
@@ -2678,13 +2691,41 @@ internal sealed partial class Workspace
             if (details.Content is not string text || !text.StartsWith("Snapshot", StringComparison.Ordinal) ||
                 !text.Contains("00:00:00") || !text.Contains(Labels.Translate("manager.col.tracks", "Tracks")))
                 throw new Exception($"Missing project stats {status.Text}");
-            RowMenu(1);
+            // Exercise visible actions after a reorder and a filter. The
+            // snapshot index no longer coincides with the visual row.
+            static void PressHub(Button b) => b.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+            PressHub(projectGridMode);
+            foreach (int order in new[] { 1, 2 })
+            {
+                projectSort.SelectedIndex = order;
+                UpdateLayout();
+                var names = visibleProjectRows.Select(r => r.Name).ToList();
+                var comparer = StringComparer.CurrentCultureIgnoreCase;
+                if (names.Count != 5 || !names.SequenceEqual(order == 1
+                    ? names.OrderBy(n => n, comparer) : names.OrderByDescending(n => n, comparer)))
+                    throw new Exception("Project sorting");
+            }
+            projectSearch.Text = "missing-" + rowId;
+            await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+            if (projectDelete.IsEnabled || projectRename.IsEnabled || visibleProjectRows.Count != 0)
+                throw new Exception("Empty project search retained actions");
+            projectSearch.Text = rowId;
+            await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+            if (!projectGridLayout || selectedProject?.Uuid != rowId || visibleProjectRows.Count != 1)
+                throw new Exception("Filtered project identity");
+            PressHub(projectRename);
             OwnedWindows.Single().UpdateLayout();
             OwnedWindows.Single().GetVisualDescendants().OfType<TextBox>().Single().Text = "测试改名 🎞";
             ConfirmButton(true);
             await opening!;
             if (library!.Projects.Single(p => p.Uuid == rowId).Name != "测试改名 🎞")
                 throw new Exception("Library rename " + status.Text);
+            projectSearch.Text = "";
+            projectSort.SelectedIndex = 0;
+            PressHub(projectListMode);
+            await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+            if (projectGridLayout || visibleProjectRows.Count != 5) throw new Exception("Project list restore");
+            Console.WriteLine("PROJECT_HUB_OK");
             string exported = Path.Combine(config, "导出.ove");
             chooseFile = _ => Task.FromResult<string?>(exported);
             RowMenu(2);
@@ -2695,7 +2736,8 @@ internal sealed partial class Workspace
             await opening!;
             if (status.Text != "Choose a new .ove file") throw new Exception("Export replaced existing file");
             chooseFile = ChooseFile;
-            RowMenu(3);
+            SelectProject(visibleProjectRows.Single(r => r.Uuid == rowId));
+            PressHub(projectDelete);
             await opening!;
             ConfirmButton(true);
             if (!library.Projects.Any(p => p.Uuid == rowId)) throw new Exception("Default must cancel deletion");
@@ -2831,11 +2873,18 @@ internal sealed partial class Workspace
         for (int i = 0; i < 100 && assistantCancel != null; i++) await Task.Delay(25);
         if (answer.Text != "测试回复" || shareProject.IsChecked == true || shareMedia.IsChecked == true || shareNodes.IsChecked == true)
             throw new Exception($"Assistant result {answer.Text}");
+        if (conversation.Children.Count != 2 || !string.IsNullOrEmpty(question.Text))
+            throw new Exception("Chat transcript or composer did not update");
+        question.Text = "剪辑";
         Click();
-        if (fixture.Count != 3 || question.IsEnabled) throw new Exception("Missing request");
+        if (fixture.Count != 3 || assistantCancel == null) throw new Exception("Missing request");
+        question.Text = "draft";
         Click();
         for (int i = 0; i < 100 && assistantCancel != null; i++) await Task.Delay(25);
-        if (answer.Text != Labels.Cancelled || !question.IsEnabled) throw new Exception("Cancel assistant");
+        if (answer.Text != Labels.Cancelled || !question.IsEnabled || question.Text != "draft")
+            throw new Exception("Cancel assistant");
+        ClearAssistantChat();
+        if (conversation.Children.Count != 0 || question.Text != "draft") throw new Exception("Clear transcript");
         var seq = selected!.Value;
         int AudioTracks() => document.Tracks(seq.Id).Count(t => t.Media == TrackMedia.Audio);
         TimelineTrack Video() => document.Tracks(seq.Id).Single(t => t.Media == TrackMedia.Video && t.Index == 0);
@@ -2843,6 +2892,7 @@ internal sealed partial class Workspace
         {
             long before = EditHistory.Position;
             shareProject.IsChecked = allowEdit.IsChecked = true;
+            question.Text = "剪辑";
             Click();
             for (int i = 0; i < 100 && assistantCancel != null; i++) await Task.Delay(25);
             if (suggestion.Children.Count != 3 || allowEdit.IsChecked == true || EditHistory.Position != before)
