@@ -2565,6 +2565,7 @@ internal sealed partial class Workspace
         protected override void Dispose(bool disposing) { }
         internal int Count;
         internal ulong? Cut;
+        internal bool Mark;
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancel)
         {
             var json = System.Text.Json.Nodes.JsonNode.Parse(await request.Content!.ReadAsStringAsync(cancel))!;
@@ -2601,10 +2602,12 @@ internal sealed partial class Workspace
             }
             if (Count > 3)
             {
-                if (json["tools"]!.AsArray().Count != 3) throw new Exception("Edit tools");
+                if (json["tools"]!.AsArray().Count != 4) throw new Exception("Edit tools");
                 if (Count % 2 == 0)
                 {
-                    var call = Cut is ulong id
+                    var call = Mark
+                        ? """{"name":"timeline.add_marker","arguments":"{\"time\":15,\"name\":\"Review\"}"}"""
+                        : Cut is ulong id
                         ? """{"name":"timeline.split_clip","arguments":"{\"clip\":\"ID\",\"time\":15}"}""".Replace("ID", id.ToString())
                         : """{"name":"timeline.add_track","arguments":"{\"type\":\"audio\"}"}""";
                     return new HttpResponseMessage { Content = new StringContent(
@@ -2694,6 +2697,14 @@ internal sealed partial class Workspace
         if (Video().Blocks.Count != 2 || EditHistory.Position != position + 1) throw new Exception("Split");
         Change(document.Undo);
         if (Video().Blocks.Count != 1) throw new Exception("Undo split");
+        fixture.Mark = true;
+        await Suggest();
+        if (((TextBlock)suggestion.Children[0]).Text?.Contains("15 · Review") != true ||
+            document.Markers(seq.Id).Count != 0) throw new Exception("Marker preview");
+        Decide(1);
+        if (document.Markers(seq.Id).Single().Label != "Review") throw new Exception("Add marker");
+        Change(document.Undo);
+        if (document.Markers(seq.Id).Count != 0) throw new Exception("Undo marker");
         Console.WriteLine("ASSISTANT_OK");
         Close();
     }

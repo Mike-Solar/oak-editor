@@ -56,6 +56,13 @@ public sealed class Assistant : IDisposable
             schema["properties"]!.AsObject().Remove("index");
             schema["properties"]!.AsObject().Remove("sequence");
         }
+        if (name == EditProposal.Mark)
+        {
+            description = "Propose a marker on the active sequence within its duration. Only one proposal per question. The user must confirm it.";
+            schema["properties"]!.AsObject().Remove("color");
+            schema["properties"]!.AsObject().Remove("sequence");
+            schema["properties"]!["name"]!["maxLength"] = 128;
+        }
         if (name == EditProposal.Split)
             description = "Propose splitting a single unlocked audio or video clip in the active sequence. Use an interior frame. Only one proposal per question. The user must confirm it.";
         schema.Remove("description");
@@ -91,6 +98,7 @@ public sealed class Assistant : IDisposable
         {
             tools.Add((JsonNode)Tool(EditProposal.Add));
             tools.Add((JsonNode)Tool(EditProposal.Split));
+            tools.Add((JsonNode)Tool(EditProposal.Mark));
         }
         if (tools.Count > 0) body["tools"] = tools;
         for (int turn = 0; turn < 4; turn++)
@@ -125,7 +133,7 @@ public sealed class Assistant : IDisposable
                     if (args.Count != 0) throw new JsonException("Unexpected arguments");
                     output = data;
                 }
-                else if (propose != null && overview && !proposed && name is EditProposal.Add or EditProposal.Split)
+                else if (propose != null && overview && !proposed && name is EditProposal.Add or EditProposal.Split or EditProposal.Mark)
                 {
                     propose(name, args);
                     proposed = true;

@@ -5,6 +5,28 @@ using Xunit;
 
 public class EditProposalTests
 {
+    [Theory]
+    [InlineData("""{"time":0}""", 0, "Marker")]
+    [InlineData("""{"time":{"num":1,"den":2},"name":"复核"}""", 15, "复核")]
+    [InlineData("""{"time":30}""", 30, "Marker")]
+    public void MarkerUsesSequenceGrid(string json, long frame, string label)
+    {
+        var plan = Resolve(json, EditProposal.Mark);
+        Assert.Equal(frame, plan.Frame);
+        Assert.Equal(label, plan.MarkerName);
+    }
+
+    [Theory]
+    [InlineData("""{"time":31}""")]
+    [InlineData("""{"time":0,"color":"#abcdef"}""")]
+    [InlineData("""{"time":0,"name":null}""")]
+    [InlineData("""{"time":0,"name":"  "}""")]
+    [InlineData("""{"time":0,"name":"x\ny"}""")]
+    [InlineData("""{"time":0,"name":"x\u202ey"}""")]
+    [InlineData("""{"time":0,"sequence":"other"}""")]
+    public void InvalidMarkerCannotBecomeTrackEdit(string json) =>
+        Assert.Throws<InvalidDataException>(() => Resolve(json, EditProposal.Mark));
+
     private static readonly Sequence Sequence = new(9, "seq", 640, 360, new(30000, 1001));
     private static readonly TimelineTrack Track = new(4, TrackMedia.Video, 0,
         [new(42, "x", new(0, 1), new(1001, 1000), true)], false, false, false);

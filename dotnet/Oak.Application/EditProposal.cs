@@ -8,6 +8,8 @@ namespace Oak.Application;
 public sealed record EditProposal(Sequence Sequence, TrackMedia Media, int Index, ulong? Track, ulong? Clip, long Frame)
 {
     public const string Add = "timeline.add_track";
+    public const string Mark = "timeline.add_marker";
+    public string? MarkerName { get; private init; }
     public const string Split = "timeline.split_clip";
 
     public static EditProposal Resolve(Sequence sequence, IReadOnlyList<TimelineTrack> tracks, string tool, JsonObject args)
@@ -29,7 +31,7 @@ public sealed record EditProposal(Sequence Sequence, TrackMedia Media, int Index
             if (args.ContainsKey("index") && args["index"]?.GetValue<int>() != index) throw Invalid();
             return new(sequence, media, index, null, null, 0);
         }
-        if (tool != Split || args.Count != 2 || args["clip"]?.GetValue<string>() is not string id) throw Invalid();
+        if (tool is not (Mark or Split)) throw Invalid();
         var rate = sequence.FrameRate;
         long frame;
         if (args["time"] is JsonObject time && time.Count == 2 &&
@@ -42,6 +44,21 @@ public sealed record EditProposal(Sequence Sequence, TrackMedia Media, int Index
             frame = index;
         else throw Invalid();
         var point = new Rational(checked(frame * rate.Denominator), rate.Numerator);
+        if (tool == Mark)
+        {
+            if (args.Any(p => p.Key is not ("time" or "name"))) throw Invalid();
+            string? label = args.ContainsKey("name") ? args["name"]?.GetValue<string>() : "Marker";
+            // Keep the confirmation single-line and reject invisible direction overrides.
+            if (string.IsNullOrWhiteSpace(label) || label.Length > 128 ||
+                label.Any(c => char.IsControl(c) || char.GetUnicodeCategory(c) is
+                    UnicodeCategory.Format or UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator))
+                throw Invalid();
+            if (frame != 0 && !tracks.SelectMany(t => t.Blocks).Any(b =>
+                (Int128)b.End.Numerator * point.Denominator >= (Int128)point.Numerator * b.End.Denominator))
+                throw Invalid();
+            return new(sequence, default, -1, null, null, frame) { MarkerName = label };
+        }
+        if (args.Count != 2 || args["clip"]?.GetValue<string>() is not string id) throw Invalid();
         foreach (var track in tracks)
         {
             if (track.Locked || track.Media == TrackMedia.Subtitle) continue;
@@ -61,6 +78,17 @@ public sealed partial class ProjectDocument
     {
         if (Revision != expectedRevision || !Sequences.Contains(plan.Sequence))
             throw new InvalidOperationException("Stale proposal");
+        if (plan.MarkerName is string label)
+        {
+            var rate = plan.Sequence.FrameRate;
+            var point = new Rational(checked(plan.Frame * rate.Denominator), rate.Numerator);
+            // Never convert a suggestion into a silent replacement.
+            if (Markers(plan.Sequence.Id).Any(m => (Int128)m.Time.Numerator * point.Denominator ==
+                (Int128)point.Numerator * m.Time.Denominator))
+                throw new InvalidOperationException("Marker already exists");
+            Marker(plan.Sequence.Id, point, label);
+            return;
+        }
         var tracks = Tracks(plan.Sequence.Id);
         if (plan.Track is ulong track)
         {

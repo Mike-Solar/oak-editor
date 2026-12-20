@@ -57,6 +57,11 @@ internal sealed partial class Workspace
         if (!Current()) { status.Text = Labels.AiStale; return; }
         string track = (plan.Media == TrackMedia.Video ? "V" : "A") + (plan.Index + 1);
         string action = plan.Clip == null ? Labels.AiAppend : $"#{plan.Clip} · {Labels.AiCut} {plan.Frame}";
+        if (plan.MarkerName is string name)
+        {
+            track = Local("添加标记，帧号", "Add marker at frame") + $" {plan.Frame}";
+            action = name;
+        }
         suggestion.Children.Add(new TextBlock
         {
             Text = $"{Labels.AiPending}\n{plan.Sequence.Name} · {track} · {action}",
