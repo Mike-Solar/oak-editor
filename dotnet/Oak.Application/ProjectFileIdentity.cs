@@ -13,9 +13,22 @@ internal static partial class ProjectFileIdentity
     private static partial SafeFileHandle OpenMetadata(string path, uint access, uint share,
         nint security, uint disposition, uint flags, nint template);
 
+    // Pin the inode without a managed FileShare advisory lock. On Darwin,
+    // flock and SQLite's fcntl locks can contend with one another, even
+    // though the metadata handle is not itself a database reader.
+    [LibraryImport("libc", EntryPoint = "open", SetLastError = true, StringMarshalling = StringMarshalling.Utf8)]
+    private static partial int OpenDarwin(string path, int flags);
+
     public static SafeFileHandle Pin(string path)
     {
         const FileShare share = FileShare.ReadWrite | FileShare.Delete;
+        if (OperatingSystem.IsMacOS())
+        {
+            const int closeOnExec = 0x01000000;
+            int fd = OpenDarwin(Path.GetFullPath(path), closeOnExec); // O_RDONLY is zero
+            if (fd < 0) throw new IOException($"Cannot pin project file ({Marshal.GetLastPInvokeError()})");
+            return new SafeFileHandle(fd, ownsHandle: true);
+        }
         if (!OperatingSystem.IsWindows()) return File.OpenHandle(path, FileMode.Open, FileAccess.Read, share);
         const uint openExisting = 3;
         var handle = OpenMetadata(path, 0, (uint)share, 0, openExisting, 0, 0);
