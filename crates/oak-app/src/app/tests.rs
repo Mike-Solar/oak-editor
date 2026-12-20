@@ -399,8 +399,8 @@ async fn audio_properties_ducking_sidechain_ui_round_trips_multi_select_and_clea
 		const FRAMES: u32 = 4_800;
 		let mut pcm = Vec::with_capacity(FRAMES as usize * 4);
 		for i in 0..FRAMES {
-			let s = ((i as f32 * 440.0 * std::f32::consts::TAU / RATE as f32).sin()
-				* 0.4 * i16::MAX as f32) as i16;
+			let sample = (i as f32 * 440.0 * std::f32::consts::TAU / RATE as f32).sin();
+			let s = (sample * 0.4 * i16::MAX as f32) as i16;
 			pcm.extend_from_slice(&s.to_le_bytes());
 			pcm.extend_from_slice(&s.to_le_bytes());
 		}
