@@ -6,7 +6,7 @@ namespace Oak.Application;
 /// at preview resolution, so hit testing and the border use the same grid.</summary>
 public sealed class CameraGrid
 {
-    public const int Width = 640, Height = 360;
+    public const int Width = PreviewSurface.Width, Height = PreviewSurface.Height;
     private readonly int columns, rows, count;
     public int FrameWidth { get; }
     public int FrameHeight { get; }

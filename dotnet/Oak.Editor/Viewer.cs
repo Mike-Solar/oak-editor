@@ -10,7 +10,7 @@ using Quercus;
 
 internal sealed partial class Viewer : DockPanel
 {
-    private const int W = 640, H = 360;
+    private const int W = PreviewSurface.Width, H = PreviewSurface.Height;
     private readonly WaylandSubsurfaceControl plane;
     private readonly TextBlock output = new() { FontSize = 11, Foreground = Brushes.Silver,
         VerticalAlignment = VerticalAlignment.Center };
@@ -126,7 +126,7 @@ internal sealed partial class Viewer : DockPanel
 
     internal void ShowGrid(DisplayFrame grid)
     {
-        Volatile.Write(ref image, new Picture(++tag, grid));
+        Volatile.Write(ref image, new Picture(++tag, PreviewSurface.Center(grid)));
         plane.IsVisible = true;
         plane.RequestFrame();
     }
@@ -255,11 +255,7 @@ internal sealed partial class Viewer : DockPanel
                 scope.Show(data, views.SelectedIndex);
                 return;
             }
-            var padded = new float[W * H * 4];
-            for (int y = 0; y < height; y++)
-                frame.Pixels.Span.Slice(y * width * 4, width * 4).CopyTo(
-                    padded.AsSpan(((y + (H - height) / 2) * W + (W - width) / 2) * 4));
-            Volatile.Write(ref image, new Picture(tag, new(W, H, frame.IsPq, padded)));
+            Volatile.Write(ref image, new Picture(tag, PreviewSurface.Center(frame)));
             plane.IsVisible = true;
             plane.RequestFrame();
         }

@@ -31,6 +31,15 @@ cleanup() {
     rm -rf -- "$runtime"
 }
 trap cleanup EXIT
+wait_client() {
+    local status=0
+    wait "$client" || status=$?
+    client=
+    if ((status != 0)); then
+        tail -16 "$log/client.log" >&2 || true
+        return "$status"
+    fi
+}
 start() {
     QT_FORCE_STDERR_LOGGING=1 QT_LOGGING_RULES="kwin_scripting.debug=true;js.debug=true" kwin_wayland --virtual --width 1600 --height 1000 --output-count 2 --socket oak-isolated \
         --no-lockscreen --no-global-shortcuts --no-kactivities >>"$log/kwin.log" 2>&1 &
@@ -95,8 +104,7 @@ with socket.socket(socket.AF_UNIX) as server:
         while conn.recv(4096):
             pass
 PYTHON
-    wait "$client"
-    client=
+    wait_client
     grep -qx JOINED "$log/client.log"
     echo "PASS shutdown interrupted a stalled Wayland handshake"
     exit 0
@@ -158,8 +166,7 @@ JS
     steady|stream|busy) ;;
     *) exit 2 ;;
 esac
-wait "$client"
-client=
+wait_client
 tail -4 "$log/client.log"
 python3 check-playback.py "$1" "$log/client.log" "$2" "$duration"
 SESSION
