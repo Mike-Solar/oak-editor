@@ -219,6 +219,7 @@ internal sealed partial class Viewer : DockPanel
 
     public void Clear()
     {
+        EndEyedropper();
         EndOverlay();
         transport.Stop(this);
         scope.Reset();

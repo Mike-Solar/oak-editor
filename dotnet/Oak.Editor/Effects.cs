@@ -33,6 +33,7 @@ internal sealed partial class Workspace
 
     private void Inspect(ulong? id)
     {
+        EndEyedropper(false);
         inspectedClip = id;
         RefreshGraph();
         if (graph != null || audioChain != null) right.Select(0);

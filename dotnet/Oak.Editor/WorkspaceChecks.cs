@@ -462,6 +462,22 @@ internal sealed partial class Workspace
             (sourceViewer.PreviewSignal != expectedSignal || sequenceViewer.PreviewSignal != expectedSignal))
             throw new Exception($"Expected {expectedSignal} on both viewers, got {sourceViewer.PreviewSignal} and {sequenceViewer.PreviewSignal}");
         Console.WriteLine("BOTH_VIEWERS_PRESENTED");
+        foreach (var viewer in new[] { sourceViewer, sequenceViewer })
+        {
+            RgbaColor? sampled = null;
+            bool? applied = null;
+            BeginEyedropper(() => true, c => sampled = c, ok => applied = ok);
+            SendKey(viewer, Key.Escape, KeyModifiers.None);
+            if (applied != false || sampled != null) throw new Exception("Cancel eyedropper");
+            BeginEyedropper(() => true, c => sampled = c, ok => applied = ok);
+            using var mouse = new Pointer(99, PointerType.Mouse, true);
+            var point = viewer.TranslatePoint(new Point(viewer.Bounds.Width / 2, viewer.Bounds.Height / 2), this)!.Value;
+            viewer.RaiseEvent(new PointerPressedEventArgs(viewer, mouse, this, point, 0,
+                new(RawInputModifiers.LeftMouseButton, PointerUpdateKind.LeftButtonPressed), KeyModifiers.None, 1));
+            if (applied != true || sampled is not { } pixel || !double.IsFinite(pixel.R))
+                throw new Exception("Viewer pixel unavailable");
+        }
+        Console.WriteLine("VIEWER_PICK_OK");
         if (!withAudio)
         {
             if (!sourceViewer.Focus()) throw new Exception("Source focus");
@@ -3341,7 +3357,7 @@ internal sealed partial class Workspace
             prompt.GetVisualDescendants().OfType<Button>().Single(b => b.IsDefault)
                 .RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
             await (opening ?? throw new Exception("Library header create did not start"));
-            if (document == null || !Title!.EndsWith("Library header live", StringComparison.Ordinal) || liveRevision.Uuid == original.Uuid)
+            if (document == null || Title != "Library header live — Oak" || liveRevision.Uuid == original.Uuid)
                 throw new Exception("Library header did not create and open a new row " + status.Text);
         }
         else

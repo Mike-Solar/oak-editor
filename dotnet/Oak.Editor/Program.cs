@@ -347,6 +347,7 @@ internal sealed partial class Workspace : Window
         });
         Closing += (_, e) =>
         {
+            EndEyedropper(false);
             if (exports.Count > 0) { status.Text = Labels.ExportBusy; e.Cancel = true; return; }
             if (HasWriterLease && proxyCancel != null) { status.Text = Labels.CancelProxy; e.Cancel = true; return; }
             if (extensionToken != null) EndExtensionEdit(false);

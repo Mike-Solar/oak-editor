@@ -20,11 +20,11 @@ internal sealed class ParameterColorPicker : StackPanel
     private readonly CheckerSwatch swatch = new(), preview = new();
     private readonly Popup popup;
     private RgbaColor committed, draft;
-    private bool syncing;
+    private bool syncing, hexDirty;
 
     internal ParameterColorPicker(RgbaColor color)
     {
-        committed = draft = InspectorColorMath.Clamp(color);
+        committed = draft = color;
         swatch.Color = committed;
         preview.Color = draft;
         Orientation = Orientation.Horizontal;
@@ -73,9 +73,10 @@ internal sealed class ParameterColorPicker : StackPanel
             });
         }
         AutomationProperties.SetName(hex, "Hex RGBA");
-        hex.TextChanged += (_, _) =>
+        hex.TextChanging += (_, _) =>
         {
-            if (syncing || !IsEffectivelyEnabled || hex.Text == InspectorColorMath.FormatHex(draft)) return;
+            if (syncing || !IsEffectivelyEnabled) return;
+            hexDirty = true;
             if (InspectorColorMath.TryParseHex(hex.Text, out var color))
             {
                 draft = color;
@@ -96,6 +97,16 @@ internal sealed class ParameterColorPicker : StackPanel
             Children = { preview, hex }
         });
         body.Children.Add(hexError);
+        EyedropperButton = new Button
+        {
+            Content = Labels.Translate("parameter.eyedropper", Labels.Chinese ? "从查看器取色" : "Eyedropper"),
+            HorizontalAlignment = HorizontalAlignment.Stretch, IsEnabled = false
+        };
+        AutomationProperties.SetName(EyedropperButton,
+            Labels.Translate("parameter.eyedropper", Labels.Chinese ? "从查看器取色" : "Eyedropper"));
+        ToolTip.SetTip(EyedropperButton, Labels.Translate("parameter.eyedropper_hint",
+            Labels.Chinese ? "在素材或序列查看器中取色，按 Esc 取消" : "Pick from the source or sequence viewer · Esc cancels"));
+        body.Children.Add(EyedropperButton);
         body.KeyDown += (_, e) =>
         {
             if (e.Key == Key.Enter)
@@ -119,6 +130,12 @@ internal sealed class ParameterColorPicker : StackPanel
         };
         Children.Add(SwatchButton);
         Children.Add(popup);
+        EyedropperButton.Click += (_, _) =>
+        {
+            if (!IsEffectivelyEnabled || !EyedropperButton.IsEnabled) return;
+            popup.IsOpen = false;
+            EyedropperRequested?.Invoke();
+        };
         SwatchButton.Click += (_, _) =>
         {
             if (!IsEffectivelyEnabled) return;
@@ -143,14 +160,22 @@ internal sealed class ParameterColorPicker : StackPanel
     }
 
     internal Button SwatchButton { get; }
+    internal Button EyedropperButton { get; }
     internal event Action<RgbaColor>? ColorCommitted;
+    internal event Action? EyedropperRequested;
+
+    internal bool EyedropperEnabled
+    {
+        get => EyedropperButton.IsEnabled;
+        set => EyedropperButton.IsEnabled = value;
+    }
 
     internal RgbaColor Value
     {
         get => committed;
         set
         {
-            committed = InspectorColorMath.Clamp(value);
+            committed = value;
             swatch.Color = committed;
             if (popup.IsOpen) return;
             draft = committed;
@@ -162,7 +187,7 @@ internal sealed class ParameterColorPicker : StackPanel
     {
         if (!IsEffectivelyEnabled) return;
         string text = hex.Text?.Trim() ?? "";
-        if (fromHex)
+        if (fromHex && hexDirty)
         {
             if (!InspectorColorMath.TryParseHex(text, out var color))
             {
@@ -171,7 +196,7 @@ internal sealed class ParameterColorPicker : StackPanel
             }
             draft = color;
         }
-        committed = InspectorColorMath.Clamp(draft);
+        committed = draft;
         swatch.Color = committed;
         popup.IsOpen = false;
         ColorCommitted?.Invoke(committed);
@@ -180,6 +205,7 @@ internal sealed class ParameterColorPicker : StackPanel
     private void SyncDraft()
     {
         syncing = true;
+        hexDirty = false;
         try
         {
             SyncChannels();

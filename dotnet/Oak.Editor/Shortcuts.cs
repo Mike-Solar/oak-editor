@@ -168,6 +168,7 @@ internal sealed partial class Workspace
 
     internal void AttachShortcuts(Window window)
     {
+        AttachEyedropperInput(window);
         // Reroute once through the original focused control. Viewer, timeline and
         // detached panel handlers retain their normal focus and enabled checks.
         window.AddHandler(KeyDownEvent, (_, e) =>

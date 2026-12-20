@@ -138,7 +138,7 @@ internal sealed partial class Workspace
                 if (slider != null && TryNumber(text, out double number))
                     slider.Value = Math.Clamp(number, slider.Minimum, slider.Maximum);
                 if (picker != null && InspectorColorMath.TryParseColor(text, out var picked))
-                    picker.Value = InspectorColorMath.Clamp(picked);
+                    picker.Value = picked;
                 if (wheel != null && InspectorColorMath.TryParseColor(text, out var turned))
                     wheel.Value = InspectorColorMath.Clamp(turned);
             }
@@ -295,7 +295,24 @@ internal sealed partial class Workspace
                     EndGesture(false);
                 }, RoutingStrategies.Bubble, true);
             }
-            if (picker != null) picker.ColorCommitted += SetColor;
+            if (picker != null)
+            {
+                picker.ColorCommitted += SetColor;
+                picker.EyedropperEnabled = !view.Locked && field.Keys.Count == 0;
+                picker.EyedropperRequested += () => Try(() =>
+                {
+                    // Preview only the swatch. Re-rendering the effect while sampling
+                    // would change the pixel under the pointer and pollute undo.
+                    var before = picker.Value;
+                    BeginEyedropper(() => picker.IsEffectivelyEnabled,
+                        sampled => picker.Value = sampled,
+                        commit =>
+                        {
+                            if (commit && picker.IsEffectivelyEnabled) SetColor(picker.Value);
+                            else picker.Value = before;
+                        });
+                });
+            }
             if (wheel != null)
             {
                 wheel.GestureStarted += BeginGesture;
