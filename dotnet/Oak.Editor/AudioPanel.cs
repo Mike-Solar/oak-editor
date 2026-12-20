@@ -101,11 +101,6 @@ internal sealed partial class Workspace
         effectStack.Children.Add(ClipMixPanel(chain));
         effectStack.Children.Add(new Separator());
         effectStack.Children.Add(new TextBlock { Text = Labels.AudioEffects, FontWeight = FontWeight.Bold });
-        var strip = Row(ActionButton(Labels.ClipMix + "  ↗", () => JumpToParameters(ClipMixTarget), Labels.ClipMix));
-        Canvas.SetLeft(strip, 16);
-        Canvas.SetTop(strip, 40);
-        nodeCanvas.Children.Add(strip);
-        nodeCanvas.Width = Math.Max(nodeCanvas.Width, 240 + chain.Effects.Count * 230);
         for (int i = 0; i < chain.Effects.Count; i++)
         {
             int index = i;
@@ -198,20 +193,7 @@ internal sealed partial class Workspace
                             Change(() => document.AudioKey(chain, index, time, value, mode));
                         }, time => Change(() => document.AudioKey(chain, index, time, null)));
             }
-            strip.Children.Add(new TextBlock { Text = "→" });
-            var jump = ActionButton(title + "  ↗", () => JumpToParameters((ulong)index), Labels.EditParameters);
-            jump.IsEnabled = effect.Values.Count > 0;
-            var card = new StackPanel { Spacing = 4, Children = { jump, Actions() } };
-            if (effect.Type == AudioEffect.Ducking) card.Children.Add(SidechainControl(chain, index));
-            strip.Children.Add(new Border
-            {
-                Width = 175, Background = Brush.Parse("#30343A"), Padding = new Thickness(6),
-                BorderThickness = new Thickness(1), BorderBrush = effect.Enabled ? Panels.Accent : Brushes.Gray,
-                Child = card
-            });
         }
-        var add = ActionButton("+ " + Labels.AddEffect, () => left.Select(3));
-        add.IsEnabled = !chain.Locked;
-        effectStack.Children.Add(add);
+        DrawAudioNodeCanvas(chain);
     }
 }

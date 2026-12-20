@@ -45,7 +45,10 @@ public sealed unsafe partial class EditorSession
             if (context is "Transition" or "Generator") continue;
             string id = GraphText((p, n) => Native.effect_factory_dynamic_type_id_at(i, p, n));
             string name = GraphText((p, n) => Native.effect_factory_dynamic_name_at(i, p, n));
-            if (known.Add(id)) types.Add(new(id, $"OFX · {name} ({context})", OpenFx: true));
+            if (known.Add(id)) types.Add(new(id, $"OFX · {name} ({context})", OpenFx: true)
+            {
+                OpenFxGroup = GraphText((p, n) => Native.effect_factory_dynamic_grouping_at(i, p, n))
+            });
         }
     }
 

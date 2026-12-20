@@ -16,6 +16,7 @@ public enum GraphRole { Effect, Sequence, Clip, Footage, Input, Output }
 public enum EffectCategory { General, Generator = 2, Math = 4, Color, Distort, Filter, Keying, OpenFx }
 public sealed record EffectType(string Id, string Name, bool OpenFx = false)
 {
+    public string OpenFxGroup { get; init; } = string.Empty;
     public EffectCategory Category { get; init; } = OpenFx ? EffectCategory.OpenFx : EffectCategory.General;
 }
 public sealed record GraphPort(string Id, string Label, int MediaType, bool Connectable, bool Connected);

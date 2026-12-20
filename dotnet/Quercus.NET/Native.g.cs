@@ -572,6 +572,8 @@ internal static unsafe partial class Native
     internal static partial int effect_factory_dynamic_name_at(int index, byte* buf, nuint buf_len);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_effect_factory_dynamic_sub_category_at")]
     internal static partial int effect_factory_dynamic_sub_category_at(int index, byte* buf, nuint buf_len);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_effect_factory_dynamic_grouping_at")]
+    internal static partial int effect_factory_dynamic_grouping_at(int index, byte* buf, nuint buf_len);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_effect_plugin_instance_handle")]
     internal static partial ulong effect_plugin_instance_handle(ProjectHandle project, ulong node);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_ofx_interact_create_checked")]
