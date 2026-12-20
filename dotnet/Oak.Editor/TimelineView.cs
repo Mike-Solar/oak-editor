@@ -64,6 +64,8 @@ internal sealed partial class TimelineView : DockPanel
         lanes.HorizontalAlignment = HorizontalAlignment.Left;
         scroll = new ScrollViewer
         {
+            // Focusing a partially visible clip must not scroll the canvas under the pointer.
+            BringIntoViewOnFocusChange = false,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             VerticalContentAlignment = VerticalAlignment.Top, Content = lanes

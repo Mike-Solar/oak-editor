@@ -1234,6 +1234,50 @@ internal sealed partial class Workspace
         EngineLifetime.ReleaseCachedDecoders();
     }
 
+    // Put a real linked clip partly outside the viewport on either side.
+    // The short fixture normally fits in full, masking focus-induced scrolling.
+    private async Task VerifyStationaryTimeline(Button clip)
+    {
+        var scroll = timeline.Children.OfType<ScrollViewer>().Single();
+        var saved = (scroll.Offset, clip.Width, Left: Canvas.GetLeft(clip), timeline.Head);
+        using var mouse = new Pointer(37, PointerType.Mouse, true);
+        try
+        {
+            UpdateLayout();
+            clip.Width = 240;
+            foreach (var (mode, x) in new[] { ("move", 120d), ("end", 238d), ("start", 2d) })
+            {
+                split.Focus();
+                Canvas.SetLeft(clip, mode == "start" ? scroll.Viewport.Width : 60);
+                scroll.Offset = new Vector(120, saved.Offset.Y);
+                UpdateLayout();
+                var before = scroll.Offset;
+                if (before.X != 120) throw new Exception("Missing timeline overflow");
+                var point = clip.TranslatePoint(new Point(x, 16), this)!.Value;
+                clip.RaiseEvent(new PointerPressedEventArgs(clip, mouse, this, point, 0,
+                    new(RawInputModifiers.LeftMouseButton, PointerUpdateKind.LeftButtonPressed), KeyModifiers.None, 1));
+                await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+                UpdateLayout();
+                if (mouse.Captured is not Canvas lanes) throw new Exception($"No {mode} capture");
+                lanes.RaiseEvent(new PointerEventArgs(PointerMovedEvent, lanes, mouse, this, point + new Vector(8, 0), 1,
+                    new(RawInputModifiers.LeftMouseButton, PointerUpdateKind.Other), KeyModifiers.None));
+                UpdateLayout();
+                if (scroll.Offset != before || timeline.Head != saved.Head)
+                    throw new Exception($"Timeline jumped during {mode}: {before} → {scroll.Offset}");
+                if (!timeline.CancelDrag()) throw new Exception($"Lost {mode} gesture");
+            }
+            Console.WriteLine("TIMELINE_DRAG_ANCHOR_OK");
+        }
+        finally
+        {
+            timeline.CancelDrag();
+            clip.Width = saved.Width;
+            Canvas.SetLeft(clip, saved.Left);
+            scroll.Offset = saved.Offset;
+            UpdateLayout();
+        }
+    }
+
     private async Task VerifyTracks(string copy, string original)
     {
         Console.WriteLine($"UI_LANG={System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName}");
@@ -1470,6 +1514,7 @@ internal sealed partial class Workspace
         if (timeline.SelectedClipCount != 2) throw new Exception("Select A/V pair");
         var clipButton = timeline.GetVisualDescendants().OfType<Button>()
             .First(b => b.Content is TextBlock text && text.Text == First(video).Blocks.Single().Name);
+        await VerifyStationaryTimeline(clipButton);
         if (!clipButton.Focus()) throw new Exception("Clip focus");
         long beforeKeys = sequenceViewer.Position;
         SendKey(clipButton, Key.Home, KeyModifiers.None);
