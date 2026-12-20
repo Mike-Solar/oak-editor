@@ -46,6 +46,18 @@ The default project library is `library.db` in the data directory. For example, 
 
 Migration preserves originals for rollback and skips symbolic links. Existing destination files win. Check the original for conflicts and keep a backup until the migrated library has been verified. A failed import is retried on launch. To return to a previous release, close Oak and reopen its original library. Later changes in the new copy are independent.
 
+### Keyboard shortcuts in the Avalonia preview
+
+Open **Preferences → Keyboard**, search for an action, click its current binding and press the new keys. Escape cancels recording. If another action uses the same keys, Oak moves the binding and displays the previous action. **Apply** updates the current workspace and saves the bindings for subsequent launches.
+
+The file named `shortcuts` in the preferences directory uses the Rust editor’s UTF-8 format. Each line contains an action ID, one tab and a keystroke. For example, to assign Alt+F8 to Split at Playhead, use the following line.
+
+```text
+split	alt-f8
+```
+
+A trailing tab with no keystroke disables an action. Removing its line restores the default. The [Avalonia registry](dotnet/Oak.Editor/ShortcutRegistry.cs) lists editable IDs. The preview preserves unknown IDs but cannot run their commands. Ctrl+L opens the library on the welcome screen and toggles clip links in the editor. Ctrl+Shift+L opens the library in the editor. Imported configurations must avoid conflicts. When exporting, choose a new file.
+
 ### Adding translations
 
 Place `<language-code>.yaml` in `i18n` under the data directory, following [the English pack](assets/i18n/en-US.yaml). Set `language.name` to the language’s display name. Select the language in Preferences and restart. The editor merges translations by key and falls back to English for missing translated keys.

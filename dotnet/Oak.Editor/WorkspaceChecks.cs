@@ -112,6 +112,69 @@ internal sealed partial class Workspace
             throw new Exception($"Expected {title} and {file}");
     }
 
+    private static async Task VerifyShortcutEditor(Window prefs)
+    {
+        foreach (var action in Shortcuts.Registry)
+        foreach (string key in action.Keys)
+        {
+            var gesture = Shortcuts.Parse(key) ?? throw new Exception($"Unmapped shortcut {key}");
+            if (!gesture.Equals(Shortcuts.Parse(Shortcuts.Format(gesture.Key, gesture.KeyModifiers)!)))
+                throw new Exception($"Shortcut round trip {key}");
+        }
+        foreach (string bad in new[] { "ctrl-ctrl-a", "shift-", "bad-q", "f99", "alt-500" })
+            if (Shortcuts.Parse(bad) != null) throw new Exception("Malformed shortcut");
+        var parsed = ShortcutFile.Parse("openproj\talt-o\nopenproj\tctrl-ctrl-o\nfuture\tunknown\nsplit\t", Shortcuts.Valid);
+        if (parsed["openproj"] != "alt-o" || parsed["future"] != "unknown" || parsed["split"] != "")
+            throw new Exception("Rust override parsing");
+        foreach (var collision in new[] { "delete\tsecondary-s", "split\tctrl-shift-l", "linkunlink\tsecondary-o\nopenproj\tsecondary-l" })
+        {
+            try { Shortcuts.Build(ShortcutFile.Parse(collision)); throw new Exception("Conflicting shortcut accepted"); }
+            catch (InvalidDataException) { }
+        }
+        var temp = Directory.CreateTempSubdirectory();
+        try
+        {
+            string path = Path.Combine(temp.FullName, "shortcuts");
+            parsed.Save(path, false);
+            if (Shortcuts.Load(path)["openproj"] != "alt-o") throw new Exception("Shortcut import");
+        }
+        finally { temp.Delete(true); }
+        foreach (string key in new[] { "cmd-f1", "super-alt-f24", "win-ctrl-f3" })
+        {
+            var gesture = Shortcuts.Parse(key)!;
+            if (!gesture.Equals(Shortcuts.Parse(Shortcuts.Format(gesture.Key, gesture.KeyModifiers)!)))
+                throw new Exception("Platform key");
+        }
+        if (Shortcuts.Format(Key.LeftCtrl, KeyModifiers.None) != null) throw new Exception("Modifier binding");
+        var swap = Shortcuts.Build(ShortcutFile.Parse("openproj\tsecondary-n\nnewproj\tsecondary-o\nsplit\t\nredo\tinvalid"));
+        if (swap[Shortcuts.Parse("secondary-k")!] != null || swap[Shortcuts.Parse("secondary-n")!]?.Key != Key.O ||
+            swap[Shortcuts.Parse("secondary-o")!]?.Key != Key.N || swap.Count != 3)
+            throw new Exception("Shortcut swap/unbind");
+        T Find<T>(string tag) where T : Control =>
+            prefs.GetVisualDescendants().OfType<T>().Single(c => Equals(c.Tag, tag));
+        var list = Find<ListBox>("key-list");
+        var record = Find<Button>("key-record");
+        void Press(string id) => Find<Button>(id).RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        var search = Find<TextBox>("key-search");
+        search.Text = "notfound-928";
+        await Task.Delay(40);
+        if (record.IsEnabled) throw new Exception("Recording without an action");
+        search.Text = "openproj";
+        await Task.Delay(40);
+        if (list.ItemCount != 1) throw new Exception("Shortcut search");
+        Press("key-clear");
+        Press("key-reset");
+        Press("key-record");
+        SendKey(record, Key.Escape, KeyModifiers.None);
+        Press("key-record");
+        SendKey(record, Key.L);
+        Press("key-record");
+        SendKey(record, Key.S);
+        Press("key-defaults");
+        Press("key-record");
+        SendKey(record, Key.F8, KeyModifiers.Alt);
+    }
+
     internal async Task Verify(string media)
     {
         Console.WriteLine($"UI_LANG={System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName}");
@@ -121,6 +184,9 @@ internal sealed partial class Workspace
         prefs.UpdateLayout();
         var tabs = prefs.GetVisualDescendants().OfType<TabControl>().Single();
         if (tabs.SelectedIndex != 0) throw new Exception("Preferences general tab");
+        tabs.SelectedIndex = 2;
+        prefs.UpdateLayout();
+        await VerifyShortcutEditor(prefs);
         tabs.SelectedIndex = 1;
         prefs.UpdateLayout();
         var numbers = prefs.GetVisualDescendants().OfType<NumericUpDown>().ToArray();
@@ -134,6 +200,17 @@ internal sealed partial class Workspace
         if (prefs.IsVisible) throw new Exception("Valid proxy defaults rejected");
         var requested = new List<Operation>();
         chooseFile = op => { requested.Add(op); return Task.FromResult<string?>(null); };
+        SendKey(this, Key.O);
+        if (requested.Count != 0) throw new Exception("Original binding still active");
+        SendKey(this, Key.F8, KeyModifiers.Alt);
+        if (!requested.SequenceEqual([Operation.Open])) throw new Exception("Custom shortcut did not open picker");
+        SetShortcuts(ShortcutFile.Parse("linkunlink\tf8"));
+        requested.Clear();
+        SendKey(this, Key.F8, KeyModifiers.None);
+        SendKey(this, Key.L);
+        if (!requested.SequenceEqual([Operation.Library])) throw new Exception("Welcome library shortcut");
+        SetShortcuts(new());
+        requested.Clear();
         SendKey(this, Key.O);
         SendKey(this, Key.L);
         SendKey(this, Key.N, KeyModifiers.None);
@@ -1230,7 +1307,22 @@ internal sealed partial class Workspace
         Click(undo);
         if (document.WorkArea(seq.Id) != null) throw new Exception("Undo marks");
         SendKey(split, Key.A);
+        right.Select(4);
+        UpdateLayout();
+        if (!title.Focus()) throw new Exception("Missing text focus for remapping");
+        SetShortcuts(ShortcutFile.Parse("prefs\tf8"));
+        SendKey(title, Key.F8, KeyModifiers.None);
+        var fromText = OwnedWindows.Single();
+        fromText.Close();
+        await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+        split.Focus();
+        SetShortcuts(ShortcutFile.Parse("split\talt-f8\nsaveproj\t"));
+        SendKey(title, Key.S);
+        SendKey(title, Key.F8, KeyModifiers.Alt);
         SendKey(split, Key.K);
+        if (First(video).Blocks.Count != 1 || picking) throw new Exception("Old binding or text focus");
+        SendKey(split, Key.F8, KeyModifiers.Alt);
+        SetShortcuts(new());
         if (First(video).Blocks.Count != 2 || First(audio).Blocks.Count != 2)
             throw new Exception($"Selected split {status.Text}");
         Click(undo);

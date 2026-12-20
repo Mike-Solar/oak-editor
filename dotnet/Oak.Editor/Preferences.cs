@@ -47,9 +47,10 @@ internal sealed partial class Workspace
             Row(Field(T("proxydialog.width", "宽度", "Width"), w), Field(T("proxydialog.height", "高度", "Height"), h)),
             Field(T("proxydialog.crf", "质量 CRF", "CRF"), crf), audio, use,
             new TextBlock { Text = Local("仅影响之后生成的代理。自定义宽高必须为偶数。", "Applies to future proxies. Custom dimensions must be even.") } } };
+        var keyboard = KeyboardPreferences();
         var tabs = new TabControl { Items = {
             new TabItem { Header = T("preferences.section.general", "常规", "General"), Content = general },
-            new TabItem { Header = T("preferences.section.proxy", "代理", "Proxy"), Content = proxy } },
+            new TabItem { Header = T("preferences.section.proxy", "代理", "Proxy"), Content = proxy }, keyboard.Tab },
             SelectedIndex = proxies ? 1 : 0 };
         var save = new Button { Content = Labels.Apply };
         var cancel = new Button { Content = Local("取消", "Cancel"), IsCancel = true };
@@ -70,6 +71,7 @@ internal sealed partial class Workspace
                     Read(crf), audio.IsChecked == true, use.IsChecked == true, grid.IsChecked == true, preferences.Light);
                 if (App.Smoke) next.Validate();
                 else next.Save(SettingsFile);
+                keyboard.Apply();
                 preferences = App.Defaults = next;
                 if (document != null) SetBrowser(next.Grid);
                 dialog.Close();

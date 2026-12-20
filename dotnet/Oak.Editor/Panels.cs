@@ -218,6 +218,7 @@ internal sealed class Panels : DockPanel
         tab.Content.IsVisible = true;
         window.Content = tab.Content;
         var enabled = window.Bind(IsEnabledProperty, owner.PanelAvailability);
+        owner.AttachShortcuts(window);
         window.KeyDown += owner.HandleShortcut;
         void Restore()
         {

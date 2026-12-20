@@ -171,6 +171,12 @@ internal sealed partial class Workspace : Window
 
     public Workspace()
     {
+        AttachShortcuts(this);
+        if (!App.Smoke && File.Exists(ShortcutPath))
+        {
+            try { SetShortcuts(Shortcuts.Load(ShortcutPath)); }
+            catch (Exception error) { status.Text = error.Message; }
+        }
         chooseFile = ChooseFile;
         FontSize = 12;
         Title = Labels.WindowTitle;
@@ -297,7 +303,12 @@ internal sealed partial class Workspace : Window
     private MenuItem Item(string caption, Action action, string? shortcut = null)
     {
         var item = new MenuItem { Header = caption };
-        if (shortcut != null) item.InputGesture = KeyGesture.Parse(shortcut);
+        if (shortcut != null)
+        {
+            var gesture = KeyGesture.Parse(shortcut);
+            item.InputGesture = DisplayGesture(gesture);
+            menuKeys.Add((new(item), gesture));
+        }
         item.Click += (_, _) => Try(action);
         return item;
     }
@@ -803,6 +814,8 @@ internal sealed partial class Workspace : Window
             return;
         }
         if (e.Handled || picking) return;
+        if (e != redirected && redirects.Count != 0 && redirects.ContainsKey(new(e.Key, e.KeyModifiers)) &&
+            (e.Source is TextBox || FocusManager?.GetFocusedElement() is TextBox)) return;
         const KeyModifiers ctrl = KeyModifiers.Control;
         if (e.Key == Key.OemComma && e.KeyModifiers == ctrl)
         {
