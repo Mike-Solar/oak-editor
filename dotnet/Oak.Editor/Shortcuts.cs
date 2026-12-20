@@ -102,7 +102,7 @@ internal static partial class Shortcuts
         // Build destinations separately so swapping two bindings works in either file order.
         foreach (var action in Registry)
             if (file[action.Id] is string text && Parse(text) is { } gesture)
-                redirects[gesture] = Parse(action.Keys[0]);
+                redirects[gesture] = action.Keys.Length == 0 ? null : Parse(action.Keys[0]);
         return redirects;
     }
 }
@@ -115,10 +115,44 @@ internal sealed partial class Workspace
     private KeyEventArgs? redirected;
     private readonly List<(WeakReference<MenuItem> Item, KeyGesture Default)> menuKeys = [];
 
+    // A Rust command with no default gesture cannot be replayed as a key.
+    // Dispatch its actual menu item, including the current enabled state.
+    private readonly Dictionary<string, MenuItem> commandItems = [];
+    private readonly Dictionary<KeyGesture, string> commandKeys = [];
+
+    private MenuItem BindCommand(string id, MenuItem item)
+    {
+        commandItems[id] = item;
+        item.InputGesture = CommandGesture(id);
+        return item;
+    }
+
+    private KeyGesture? CommandGesture(string id)
+    {
+        if (shortcutFile[id] is { } text) return Shortcuts.Parse(text);
+        return id == "openlibrary" ? Shortcuts.Parse(document == null ? "ctrl-l" : "ctrl-shift-l") : null;
+    }
+
+    private bool CommandHasFocus(string id) => id switch
+    {
+        "nest" or "syncsourcetime" or "syncwaveformspeed" => timeline.IsKeyboardFocusWithin,
+        "resetin" or "resetout" => timeline.IsKeyboardFocusWithin || sourceViewer.IsKeyboardFocusWithin ||
+            sequenceViewer.IsKeyboardFocusWithin,
+        "fullscreenviewer" => sourceViewer.IsKeyboardFocusWithin || sequenceViewer.IsKeyboardFocusWithin,
+        _ => true
+    };
+
     private void SetShortcuts(ShortcutFile file)
     {
         redirects = Shortcuts.Build(file);
         shortcutFile = file;
+        commandKeys.Clear();
+        foreach (var entry in Shortcuts.Registry.Where(a => a.Keys.Length == 0))
+        {
+            var key = file[entry.Id] is { } text ? Shortcuts.Parse(text) : null;
+            if (key != null) commandKeys.Add(key, entry.Id);
+            if (commandItems.TryGetValue(entry.Id, out var item)) item.InputGesture = CommandGesture(entry.Id);
+        }
         menuKeys.RemoveAll(pair => !pair.Item.TryGetTarget(out _));
         foreach (var (reference, gesture) in menuKeys)
             if (reference.TryGetTarget(out var item)) item.InputGesture = DisplayGesture(gesture);
@@ -148,8 +182,10 @@ internal sealed partial class Workspace
                 e.Handled = true;
                 return;
             }
+            commandKeys.TryGetValue(new(e.Key, e.KeyModifiers), out var command);
             if (source is TextBox || window.FocusManager?.GetFocusedElement() is TextBox)
             {
+                if (command != null) return;
                 // Preserve editing and character input. Only global commands
                 // with non-text gestures may be forwarded while typing.
                 if (e.Key is not (>= Key.F1 and <= Key.F24) &&
@@ -163,6 +199,15 @@ internal sealed partial class Workspace
                     target.Key is Key.S or Key.N or Key.O or Key.M or Key.OemComma)) return;
             }
             e.Handled = true;
+            if (command != null)
+            {
+                if (commandItems.TryGetValue(command, out var item) && item.IsEnabled && CommandHasFocus(command))
+                {
+                    if (item == exportSubtitleMenu) ShowCommands(exportSubtitleMenu);
+                    else item.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                }
+                return;
+            }
             if (target == null) return;
             redirected = new KeyEventArgs { RoutedEvent = KeyDownEvent, Key = target.Key, KeyModifiers = target.KeyModifiers };
             try { source.RaiseEvent(redirected); }

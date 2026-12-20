@@ -126,7 +126,7 @@ internal sealed partial class Workspace
         var parsed = ShortcutFile.Parse("openproj\talt-o\nopenproj\tctrl-ctrl-o\nfuture\tunknown\nsplit\t", Shortcuts.Valid);
         if (parsed["openproj"] != "alt-o" || parsed["future"] != "unknown" || parsed["split"] != "")
             throw new Exception("Rust override parsing");
-        foreach (var collision in new[] { "delete\tsecondary-s", "split\tctrl-shift-l", "linkunlink\tsecondary-o\nopenproj\tsecondary-l" })
+        foreach (var collision in new[] { "loop\tsecondary-s", "loop\tf8\nadd:empty\tf8", "delete\tsecondary-s", "split\tctrl-shift-l", "linkunlink\tsecondary-o\nopenproj\tsecondary-l" })
         {
             try { Shortcuts.Build(ShortcutFile.Parse(collision)); throw new Exception("Conflicting shortcut accepted"); }
             catch (InvalidDataException) { }
@@ -243,6 +243,16 @@ internal sealed partial class Workspace
         SendKey(this, Key.F8, KeyModifiers.None);
         SendKey(this, Key.L);
         if (!requested.SequenceEqual([Operation.Library])) throw new Exception("Welcome library shortcut");
+        requested.Clear();
+        SetShortcuts(ShortcutFile.Parse("openlibrary\tf8"));
+        SendKey(this, Key.L);
+        SendKey(this, Key.F8, KeyModifiers.None);
+        if (!requested.SequenceEqual([Operation.Library]) || commandItems["openlibrary"].InputGesture?.Key != Key.F8)
+            throw new Exception("Welcome library remap");
+        SetShortcuts(ShortcutFile.Parse("openlibrary\t"));
+        SendKey(this, Key.L);
+        if (requested.Count != 1 || commandItems["openlibrary"].InputGesture != null)
+            throw new Exception("Welcome library unbind");
         SetShortcuts(new());
         requested.Clear();
         SendKey(this, Key.O);
@@ -1439,6 +1449,34 @@ internal sealed partial class Workspace
         right.Select(4);
         UpdateLayout();
         if (!title.Focus()) throw new Exception("Missing text focus for remapping");
+        var unbound = Shortcuts.Registry.Where(entry => entry.Keys.Length == 0).ToArray();
+        var missing = unbound.Where(entry => !commandItems.ContainsKey(entry.Id)).ToArray();
+        if (unbound.Length != 65 || missing.Length > 0)
+            throw new Exception("Menu commands missing: " + string.Join(",", missing.Select(a => a.Id)));
+        SetShortcuts(ShortcutFile.Parse("focussourceviewer\talt-f8\nfocusprogramviewer\talt-f9\nopenlibrary\tf8"));
+        if (commandItems["openlibrary"].InputGesture?.Key != Key.F8) throw new Exception("Library remap");
+        split.Focus();
+        SendKey(split, Key.F8, KeyModifiers.Alt);
+        if (!sourceViewer.IsKeyboardFocusWithin || PlaybackViewer != sourceViewer || CommandHasFocus("nest"))
+            throw new Exception("Source panel focus");
+        SendKey(sourceViewer, Key.F9, KeyModifiers.Alt);
+        if (!sequenceViewer.IsKeyboardFocusWithin || PlaybackViewer != sequenceViewer || !CommandHasFocus("resetin"))
+            throw new Exception("Program panel focus");
+        title.Focus();
+        bool looping = sequenceViewer.LoopPlayback;
+        SetShortcuts(ShortcutFile.Parse("loop\talt-f8"));
+        SendKey(title, Key.F8, KeyModifiers.Alt);
+        if (sequenceViewer.LoopPlayback != looping) throw new Exception("Menu shortcut stole text focus");
+        split.Focus();
+        SendKey(split, Key.F8, KeyModifiers.Alt);
+        if (sequenceViewer.LoopPlayback == looping || commandItems["loop"].IsChecked == looping)
+            throw new Exception("Unbound command shortcut failed");
+        SendKey(split, Key.F8, KeyModifiers.Alt);
+        SetShortcuts(new());
+        SendKey(split, Key.F8, KeyModifiers.Alt);
+        if (sequenceViewer.LoopPlayback != looping || commandItems["loop"].InputGesture != null)
+            throw new Exception("Unbound command reset failed");
+        title.Focus();
         SetShortcuts(ShortcutFile.Parse("prefs\tf8"));
         SendKey(title, Key.F8, KeyModifiers.None);
         var fromText = OwnedWindows.Single();

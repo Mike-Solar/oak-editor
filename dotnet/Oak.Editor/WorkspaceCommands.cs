@@ -57,7 +57,9 @@ internal sealed partial class Workspace
         }
     }
 
-    private void ShowCommands()
+    private void ShowCommands() => ShowCommands(null);
+
+    private void ShowCommands(MenuItem? only)
     {
         var search = new TextBox { PlaceholderText = Labels.ActionSearch };
         var list = new StackPanel { Spacing = 2 };
@@ -71,6 +73,7 @@ internal sealed partial class Workspace
             list.Children.Clear();
             foreach (var (name, command) in SearchCommands())
             {
+                if (only != null && !only.Items.Contains(command)) continue;
                 if (!name.Contains(search.Text?.Trim() ?? "", StringComparison.OrdinalIgnoreCase)) continue;
                 var run = ActionButton(name, () =>
                 {

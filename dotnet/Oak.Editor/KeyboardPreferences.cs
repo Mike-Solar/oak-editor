@@ -30,7 +30,7 @@ internal sealed partial class Workspace
             recording = false;
             var action = list.SelectedItem as Shortcuts.Entry;
             capture.IsEnabled = clear.IsEnabled = reset.IsEnabled = action != null;
-            capture.Content = action == null ? "—" : string.Join(" / ", Keys(action).Select(k =>
+            capture.Content = action == null ? "—" : Keys(action).Length == 0 ? T("unbound", "None") : string.Join(" / ", Keys(action).Select(k =>
                 Shortcuts.Parse(k)?.ToString() ?? T("unbound", "None")));
         }
         void Filter()

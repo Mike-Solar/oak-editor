@@ -18,11 +18,11 @@ internal sealed partial class Workspace
         }
         recentMenu.IsEnabled = recentMenu.Items.Count > 0;
         recentMenu.Items.Add(new Separator());
-        recentMenu.Items.Add(Item(Labels.Translate("menu.file.clear_recent", "Clear recent"), () =>
+        recentMenu.Items.Add(BindCommand("clearopenrecent", Item(Labels.Translate("menu.file.clear_recent", "Clear recent"), () =>
         {
             recent?.Clear();
             PopulateRecent();
-        }));
+        })));
     }
 
     private void RememberProject(string path)

@@ -275,11 +275,16 @@ internal sealed partial class Workspace
     private void ExtendMenu(MenuItem file, MenuItem edit, MenuItem sequence, MenuItem playback,
         MenuItem view, MenuItem windows, MenuItem tools)
     {
-        void Add(MenuItem group, string key, string zh, string en, Action action, string? shortcut = null) =>
-            group.Items.Add(Item(Labels.Translate(key, Local(zh, en)), action, shortcut));
+        void Add(MenuItem group, string key, string zh, string en, Action action, string? shortcut = null)
+        {
+            var item = Item(Labels.Translate(key, Local(zh, en)), action, shortcut);
+            var entry = Shortcuts.Registry.FirstOrDefault(a => a.Keys.Length == 0 && a.Translation == key);
+            if (entry != null) BindCommand(entry.Id, item);
+            group.Items.Add(item);
+        }
         file.Items.Insert(file.Items.Count - 2, Item(Local("项目属性", "Project properties"), EditProjectSettings, "Shift+F10"));
         string folder = Local("新建文件夹", "New folder");
-        file.Items.Insert(2, Item(folder, () => AskValue(folder, "", value => Change(() => document.NewFolder(value)))));
+        file.Items.Insert(2, BindCommand("newfolder", Item(folder, () => AskValue(folder, "", value => Change(() => document.NewFolder(value))))));
         edit.Items.Add(new Separator());
         Add(edit, "menu.edit.cut", "剪切", "Cut", () => CopySelection(true), "Ctrl+X");
         Add(edit, "menu.edit.copy", "复制", "Copy", () => CopySelection(false), "Ctrl+C");
@@ -313,7 +318,8 @@ internal sealed partial class Workspace
         var loop = Item(Local("循环播放", "Loop playback"), () => sequenceViewer.LoopPlayback = !sequenceViewer.LoopPlayback);
         loop.ToggleType = MenuItemToggleType.CheckBox;
         loop.IsChecked = sequenceViewer.LoopPlayback;
-        playback.Items.Add(loop);
+        loop.Click += (_, _) => loop.IsChecked = sequenceViewer.LoopPlayback;
+        playback.Items.Add(BindCommand("loop", loop));
         Add(playback, "menu.playback.prev_cut", "上一个剪辑点", "Previous cut", () => JumpCut(false), "Up");
         Add(playback, "menu.playback.next_cut", "下一个剪辑点", "Next cut", () => JumpCut(true), "Down");
         Add(playback, "menu.playback.go_to_in", "转到入点", "Go to in", () => NavigateRange(PlaybackViewer, Key.I), "Shift+I");
@@ -322,34 +328,37 @@ internal sealed partial class Workspace
         Add(sequence, "menu.sequence.cache_in_out", "缓存入出点范围", "Cache in/out", () => _ = CacheSequence(true));
         Add(sequence, "menu.sequence.cache_clear", "清除序列缓存", "Clear sequence cache", ClearCache);
         Add(sequence, "menu.sequence.remove_marker", "删除标记", "Remove marker", () => SetMarker(false));
-        sequence.Items.Add(Item(RemoveTrackLabel, () => AskRemoveTrack(timeline.SelectedTrack ??
-            throw new InvalidOperationException(Local("请先点选轨道头", "Select a track header first")))));
+        sequence.Items.Add(BindCommand("removetrack", Item(RemoveTrackLabel, () => AskRemoveTrack(timeline.SelectedTrack ??
+            throw new InvalidOperationException(Local("请先点选轨道头", "Select a track header first"))))));
         Add(sequence, "menu.sequence.set_workarea", "从选区设置工作区", "Set work area from selection", WorkAreaFromSelection);
         Add(sequence, "menu.sequence.clear_workarea", "清除工作区", "Clear work area", () => MarkRange(null));
         Add(sequence, "menu.sequence.multicam_wizard", "多机位设置", "Multicam setup", () => left.Select(2));
         Add(sequence, "menu.sequence.subtitle_properties", "字幕属性", "Subtitle properties", () => right.Select(2));
         Add(sequence, "captions.convert", "文字转字幕", "Convert text to captions", ConvertTitleDialog);
-        void Audio(string zh, string en, Action<AudioChain> run) => Add(sequence, "avalonia.audio." + en, zh, en, () =>
+        void Audio(string key, string zh, string en, Action<AudioChain> run) => Add(sequence, "menu.sequence.audio_" + key, zh, en, () =>
         {
             var chain = audioChain ?? throw new InvalidOperationException(Local("请先选择音频片段", "Select an audio clip"));
             Change(() => run(chain));
         });
         foreach (int gain in new[] { 50, 100, 200 })
-            Audio($"增益 {gain}%", $"Gain {gain}%", chain => document.SetClipGain(chain, gain / 100d));
-        Audio("左声道", "Pan left", chain => document.SetClipPan(chain, -1));
-        Audio("居中", "Pan center", chain => document.SetClipPan(chain, 0));
-        Audio("右声道", "Pan right", chain => document.SetClipPan(chain, 1));
-        Audio("淡入 0.5 秒", "Fade in 0.5 s", chain => document.SetClipFades(chain, new(1, 2), chain.FadeOut));
-        Audio("淡出 0.5 秒", "Fade out 0.5 s", chain => document.SetClipFades(chain, chain.FadeIn, new(1, 2)));
-        Audio("添加音量效果", "Add volume", chain => document.AppendAudio(chain, "org.olivevideoeditor.Olive.volume"));
-        Audio("添加声像效果", "Add pan", chain => document.AppendAudio(chain, "org.olivevideoeditor.Olive.pan"));
+            Audio($"gain_{gain}", $"增益 {gain}%", $"Gain {gain}%", chain => document.SetClipGain(chain, gain / 100d));
+        Audio("pan_left", "左声道", "Pan left", chain => document.SetClipPan(chain, -1));
+        Audio("pan_center", "居中", "Pan center", chain => document.SetClipPan(chain, 0));
+        Audio("pan_right", "右声道", "Pan right", chain => document.SetClipPan(chain, 1));
+        Audio("fade_in", "淡入 0.5 秒", "Fade in 0.5 s", chain => document.SetClipFades(chain, new(1, 2), chain.FadeOut));
+        Audio("fade_out", "淡出 0.5 秒", "Fade out 0.5 s", chain => document.SetClipFades(chain, chain.FadeIn, new(1, 2)));
+        Audio("add_volume", "添加音量效果", "Add volume", chain => document.AppendAudio(chain, "org.olivevideoeditor.Olive.volume"));
+        Audio("add_pan", "添加声像效果", "Add pan", chain => document.AppendAudio(chain, "org.olivevideoeditor.Olive.pan"));
         Add(sequence, "menu.sequence.audio_properties", "音频属性", "Audio properties", () => right.Select(0));
-        windows.Items.Add(Item(Labels.Timeline, () => center.Select(0)));
+        windows.Items.Add(BindCommand("focusprogramviewer", Item(Labels.Timeline, () => center.FocusPanel(0))));
+        Add(sequence, "captions.title", "字幕轨道", "Caption tracks", () => right.Select(2));
+        Add(sequence, "timeline.context.sync_source_time", "按源时间同步", "Sync by source time", () => _ = SynchronizeSelection(SyncMethod.SourceTime));
+        Add(sequence, "timeline.context.sync_waveform_speed", "按波形和速度同步", "Sync by waveform and speed", () => _ = SynchronizeSelection(SyncMethod.WaveformAndSpeed));
         Add(windows, "menu.window.maximize_panel", "最大化面板", "Maximize panel", TogglePanel, "OemTilde");
         Add(windows, "menu.window.reset_layout", "重置默认布局", "Reset default layout", left.ResetGroups);
         Add(view, "menu.view.full_screen_viewer", "全屏序列查看器", "Full screen viewer", () =>
         {
-            var viewer = center.FloatPanel(0);
+            var viewer = (PlaybackViewer == sourceViewer ? left : center).FloatPanel(0);
             viewer.WindowState = WindowState.FullScreen;
             if (viewer.Tag == null)
             {
@@ -374,12 +383,15 @@ internal sealed partial class Workspace
         proxyPreview = Item(Labels.Translate("menu.tools.use_proxy", "Use proxy media"), ToggleProxyPreview);
         proxyPreview.ToggleType = MenuItemToggleType.CheckBox;
         proxyPreview.IsChecked = preferences.UseProxyMedia;
-        tools.Items.Add(proxyPreview);
+        tools.Items.Add(BindCommand("useproxymedia", proxyPreview));
         tools.Items.Add(Item(Local("批量切换已就绪素材的代理", "Toggle ready proxies on footage"), ToggleProxies));
         Add(tools, "menu.tools.addable.subtitle", "添加字幕", "Add subtitle", StartCaption);
         Add(tools, "menu.tools.addable.title", "添加标题", "Add title", () => TextDialog(null, ""));
         foreach (var kind in Enum.GetValues<VideoGenerator>())
-            tools.Items.Add(Item(GeneratorLabel(kind), () => TextDialog(null, "", kind)));
+        {
+            string id = kind == VideoGenerator.ColorBars ? "add:bars" : "add:" + kind.ToString().ToLowerInvariant();
+            tools.Items.Add(BindCommand(id, Item(GeneratorLabel(kind), () => TextDialog(null, "", kind))));
+        }
         Add(tools, "menu.tools.addable.tone", "测试音", "Test Tone", () => Pick(Operation.TestTone));
         tools.Items.Add(Item(Labels.Snap, timeline.ToggleSnap));
         Add(tools, "menu.tools.proxy_settings", "代理设置", "Proxy settings", () => Preferences(true));

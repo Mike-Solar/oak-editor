@@ -355,16 +355,17 @@ internal sealed partial class Workspace : Window
     private void UpdateMenu()
     {
         menu.Items.Clear();
+        commandItems.Clear();
         var file = new MenuItem { Header = Labels.FileMenu };
         file.Items.Add(Item(Labels.NewProject, () => ProjectCommand("--new-project"), "Ctrl+N"));
         file.Items.Add(Item(Labels.Open, () => ProjectCommand("--open-project"), "Ctrl+O"));
         PopulateRecent();
         file.Items.Add(recentMenu);
-        file.Items.Add(Item(Labels.Library, () => ProjectCommand("--open-library"), document == null ? "Ctrl+L" : "Ctrl+Shift+L"));
+        file.Items.Add(BindCommand("openlibrary", Item(Labels.Library, () => ProjectCommand("--open-library"))));
         if (document != null)
         {
             file.Items.Add(new Separator());
-            file.Items.Add(exportSubtitleMenu);
+            file.Items.Add(BindCommand("exportsubtitles", exportSubtitleMenu));
             file.Items.Add(Item(Labels.Import, () => Pick(Operation.Import), "Ctrl+I"));
             file.Items.Add(Item(Labels.VideoExport, () => Pick(Operation.Video), "Ctrl+M"));
             file.Items.Add(Item(Labels.CleanExport, () => Pick(Operation.CleanVideo)));
@@ -383,7 +384,7 @@ internal sealed partial class Workspace : Window
         file.Items.Add(new Separator());
         if (document == null) file.Items.Add(Item(Labels.Translate("menu.view.preferences", "Preferences"), () => Preferences(false)));
         if (document != null)
-            file.Items.Add(Item(Labels.Translate("menu.file.close", "Close project"), () => SwitchProject(false)));
+            file.Items.Add(BindCommand("closeproj", Item(Labels.Translate("menu.file.close", "Close project"), () => SwitchProject(false))));
         file.Items.Add(Item(Labels.Translate("menu.file.quit", "Quit"), Close, "Ctrl+Q"));
         menu.Items.Add(file);
         if (document != null)
@@ -417,14 +418,19 @@ internal sealed partial class Workspace : Window
             }
             var sequence = new MenuItem { Header = Labels.SequenceMenu };
             sequence.Items.Add(Item(Labels.CreateCameras, CreateCameras));
-            sequence.Items.Add(Item(Labels.Properties, () => right.Select(4)));
+            sequence.Items.Add(BindCommand("seqsettings", Item(Labels.Properties, () => right.Select(4))));
             void NewSequence() { right.Select(4); title.Focus(); title.SelectAll(); }
             sequence.Items.Add(Item(Labels.Create, NewSequence));
             foreach (var button in new[] { addVideo, addAudio, addCaptionTrack, addTitle, split })
-                sequence.Items.Add(Linked(button.Content!.ToString()!, button));
-            file.Items.Insert(file.Items.IndexOf(exportSubtitleMenu), Linked(Labels.ImportCaptions, importCaptions));
+            {
+                var linked = Linked(button.Content!.ToString()!, button);
+                if (button == addVideo) BindCommand("addvideotrack", linked);
+                if (button == addAudio) BindCommand("addaudiotrack", linked);
+                sequence.Items.Add(linked);
+            }
+            file.Items.Insert(file.Items.IndexOf(exportSubtitleMenu), BindCommand("importsubtitles", Linked(Labels.ImportCaptions, importCaptions)));
             file.Items.Insert(1, Item(Labels.Create, NewSequence));
-            file.Items.Insert(2, Item(Local("项目管理器", "Project manager"), () => ProjectCommand("--project-manager")));
+            file.Items.Insert(2, BindCommand("projectmanager", Item(Local("项目管理器", "Project manager"), () => ProjectCommand("--project-manager"))));
             var viewMenu = Group(Labels.ViewMenu, (Labels.ZoomIn, () => timeline.Zoom(2)), (Labels.ZoomOut, () => timeline.Zoom(.5)),
                 (Labels.ListView, () => { left.Select(1); SetBrowser(false); }),
                 (Labels.GridView, () => { left.Select(1); SetBrowser(true); }),
@@ -435,15 +441,24 @@ internal sealed partial class Workspace : Window
             foreach (var (name, button) in sequenceViewer.TransportCommands())
                 playback.Items.Add(Linked(name, button));
             menu.Items.Add(playback);
-            var windowMenu = Group(Labels.WindowMenu, (Labels.Source, () => left.Select(0)), (Labels.Project, () => left.Select(1)),
-                (Labels.Cameras, () => left.Select(2)), (Labels.Effects, () => left.Select(3)),
-                (Labels.Inspector, () => right.Select(0)), (Labels.Properties, () => right.Select(4)),
-                (Labels.History, () => right.Select(1)), (Labels.Captions, () => right.Select(2)), (Labels.Ai, () => right.Select(3)),
-                (Labels.Tracks, () => lower.Select(0)), (Labels.Nodes, () => center.Select(1)));
+            var windowMenu = Group(Labels.WindowMenu);
+            void Panel(string id, string label, Action select) =>
+                windowMenu.Items.Add(BindCommand(id, Item(label, select)));
+            Panel("focussourceviewer", Labels.Source, () => left.FocusPanel(0));
+            Panel("focusproject", Labels.Project, () => left.FocusPanel(1));
+            Panel("focusmulticam", Labels.Cameras, () => left.FocusPanel(2));
+            Panel("focuseffectlibrary", Labels.Effects, () => left.FocusPanel(3));
+            Panel("focusinspector", Labels.Inspector, () => right.FocusPanel(0));
+            windowMenu.Items.Add(Item(Labels.Properties, () => right.FocusPanel(4)));
+            Panel("focushistory", Labels.History, () => right.FocusPanel(1));
+            Panel("focuscaptions", Labels.Captions, () => right.FocusPanel(2));
+            Panel("focusaiassistant", Labels.Ai, () => right.FocusPanel(3));
+            Panel("focustimeline", Labels.Tracks, () => lower.FocusPanel(0));
+            Panel("focusnodeeditor", Labels.Nodes, () => center.FocusPanel(1));
             var toolsMenu = Group(Labels.ToolsMenu, (Labels.Effects, () => { left.Select(3); effectSearch.Focus(); }),
                 (Labels.Cameras, () => left.Select(2)), (Labels.Captions, () => right.Select(2)),
                 (Labels.Nodes, () => center.Select(1)), (Labels.Ai, () => right.Select(3)));
-            Group(Labels.HelpMenu, (Labels.ActionSearch, ShowCommands),
+            var help = Group(Labels.HelpMenu, (Labels.ActionSearch, ShowCommands),
                 (Labels.Translate("menu.help.bug_report", "Report a bug"), () => OpenWeb("https://www.oakvideoeditor.org/bug-report")),
                 (Labels.Translate("menu.help.feedback", "Feedback"), () => OpenWeb("https://github.com/OakVideoEditorCommunity/oak-editor/issues")), (Labels.About, () =>
             {
@@ -453,6 +468,9 @@ internal sealed partial class Workspace : Window
                         Text = "Oak Video Editor\nAvalonia · NativeAOT · Quercus\nGPL-3.0-or-later" } };
                 _ = about.ShowDialog(this);
             }));
+            BindCommand("bugreport", (MenuItem)help.Items[1]!);
+            BindCommand("feedback", (MenuItem)help.Items[2]!);
+            BindCommand("about", (MenuItem)help.Items[3]!);
             ExtendMenu(file, edit, sequence, playback, viewMenu, windowMenu, toolsMenu);
         }
     }
@@ -920,7 +938,7 @@ internal sealed partial class Workspace : Window
         {
             if (e.KeyModifiers != ctrl) return;
             if (e.Key == Key.N) Try(() => Begin(EditorSession.Create()));
-            else if (e.Key == Key.L) Pick(Operation.Library);
+            else if (e.Key == Key.L && shortcutFile["openlibrary"] == null) Pick(Operation.Library);
             else if (e.Key == Key.O) Pick(Operation.Open);
             else return;
             e.Handled = true;
@@ -964,7 +982,7 @@ internal sealed partial class Workspace : Window
             case (ctrl | KeyModifiers.Shift, Key.N): right.Select(4); title.Focus(); title.SelectAll(); break;
             case (ctrl, Key.N): Try(() => ProjectCommand("--new-project")); break;
             case (ctrl, Key.O): Try(() => ProjectCommand("--open-project")); break;
-            case (ctrl | KeyModifiers.Shift, Key.L): Try(() => ProjectCommand("--open-library")); break;
+            case (ctrl | KeyModifiers.Shift, Key.L) when shortcutFile["openlibrary"] == null: Try(() => ProjectCommand("--open-library")); break;
             case (KeyModifiers.Shift, Key.E) when timeline.IsKeyboardFocusWithin: Try(() => EditSelection(ClipAction.ToggleEnabled)); break;
             case (ctrl, Key.L) when timeline.IsKeyboardFocusWithin: Try(() => EditSelection(ClipAction.ToggleLinks)); break;
             case (ctrl, Key.A) when mediaScroll.IsKeyboardFocusWithin: SelectAllMedia(true); break;

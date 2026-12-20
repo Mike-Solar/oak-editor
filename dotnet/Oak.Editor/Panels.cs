@@ -85,6 +85,16 @@ internal sealed class Panels : DockPanel
     }
 
     internal int SelectedIndex => original.FindIndex(tab => tab.Group.active == tab);
+    // Focus commands must follow a tab after docking or floating it. Merely
+    // selecting it would leave transport keys routed to the previous viewer.
+    internal void FocusPanel(int i)
+    {
+        Select(i);
+        var tab = original[i];
+        tab.Content.Focusable = true;
+        tab.Content.Focus();
+    }
+
     internal void Select(int i)
     {
         var tab = original[i];
