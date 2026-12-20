@@ -1488,25 +1488,30 @@ internal sealed partial class Workspace
             });
             async Task Wait(bool start = false)
             {
-                for (int i = 0; i < 300 && (picking || !start && encoding != null); i++) await Task.Delay(40);
-                if (picking || start != cancelExport.IsVisible) throw new Exception($"Export state {status.Text}");
+                for (int i = 0; i < 300 && (picking || !start && exports.Count != 0); i++) await Task.Delay(40);
+                if (picking || start != exportPanel.IsVisible) throw new Exception($"Export state {status.Text}");
             }
             SendKey(this, Key.M);
             await Wait(true);
             SendKey(this, Key.M);
-            if (status.Text != Labels.ExportBusy) throw new Exception("Concurrent export");
+            if (exports.Count != 1 || status.Text?.Contains(Path.GetFileName(video)) != true)
+                throw new Exception("Duplicate output queued");
             Close();
             if (windowClosed) throw new Exception("Closed during export");
-            cancelExport.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+            exports.Keys.Single().RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
             await Wait();
-            if (status.Text != Labels.Cancelled || File.Exists(video)) throw new Exception($"Cancel {status.Text}");
+            if (status.Text?.StartsWith(Labels.Cancelled) != true || File.Exists(video) || File.Exists(audio)) throw new Exception($"Cancel {status.Text}");
             SendKey(this, Key.M);
-            await Wait();
-            if (new FileInfo(video).Length == 0) throw new Exception("Video export");
+            Pick(Operation.Wave);
+            if (exports.Count != 2) throw new Exception("Missing queued audio");
+            exports.Keys.Single(b => Equals(ToolTip.GetTip(b), audio))
+                .RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
             var file = (MenuItem)menu.Items[0]!;
             file.Items.OfType<MenuItem>().Single(item => Equals(item.Header, Labels.CleanExport))
                 .RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(MenuItem.ClickEvent));
+            if (exports.Count != 3) throw new Exception("Queue missing snapshot");
             await Wait();
+            if (File.Exists(audio) || new FileInfo(video).Length == 0) throw new Exception("Isolated cancellation");
             static int WhitePixels(string path)
             {
                 using var decoder = new VideoDecoder(path);

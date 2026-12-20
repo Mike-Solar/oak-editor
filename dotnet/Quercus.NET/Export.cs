@@ -4,6 +4,8 @@ public enum ExportPreset { H264, Wave }
 
 public sealed unsafe partial class EditorSession
 {
+    private readonly ExportQueue exports = new();
+
     public Task ExportAsync(ulong id, string destination, ExportPreset preset, bool captions,
         IProgress<double>? progress = null, CancellationToken cancel = default)
     {
@@ -36,16 +38,20 @@ public sealed unsafe partial class EditorSession
             var doc = ReadCaptions(id);
             frozen = captions ? doc.Encode() : doc.EncodeWithoutTracks();
         }
-        var snapshot = new ProjectHandle(Native.project_deep_copy(project));
-        if (snapshot.IsInvalid) throw new InvalidOperationException("Cannot snapshot project");
-        return Task.Run(() =>
+        return exports.Enqueue(path, () =>
         {
-            using (snapshot)
-            using (new OpenFxRender.Lease(cancel))
+            var snapshot = new ProjectHandle(Native.project_deep_copy(project));
+            if (snapshot.IsInvalid) throw new InvalidOperationException("Cannot snapshot project");
+            return () =>
             {
-                cancel.ThrowIfCancellationRequested();
-                WriteNew(path, file => Encode(snapshot, id, file, options, frozen, progress, cancel), cancel);
-            }
+                using (snapshot)
+                {
+                    cancel.ThrowIfCancellationRequested();
+                    using var lease = new OpenFxRender.Lease(cancel);
+                    cancel.ThrowIfCancellationRequested();
+                    WriteNew(path, file => Encode(snapshot, id, file, options, frozen, progress, cancel), cancel);
+                }
+            };
         });
     }
 

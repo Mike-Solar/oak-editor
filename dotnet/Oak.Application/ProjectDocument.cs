@@ -42,7 +42,7 @@ public sealed partial class ProjectDocument : IDisposable
         return work;
     }
 
-    private Task? export;
+    private Task? export, exchange;
 
     public Task ExportTimelineAsync(string path, CancellationToken cancel)
     {
@@ -51,15 +51,17 @@ public sealed partial class ProjectDocument : IDisposable
         var work = session.ExportTimelineAsync(path, cancel);
         workers.RemoveAll(static t => t.IsCompleted);
         workers.Add(work);
-        return export = work;
+        return exchange = export = work;
     }
 
     public Task ExportAsync(ulong id, string path, ExportPreset preset, IProgress<double> progress, CancellationToken cancel,
         bool burnCaptions = true)
     {
         ObjectDisposedException.ThrowIf(disposed, this);
-        if (export is { IsCompleted: false }) throw new InvalidOperationException("Export already running");
+        if (exchange is { IsCompleted: false }) throw new InvalidOperationException("Export already running");
         var work = session.ExportAsync(id, path, preset, burnCaptions, progress, cancel);
+        // The new tail awaits every previous snapshot, including cancelled jobs.
+        if (export != null) workers.Remove(export);
         workers.RemoveAll(static t => t.IsCompleted);
         workers.Add(work);
         return export = work;

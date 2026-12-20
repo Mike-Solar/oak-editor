@@ -169,10 +169,9 @@ internal sealed partial class Workspace : Window
         cancelPlugin.IsVisible = false;
         DockPanel.SetDock(cancelPlugin, Dock.Bottom);
         shell.Children.Add(cancelPlugin);
-        cancelExport = ActionButton(Labels.CancelExport, () => encoding?.Cancel());
-        cancelExport.IsVisible = false;
-        DockPanel.SetDock(cancelExport, Dock.Bottom);
-        shell.Children.Add(cancelExport);
+        exportPanel.Content = exportRows;
+        DockPanel.SetDock(exportPanel, Dock.Bottom);
+        shell.Children.Add(exportPanel);
         shellBody.Children.Add(new ScrollViewer { Content = body, Margin = new Thickness(24) });
         shell.Children.Add(shellBody);
         Content = shell;
@@ -192,7 +191,7 @@ internal sealed partial class Workspace : Window
         });
         Closing += (_, e) =>
         {
-            if (encoding != null) { status.Text = Labels.ExportBusy; e.Cancel = true; return; }
+            if (exports.Count > 0) { status.Text = Labels.ExportBusy; e.Cancel = true; return; }
             if (picking) { copying?.Cancel(); e.Cancel = true; return; }
             if (document == null) return;
             try
@@ -235,7 +234,7 @@ internal sealed partial class Workspace : Window
 
     internal bool StopClients()
     {
-        encoding?.Cancel();
+        foreach (var job in exports.Values.ToArray()) job.Cancel();
         assistantCancel?.Cancel();
         pluginTimer.Stop();
         windowClosed = true;
@@ -608,7 +607,7 @@ internal sealed partial class Workspace : Window
         {
             if (op is Operation.Video or Operation.CleanVideo or Operation.Wave or Operation.Otio or Operation.Fcpxml)
             {
-                if (encoding != null) { status.Text = Labels.ExportBusy; return; }
+                if (exports.Count > 0 && op is (Operation.Otio or Operation.Fcpxml)) { status.Text = Labels.ExportBusy; return; }
                 if (selected == null && op is (Operation.Video or Operation.CleanVideo or Operation.Wave)) { status.Text = Labels.Select; return; }
                 EnsureApplied();
                 sequenceViewer.EndOverlay();

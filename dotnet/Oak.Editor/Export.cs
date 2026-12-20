@@ -4,8 +4,9 @@ using Quercus;
 
 internal sealed partial class Workspace
 {
-    private CancellationTokenSource? encoding;
-    private readonly Button cancelExport;
+    private readonly Dictionary<Button, CancellationTokenSource> exports = [];
+    private readonly StackPanel exportRows = new() { Spacing = 3 };
+    private readonly ScrollViewer exportPanel = new() { MaxHeight = 150, IsVisible = false };
 
     private async Task<string?> ChooseExport(Operation operation)
     {
@@ -30,26 +31,55 @@ internal sealed partial class Workspace
     private async Task Export(ulong sequence, string path, Operation operation)
     {
         using var cancel = new CancellationTokenSource();
-        encoding = cancel;
-        cancelExport.Content = Labels.CancelExport;
-        cancelExport.IsVisible = true;
+        string name = Path.GetFileName(path);
+        var row = ActionButton($"{Labels.CancelExport} · {name}", cancel.Cancel);
+        ToolTip.SetTip(row, path);
+        row.Click += (_, _) =>
+        {
+            row.IsEnabled = false;
+            row.Content = $"{Labels.ExportStopping} · {name}";
+        };
+        if (exports.Count > 0) row.Content = $"{Labels.ExportWaiting} · {name} · {Labels.CancelExport}";
         try
         {
             var progress = new Progress<double>(value =>
             {
-                if (encoding == cancel && !windowClosed)
-                    cancelExport.Content = $"{Labels.CancelExport} · {Path.GetFileName(path)} · {value:P0}";
+                if (!windowClosed && exports.ContainsKey(row) && !cancel.IsCancellationRequested)
+                    row.Content = $"{Labels.CancelExport} · {name} · {value:P0}";
             });
             var preset = operation == Operation.Wave ? ExportPreset.Wave : ExportPreset.H264;
-            await document.ExportAsync(sequence, path, preset, progress, cancel.Token, burnCaptions: operation == Operation.Video);
+            var work = document.ExportAsync(sequence, path, preset, progress, cancel.Token, burnCaptions: operation == Operation.Video);
+            exports.Add(row, cancel);
+            exportRows.Children.Add(row);
+            exportPanel.IsVisible = true;
+            await work;
             if (!windowClosed) status.Text = $"{Labels.Exported}   {path}";
         }
-        catch (OperationCanceledException) { if (!windowClosed) status.Text = Labels.Cancelled; }
-        catch (Exception error) { if (!windowClosed) status.Text = error.Message; }
+        catch (OperationCanceledException) { if (!windowClosed) status.Text = $"{Labels.Cancelled}   {path}"; }
+        catch (Exception error)
+        {
+            if (windowClosed) return;
+            status.Text = $"{name} · {error.Message}";
+            if (exports.ContainsKey(row))
+            {
+                Button notice = null!;
+                notice = ActionButton($"×   {status.Text}", () =>
+                {
+                    exportRows.Children.Remove(notice);
+                    exportPanel.IsVisible = exportRows.Children.Count > 0;
+                });
+                ToolTip.SetTip(notice, status.Text);
+                exportRows.Children.Add(notice);
+            }
+        }
         finally
         {
-            encoding = null;
-            if (!windowClosed) cancelExport.IsVisible = false;
+            exports.Remove(row);
+            if (!windowClosed)
+            {
+                exportRows.Children.Remove(row);
+                exportPanel.IsVisible = exportRows.Children.Count > 0;
+            }
         }
     }
 }
