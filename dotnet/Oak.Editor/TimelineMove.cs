@@ -80,6 +80,8 @@ internal sealed partial class TimelineView
         PaintSelection();
     }
 
+    internal ulong[] Selection() => drag == null ? selectedClips.ToArray() : [];
+
     internal void DeleteSelection()
     {
         if (current is ulong seq && drag == null && selectedClips.Count != 0)
@@ -120,7 +122,13 @@ internal sealed partial class TimelineView
             var edge = additive ? null : Edge(e.GetPosition(button).X);
             try
             {
-                var group = project.LinkedSelection(seq, [id]);
+                ulong[] group;
+                try { group = project.LinkedSelection(seq, [id]); }
+                catch (InvalidOperationException) when (snapshot.Any(t => !t.Locked && t.Blocks.Any(b => b.Id == id)))
+                {
+                    // A locked follower prevents movement, but the unlocked clip can still be inspected or muted.
+                    group = [id];
+                }
                 if (additive && selectedClips.Contains(id))
                 {
                     selectedClips.ExceptWith(group);

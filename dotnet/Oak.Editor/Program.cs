@@ -282,6 +282,13 @@ internal sealed partial class Workspace : Window
         return item;
     }
 
+    private void EditSelection(ClipAction operation)
+    {
+        var clips = timeline.Selection();
+        if (selected is { } seq && clips.Length > 0)
+            Change(() => document.EditClips(seq.Id, clips, operation));
+    }
+
     private void UpdateMenu()
     {
         menu.Items.Clear();
@@ -312,8 +319,11 @@ internal sealed partial class Workspace : Window
             edit.Items.Add(undoItem);
             edit.Items.Add(redoItem);
             edit.Items.Add(new Separator());
-            edit.Items.Add(Item(Labels.SelectAll, () => timeline.SelectClips(true)));
-            edit.Items.Add(Item(Labels.SelectNone, () => timeline.SelectClips(false)));
+            edit.Items.Add(Item(Labels.SelectAll, () => timeline.SelectClips(true), "Ctrl+A"));
+            edit.Items.Add(Item(Labels.SelectNone, () => timeline.SelectClips(false), "Ctrl+Shift+A"));
+            edit.Items.Add(new Separator());
+            edit.Items.Add(Item(Labels.ToggleEnabled, () => EditSelection(ClipAction.ToggleEnabled), "Shift+E"));
+            edit.Items.Add(Item(Labels.ToggleLinks, () => EditSelection(ClipAction.ToggleLinks), "Ctrl+L"));
             edit.Items.Add(Item(Labels.DeleteClips, () => timeline.DeleteSelection()));
             menu.Items.Add(edit);
             void Group(string header, params (string Name, Action Run)[] commands)
@@ -750,7 +760,7 @@ internal sealed partial class Workspace : Window
         }
         if (e.Key == Key.Escape && timeline.CancelDrag()) { e.Handled = true; return; }
         // An empty text undo stack must never fall through to project history.
-        if (e.Key is Key.Z or Key.Y or Key.K && (e.Source is TextBox || FocusManager?.GetFocusedElement() is TextBox))
+        if (e.Key is Key.Z or Key.Y or Key.K or Key.A or Key.E or Key.L && (e.Source is TextBox || FocusManager?.GetFocusedElement() is TextBox))
             return;
         if (camerasVisible && e.Key is >= Key.D1 and <= Key.D9 && e.KeyModifiers is KeyModifiers.None or ctrl &&
             e.Source is not TextBox && FocusManager?.GetFocusedElement() is not TextBox)
@@ -761,6 +771,10 @@ internal sealed partial class Workspace : Window
         }
         switch (e.KeyModifiers, e.Key)
         {
+            case (KeyModifiers.Shift, Key.E) when timeline.IsKeyboardFocusWithin: Try(() => EditSelection(ClipAction.ToggleEnabled)); break;
+            case (ctrl, Key.L) when timeline.IsKeyboardFocusWithin: Try(() => EditSelection(ClipAction.ToggleLinks)); break;
+            case (ctrl, Key.A) when timeline.IsEffectivelyVisible: timeline.SelectClips(true); break;
+            case (ctrl | KeyModifiers.Shift, Key.A) when timeline.IsEffectivelyVisible: timeline.SelectClips(false); break;
             case (ctrl, Key.K) when split.IsEnabled: Try(SplitTargets); break;
             case (ctrl, Key.M): Pick(Operation.Video); break;
             case (ctrl, Key.I): Pick(Operation.Import); break;

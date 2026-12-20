@@ -36,6 +36,8 @@ public enum EditOperation : uint
     SetTrackSolo = 75,
     SplitClipsPreservingLinks = 24,
     DeleteClip = 34,
+    SetBlocksEnabled = 48,
+    SetClipsLinked = 33,
     MoveClipWithLinks = 32,
     TrimClip = 25,
     SetProxyEnabled = 70,
@@ -575,6 +577,8 @@ internal static unsafe partial class Native
     internal static partial int effect_input_id(ProjectHandle project, ulong node, byte* buf, nuint len);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_effect_factory_flags_at")]
     internal static partial ulong effect_factory_flags_at(int index);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_effect_factory_category_at")]
+    internal static partial int effect_factory_category_at(int index);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_effect_chain_count")]
     internal static partial int effect_chain_count(ProjectHandle project, ulong host);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_effect_chain_at")]

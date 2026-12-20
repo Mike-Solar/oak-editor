@@ -190,7 +190,7 @@ internal sealed partial class TimelineView : DockPanel
                 string label = string.IsNullOrEmpty(block.Name) ? $"{name} · {block.Id}" : block.Name;
                 if (block.Audio is { } audio) Waves.Add(new(x, width, y, audio));
                 if (block.Video is { } video) Thumbnails.Add(x, y, width, video);
-                AddClip(x, width, label, color, FrameTime.Count(block.Start, rate),
+                AddClip(x, width, label, block.Enabled ? color : "#494949", FrameTime.Count(block.Start, rate),
                     block.IsClip && track.Media != TrackMedia.Subtitle ? block.Id : null);
             }
             if (track.Media == TrackMedia.Subtitle && captions != null)

@@ -1,6 +1,7 @@
 namespace Quercus;
 
 public enum TrackMedia { Video, Audio, Subtitle }
+public enum ClipAction { ToggleEnabled, ToggleLinks }
 public enum TrackSwitch { Locked, Muted, Solo }
 public sealed record TimelineBlock(ulong Id, string Name, Rational Start, Rational End, bool IsClip)
 {
@@ -105,6 +106,38 @@ public sealed unsafe partial class EditorSession
             _ => throw new ArgumentOutOfRangeException(nameof(control))
         };
         RunEdit(op, new() { a = track, enabled = value ? (byte)1 : (byte)0 }, "");
+    }
+
+    public void EditClips(ulong sequence, ulong[] selected, ClipAction action)
+    {
+        var available = Tracks(sequence).Where(t => t.Media != TrackMedia.Subtitle)
+            .SelectMany(t => t.Blocks.Where(b => b.IsClip).Select(b => (Block: b, t.Locked)))
+            .ToDictionary(x => x.Block.Id);
+        var requested = selected.Distinct().ToArray();
+        if (!requested.All(available.ContainsKey)) throw new InvalidOperationException("Missing clip");
+        if (action == ClipAction.ToggleLinks && requested.Any(id => available[id].Locked))
+            throw new InvalidOperationException("Cannot change links on locked tracks");
+        var clips = requested.Where(id => !available[id].Locked).ToArray();
+        if (clips.Length == 0) throw new InvalidOperationException("No unlocked clips");
+        bool linking = action == ClipAction.ToggleLinks;
+        if (!linking && action != ClipAction.ToggleEnabled) throw new ArgumentOutOfRangeException(nameof(action));
+        bool linked = false;
+        if (linking)
+        {
+            if (clips.Length < 2) throw new InvalidOperationException("Select at least two unlocked clips");
+            // Quercus currently materializes all pairs for both link and unlink.
+            if (clips.Length > 512) throw new InvalidOperationException("Select at most 512 clips for linking");
+            var members = clips.ToHashSet();
+            linked = !clips.All(id => LinkedBlocks(id).Count(members.Contains) == clips.Length - 1);
+        }
+        var operation = linking ? EditOperation.SetClipsLinked : EditOperation.SetBlocksEnabled;
+        fixed (ulong* ids = clips)
+            RunEdit(operation, new()
+            {
+                ids = (nint)ids, ids_len = (nuint)clips.Length,
+                enabled = !available[clips[0]].Block.Enabled ? (byte)1 : (byte)0,
+                linked = linked ? (byte)1 : (byte)0
+            }, "");
     }
 
     public IReadOnlyList<ulong> LinkedBlocks(ulong block)

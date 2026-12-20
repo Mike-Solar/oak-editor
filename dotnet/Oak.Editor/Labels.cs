@@ -185,6 +185,20 @@ internal static class Labels
     public static string FullScreen => Chinese ? "切换全屏" : "Toggle full screen";
     public static string SelectAll => Chinese ? "全选片段" : "Select all clips";
     public static string SelectNone => Chinese ? "取消选择" : "Deselect all";
+    public static string EffectGroup(Quercus.EffectCategory category) => category switch
+    {
+        Quercus.EffectCategory.Color => Chinese ? "色彩" : "Color",
+        Quercus.EffectCategory.Filter => Chinese ? "滤镜" : "Filters",
+        Quercus.EffectCategory.Distort => Chinese ? "扭曲" : "Distort",
+        Quercus.EffectCategory.Keying => Chinese ? "抠像" : "Keying",
+        Quercus.EffectCategory.Generator => Chinese ? "生成器" : "Generators",
+        Quercus.EffectCategory.Math => Chinese ? "数学" : "Math",
+        Quercus.EffectCategory.OpenFx => "OpenFX",
+        _ => Chinese ? "通用" : "General"
+    };
+
+    public static string ToggleEnabled => Chinese ? "启用或禁用片段" : "Enable / disable clips";
+    public static string ToggleLinks => Chinese ? "链接或取消链接" : "Link / unlink clips";
     public static string DeleteClips => Chinese ? "删除选中片段" : "Delete selected clips";
     public static string WindowMenu => Chinese ? "窗口" : "Window";
     public static string SequenceMenu => Chinese ? "序列" : "Sequence";

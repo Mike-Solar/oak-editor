@@ -62,14 +62,7 @@ internal sealed partial class Workspace
         }
         else inspectedClip = null;
 
-        audioTitle.IsVisible = graph == null;
-        videoTitle.IsVisible = audioChain == null;
-        foreach (var b in effectLibrary.Children.OfType<Button>())
-        {
-            bool audio = AudioChain.Types.Contains((string)b.Tag!);
-            b.IsVisible = (audio ? audioTitle.IsVisible : videoTitle.IsVisible) && MatchesEffect(b);
-            b.IsEnabled = audio ? audioChain is { Locked: false } : graph is { Locked: false };
-        }
+        FilterEffects();
         if (audioChain is { } chain)
         {
             DrawAudio(chain);
@@ -189,26 +182,61 @@ internal sealed partial class Workspace
         return row;
     }
 
-    private bool MatchesEffect(Button button) =>
-        button.Content is string name && name.Contains(effectSearch.Text?.Trim() ?? "", StringComparison.OrdinalIgnoreCase);
+    private readonly List<(Button Header, string Label, List<Button> Items)> videoGroups = [];
+    private readonly HashSet<Button> foldedGroups = [];
+    private readonly List<Button> audioButtons = [];
+
+    private void FilterEffects()
+    {
+        string query = effectSearch.Text?.Trim() ?? "";
+        bool Match(string name) => name.Contains(query, StringComparison.OrdinalIgnoreCase);
+        foreach (var button in audioButtons)
+        {
+            button.IsVisible = graph == null && Match((string)button.Content!);
+            button.IsEnabled = audioChain is { Locked: false };
+        }
+        audioTitle.IsVisible = audioButtons.Any(b => b.IsVisible);
+        foreach (var (header, label, items) in videoGroups)
+        {
+            bool folded = foldedGroups.Contains(header) && query.Length == 0;
+            header.Content = (folded ? "▸  " : "▾  ") + label;
+            header.IsEnabled = query.Length == 0;
+            header.IsVisible = false;
+            foreach (var button in items)
+            {
+                bool show = audioChain == null && (Match(label) || Match((string)button.Content!));
+                if (show) header.IsVisible = true;
+                button.IsVisible = show && !folded;
+                button.IsEnabled = graph is { Locked: false };
+            }
+        }
+        videoTitle.IsVisible = videoGroups.Any(group => group.Header.IsVisible);
+    }
 
     private StackPanel EffectLibrary()
     {
         Avalonia.Automation.AutomationProperties.SetName(effectSearch, Labels.Effects);
-        effectSearch.TextChanged += (_, _) =>
-        {
-            foreach (var button in effectLibrary.Children.OfType<Button>())
-                button.IsVisible = (AudioChain.Types.Contains((string)button.Tag!) ? audioTitle : videoTitle).IsVisible &&
-                    MatchesEffect(button);
-        };
+        effectSearch.TextChanged += (_, _) => FilterEffects();
         effectLibrary.Children.Add(effectSearch);
         effectLibrary.Children.Add(audioTitle);
-        foreach (var id in AudioChain.Types) Add(new(id, Labels.AudioName(id)), true);
+        foreach (var id in AudioChain.Types) audioButtons.Add(Add(new(id, Labels.AudioName(id)), true));
         effectLibrary.Children.Add(videoTitle);
-        foreach (var type in EditorSession.VideoEffects().OrderBy(e => e.Name)) Add(type, false);
+        foreach (var group in EditorSession.VideoEffects().GroupBy(t => t.Category).OrderBy(g => g.Key))
+        {
+            string name = Labels.EffectGroup(group.Key);
+            var header = new Button { HorizontalAlignment = HorizontalAlignment.Stretch };
+            header.Click += (_, _) =>
+            {
+                if (!foldedGroups.Add(header)) foldedGroups.Remove(header);
+                FilterEffects();
+            };
+            effectLibrary.Children.Add(header);
+            videoGroups.Add((header, name, group.OrderBy(t => t.Name).Select(t => Add(t, false)).ToList()));
+        }
+        FilterEffects();
         return effectLibrary;
 
-        void Add(EffectType type, bool audio)
+        Button Add(EffectType type, bool audio)
         {
             void Insert()
             {
@@ -240,6 +268,7 @@ internal sealed partial class Workspace
                 if (InPanel(hit, inspectorScroll) || InPanel(hit, graphScroll)) Try(Insert);
             }, RoutingStrategies.Tunnel);
             effectLibrary.Children.Add(button);
+            return button;
         }
     }
 

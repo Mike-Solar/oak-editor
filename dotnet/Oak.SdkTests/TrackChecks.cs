@@ -144,6 +144,22 @@ internal static class TrackChecks
             }
         }
         CheckPair(1);
+        ulong videoId = Track(TrackMedia.Video).Blocks.Single().Id;
+        ulong audioId = Track(TrackMedia.Audio).Blocks.Single().Id;
+        session.EditClips(seq, [videoId, audioId], ClipAction.ToggleEnabled);
+        if (Track(TrackMedia.Video).Blocks.Single().Enabled || Track(TrackMedia.Audio).Blocks.Single().Enabled)
+            throw new Exception("Linked disable");
+        session.EditClips(seq, [audioId, videoId], ClipAction.ToggleEnabled);
+        if (!Track(TrackMedia.Video).Blocks.Single().Enabled || !Track(TrackMedia.Audio).Blocks.Single().Enabled)
+            throw new Exception("Linked enable");
+        session.EditClips(seq, [videoId, audioId], ClipAction.ToggleLinks);
+        if (session.LinkedBlocks(videoId).Count != 0) throw new Exception("Unlink");
+        try { session.EditClips(seq, [videoId], ClipAction.ToggleLinks); throw new Exception("Single clip link"); }
+        catch (InvalidOperationException) { }
+        session.EditClips(seq, [videoId, audioId], ClipAction.ToggleLinks);
+        CheckPair(1);
+        for (int i = 0; i < 4; i++) EditHistory.Undo();
+        CheckPair(1);
         if (session.SplitTargets(seq, targets, 14) != 2 || EditHistory.Position != before + 1 ||
             session.SplitTargets(seq, targets, 14) != 0) throw new Exception("Paired cut history");
         CheckPair(2);
@@ -165,6 +181,16 @@ internal static class TrackChecks
         catch (InvalidOperationException) { }
         try { session.PlanMove(seq, ids); throw new Exception("Locked follower moved"); }
         catch (InvalidOperationException) { }
+        session.EditClips(seq, [ids[0], sounds[0].Id], ClipAction.ToggleEnabled);
+        if (Track(TrackMedia.Video).Blocks[0].Enabled || !Track(TrackMedia.Audio).Blocks[0].Enabled)
+            throw new Exception("Mixed locked selection");
+        EditHistory.Undo();
+        try { session.EditClips(seq, [.. ids, sounds[0].Id], ClipAction.ToggleLinks); throw new Exception("Partial link"); }
+        catch (InvalidOperationException) { }
+        session.EditClips(seq, ids, ClipAction.ToggleLinks);
+        if (session.LinkedBlocks(ids[0]).Count != 2 || session.LinkedBlocks(sounds[0].Id).Count != 1)
+            throw new Exception("External link changed");
+        EditHistory.Undo();
         try { session.DeleteClips(seq, ids); throw new Exception("Locked follower deleted"); }
         catch (InvalidOperationException) { }
         EditHistory.Undo();

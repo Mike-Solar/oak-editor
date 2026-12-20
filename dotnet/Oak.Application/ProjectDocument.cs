@@ -129,6 +129,9 @@ public sealed partial class ProjectDocument : IDisposable
     public ulong[] LinkedSelection(ulong sequence, IEnumerable<ulong> clips) =>
         session.LinkedSelection(sequence, clips);
 
+    public void EditClips(ulong sequence, ulong[] clips, ClipAction action) =>
+        Change(() => session.EditClips(sequence, clips, action));
+
     public void DeleteClips(ulong sequence, ulong[] clips) =>
         Change(() => session.DeleteClips(sequence, clips));
 

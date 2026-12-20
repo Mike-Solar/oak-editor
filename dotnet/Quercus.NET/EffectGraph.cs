@@ -13,7 +13,11 @@ internal sealed class GraphHandle : SafeHandleZeroOrMinusOneIsInvalid
 }
 
 public enum GraphRole { Effect, Sequence, Clip, Footage, Input, Output }
-public sealed record EffectType(string Id, string Name, bool OpenFx = false);
+public enum EffectCategory { General, Generator = 2, Math = 4, Color, Distort, Filter, Keying, OpenFx }
+public sealed record EffectType(string Id, string Name, bool OpenFx = false)
+{
+    public EffectCategory Category { get; init; } = OpenFx ? EffectCategory.OpenFx : EffectCategory.General;
+}
 public sealed record GraphPort(string Id, string Label, int MediaType, bool Connectable, bool Connected);
 public sealed record GraphNode(ulong Id, GraphRole Role, string Type, string Label, bool Enabled,
     bool Protected, bool HasOutput, bool CanStack, IReadOnlyList<GraphPort> Inputs, bool OutputConnected = false);
@@ -105,7 +109,14 @@ public sealed unsafe partial class EditorSession
             if (type is "org.olivevideoeditor.Olive.transition" or "org.olivevideoeditor.Olive.dissolve"
                 or "org.olivevideoeditor.Olive.keymix") continue;
             types.Add(new(type,
-                GraphText((p, n) => Native.effect_factory_name_at(i, p, n))));
+                GraphText((p, n) => Native.effect_factory_name_at(i, p, n)))
+            {
+                Category = Native.effect_factory_category_at(i) switch
+                {
+                    int category and (2 or >= 4 and <= 9) => (EffectCategory)category,
+                    _ => EffectCategory.General
+                }
+            });
         }
         AddOpenFx(types);
         return types.AsReadOnly();

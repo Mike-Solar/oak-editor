@@ -552,6 +552,17 @@ internal sealed partial class Workspace
         this.right.Select(0);
         var opacity = effectLibrary.Children.OfType<Button>().Single(b => Equals(b.Tag, "org.olivevideoeditor.Olive.opacity"));
         UpdateLayout();
+        var category = videoGroups.Single(g => g.Items.Contains(opacity));
+        category.Header.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        if (opacity.IsVisible) throw new Exception("Effect group collapse");
+        effectSearch.Text = category.Label;
+        FilterEffects();
+        if (!opacity.IsVisible || category.Header.IsEnabled) throw new Exception("Effect group search");
+        effectSearch.Text = "";
+        FilterEffects();
+        if (opacity.IsVisible) throw new Exception("Lost collapsed group");
+        category.Header.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        UpdateLayout();
         opacity.BringIntoView();
         await Task.Delay(220);
         await Step("effect-drag", opacity, new(12, 12), () => opacity.IsPressed);
@@ -821,6 +832,16 @@ internal sealed partial class Workspace
         Click(undo);
         Click(undo);
         Click(undo);
+        if (!split.Focus()) throw new Exception("Missing timeline focus");
+        SendKey(split, Key.A);
+        if (timeline.SelectedClipCount != 2) throw new Exception("Select A/V pair");
+        EditSelection(ClipAction.ToggleEnabled);
+        if (First(audio).Blocks.Single().Enabled || First(video).Blocks.Single().Enabled)
+            throw new Exception("Disable selected pair");
+        Click(undo);
+        SendKey(split, Key.A, KeyModifiers.Control | KeyModifiers.Shift);
+        if (timeline.SelectedClipCount != 0 || !First(audio).Blocks.Single().Enabled)
+            throw new Exception("Deselect or undo disable");
         sequenceViewer.Seek(10);
         long before = EditHistory.Position;
         SendKey(this, Key.K);
