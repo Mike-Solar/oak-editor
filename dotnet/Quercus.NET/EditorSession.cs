@@ -46,6 +46,25 @@ public sealed unsafe partial class EditorSession : IDisposable
             session.Dispose();
             throw new InvalidOperationException("Missing editor project");
         }
+        try { NormalizeWorkingColorSpace(); }
+        catch
+        {
+            project.Dispose();
+            session.Dispose();
+            throw;
+        }
+    }
+
+    private void NormalizeWorkingColorSpace()
+    {
+        string working = Utf8.GetString(ColorSetting("workingcolorspace"u8, "acescg"u8)).ToLowerInvariant();
+        if (working is not ("legacy" or "srgb" or "srgb_legacy")) return;
+        fixed (byte* value = "acescg"u8)
+        lock (renderLock)
+        {
+            if (Native.project_set_working_color_space(project, value, (nuint)"acescg"u8.Length) == 0)
+                throw new InvalidDataException("Cannot normalize working color space");
+        }
     }
 
     public static EditorSession Create() => new(Native.editor_new(), 0);

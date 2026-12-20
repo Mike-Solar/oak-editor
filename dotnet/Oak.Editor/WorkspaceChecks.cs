@@ -577,19 +577,19 @@ internal sealed partial class Workspace
             var settingsDialog = OwnedWindows.Single(w => w.Title == Local("项目属性", "Project properties"));
             settingsDialog.UpdateLayout();
             var boxes = settingsDialog.GetVisualDescendants().OfType<ComboBox>().ToArray();
-            if (boxes.Length != 4) throw new Exception("Project settings controls");
+            if (boxes.Length != 3 || !settingsDialog.GetVisualDescendants().OfType<TextBlock>().Any(t => t.Text == "ACEScg")) throw new Exception("Project settings controls");
             var before = document.Settings;
-            boxes[1].SelectedIndex = 1;
-            boxes[3].SelectedIndex = 2;
+            boxes[0].SelectedIndex = 1;
+            boxes[2].SelectedIndex = 2;
             var confirm = settingsDialog.GetVisualDescendants().OfType<Button>().Single(b => b.IsDefault);
             void Confirm() => confirm.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
             Confirm();
             if (!settingsDialog.IsVisible || document.Settings != before) throw new Exception("Invalid cache accepted");
-            boxes[3].SelectedIndex = 0;
+            boxes[2].SelectedIndex = 0;
             while (document.PreviewPending) await Task.Delay(20);
             int generated = timeline.Thumbnails.Generated;
             Confirm();
-            if (settingsDialog.IsVisible || document.Settings.Gamut != "displayp3")
+            if (settingsDialog.IsVisible || document.Settings.Working != "acescg" || document.Settings.Gamut != "displayp3")
                 throw new Exception($"Cannot apply properties {document.Settings}");
             for (int i = 0; i < 120 && timeline.Thumbnails.Generated == generated; i++) await Task.Delay(25);
             if (timeline.Thumbnails.Generated == generated) throw new Exception("Stale thumbnail after project color change");

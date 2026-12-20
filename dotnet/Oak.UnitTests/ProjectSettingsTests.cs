@@ -9,7 +9,8 @@ public class ProjectSettingsTests
     public void RejectsUnsupportedConfigWithoutFallback()
     {
         defaults.Validate();
-        foreach (var bad in new[] { defaults with { Working = "" }, defaults with { Gamut = "invalid" },
+        foreach (var bad in new[] { defaults with { Working = "" }, defaults with { Working = "legacy" },
+            defaults with { Working = "srgb" }, defaults with { Working = "srgb_legacy" }, defaults with { Gamut = "invalid" },
             defaults with { Transfer = "log" }, defaults with { CacheMode = -1 }, defaults with { CacheMode = 3 },
             defaults with { CachePath = "unused" }, defaults with { CacheMode = 2, CachePath = "relative" },
             defaults with { Config = "relative" }, defaults with { Config = Path.GetTempPath() },
@@ -20,9 +21,8 @@ public class ProjectSettingsTests
     [Fact]
     public void SupportsDeliveryCombinationsAndCustomCache()
     {
-        foreach (string working in new[] { "acescg", "srgb_legacy" })
         foreach (string gamut in new[] { "srgb", "displayp3", "bt2020" })
         foreach (string transfer in new[] { "srgb", "gamma22", "pq", "hlg" })
-            new ProjectSettings(working, gamut, transfer, "", 2, Path.GetTempPath()).Validate();
+            new ProjectSettings("acescg", gamut, transfer, "", 2, Path.GetTempPath()).Validate();
     }
 }

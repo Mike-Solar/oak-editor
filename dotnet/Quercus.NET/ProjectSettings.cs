@@ -5,7 +5,7 @@ public sealed record ProjectSettings(string Working, string Gamut, string Transf
 {
     public void Validate()
     {
-        if (Working is not ("acescg" or "srgb_legacy") ||
+        if (Working != "acescg" ||
             Gamut is not ("srgb" or "displayp3" or "bt2020") ||
             Transfer is not ("srgb" or "gamma22" or "pq" or "hlg"))
             throw new ArgumentException("Unsupported color pipeline");
@@ -52,7 +52,7 @@ public sealed unsafe partial class EditorSession
         }
         string working = Read("workingcolorspace", "acescg").ToLowerInvariant() switch
         {
-            "legacy" or "srgb" => "srgb_legacy", var value => value
+            "legacy" or "srgb" or "srgb_legacy" => "acescg", var value => value
         };
         string gamut = Read("outputgamut", "srgb").ToLowerInvariant() switch
         {

@@ -534,7 +534,7 @@ try
         File.WriteAllText(invalidConfig, "invalid config");
         Expect<InvalidDataException>(() => doc.ApplySettings(initialSettings with { Config = invalidConfig }));
         if (doc.Settings != initialSettings) throw new Exception("Invalid OCIO changed project metadata");
-        var delivery = new ProjectSettings("srgb_legacy", "bt2020", "pq", "", 2, root);
+        var delivery = new ProjectSettings("acescg", "bt2020", "pq", "", 2, root);
         doc.ApplySettings(delivery);
         if (doc.Settings != delivery || doc.CacheDirectory("unused") != Path.Combine(root, "oak"))
             throw new Exception($"Unexpected color or cache settings {doc.Settings}");
@@ -543,13 +543,30 @@ try
             throw new Exception("Project cache did not override offline global path");
         string settingsFile = Path.Combine(root, "项目属性.ove");
         doc.SaveCopy(settingsFile);
+        string savedSettings = File.ReadAllText(settingsFile);
         using (var check = EditorSession.RestoreOve(File.ReadAllBytes(settingsFile)))
-            if (check.ReadSettings() != delivery) throw new Exception($"Settings not restored {check.ReadSettings()}");
-        string legacy = File.ReadAllText(settingsFile).Replace("srgb_legacy", "legacy")
-            .Replace("bt2020", "p3").Replace(">pq<", ">st2084<");
-        using (var check = EditorSession.RestoreOve(System.Text.Encoding.UTF8.GetBytes(legacy)))
-            if (check.ReadSettings() != (delivery with { Gamut = "displayp3" }))
-                throw new Exception($"Legacy settings {check.ReadSettings()}");
+            if (check.ReadSettings() != delivery || check.IsModified)
+                throw new Exception($"Settings not restored {check.ReadSettings()}");
+        foreach (string legacyWorking in new[] { "legacy", "srgb", "srgb_legacy" })
+        {
+            string legacy = savedSettings.Replace("acescg", legacyWorking)
+                .Replace("bt2020", "p3").Replace(">pq<", ">st2084<");
+            var expected = delivery with { Gamut = "displayp3" };
+            void VerifyNormalized(EditorSession check)
+            {
+                string xml = System.Text.Encoding.UTF8.GetString(check.CaptureOve());
+                if (check.ReadSettings() != expected || check.IsModified ||
+                    !xml.Contains(">acescg<") || xml.Contains($">{legacyWorking}<"))
+                    throw new Exception($"Legacy settings not normalized {check.ReadSettings()}");
+            }
+            string legacyProjectFile = Path.Combine(root, $"{legacyWorking}.ove");
+            File.WriteAllText(legacyProjectFile, legacy);
+            using (var check = EditorSession.Open(legacyProjectFile))
+                VerifyNormalized(check);
+            if (File.ReadAllText(legacyProjectFile) != legacy) throw new Exception("Open changed legacy XML on disk");
+            using (var check = EditorSession.RestoreOve(System.Text.Encoding.UTF8.GetBytes(legacy)))
+                VerifyNormalized(check);
+        }
         doc.ApplySettings(delivery with { CacheMode = 1, CachePath = "" });
         if (doc.CacheDirectory("unused") != Path.Combine(root, "oak"))
             throw new Exception("Project relative cache");

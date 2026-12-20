@@ -21,7 +21,7 @@ internal sealed partial class Workspace
             Add(label, box);
             return box;
         }
-        var working = Choice(Local("工作色彩空间", "Working space"), ["acescg", "srgb_legacy"], current.Working);
+        Add(Local("工作色彩空间", "Working space"), new TextBlock { Text = "ACEScg" });
         var gamut = Choice(Local("输出色域", "Output gamut"), ["srgb", "displayp3", "bt2020"], current.Gamut);
         var transfer = Choice(Local("输出传递函数", "Output transfer"), ["srgb", "gamma22", "pq", "hlg"], current.Transfer);
         var config = new TextBox { Text = current.Config, PlaceholderText = Local("留空使用内置配置", "Empty for bundled config") };
@@ -47,7 +47,7 @@ internal sealed partial class Workspace
             try
             {
                 static string Selected(ComboBox box) => box.SelectedItem as string ?? throw new InvalidOperationException(Labels.Select);
-                var next = new ProjectSettings(Selected(working), Selected(gamut), Selected(transfer),
+                var next = new ProjectSettings("acescg", Selected(gamut), Selected(transfer),
                     config.Text?.Trim() ?? "", cache.SelectedIndex, cache.SelectedIndex == 2 ? path.Text?.Trim() ?? "" : "");
                 Change(() =>
                 {

@@ -57,7 +57,7 @@ public sealed unsafe partial class EditorSession
         if (width <= 0 || height <= 0 || (long)width * height > Array.MaxLength / 16)
             throw new ArgumentOutOfRangeException(nameof(width));
         cancel.ThrowIfCancellationRequested();
-        var working = ColorSetting("workingcolorspace"u8, "acescg"u8);
+        var working = "acescg"u8.ToArray();
         var gamut = ColorSetting("outputgamut"u8, "srgb"u8);
         var transfer = ColorSetting("outputtransfer"u8, "srgb"u8);
         var reference = new ProjectHandle(Native.editor_project(session));
@@ -78,8 +78,7 @@ public sealed unsafe partial class EditorSession
                         throw new InvalidDataException("Cannot set color pipeline");
                     int length = Native.core_color_get_working_space(a, (nuint)actual.Length);
                     if (length <= 0 || length >= actual.Length) throw new InvalidDataException("Missing color space");
-                    bool linear = actual.AsSpan(0, length).SequenceEqual("acescg"u8);
-                    if (!linear && !actual.AsSpan(0, length).SequenceEqual("srgb_legacy"u8))
+                    if (!actual.AsSpan(0, length).SequenceEqual("acescg"u8))
                         throw new InvalidDataException("Unsupported working space");
                     bool pq = false;
                     // The native success contract initializes all RGBA components. Failed or
