@@ -280,6 +280,7 @@ internal sealed partial class Workspace : Window
     internal bool StopClients()
     {
         foreach (var job in exports.Values.ToArray()) job.Cancel();
+        caching?.Cancel();
         assistantCancel?.Cancel();
         pluginTimer.Stop();
         windowClosed = true;
@@ -821,6 +822,12 @@ internal sealed partial class Workspace : Window
 
     internal void HandleShortcut(object? sender, KeyEventArgs e)
     {
+        if (e.Key == Key.Escape && caching != null)
+        {
+            caching.Cancel();
+            e.Handled = true;
+            return;
+        }
         if (e.Key == Key.Escape && copying != null)
         {
             copying.Cancel();

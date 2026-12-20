@@ -318,6 +318,9 @@ internal sealed partial class Workspace
         Add(playback, "menu.playback.next_cut", "下一个剪辑点", "Next cut", () => JumpCut(true), "Down");
         Add(playback, "menu.playback.go_to_in", "转到入点", "Go to in", () => NavigateRange(PlaybackViewer, Key.I), "Shift+I");
         Add(playback, "menu.playback.go_to_out", "转到出点", "Go to out", () => NavigateRange(PlaybackViewer, Key.O), "Shift+O");
+        Add(sequence, "menu.sequence.cache", "缓存序列", "Cache sequence", () => _ = CacheSequence(false));
+        Add(sequence, "menu.sequence.cache_in_out", "缓存入出点范围", "Cache in/out", () => _ = CacheSequence(true));
+        Add(sequence, "menu.sequence.cache_clear", "清除序列缓存", "Clear sequence cache", ClearCache);
         Add(sequence, "menu.sequence.remove_marker", "删除标记", "Remove marker", () => SetMarker(false));
         sequence.Items.Add(Item(RemoveTrackLabel, () => AskRemoveTrack(timeline.SelectedTrack ??
             throw new InvalidOperationException(Local("请先点选轨道头", "Select a track header first")))));

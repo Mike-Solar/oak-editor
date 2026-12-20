@@ -21,7 +21,7 @@
 | GoToStart、PrevFrame、PlayPause、PlayInToOut、NextFrame、GoToEnd、GoToPrevCut、GoToNextCut、GoToIn、GoToOut、ShuttleLeft、ShuttleStop、ShuttleRight、Loop | 查看器和播放菜单。需要按设备核验长时间播放、反向播放和音画同步。 |
 | AddVideoTrack、AddAudioTrack、RemoveTrack、SequenceSettings | 序列菜单、轨头右键和序列属性面板。还可创建字幕轨。 |
 | AudioGain50、AudioGain100、AudioGain200、AudioPanLeft、AudioPanCenter、AudioPanRight、AudioFadeIn、AudioFadeOut、AudioAddVolume、AudioAddPan、AudioProperties | 序列音频命令和检查器。音频效果链的节点表示仍有别于视频图。 |
-| SeqCache、SeqCacheInOut、SeqCacheClear | 尚缺手动序列缓存命令。素材代理和缩略图缓存只解决部分需求。 |
+| SeqCache、SeqCacheInOut、SeqCacheClear | 支持全序列或入出点范围的浮点画面缓存、Esc 取消和手动清除。超过 4 GiB 会先确认。当前仅保存一个区间，切换序列、重新载入或关闭查看器时删除。 |
 | FocusProject、FocusSourceViewer、FocusProgramViewer、FocusNodeEditor、FocusInspector、FocusHistory、FocusCaptions、FocusTimeline、FocusEffectLibrary、FocusMulticam、FocusAiAssistant、MulticamWizard、MaximizePanel、ResetDefaultLayout | 窗口菜单、面板拖动、拆窗、反引号最大化。重启后的布局还原待验收。 |
 | PointerTool、TrackSelectTool、RippleTool、RollingTool、RazorTool、SlipTool、SlideTool、ZoomTool、HandTool、TransitionTool、Snapping | 时间轴工具选择器和快捷键。拖动、切割、框选、锁轨和撤销有回归测试。 |
 | EditTool、AddTool、RecordTool、AddEmpty、AddBars、AddShape、AddSolid、AddTone、AddTitle、AddSubtitle | 已有标题和字幕入口。其余工具和生成器未完成。Rust 的工具枚举中只有八种映射到时间轴。 |

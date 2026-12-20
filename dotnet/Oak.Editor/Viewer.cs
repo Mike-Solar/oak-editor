@@ -165,6 +165,7 @@ internal sealed partial class Viewer : DockPanel
         scope.Reset();
         play.IsEnabled = false;
         request?.Cancel();
+        DropRegion();
         Volatile.Write(ref presented, 0);
         request = null;
         sourceRange = null;
@@ -327,7 +328,7 @@ internal sealed partial class Viewer : DockPanel
             if (EditorSession.OpenFxEnabled) await Task.Yield();
             cancel.Token.ThrowIfCancellationRequested();
             var time = new Rational(checked(position * rate.Denominator), rate.Numerator);
-            var frame = await project.RenderAsync(id, time, width, height, cancel.Token);
+            var frame = await Preview(project, id, time, cancel.Token);
             cancel.Token.ThrowIfCancellationRequested();
             if (views.SelectedIndex > 0)
             {

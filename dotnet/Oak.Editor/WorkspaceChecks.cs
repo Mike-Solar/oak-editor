@@ -1344,7 +1344,27 @@ internal sealed partial class Workspace
         if (document.WorkArea(seq.Id) is not { } area || FrameTime.Count(area.End, seq.FrameRate) != 10)
             throw new Exception($"Range shortcut {status.Text}");
         if (!timeline.ruler.Children.OfType<Border>().Any(b => b.Width > 1)) throw new Exception("Missing marked range");
+        await CacheSequence(true);
+        if (sequenceViewer.CachedFrames != 10) throw new Exception("Cache marked range: " + status.Text);
+        long hits = sequenceViewer.CacheHits;
+        sequenceViewer.Seek(8);
+        await sequenceViewer.Pending;
+        if (sequenceViewer.CacheHits != hits + 1) throw new Exception("Cached frame not used");
+        sequenceViewer.Seek(10);
+        await sequenceViewer.Pending;
+        if (sequenceViewer.CacheHits != hits + 1) throw new Exception("Exclusive cache end");
+        ClearCache();
+        if (sequenceViewer.CachedFrames != 0) throw new Exception("Cache not cleared");
+        var building = CacheSequence(false);
+        SendKey(this, Key.Escape, KeyModifiers.None);
+        await building;
+        if (caching != null) throw new Exception("Cache cancel");
+        await CacheSequence(true);
+        sequenceViewer.Seek(9);
+        await sequenceViewer.Pending;
         Change(() => document.Marker(seq.Id, SequenceTime(seq, 9), "Review"));
+        if (sequenceViewer.CachedFrames != 0) throw new Exception("Stale cache after edit");
+        Console.WriteLine("SEQUENCE_CACHE_OK");
         if (!timeline.ruler.Children.Any(c => Equals(ToolTip.GetTip(c), "Review"))) throw new Exception("Missing marker");
         Click(undo);
         UseRange(true, false);
