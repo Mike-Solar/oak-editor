@@ -93,7 +93,7 @@ internal sealed class App : Avalonia.Application
         workspace = window;
         desktop.MainWindow = window;
         if (desktop.Args is not ["--smoke", _])
-            window.Opened += async (_, _) => await window.RestoreLibrary();
+            window.Opened += async (_, _) => await window.StartProject(desktop.Args);
         if (desktop.Args is ["--smoke", var media])
             window.Opened += (_, _) => DispatcherTimer.RunOnce(async () =>
             {
@@ -310,14 +310,13 @@ internal sealed partial class Workspace : Window
     {
         menu.Items.Clear();
         var file = new MenuItem { Header = Labels.FileMenu };
-        if (document == null)
+        file.Items.Add(Item(Labels.NewProject, () => ProjectCommand("--new-project"), "Ctrl+N"));
+        file.Items.Add(Item(Labels.Open, () => ProjectCommand("--open-project"), "Ctrl+O"));
+        file.Items.Add(Item(Labels.Library, () => ProjectCommand("--open-library"), document == null ? "Ctrl+L" : "Ctrl+Shift+L"));
+        if (document != null)
         {
-            file.Items.Add(Item(Labels.NewProject, () => Begin(EditorSession.Create()), "Ctrl+N"));
-            file.Items.Add(Item(Labels.Open, () => Pick(Operation.Open), "Ctrl+O"));
-            file.Items.Add(Item(Labels.Library, () => Pick(Operation.Library), "Ctrl+L"));
-        }
-        else
-        {
+            file.Items.Add(new Separator());
+            file.Items.Add(exportSubtitleMenu);
             file.Items.Add(Item(Labels.Import, () => Pick(Operation.Import), "Ctrl+I"));
             file.Items.Add(Item(Labels.VideoExport, () => Pick(Operation.Video), "Ctrl+M"));
             file.Items.Add(Item(Labels.CleanExport, () => Pick(Operation.CleanVideo)));
@@ -360,10 +359,13 @@ internal sealed partial class Workspace : Window
             }
             var sequence = new MenuItem { Header = Labels.SequenceMenu };
             sequence.Items.Add(Item(Labels.Properties, () => right.Select(4)));
-            sequence.Items.Add(Item(Labels.Create, () => { right.Select(4); title.Focus(); title.SelectAll(); }));
+            void NewSequence() { right.Select(4); title.Focus(); title.SelectAll(); }
+            sequence.Items.Add(Item(Labels.Create, NewSequence));
             foreach (var button in new[] { addVideo, addAudio, addCaptionTrack, addTitle, split })
                 sequence.Items.Add(Linked(button.Content!.ToString()!, button));
-            file.Items.Insert(1, Linked(Labels.ImportCaptions, importCaptions));
+            file.Items.Insert(file.Items.IndexOf(exportSubtitleMenu), Linked(Labels.ImportCaptions, importCaptions));
+            file.Items.Insert(1, Item(Labels.Create, NewSequence));
+            file.Items.Insert(2, Item(Local("项目管理器", "Project manager"), () => ProjectCommand("--project-manager")));
             Group(Labels.ViewMenu, (Labels.ZoomIn, () => timeline.Zoom(2)), (Labels.ZoomOut, () => timeline.Zoom(.5)),
                 (Labels.ListView, () => { left.Select(1); SetBrowser(false); }),
                 (Labels.GridView, () => { left.Select(1); SetBrowser(true); }),
@@ -805,6 +807,9 @@ internal sealed partial class Workspace : Window
         }
         switch (e.KeyModifiers, e.Key)
         {
+            case (ctrl, Key.N): Try(() => ProjectCommand("--new-project")); break;
+            case (ctrl, Key.O): Try(() => ProjectCommand("--open-project")); break;
+            case (ctrl | KeyModifiers.Shift, Key.L): Try(() => ProjectCommand("--open-library")); break;
             case (KeyModifiers.Shift, Key.E) when timeline.IsKeyboardFocusWithin: Try(() => EditSelection(ClipAction.ToggleEnabled)); break;
             case (ctrl, Key.L) when timeline.IsKeyboardFocusWithin: Try(() => EditSelection(ClipAction.ToggleLinks)); break;
             case (ctrl, Key.A) when timeline.IsEffectivelyVisible: timeline.SelectClips(true); break;

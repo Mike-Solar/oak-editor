@@ -119,6 +119,7 @@ jobs:
           $expected = $line.Line.Split()[0].ToLowerInvariant()
           Invoke-WebRequest -Uri "$base/$asset" -OutFile "$dir\$asset"
           $actual = (Get-FileHash "$dir\$asset" -Algorithm SHA256).Hash.ToLowerInvariant()
+          $line.Line | Set-Content "$env:GITHUB_WORKSPACE/ffmpeg.sha256" -Encoding ascii
           if ($actual -ne $expected) { throw "FFmpeg checksum mismatch" }
           $root = "$env:GITHUB_WORKSPACE\engine\.cache"
           Remove-Item "$root\ffmpeg", "$root\ffmpeg-extract" -Recurse -Force -ErrorAction SilentlyContinue
@@ -174,3 +175,17 @@ jobs:
       - name: Run editor and caption timeline on native window system
         working-directory: dotnet
         run: python3 Oak.Desktop/verify.py artifacts/desktop ../engine/target/debug
+
+      - name: Retain tested Windows binaries for local VM verification
+        if: matrix.platform == 'windows' && github.event_name == 'push' && github.ref == 'refs/heads/migration/avalonia-nativeaot'
+        uses: actions/upload-artifact@v7
+        with:
+          name: oak-vm-win-x64
+          retention-days: 1
+          if-no-files-found: error
+          path: |
+            dotnet/artifacts/desktop/*.exe
+            dotnet/artifacts/desktop/*.dll
+            LICENSE
+            engine/LICENSE
+            ffmpeg.sha256

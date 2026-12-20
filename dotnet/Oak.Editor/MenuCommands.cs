@@ -180,7 +180,7 @@ internal sealed partial class Workspace
         void Add(MenuItem group, string zh, string en, Action action, string? shortcut = null) =>
             group.Items.Add(Item(Local(zh, en), action, shortcut));
         string folder = Local("新建文件夹", "New folder");
-        file.Items.Insert(0, Item(folder, () => AskValue(folder, "", value => Change(() => document.NewFolder(value)))));
+        file.Items.Insert(2, Item(folder, () => AskValue(folder, "", value => Change(() => document.NewFolder(value)))));
         edit.Items.Add(new Separator());
         Add(edit, "剪切", "Cut", () => CopySelection(true), "Ctrl+X");
         Add(edit, "复制", "Copy", () => CopySelection(false), "Ctrl+C");

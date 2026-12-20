@@ -7,6 +7,7 @@ using Quercus;
 internal sealed partial class Workspace
 {
     private Panels right = null!;
+    private readonly MenuItem exportSubtitleMenu = new() { Header = Labels.ExportCaptions, IsEnabled = false };
     private Button addCaptionTrack = null!;
     private Button importCaptions = null!;
     private readonly StackPanel captionRows = new() { Spacing = 12 };
@@ -130,6 +131,8 @@ internal sealed partial class Workspace
 
     private void FillCaptions(Sequence? sequence, Captions? captions)
     {
+        exportSubtitleMenu.Items.Clear();
+        exportSubtitleMenu.IsEnabled = false;
         importCaptions.IsEnabled = addCaptionTrack.IsEnabled = sequence.HasValue;
         CloseCue();
         var pending = layoutReaders.ToDictionary(p => p.Key, p => p.Value());
@@ -218,6 +221,10 @@ internal sealed partial class Workspace
             insert.IsEnabled = move.IsEnabled = !track.Locked;
             var export = ActionButton(Labels.ExportCaptions, () => Pick(Operation.ExportCaptions, track.Id), Labels.SubtitleExport);
             export.IsEnabled = track.Cues.Count > 0;
+            var entry = Item($"S{i + 1}  ·  {track.Name}", () => Pick(Operation.ExportCaptions, track.Id));
+            entry.IsEnabled = export.IsEnabled;
+            exportSubtitleMenu.Items.Add(entry);
+            exportSubtitleMenu.IsEnabled |= entry.IsEnabled;
             var detach = ActionButton($"{Labels.DetachStyle}  {captions.StyleLink(index)}",
                 () => Commit(captions.DetachStyle(index)), Labels.DetachStyle);
             detach.IsVisible = captions.StyleLink(index) != null;

@@ -41,6 +41,22 @@ internal sealed partial class Workspace
         if (factor == 0) graphScroll.Offset = default;
     }
 
+    private IEnumerable<(string Name, MenuItem Command)> SearchCommands()
+    {
+        foreach (var group in menu.Items.OfType<MenuItem>())
+        foreach (var command in group.Items.OfType<MenuItem>())
+        {
+            if (Equals(command.Header, Labels.ActionSearch)) continue;
+            string name = $"{group.Header}  ›  {command.Header}";
+            if (command == exportSubtitleMenu)
+            {
+                foreach (var track in command.Items.OfType<MenuItem>())
+                    yield return ($"{name}  ›  {track.Header}", track);
+            }
+            else yield return (name, command);
+        }
+    }
+
     private void ShowCommands()
     {
         var search = new TextBox { PlaceholderText = Labels.ActionSearch };
@@ -53,12 +69,9 @@ internal sealed partial class Workspace
         void Filter()
         {
             list.Children.Clear();
-            foreach (var group in menu.Items.OfType<MenuItem>())
-            foreach (var command in group.Items.OfType<MenuItem>())
+            foreach (var (name, command) in SearchCommands())
             {
-                string name = $"{group.Header}  ›  {command.Header}";
-                if (Equals(command.Header, Labels.ActionSearch) ||
-                    !name.Contains(search.Text?.Trim() ?? "", StringComparison.OrdinalIgnoreCase)) continue;
+                if (!name.Contains(search.Text?.Trim() ?? "", StringComparison.OrdinalIgnoreCase)) continue;
                 var run = ActionButton(name, () =>
                 {
                     dialog.Close();

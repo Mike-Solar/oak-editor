@@ -125,6 +125,16 @@ internal sealed partial class Workspace
         if (document != null || picking || !requested.SequenceEqual([Operation.Open, Operation.Library]))
             throw new Exception("Cancelled picker or shortcut interception");
         SendKey(this, Key.N);
+        var originalProject = document;
+        var launch = launchProject;
+        var commands = new List<string>();
+        launchProject = start => commands.Add(start.ArgumentList.Last());
+        SendKey(this, Key.N);
+        SendKey(this, Key.O);
+        SendKey(this, Key.L, KeyModifiers.Control | KeyModifiers.Shift);
+        launchProject = launch;
+        if (document != originalProject || !commands.SequenceEqual(["--new-project", "--open-project", "--open-library"]))
+            throw new Exception("Opening another project must preserve the working session");
         SendKey(this, Key.I);
         SendKey(this, Key.S, KeyModifiers.Control | KeyModifiers.Shift);
         SendKey(this, Key.Z);
@@ -1154,7 +1164,15 @@ internal sealed partial class Workspace
     internal async Task VerifyCaptions()
     {
         Console.WriteLine($"UI_LANG={System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName}");
-        SendKey(this, Key.N);
+        var opened = new List<Operation>();
+        chooseFile = op => { opened.Add(op); return Task.FromResult<string?>(null); };
+        await StartProject(["--open-project"]);
+        await StartProject(["--open-library"]);
+        chooseFile = ChooseFile;
+        if (document != null || !opened.SequenceEqual([Operation.Open, Operation.Library]))
+            throw new Exception("Startup file picker routing");
+        await StartProject(["--new-project"]);
+        if (document == null) throw new Exception("New project startup failed");
         if (addCaptionTrack.IsEnabled) throw new Exception("Caption button without a sequence");
         width.Text = "640";
         height.Text = "360";
@@ -1369,23 +1387,28 @@ internal sealed partial class Workspace
         try
         {
             string path = Path.Combine(directory.FullName, "字幕.vtt");
-            async Task Transfer(Button button, bool cancel = false)
+            async Task Transfer(Control button, bool cancel = false)
             {
                 chooseFile = _ => Task.FromResult<string?>(path);
-                Click(button);
+                if (button is MenuItem command)
+                    command.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(MenuItem.ClickEvent));
+                else Click((Button)button);
                 if (cancel) copying!.Cancel();
                 for (int i = 0; picking && i < 500; i++) await Task.Delay(10);
                 if (picking) throw new TimeoutException();
                 UpdateLayout();
             }
-            await Transfer(Find(0, Labels.ExportCaptions));
+            if (!exportSubtitleMenu.IsEnabled || exportSubtitleMenu.Items.Count != 2 ||
+                SearchCommands().Count(x => exportSubtitleMenu.Items.Contains(x.Command)) != 2 ||
+                !((MenuItem)menu.Items[0]!).Items.Contains(exportSubtitleMenu)) throw new Exception("Subtitle file menu");
+            await Transfer((MenuItem)exportSubtitleMenu.Items[0]!);
             var output = File.ReadAllText(path);
             if (!output.StartsWith("WEBVTT") || !output.Contains(original.Text))
                 throw new Exception($"Wrong subtitle output {status.Text}");
             await Transfer(importCaptions, cancel: true);
             if (captionRows.Children.Count != 2 || status.Text != Labels.Cancelled)
                 throw new Exception("Import committed after cancellation");
-            await Transfer(importCaptions);
+            await Transfer(((MenuItem)menu.Items[0]!).Items.OfType<MenuItem>().Single(x => Equals(x.Header, Labels.ImportCaptions)));
             if (captionRows.Children.Count != 3 || Track(2).Cues.Single().Text != original.Text ||
                 status.Text?.Contains("WebVTT") != true) throw new Exception($"Import failed {status.Text}");
             Click(undo);

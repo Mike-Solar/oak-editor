@@ -16,6 +16,45 @@ internal sealed partial class Workspace
         finally { File.Delete(temporary); }
     }
 
+    internal Task StartProject(string[]? args)
+    {
+        if (args is ["--new-project" or "--open-project" or "--open-library"])
+        {
+            Try(() => ProjectCommand(args[0]));
+            return Task.CompletedTask;
+        }
+        return RestoreLibrary();
+    }
+
+    private Action<System.Diagnostics.ProcessStartInfo> launchProject = start =>
+    {
+        using var process = System.Diagnostics.Process.Start(start) ?? throw new IOException(Labels.NoData);
+    };
+
+    private void ProjectCommand(string command)
+    {
+        if (document == null)
+        {
+            if (command == "--new-project") Begin(EditorSession.Create());
+            else Pick(command == "--open-project" ? Operation.Open : Operation.Library);
+            return;
+        }
+        // Undo and GPU lifetime are process-wide. Keep each project isolated.
+        var start = EditorProcess();
+        if (App.SdrPreview) start.ArgumentList.Add("--sdr-preview");
+        start.ArgumentList.Add(command);
+        launchProject(start);
+    }
+
+    private static System.Diagnostics.ProcessStartInfo EditorProcess()
+    {
+        var start = new System.Diagnostics.ProcessStartInfo(Environment.ProcessPath!)
+            { UseShellExecute = false, CreateNoWindow = true };
+        if (Path.GetFileNameWithoutExtension(start.FileName).Equals("dotnet", StringComparison.OrdinalIgnoreCase))
+            start.ArgumentList.Add(Environment.GetCommandLineArgs()[0]);
+        return start;
+    }
+
     internal async Task RestoreLibrary()
     {
         if (picking || document != null) return;
@@ -29,10 +68,8 @@ internal sealed partial class Workspace
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException)
             { status.Text = error.Message; }
-            var start = new System.Diagnostics.ProcessStartInfo(Environment.ProcessPath!)
-                { RedirectStandardOutput = true, UseShellExecute = false, CreateNoWindow = true };
-            if (Path.GetFileNameWithoutExtension(start.FileName) == "dotnet")
-                start.ArgumentList.Add(Environment.GetCommandLineArgs()[0]);
+            var start = EditorProcess();
+            start.RedirectStandardOutput = true;
             start.ArgumentList.Add("--sqlite-location");
             using var process = System.Diagnostics.Process.Start(start) ?? throw new IOException(Labels.NoData);
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
