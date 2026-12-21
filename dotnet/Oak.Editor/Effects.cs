@@ -10,7 +10,7 @@ internal sealed partial class Workspace
 {
     private readonly ComboBox effectKind = new()
     {
-        ItemsSource = new[] { Labels.AllEffects, Labels.VideoEffects, Labels.AudioEffects, Labels.CaptionEffects, "OpenFX" },
+        ItemsSource = new[] { Labels.AllEffects, Labels.VideoEffects, Labels.AudioEffects, Labels.CaptionEffects, "OpenFX", TransitionGroup },
         SelectedIndex = 0, HorizontalAlignment = HorizontalAlignment.Stretch
     };
     private readonly TextBlock captionTitle = new() { Text = Labels.CaptionEffects };
@@ -253,10 +253,10 @@ internal sealed partial class Workspace
             header.IsVisible = false;
             foreach (var button in items)
             {
-                bool show = (kind is 0 or 1 || kind == 4 && label == "OpenFX") && (Match(label) || Match((string)button.Content!));
+                bool show = (kind is 0 or 1 || kind == 4 && label == "OpenFX" || kind == 5 && button.Tag is TransitionStyle) && (Match(label) || Match((string)button.Content!));
                 if (show) header.IsVisible = true;
                 button.IsVisible = show && !folded;
-                button.IsEnabled = button.Tag is VideoGenerator ? selected != null : graph is { Locked: false };
+                button.IsEnabled = button.Tag is VideoGenerator or TransitionStyle ? selected != null : graph is { Locked: false };
             }
         }
         if (openFxRoot is { } root) FilterOpenFx(root, false, kind is 0 or 1 or 4);
@@ -367,6 +367,17 @@ internal sealed partial class Workspace
         effectLibrary.Children.Add(audioTitle);
         foreach (var id in AudioChain.Types) audioButtons.Add(Add(new(id, Labels.AudioName(id)), true));
         effectLibrary.Children.Add(videoTitle);
+        var transitions = new List<Button>();
+        AddGroup(TransitionGroup, transitions);
+        foreach (var style in Enum.GetValues<TransitionStyle>())
+        {
+            var button = EffectItemButton(TransitionLabels.Name(style), () => ApplyLibraryTransition(style), TransitionHint);
+            button.Tag = style;
+            button.HorizontalAlignment = HorizontalAlignment.Stretch;
+            WireDrag(button, () => DataTransferItem.Create(TransitionFormat, new TransitionDrag(this, style)));
+            transitions.Add(button);
+            effectLibrary.Children.Add(button);
+        }
         var generators = new List<Button>();
         AddGroup(Labels.EffectGroup(EffectCategory.Generator), generators);
         foreach (var kind in Enum.GetValues<VideoGenerator>())

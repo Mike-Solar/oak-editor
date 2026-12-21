@@ -353,8 +353,6 @@ internal sealed partial class Workspace
                         throw new IOException(Local($"文件扩展名应为 {ext}", $"Expected file extension {ext}"));
                     if (!Directory.Exists(Path.GetDirectoryName(target)))
                         throw new IOException(Local("输出文件夹不存在。", "Output folder does not exist."));
-                    if (File.Exists(target) || Directory.Exists(target))
-                        throw new IOException(Local("文件已存在，请选择其他文件名。", "File already exists. Choose another name."));
                 }
                 dialog.Close();
                 _ = StartSequenceExport(sequence, preset, burn, quality, settings, target, queueOnly);
@@ -436,9 +434,11 @@ internal sealed partial class Workspace
                 ? await ChooseExport(preset, burnCaptions)
                 : await chooseFile(ExportOperation(preset, burnCaptions)));
             if (path == null) return;
+            var replacement = await ConfirmExportReplacement(path);
             if (!await WaitForExportPreview()) return;
-            _ = Export(sequence, path, preset, burnCaptions, quality, settings, queueOnly: queueOnly);
+            _ = Export(sequence, path, preset, burnCaptions, quality, settings, queueOnly, replacement);
         }
+        catch (OperationCanceledException) { status.Text = Labels.Cancelled; }
         catch (Exception error)
         {
             status.Text = error.Message;

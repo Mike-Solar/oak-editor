@@ -77,7 +77,24 @@ internal static class ExportChecks
             session.ReplaceCaptions(sequence, captions, original);
             work.GetAwaiter().GetResult();
             Expect<IOException>(() => session.ExportAsync(sequence, video, ExportPreset.H264, true));
-            session.ExportAsync(sequence, destination + ".wav", ExportPreset.Wave, false).GetAwaiter().GetResult();
+            string wave = destination + ".wav";
+            File.WriteAllText(wave, "keep");
+            var replacement = new ExportReplacement(wave);
+            using var stop = new CancellationTokenSource();
+            var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var pending = session.ExportAsync(sequence, wave, ExportPreset.Wave, false,
+                cancel: stop.Token, start: gate.Task, replacement: replacement);
+            stop.Cancel();
+            Expect<OperationCanceledException>(() => pending.GetAwaiter().GetResult());
+            if (File.ReadAllText(wave) != "keep") throw new Exception("Cancelled export removed original file");
+            var held = session.ExportAsync(sequence, wave, ExportPreset.Wave, false, start: gate.Task, replacement: replacement);
+            File.WriteAllText(wave, "edited during queue wait");
+            gate.SetResult();
+            Expect<IOException>(() => held.GetAwaiter().GetResult());
+            if (File.ReadAllText(wave) != "edited during queue wait") throw new Exception("Queued job overwrote a changed file");
+            session.ExportAsync(sequence, wave, ExportPreset.Wave, false, replacement: new ExportReplacement(wave))
+                .GetAwaiter().GetResult();
+            Console.WriteLine("EXPORT_REPLACEMENT_OK");
             if (proxyFixture != null)
             {
                 var cache = Directory.CreateTempSubdirectory("oak-export-proxy-");

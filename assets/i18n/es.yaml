@@ -315,7 +315,7 @@
 "effect_library.group.math": "Math"
 "effect_library.group.time": "Time"
 "effect_library.group.channel": "Channel"
-"effect_library.group.transition": "Transition"
+"effect_library.group.transition": "Transiciones"
 "effect_library.group.general": "General"
 # Built-in effect (node) and effect-parameter (input) names. The effect
 # library and the inspector build these keys at runtime as
@@ -1427,3 +1427,4 @@
 "transition.End": "Fin"
 "transition.Before": "Antes del corte (s)"
 "transition.After": "Después del corte (s)"
+"transition.Hint": "Arrastra a un corte o al borde del clip, o haz doble clic para aplicar a la selección."

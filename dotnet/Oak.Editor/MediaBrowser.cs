@@ -526,6 +526,7 @@ internal sealed partial class Workspace
         DragDrop.AddDragOverHandler(timeline.EmptyDrop, (_, e) => Handle(e, false));
         DragDrop.AddDropHandler(timeline.EmptyDrop, (_, e) => Handle(e, true));
         DragDrop.SetAllowDrop(timeline.DropSurface, true);
+        timeline.DropSurface.AddHandler(DragDrop.DragLeaveEvent, (_, _) => timeline.ShowTransitionTarget(null));
         void Handle(DragEventArgs e, bool drop)
         {
             var data = e.DataTransfer.TryGetValue(MediaFormat);
@@ -554,6 +555,17 @@ internal sealed partial class Workspace
                 e.DragEffects = allowed ? DragDropEffects.Copy : DragDropEffects.None;
                 e.Handled = true;
                 if (drop && allowed) Try(() => DropSequence(sequence.SourceId, track!, timeline.FrameAt(point.X)));
+                return;
+            }
+            if (e.DataTransfer.TryGetValue(TransitionFormat) is { } transition)
+            {
+                var edge = transition.Owner == this && !picking && (e.DragEffects & DragDropEffects.Copy) != 0
+                    ? timeline.TransitionTarget(track, point.X) : null;
+                timeline.ShowTransitionTarget(drop ? null : edge);
+                e.DragEffects = edge.HasValue ? DragDropEffects.Copy : DragDropEffects.None;
+                e.Handled = true;
+                if (drop && edge is { } target)
+                    Try(() => AddTimelineTransition(target.Clip, target.Head, transition.Style));
                 return;
             }
             if (e.DataTransfer.TryGetValue(GeneratorFormat) is { } generator)

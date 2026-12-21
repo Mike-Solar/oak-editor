@@ -25,6 +25,45 @@ internal static class TransitionLabels
 
 internal sealed partial class TimelineView
 {
+    private readonly Border transitionGuide = new()
+    {
+        Width = 4, Background = Brushes.Gold, IsHitTestVisible = false
+    };
+
+    internal void ShowTransitionTarget((ulong Clip, bool Head)? edge)
+    {
+        if (edge is not { } target || !clipButtons.TryGetValue(target.Clip, out var button))
+        {
+            preview.Children.Remove(transitionGuide);
+            return;
+        }
+        transitionGuide.Height = RowHeight;
+        Canvas.SetTop(transitionGuide, Canvas.GetTop(button));
+        Canvas.SetLeft(transitionGuide, Canvas.GetLeft(button) + (target.Head ? 0 : button.Width) - 2);
+        if (transitionGuide.Parent == null) preview.Children.Add(transitionGuide);
+    }
+
+    // Resolve against the displayed snapshot in pixel coordinates. Avoid rounding
+    // the pointer down a frame, particularly at fractional frame rates.
+    internal (ulong Clip, bool Head)? TransitionTarget(TimelineTrack? track, double x)
+    {
+        if (track is not { Media: TrackMedia.Video, Locked: false }) return null;
+        (ulong, bool)? nearest = null;
+        double distance = double.PositiveInfinity;
+        foreach (var block in track.Blocks)
+        {
+            double start = X(block.Start), end = X(block.End);
+            if (block.Transition is { } existing && x >= start && x < end)
+                return existing.Previous != 0 ? (existing.Previous, false) : (existing.Next, true);
+            if (!block.IsClip || block.IsAdjustment || x < start - 10 || x > end + 10) continue;
+            double left = Math.Abs(start - x), right = Math.Abs(end - x);
+            if (Math.Min(left, right) >= distance) continue;
+            distance = Math.Min(left, right);
+            nearest = (block.Id, left < right);
+        }
+        return nearest;
+    }
+
     private readonly Dictionary<ulong, Button> transitionButtons = [];
     internal ulong? SelectedTransition { get; private set; }
     internal Action<ulong>? RemoveTransition;
@@ -82,6 +121,55 @@ internal sealed partial class TimelineView
 
 internal sealed partial class Workspace
 {
+    private sealed record TransitionDrag(Workspace Owner, TransitionStyle Style);
+    private static readonly DataFormat<TransitionDrag> TransitionFormat =
+        DataFormat.CreateInProcessFormat<TransitionDrag>("oak-transition");
+    private static string TransitionGroup => Labels.Translate("effect_library.group.transition", Local("转场", "Transitions"));
+    private static string TransitionHint => Labels.Translate("transition.Hint", Local(
+        "拖到片段接缝、片头或片尾，或双击应用到选中片段。", "Drag to a cut or clip edge, or double-click to apply to the selection."));
+
+    private void ApplyLibraryTransition(TransitionStyle style)
+    {
+        if (selected is not { } seq) return;
+        var tracks = document.Tracks(seq.Id).Where(t => t.Media == TrackMedia.Video && !t.Locked);
+        if (timeline.SelectedTransition is ulong id)
+        {
+            var existing = tracks.SelectMany(t => t.Blocks).FirstOrDefault(b => b.Id == id);
+            if (existing?.Transition != null) ReplaceTransition(existing, style);
+            return;
+        }
+        var selection = timeline.Selection().ToHashSet();
+        var clips = tracks.SelectMany(t => t.Blocks.Where(b => b.IsClip && !b.IsAdjustment && selection.Contains(b.Id))
+            .Select(b => (Track: t.Id, Clip: b))).ToArray();
+        if (clips.Length == 2 && clips[0].Track == clips[1].Track)
+        {
+            var pair = clips.OrderBy(c => FrameTime.Count(c.Clip.Start, seq.FrameRate)).ToArray();
+            if (SameCut(pair[0].Clip.End, pair[1].Clip.Start))
+            {
+                AddTimelineTransition(pair[0].Clip.Id, false, style);
+                return;
+            }
+        }
+        if (clips.Length == 1)
+        {
+            var clip = clips[0].Clip;
+            long start = FrameTime.Count(clip.Start, seq.FrameRate), end = FrameTime.Count(clip.End, seq.FrameRate);
+            AddTimelineTransition(clip.Id, sequenceViewer.Position - start < end - sequenceViewer.Position, style);
+            return;
+        }
+        status.Text = TransitionHint;
+    }
+
+    private static bool SameCut(Rational a, Rational b) =>
+        (Int128)a.Numerator * b.Denominator == (Int128)b.Numerator * a.Denominator;
+
+    private void ReplaceTransition(TimelineBlock existing, TransitionStyle style)
+    {
+        if (existing.Transition is { } info && info.Style != style)
+            Change(() => document.EditTransition(ActiveSequence.Id, existing.Id, info with { Style = style }));
+        timeline.SelectTransition(existing.Id);
+    }
+
     private string RemoveTransitionLabel => Labels.Translate("transition.Remove", Local("移除转场", "Remove transition"));
 
     private void RemoveTimelineTransition(ulong id) =>
@@ -98,12 +186,11 @@ internal sealed partial class Workspace
         if (lane.Blocks.FirstOrDefault(b => b.Transition is { } info &&
             (head ? info.Next : info.Previous) == clip) is { } existing)
         {
-            timeline.SelectTransition(existing.Id);
+            ReplaceTransition(existing, style);
             return;
         }
-        static bool Equal(Rational a, Rational b) => (Int128)a.Numerator * b.Denominator == (Int128)b.Numerator * a.Denominator;
-        var neighbor = lane.Blocks.SingleOrDefault(b => b.IsClip && b.Id != clip &&
-            (head ? Equal(b.End, block.Start) : Equal(b.Start, block.End)));
+        var neighbor = lane.Blocks.SingleOrDefault(b => b.IsClip && !b.IsAdjustment && b.Id != clip &&
+            (head ? SameCut(b.End, block.Start) : SameCut(b.Start, block.End)));
         var rate = seq.FrameRate;
         long Length(TimelineBlock b) => FrameTime.Count(b.End, rate) - FrameTime.Count(b.Start, rate);
         long max = neighbor == null ? Length(block) : Math.Min(Length(block), Length(neighbor));

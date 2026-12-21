@@ -30,7 +30,8 @@ public sealed unsafe partial class EditorSession
     private readonly ExportQueue exports = new();
 
     public Task ExportAsync(ulong id, string destination, ExportPreset preset, bool captions,
-        IProgress<double>? progress = null, CancellationToken cancel = default, VideoQuality? quality = null, ExportSettings? settings = null, Task? start = null)
+        IProgress<double>? progress = null, CancellationToken cancel = default, VideoQuality? quality = null, ExportSettings? settings = null, Task? start = null,
+        ExportReplacement? replacement = null)
     {
         CheckAccess();
         cancel.ThrowIfCancellationRequested();
@@ -42,7 +43,7 @@ public sealed unsafe partial class EditorSession
         var codecs = ExportCodecs(preset);
         if (!Path.GetExtension(path).Equals(ExportExtension(preset), StringComparison.OrdinalIgnoreCase))
             throw new ArgumentException("Invalid export extension");
-        if (File.Exists(path) || Directory.Exists(path)) throw new IOException("Output already exists");
+        ExportReplacement.Validate(path, replacement);
         var sequence = VideoSequences().Single(s => s.Id == id);
         var length = SequenceLength(id);
         if (length.Numerator <= 0 || length.Denominator <= 0) throw new InvalidOperationException("Empty sequence");
@@ -96,13 +97,13 @@ public sealed unsafe partial class EditorSession
                     start?.GetAwaiter().GetResult();
                     using var lease = new OpenFxRender.Lease(cancel);
                     cancel.ThrowIfCancellationRequested();
-                    WriteNew(path, file => Encode(snapshot, id, file, options, frozen, progress, cancel), cancel);
+                    WriteExport(path, file => Encode(snapshot, id, file, options, frozen, progress, cancel), cancel, replacement);
                 }
             };
         }, start, cancel);
     }
 
-    private static void WriteNew(string path, Action<string> write, CancellationToken cancel)
+    private static void WriteExport(string path, Action<string> write, CancellationToken cancel, ExportReplacement? replacement)
     {
         string parent = Path.GetDirectoryName(path)!;
         string stage = Path.Combine(parent, $".oak-export-{Guid.NewGuid():N}");
@@ -113,8 +114,7 @@ public sealed unsafe partial class EditorSession
         {
             write(file);
             if (new FileInfo(file).Length == 0) throw new IOException("Empty export");
-            cancel.ThrowIfCancellationRequested();
-            File.Move(file, path, overwrite: false);
+            ExportReplacement.Publish(file, path, replacement, cancel);
         }
         finally
         {

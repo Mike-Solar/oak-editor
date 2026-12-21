@@ -1759,6 +1759,68 @@ internal sealed partial class Workspace
         }
     }
 
+    private void VerifyTransitionLibraryDrop(ulong videoTrack)
+    {
+        var surface = timeline.DropSurface;
+        int panel = left.SelectedIndex, category = effectKind.SelectedIndex;
+        left.Select(3);
+        effectKind.SelectedIndex = 1;
+        UpdateLayout();
+        TimelineTrack Lane() => document.Tracks(ActiveSequence.Id).Single(t => t.Id == videoTrack);
+        var pair = Lane().Blocks.Where(b => b.IsClip).ToArray();
+        if (pair.Length != 2 || !SameCut(pair[0].End, pair[1].Start))
+            throw new Exception("Expected two contiguous clips before transition drop");
+        // Use the actual layout of the incoming clip, not the default timeline zoom.
+        var seam = surface.Children.OfType<Button>().Where(timeline.IsClipButton)
+            .Select(b => new Point(Canvas.GetLeft(b), Canvas.GetTop(b) + 12))
+            .Where(point => timeline.TrackAt(point)?.Id == videoTrack).OrderBy(point => point.X).Last();
+        long start = EditHistory.Position;
+        void Drop(TransitionStyle style)
+        {
+            var source = effectLibrary.Children.OfType<Button>().Single(b => Equals(b.Tag, style));
+            if (!source.IsEffectivelyVisible || !source.IsEffectivelyEnabled)
+                throw new Exception($"Missing video transition in library: {style}");
+            var data = new DataTransfer();
+            data.Add(DataTransferItem.Create(TransitionFormat, new TransitionDrag(this, style)));
+            long prior = EditHistory.Position;
+            foreach (var routed in new[] { DragDrop.DragOverEvent, DragDrop.DropEvent })
+            {
+                var drag = new DragEventArgs(routed, data, surface, seam, KeyModifiers.None)
+                    { DragEffects = DragDropEffects.Copy };
+                surface.RaiseEvent(drag);
+                if (!drag.Handled || drag.DragEffects != DragDropEffects.Copy)
+                    throw new Exception($"Rejected {style} at seam: {status.Text}");
+                if (routed == DragDrop.DragOverEvent && EditHistory.Position != prior)
+                    throw new Exception("Hover committed a transition");
+            }
+            UpdateLayout();
+            if (EditHistory.Position != prior + 1) throw new Exception("Transition drop must be one undo step");
+        }
+        TimelineBlock Check(TransitionStyle style)
+        {
+            var block = Lane().Blocks.Single(b => b.Transition != null);
+            if (block.Transition is not { } info || info.Previous != pair[0].Id ||
+                info.Next != pair[1].Id || info.Style != style)
+                throw new Exception($"Expected {style} on both sides of the same seam");
+            return block;
+        }
+        Drop(TransitionStyle.Iris);
+        var original = Check(TransitionStyle.Iris);
+        Drop(TransitionStyle.Push);
+        var replaced = Check(TransitionStyle.Push);
+        if (original.Id != replaced.Id || !SameCut(original.Start, replaced.Start) || !SameCut(original.End, replaced.End))
+            throw new Exception("Replacing a transition changed its identity or duration");
+        undo.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        if (Check(TransitionStyle.Iris).Id != original.Id) throw new Exception("Undo did not restore transition");
+        undo.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        if (EditHistory.Position != start || !Lane().Blocks.Select(b => b.Id).SequenceEqual(pair.Select(b => b.Id)))
+            throw new Exception("Undo transition insertion changed the clips");
+        effectKind.SelectedIndex = category;
+        left.Select(panel);
+        UpdateLayout();
+        Console.WriteLine("TRANSITION_LIBRARY_DROP_OK");
+    }
+
     private async Task VerifyTracks(string copy, string original)
     {
         Console.WriteLine($"UI_LANG={System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName}");
@@ -2315,6 +2377,8 @@ internal sealed partial class Workspace
                     !document.LinkedBlocks(a[i].Id).SequenceEqual([v[i].Id]))
                     throw new Exception("Incorrect split pair");
         }
+        CheckHalves();
+        VerifyTransitionLibraryDrop(First(video).Id);
         CheckHalves();
         Click(undo);
         var originalTargets = timeline.Targets.ToHashSet();
@@ -3245,13 +3309,22 @@ internal sealed partial class Workspace
         try
         {
             string path = Path.Combine(directory.FullName, "字幕.vtt");
-            async Task Transfer(Control button, bool cancel = false, int? destination = null)
+            async Task Transfer(Control button, bool cancel = false, int? destination = null, bool? replace = null)
             {
                 chooseFile = _ => Task.FromResult<string?>(path);
                 if (button is MenuItem command)
                     command.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(MenuItem.ClickEvent));
                 else Click((Button)button);
                 if (cancel) copying!.Cancel();
+                if (replace is bool confirmed)
+                {
+                    for (int i = 0; picking && i < 500 && !OwnedWindows.Any(w => Equals(w.Tag, "export-overwrite")); i++)
+                        await Task.Delay(10);
+                    var prompt = OwnedWindows.Single(w => Equals(w.Tag, "export-overwrite"));
+                    prompt.UpdateLayout();
+                    Click(prompt.GetVisualDescendants().OfType<Button>().Single(b =>
+                        Equals(b.Tag, confirmed ? "export-overwrite-confirm" : "export-overwrite-cancel")));
+                }
                 if (destination is int target)
                 {
                     for (int i = 0; picking && i < 500 && !OwnedWindows.Any(w => w.Title == Labels.ImportCaptions); i++)
@@ -3321,8 +3394,11 @@ internal sealed partial class Workspace
                     selected.Value.FrameRate.Denominator) + 5) throw new Exception($"Import offset {status.Text}");
             Click(undo);
             File.WriteAllText(path, "invalid");
-            await Transfer(Find(0, Labels.ExportCaptions));
+            await Transfer(Find(0, Labels.ExportCaptions), replace: false);
             if (File.ReadAllText(path) != "invalid") throw new Exception("Overwritten");
+            await Transfer(Find(0, Labels.ExportCaptions), replace: true);
+            if (!File.ReadAllText(path).StartsWith("WEBVTT")) throw new Exception("Subtitle overwrite failed");
+            File.WriteAllText(path, "invalid");
             await Transfer(importCaptions, destination: -2);
             if (captionRows.Children.Count != 2) throw new Exception("Invalid subtitle accepted");
             string project = Path.Combine(directory.FullName, "字幕.ove");
@@ -4588,17 +4664,27 @@ internal sealed partial class Workspace
             if (!requested.SequenceEqual([Operation.Wave]))
                 throw new Exception("Wave operation mapping");
             if (new FileInfo(audio).Length == 0 || !status.Text!.Contains(audio)) throw new Exception("Audio export");
-            requested.Clear();
-            dialog = await OpenSequenceDialog();
-            format = Tagged<ComboBox>(dialog, "export-format");
-            format.SelectedIndex = 2;
-            dialog.UpdateLayout();
-            Press(Tagged<Button>(dialog, "export-confirm"));
-            await Wait();
-            if (!requested.SequenceEqual([Operation.Wave]))
-                throw new Exception("Repeated wave operation");
-            if (status.Text!.Contains(Labels.Exported) || folder.EnumerateFileSystemInfos().Count() != 4)
-                throw new Exception("Overwrote or leaked files");
+            // Reuse one destination through both prompt outcomes. A cancelled
+            // export must leave the sentinel intact and no temporary files.
+            File.WriteAllText(audio, "previous file");
+            foreach (bool confirm in new[] { false, true })
+            {
+                requested.Clear();
+                dialog = await OpenSequenceDialog();
+                format = Tagged<ComboBox>(dialog, "export-format");
+                format.SelectedIndex = 2;
+                dialog.UpdateLayout();
+                Press(Tagged<Button>(dialog, "export-confirm"));
+                await Until(() => OwnedWindows.Any(w => Equals(w.Tag, "export-overwrite")), "Missing overwrite prompt");
+                var prompt = OwnedWindows.Single(w => Equals(w.Tag, "export-overwrite"));
+                prompt.UpdateLayout();
+                Press(Tagged<Button>(prompt, confirm ? "export-overwrite-confirm" : "export-overwrite-cancel"));
+                await Wait();
+                if (!requested.SequenceEqual([Operation.Wave]) || folder.EnumerateFileSystemInfos().Count() != 4 ||
+                    (confirm ? new FileInfo(audio).Length <= 13 : File.ReadAllText(audio) != "previous file"))
+                    throw new Exception($"Wave replacement {confirm} failed: {status.Text}");
+            }
+            Console.WriteLine("EXPORT_OVERWRITE_UI_OK");
             Change(() => document.WorkArea(id, new Rational(1, 5), new Rational(3, 5), true));
             string segment = Path.Combine(folder.FullName, "segment.mp4");
             dialog = await OpenSequenceDialog();

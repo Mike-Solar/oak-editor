@@ -36,6 +36,8 @@ internal static class ExchangeChecks
                 var path = destination + ext;
                 session.ExportTimelineAsync(path).GetAwaiter().GetResult();
                 Expect<IOException>(() => session.ExportTimelineAsync(path));
+                File.WriteAllText(path, "previous timeline");
+                session.ExportTimelineAsync(path, replacement: new ExportReplacement(path)).GetAwaiter().GetResult();
                 var text = File.ReadAllText(path);
                 foreach (var reference in new[] { new Uri(local).AbsoluteUri, Path.GetFileName(local), Uri.EscapeDataString(Path.GetFileName(local)) })
                 {

@@ -1427,3 +1427,4 @@
 "transition.End": "片尾"
 "transition.Before": "前段时长（秒）"
 "transition.After": "后段时长（秒）"
+"transition.Hint": "拖到两个片段的接缝或片段边缘，或双击应用到选中片段。"

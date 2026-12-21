@@ -2,8 +2,89 @@ using Quercus;
 
 internal static class TransitionChecks
 {
+    private static void MixedSources(string path)
+    {
+        // A 160×90 blue PNG keeps the still test independent of external encoders.
+        var temp = Directory.CreateTempSubdirectory();
+        try
+        {
+            string image = Path.Combine(temp.FullName, "blue.png");
+            File.WriteAllBytes(image, Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAKAAAABaCAIAAACwpMoFAAAAnklEQVR42u3RAQ0AAAiAMPqX1h76jQS8Gp3OAsACLMACLMACLMCABViABViABViAAQuwAAuwAAuwAAswYAEWYAEWYAEWYMACLMACLMACLMCABViABViABViABRiwAAuwAAuwAAswYAEWYAEWYAEWYMAWABZgARZgARZgAQYswAIswAIswAIMWIAFWIAFWIAFWIABC7AAC7AAC7AAv2oBiCULCaIm3d4AAAAASUVORK5CYII="));
+            using var editor = EditorSession.Create();
+            ulong movie = editor.Import(path), still = editor.Import(image);
+            ulong id = editor.CreateSequence("Mixed transitions", 160, 90, new(30, 1));
+            ulong Video(long start) => editor.PlaceVideo(movie, 0, start, start + 12);
+            ulong v1 = Video(0);
+            var lane = editor.Tracks(id).Single(t => t.Media == TrackMedia.Video && t.Index == 0);
+            ulong Title(long start) => editor.PlaceTitle(id, lane.Id, start, start + 12, "I");
+            ulong t1 = Title(12), v2 = Video(24);
+            // Both internal gaps are real timeline gaps, not transparent generators.
+            ulong t2 = Title(48), v3 = Video(72);
+            ulong photo = editor.PlaceVideo(still, 0, 84, 96), t3 = Title(96);
+
+            float[] Render(int frame) => editor.RenderAsync(id, new(frame, 30), 160, 90)
+                .GetAwaiter().GetResult().Pixels.ToArray();
+            var text = Render(18);
+            // Sample a glyph and a transparent pixel rather than depending on
+            // the platform's fallback font, hinting or bearing.
+            int ink = -1;
+            int clear = -1;
+            for (int i = 3; i < text.Length; i += 4)
+            {
+                if (text[i] > .95f) ink = i;
+                if (text[i] < .01f && i / 4 / 160 == 45 && i / 4 % 160 < 50) clear = i;
+            }
+            if (ink < 0 || clear < 0) throw new Exception("Missing title coverage");
+            void Dissolve(ulong a, ulong b) =>
+                editor.AddTransition(id, a, b, new(4, 30), TransitionStyle.CrossDissolve);
+            Dissolve(v1, t1);
+            Dissolve(t1, v2);
+            Dissolve(v2, 0);
+            Dissolve(0, t2);
+            Dissolve(t2, 0);
+            Dissolve(0, v3);
+            Dissolve(v3, photo);
+            Dissolve(photo, t3);
+
+            static void Near(float actual, float expected, int frame)
+            {
+                if (!float.IsFinite(actual) || Math.Abs(actual - expected) > .035f)
+                    throw new Exception($"Mixed transition frame {frame}: expected {expected}, got {actual}");
+            }
+            foreach (int frame in new[] { 12, 24, 96 })
+            {
+                var pixels = Render(frame);
+                Near(pixels[clear], .5f, frame);
+                Near(pixels[ink], (1 + text[ink]) / 2, frame);
+            }
+            foreach (int frame in new[] { 34, 50, 58, 74 })
+            {
+                var pixels = Render(frame);
+                bool title = frame is 50 or 58;
+                Near(pixels[clear], title ? 0 : .5f, frame);
+                Near(pixels[ink], title ? text[ink] / 2 : .5f, frame);
+            }
+            // Two opaque sides cannot be distinguished by alpha alone.
+            var red = Render(78);
+            var blue = Render(90);
+            var mix = Render(84);
+            int center = (45 * 160 + 80) * 4;
+            if (red[center] <= red[center + 2] || blue[center + 2] <= blue[center])
+                throw new Exception("Missing video or still");
+            Near(mix[center + 3], 1, 84);
+            // RenderAsync returns sRGB display samples. Dissolve in the linear
+            // working space, so decode the display curve before comparing RGB.
+            static float Linear(float c) => c <= .04045f ? c / 12.92f : MathF.Pow((c + .055f) / 1.055f, 2.4f);
+            foreach (int channel in new[] { center, center + 2 })
+                Near(Linear(mix[channel]), (Linear(red[channel]) + Linear(blue[channel])) / 2, 84);
+            Console.WriteLine("MIXED_TRANSITIONS_OK");
+        }
+        finally { temp.Delete(true); }
+    }
+
     internal static void Run(string path)
     {
+        MixedSources(path);
         using var session = EditorSession.Create();
         var source = session.Import(path);
         var sequence = session.CreateSequence("Transition tests", 64, 32, new(30, 1));

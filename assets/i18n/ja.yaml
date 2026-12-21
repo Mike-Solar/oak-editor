@@ -315,7 +315,7 @@
 "effect_library.group.math": "Math"
 "effect_library.group.time": "Time"
 "effect_library.group.channel": "Channel"
-"effect_library.group.transition": "Transition"
+"effect_library.group.transition": "トランジション"
 "effect_library.group.general": "General"
 # Built-in effect (node) and effect-parameter (input) names. The effect
 # library and the inspector build these keys at runtime as
@@ -1427,3 +1427,4 @@
 "transition.End": "末尾"
 "transition.Before": "カット前（秒）"
 "transition.After": "カット後（秒）"
+"transition.Hint": "カットやクリップの端にドラッグするか、ダブルクリックして選択範囲に適用します。"

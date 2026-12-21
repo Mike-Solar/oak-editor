@@ -965,7 +965,7 @@ internal sealed partial class Workspace : Window
             var formats = new[] { "srt", "vtt", "ass" }.Select(ext =>
                 new FilePickerFileType(ext.ToUpperInvariant()) { Patterns = [$"*.{ext}", $"*.{ext.ToUpperInvariant()}"] }).ToArray();
             using var file = op == Operation.ExportCaptions
-                ? await StorageProvider.SaveFilePickerAsync(new() { Title = Labels.SubtitleExport,
+                ? await StorageProvider.SaveFilePickerAsync(new() { Title = Labels.SubtitleExport, ShowOverwritePrompt = false,
                     FileTypeChoices = formats, DefaultExtension = "srt" })
                 : (await StorageProvider.OpenFilePickerAsync(new() { Title = Labels.ImportCaptions,
                     AllowMultiple = false, FileTypeFilter = formats })).FirstOrDefault();
@@ -977,7 +977,7 @@ internal sealed partial class Workspace : Window
             string ext = op == Operation.Otio ? "otio" : "fcpxml";
             using var output = await StorageProvider.SaveFilePickerAsync(new()
             {
-                Title = Labels.ExchangeNotice, DefaultExtension = ext,
+                Title = Labels.ExchangeNotice, DefaultExtension = ext, ShowOverwritePrompt = false,
                 FileTypeChoices = [new FilePickerFileType(ext.ToUpperInvariant()) { Patterns = [$"*.{ext}"] }]
             });
             if (output == null) return null;
@@ -1058,10 +1058,13 @@ internal sealed partial class Workspace : Window
             string? existing = op == Operation.Save && current ? document.SavedPath : null;
             string? path = existing ?? await chooseFile(op);
             if (path == null) return;
+            ExportReplacement? replacement = null;
+            if (IsExport(op) || op is Operation.Otio or Operation.Fcpxml or Operation.ExportCaptions)
+                replacement = await ConfirmExportReplacement(path);
             if (IsExport(op))
             {
                 if (!await WaitForExportPreview()) return;
-                _ = Export(selected!.Value.Id, path, op);
+                _ = Export(selected!.Value.Id, path, op, replacement);
             }
             else if (op is Operation.Otio or Operation.Fcpxml ||
                 op == Operation.Open && Path.GetExtension(path).ToLowerInvariant() is ".otio" or ".fcpxml")
@@ -1083,7 +1086,7 @@ internal sealed partial class Workspace : Window
                         string expected = op == Operation.Otio ? ".otio" : ".fcpxml";
                         if (!Path.GetExtension(path).Equals(expected, StringComparison.OrdinalIgnoreCase))
                             throw new IOException(Labels.TimelineExport + " " + expected);
-                        await document.ExportTimelineAsync(path, cancel.Token);
+                        await document.ExportTimelineAsync(path, cancel.Token, replacement);
                     }
                     status.Text = $"{Labels.ExchangeNotice}   {path}";
                 }
@@ -1092,7 +1095,7 @@ internal sealed partial class Workspace : Window
             }
             else if (op == Operation.Library) await LoadLibrary(path);
             else if (op is Operation.ImportCaptions or Operation.ExportCaptions)
-                await TransferCaptions(path, trackId);
+                await TransferCaptions(path, trackId, replacement);
             else
             {
                 if (op == Operation.Save && EditorSession.OpenFxEnabled)
@@ -1103,6 +1106,7 @@ internal sealed partial class Workspace : Window
                 FileAction(op, path, existing != null);
             }
         }
+        catch (OperationCanceledException) { status.Text = Labels.Cancelled; }
         catch (Exception error) { status.Text = error.Message; }
         finally { picking = false; menu.IsEnabled = shellBody.IsEnabled = true; }
     }

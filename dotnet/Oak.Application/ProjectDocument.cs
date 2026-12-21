@@ -55,22 +55,23 @@ public sealed partial class ProjectDocument : IDisposable
 
     private Task? export, exchange;
 
-    public Task ExportTimelineAsync(string path, CancellationToken cancel)
+    public Task ExportTimelineAsync(string path, CancellationToken cancel, ExportReplacement? replacement = null)
     {
         ObjectDisposedException.ThrowIf(disposed, this);
         if (export is { IsCompleted: false }) throw new InvalidOperationException("Export already running");
-        var work = session.ExportTimelineAsync(path, cancel);
+        var work = session.ExportTimelineAsync(path, cancel, replacement);
         workers.RemoveAll(static t => t.IsCompleted);
         workers.Add(work);
         return exchange = export = work;
     }
 
     public Task ExportAsync(ulong id, string path, ExportPreset preset, IProgress<double> progress, CancellationToken cancel,
-        bool burnCaptions = true, VideoQuality? quality = null, ExportSettings? settings = null, Task? start = null)
+        bool burnCaptions = true, VideoQuality? quality = null, ExportSettings? settings = null, Task? start = null,
+        ExportReplacement? replacement = null)
     {
         ObjectDisposedException.ThrowIf(disposed, this);
         if (exchange is { IsCompleted: false }) throw new InvalidOperationException("Export already running");
-        var work = session.ExportAsync(id, path, preset, burnCaptions, progress, cancel, quality, settings, start);
+        var work = session.ExportAsync(id, path, preset, burnCaptions, progress, cancel, quality, settings, start, replacement);
         // Cancellation may complete out of order. Keep all snapshots in the disposal fence.
         if (export != null) workers.Remove(export);
         workers.RemoveAll(static t => t.IsCompleted);

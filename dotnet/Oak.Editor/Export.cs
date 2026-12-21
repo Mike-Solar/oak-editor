@@ -44,17 +44,53 @@ internal sealed partial class Workspace
         string ext = EditorSession.ExportExtension(preset)[1..];
         using var file = await (owner ?? this).StorageProvider.SaveFilePickerAsync(new()
         {
-            Title = title, DefaultExtension = ext,
+            Title = title, DefaultExtension = ext, ShowOverwritePrompt = false,
             FileTypeChoices = [new FilePickerFileType(title) { Patterns = [$"*.{ext}"] }]
         });
         if (file == null) return null;
         return file.TryGetLocalPath() ?? throw new IOException(Labels.LocalOnly);
     }
 
-    private Task Export(ulong sequence, string path, Operation operation)
+    private async Task<ExportReplacement?> ConfirmExportReplacement(string path)
+    {
+        string target = Path.GetFullPath(path);
+        if (Directory.Exists(target)) throw new IOException(Local("请指定文件名。", "Specify a file name."));
+        if (!File.Exists(target)) return null;
+
+        // The save picker cannot cover typed paths or delayed queue entries.
+        // Bind approval to the version that was present before opening the prompt.
+        var candidate = new ExportReplacement(target);
+        var prompt = new Window
+        {
+            Title = Local("替换现有文件？", "Replace existing file?"), Tag = "export-overwrite",
+            Width = 500, SizeToContent = SizeToContent.Height,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner
+        };
+        var cancel = ActionButton(Local("取消", "Cancel"), () => prompt.Close(false));
+        cancel.Tag = "export-overwrite-cancel";
+        cancel.IsCancel = cancel.IsDefault = true;
+        var replace = ActionButton(Local("替换", "Replace"), () => prompt.Close(true));
+        replace.Tag = "export-overwrite-confirm";
+        prompt.Content = new StackPanel
+        {
+            Margin = new Avalonia.Thickness(18), Spacing = 12,
+            Children =
+            {
+                new TextBlock { Text = Local("文件已存在。导出成功后替换以下文件？",
+                    "This file already exists. Replace it after a successful export?"),
+                    TextWrapping = Avalonia.Media.TextWrapping.Wrap },
+                new TextBlock { Text = target, TextWrapping = Avalonia.Media.TextWrapping.Wrap },
+                Row(cancel, replace)
+            }
+        };
+        if (!await prompt.ShowDialog<bool>(this) || windowClosed) throw new OperationCanceledException();
+        return candidate;
+    }
+
+    private Task Export(ulong sequence, string path, Operation operation, ExportReplacement? replacement)
     {
         var (preset, captions, _) = Profile(operation);
-        return Export(sequence, path, preset, captions, null);
+        return Export(sequence, path, preset, captions, null, replacement: replacement);
     }
 
     private enum ExportState { Waiting, Running, Stopping, Completed, Cancelled, Failed }
@@ -107,7 +143,7 @@ internal sealed partial class Workspace
     }
 
     private async Task Export(ulong sequence, string path, ExportPreset preset, bool burnCaptions,
-        VideoQuality? quality, ExportSettings? settings = null, bool queueOnly = false)
+        VideoQuality? quality, ExportSettings? settings = null, bool queueOnly = false, ExportReplacement? replacement = null)
     {
         string name = Path.GetFileName(path);
         settings ??= new();
@@ -142,7 +178,7 @@ internal sealed partial class Workspace
                 UpdateExportQueue();
             });
             var work = document.ExportAsync(sequence, path, preset, progress, cancel.Token,
-                burnCaptions, quality, settings, job.Gate.Task);
+                burnCaptions, quality, settings, job.Gate.Task, replacement);
             exports.Add(row, cancel);
             exportHistory.Add(job);
             exportRows.Children.Add(strip);

@@ -373,16 +373,16 @@ internal sealed partial class Workspace
         SelectCaptionTrack();
     }
 
-    private async Task TransferCaptions(string path, Guid? trackId)
+    private async Task TransferCaptions(string path, Guid? trackId, ExportReplacement? replacement)
     {
         using var cancel = new CancellationTokenSource(TimeSpan.FromMinutes(2));
         copying = cancel;
-        try { await TransferCaptions(path, trackId, cancel); }
+        try { await TransferCaptions(path, trackId, cancel, replacement); }
         catch (OperationCanceledException) { status.Text = Labels.Cancelled; }
         finally { copying = null; }
     }
 
-    private async Task TransferCaptions(string path, Guid? trackId, CancellationTokenSource request)
+    private async Task TransferCaptions(string path, Guid? trackId, CancellationTokenSource request, ExportReplacement? replacement)
     {
         var cancellation = request.Token;
         var seq = selected ?? throw new InvalidOperationException(Labels.Select);
@@ -391,7 +391,7 @@ internal sealed partial class Workspace
         if (trackId.HasValue)
         {
             int index = Enumerable.Range(0, before.Tracks.Count).Single(i => before.Tracks[i].Id == trackId);
-            await Task.Run(() => SubtitleFiles.WriteNew(path, before.SerializeSubtitles(index, extension, seq), cancellation), cancellation);
+            await Task.Run(() => SubtitleFiles.WriteNew(path, before.SerializeSubtitles(index, extension, seq), cancellation, replacement), cancellation);
             status.Text = $"{Labels.ExportCaptions} · {path}";
             return;
         }

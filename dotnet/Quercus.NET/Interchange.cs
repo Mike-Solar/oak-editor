@@ -43,19 +43,19 @@ public sealed unsafe partial class EditorSession
         }, cancel);
     }
 
-    public Task ExportTimelineAsync(string destination, CancellationToken cancel = default)
+    public Task ExportTimelineAsync(string destination, CancellationToken cancel = default, ExportReplacement? replacement = null)
     {
         CheckAccess();
         cancel.ThrowIfCancellationRequested();
         string path = InterchangePath(destination);
-        if (File.Exists(path) || Directory.Exists(path)) throw new IOException("Output already exists");
+        ExportReplacement.Validate(path, replacement);
         if (VideoSequences().Count == 0) throw new InvalidOperationException("No sequences");
         var snapshot = new ProjectHandle(Native.project_deep_copy(project));
         if (snapshot.IsInvalid) throw new InvalidOperationException("Cannot snapshot project");
         return Task.Run(() =>
         {
             using (snapshot)
-                WriteNew(path, file => Exchange(file, snapshot, cancel), cancel);
+                WriteExport(path, file => Exchange(file, snapshot, cancel), cancel, replacement);
         });
     }
 

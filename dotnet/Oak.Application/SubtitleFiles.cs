@@ -1,3 +1,5 @@
+using Quercus;
+
 namespace Oak.Application;
 
 public static class SubtitleFiles
@@ -22,7 +24,8 @@ public static class SubtitleFiles
         return data;
     }
 
-    public static void WriteNew(string path, string text, CancellationToken cancellation = default)
+    public static void WriteNew(string path, string text, CancellationToken cancellation = default,
+        ExportReplacement? replacement = null)
     {
         cancellation.ThrowIfCancellationRequested();
         string temp = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(path))!, Path.GetRandomFileName());
@@ -32,8 +35,7 @@ public static class SubtitleFiles
             using (output)
             using (var writer = new StreamWriter(output))
                 writer.Write(text);
-            cancellation.ThrowIfCancellationRequested();
-            File.Move(temp, path);
+            ExportReplacement.Publish(temp, path, replacement, cancellation);
         }
         catch
         {
