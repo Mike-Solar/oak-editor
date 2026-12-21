@@ -20,30 +20,90 @@ public static unsafe class Synchronization
         return times.Select(t => t - earliest).ToArray();
     }
 
-    public static double[] CameraAudio(Footage[] items, CancellationToken cancel)
+    public static double[] CameraAudio(Footage[] items, CancellationToken cancel,
+        int[]? streams = null, IProgress<(int Index, bool Done)>? progress = null)
     {
-        if (items.Length < 2) throw new ArgumentException("Select at least two angles");
-        // Match can place a candidate before the reference. Reserve the full
-        // search window, then normalize every angle to the earliest recording.
-        var positions = new double[items.Length];
-        positions[0] = 601;
-        double[] reference = [];
-        for (int i = 0; i < items.Length; i++)
+        if (items.Length < 2 || streams != null && streams.Length != items.Length)
+            throw new ArgumentException("Invalid camera selection");
+        // Match inspects at most 14,400 windows of 50 ms. Do not demux hours of
+        // interleaved video beyond that prefix, even for a single mono stream.
+        double[] Read(int index, int ordinal)
         {
-            var item = items[i];
-            cancel.ThrowIfCancellationRequested();
-            try
+            var item = items[index];
+            var source = new AudioSource(item.Path, 0, Math.Min(720, Seconds(item.Length)), 1, false);
+            return Envelope(source, Waveform.ExtractCore(item.Path, ordinal, cancel, 720), cancel);
+        }
+        return AlignCameras(items, streams, Read, cancel, progress);
+    }
+
+    internal static double[] AlignCameras(Footage[] items, int[]? streams, Func<int, int, double[]> read,
+        CancellationToken cancel, IProgress<(int Index, bool Done)>? progress)
+    {
+        // Use confirmed angles as additional references. Two cameras may
+        // share a good signal even when one cannot hear the first camera.
+        var positions = new double[items.Length];
+        var cache = new Dictionary<(int, int), double[]?>();
+        IEnumerable<double[]> Signals(int index)
+        {
+            for (int track = 0; track < (streams?[index] ?? 1); track++)
             {
-                var source = new AudioSource(item.Path, 0, Seconds(item.Length), 1, false);
-                var envelope = Envelope(source, Waveform.Extract(item.Path, cancel: cancel), cancel);
-                if (i == 0) reference = envelope;
-                else positions[i] = Seconds(Match(reference, envelope, new(601, 1), item.Id, false).Start);
-            }
-            catch (Exception error) when (error is InvalidDataException or IOException or InvalidOperationException)
-            {
-                throw new InvalidDataException(Path.GetFileName(item.Path), error);
+                cancel.ThrowIfCancellationRequested();
+                if (!cache.TryGetValue((index, track), out var signal))
+                {
+                    try
+                    {
+                        signal = read(index, track);
+                        if (signal.Length < 6 || signal.Max() == signal.Min()) signal = null;
+                    }
+                    catch (Exception ex) when (ex is InvalidDataException or IOException or InvalidOperationException)
+                    { signal = null; }
+                    cache[(index, track)] = signal;
+                }
+                cancel.ThrowIfCancellationRequested();
+                if (signal != null) yield return signal;
             }
         }
+
+        bool TryPair(int reference, int candidate)
+        {
+            foreach (var next in Signals(candidate))
+            foreach (var first in Signals(reference))
+            {
+                cancel.ThrowIfCancellationRequested();
+                try
+                {
+                    // Match disallows negative starts. Subtract the search
+                    // margin before composing offsets along the camera graph.
+                    var match = Match(first, next, new(601, 1), items[candidate].Id, false);
+                    positions[candidate] = positions[reference] + Seconds(match.Start) - 601;
+                    return true;
+                }
+                catch (InvalidDataException) { /* Try another microphone. */ }
+            }
+            return false;
+        }
+
+        InvalidDataException Missing(int i) => new(Path.GetFileName(items[i].Path));
+        cancel.ThrowIfCancellationRequested();
+        progress?.Report((0, false));
+        if (!Signals(0).Any()) throw Missing(0);
+        progress?.Report((0, true));
+        var aligned = new List<int> { 0 };
+        var pending = Enumerable.Range(1, items.Length - 1).ToList();
+        for (int r = 0; r < aligned.Count && pending.Count > 0; r++)
+        {
+            foreach (int i in pending.ToArray())
+            {
+                progress?.Report((i, false));
+                if (!TryPair(aligned[r], i)) continue;
+                cancel.ThrowIfCancellationRequested();
+                pending.Remove(i);
+                aligned.Add(i);
+                progress?.Report((i, true));
+            }
+        }
+        cancel.ThrowIfCancellationRequested();
+        if (pending.Count > 0) throw Missing(pending[0]);
         double earliest = positions.Min();
         return positions.Select(t => t - earliest).ToArray();
     }
@@ -151,6 +211,8 @@ public static unsafe class Synchronization
 
 public sealed unsafe partial class EditorSession
 {
+    public int AudioStreamCount(ulong id) => Native.footage_audio_stream_count(project, id);
+
     public SyncWindow[] SyncWindows(ulong sequence, ulong[] selection, SyncMethod method)
     {
         var tracks = Tracks(sequence);

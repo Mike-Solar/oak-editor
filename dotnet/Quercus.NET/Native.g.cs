@@ -881,6 +881,8 @@ internal static unsafe partial class Native
     internal static partial byte block_reversed(ProjectHandle project, ulong id);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_task_waveform_extract")]
     internal static partial ulong task_waveform_extract(byte* filename, nuint filename_len, int stream_index, int samples_per_point);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_task_waveform_prefix")]
+    internal static partial ulong task_waveform_prefix(byte* filename, nuint filename_len, int stream_index, int samples_per_point, int max_seconds);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_task_take_waveform")]
     internal static partial nint task_take_waveform(ulong id);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_waveform_info")]

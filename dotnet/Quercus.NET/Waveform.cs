@@ -29,12 +29,19 @@ public sealed class Waveform
     /// <summary>Blocking worker call. The ordinal counts audio streams only.</summary>
     public static unsafe Waveform Extract(string file, int ordinal = 0, CancellationToken cancel = default)
     {
+        return ExtractCore(file, ordinal, cancel, 0);
+    }
+
+    internal static unsafe Waveform ExtractCore(string file, int ordinal, CancellationToken cancel, int seconds)
+    {
         cancel.ThrowIfCancellationRequested();
         ArgumentException.ThrowIfNullOrEmpty(file);
         ArgumentOutOfRangeException.ThrowIfNegative(ordinal);
         var bytes = Encoding.UTF8.GetBytes(file);
         ulong task;
-        fixed (byte* p = bytes) task = Native.task_waveform_extract(p, (nuint)bytes.Length, ordinal, 256);
+        fixed (byte* p = bytes) task = seconds > 0
+            ? Native.task_waveform_prefix(p, (nuint)bytes.Length, ordinal, 256, seconds)
+            : Native.task_waveform_extract(p, (nuint)bytes.Length, ordinal, 256);
         if (task == 0) throw new IOException("Cannot start waveform task");
         try
         {

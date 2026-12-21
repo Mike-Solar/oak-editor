@@ -38,6 +38,7 @@ internal sealed partial class Workspace
     private IReadOnlyList<EditorSession.BinEntry> entries = [];
     private readonly Dictionary<ulong, Button> mediaButtons = [];
     private readonly Dictionary<ulong, Button> sequenceButtons = [];
+    private readonly Dictionary<ulong, TextBlock> sequenceSymbols = [];
     private readonly Dictionary<ulong, TextBlock> mediaSymbols = [];
     private readonly List<(Footage Source, Image Image)> posters = [];
     private CancellationTokenSource? posterRequest;
@@ -139,6 +140,7 @@ internal sealed partial class Workspace
         browserProjectName.Text = document?.ProjectName ?? "";
         mediaButtons.Clear();
         sequenceButtons.Clear();
+        sequenceSymbols.Clear();
         mediaSymbols.Clear();
         proxyButtons.Clear();
         mediaActions.Children.Clear();
@@ -180,7 +182,7 @@ internal sealed partial class Workspace
                 mediaSelection.Clear();
                 chosenSequence = seq.Id;
                 RefreshSelection();
-            });
+            }, out var symbol);
             entry.DoubleTapped += (_, e) => { e.Handled = true; Try(OpenSequence); };
             entry.KeyDown += (_, e) =>
             {
@@ -196,6 +198,7 @@ internal sealed partial class Workspace
                 Item(Local("从项目中移除", "Remove from project"), () => RequestRemoveEntries([seq.Id]))
             } };
             sequenceButtons.Add(seq.Id, entry);
+            sequenceSymbols.Add(seq.Id, symbol);
             rows.Children.Add(entry);
         }
         foreach (var item in binSources)
@@ -204,7 +207,7 @@ internal sealed partial class Workspace
             if (!Match(item.Id, name)) continue;
             var modifiers = KeyModifiers.None;
             var entry = MediaEntry(name, item.Width > 0 ? "▶" : "♫", item.Width > 0 ?
-                $"{item.Width} × {item.Height}" : Path.GetExtension(name), () => SelectMedia(item, modifiers), item);
+                $"{item.Width} × {item.Height}" : Path.GetExtension(name), () => SelectMedia(item, modifiers), out _, item);
             entry.AddHandler(PointerPressedEvent, (_, e) =>
             {
                 modifiers = e.KeyModifiers;
@@ -244,22 +247,45 @@ internal sealed partial class Workspace
         drawnSequence = selection;
     }
 
-    private Button MediaEntry(string name, string icon, string info, Action select, Footage? source = null, bool selected = false)
+    private static void ApplyMediaButtonStyle(Button button, bool selected)
+    {
+        IBrush background = selected ? Panels.Accent : Panels.Surface;
+        IBrush foreground = selected ? Panels.OnAccent : Panels.Text;
+        button.Background = background;
+        button.Foreground = foreground;
+        button.Resources["ButtonBackground"] = background;
+        button.Resources["ButtonBackgroundPointerOver"] = selected ? Panels.PrimaryHover : Panels.ControlHover;
+        button.Resources["ButtonBackgroundPressed"] = selected ? Panels.PrimaryPressed : Panels.ControlPressed;
+        button.Resources["ButtonBackgroundDisabled"] = selected ? Panels.Accent : Panels.ControlDisabled;
+        button.Resources["ButtonForeground"] = foreground;
+        button.Resources["ButtonForegroundPointerOver"] = foreground;
+        button.Resources["ButtonForegroundPressed"] = foreground;
+        button.Resources["ButtonForegroundDisabled"] = selected ? Panels.OnAccent : Panels.ControlDisabledText;
+        button.Resources["ButtonBorderBrush"] = Brushes.Transparent;
+        button.Resources["ButtonBorderBrushPointerOver"] = Brushes.Transparent;
+        button.Resources["ButtonBorderBrushPressed"] = Brushes.Transparent;
+        button.Resources["ButtonBorderBrushDisabled"] = Brushes.Transparent;
+    }
+
+    private IBrush MediaSymbolBrush(bool selected) => selected && !gridMedia ? Panels.OnAccent : Panels.Icon;
+
+    private Button MediaEntry(string name, string icon, string info, Action select, out TextBlock symbol,
+        Footage? source = null, bool selected = false)
     {
         var button = ActionButton(name, select);
         button.HorizontalAlignment = button.HorizontalContentAlignment = HorizontalAlignment.Stretch;
         button.Padding = new Thickness(5, 3);
-        button.Background = selected ? Panels.RowSelection : Panels.Surface;
-        button.Foreground = selected ? Panels.SelectionText : Panels.Text;
+        ApplyMediaButtonStyle(button, selected);
         AutomationProperties.SetName(button, name);
         var label = new TextBlock { Text = name, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
-        var symbol = new TextBlock { Text = icon, Foreground = selected ? Panels.SelectionText : Panels.Icon,
+        var entrySymbol = new TextBlock { Text = icon, Foreground = MediaSymbolBrush(selected),
             VerticalAlignment = VerticalAlignment.Center };
-        if (source is { } itemSource) mediaSymbols[itemSource.Id] = symbol;
+        symbol = entrySymbol;
+        if (source is { } itemSource) mediaSymbols[itemSource.Id] = entrySymbol;
         if (gridMedia)
         {
-            var tile = new Grid { Height = 65, Background = Panels.Tile, Children = { symbol } };
-            symbol.HorizontalAlignment = HorizontalAlignment.Center;
+            var tile = new Grid { Height = 65, Background = Panels.Tile, Children = { entrySymbol } };
+            entrySymbol.HorizontalAlignment = HorizontalAlignment.Center;
             if (source is { Width: > 0, Height: > 0 } video)
             {
                 var image = new Image { Stretch = Stretch.Uniform };
@@ -272,7 +298,7 @@ internal sealed partial class Workspace
         else
         {
             var detail = new TextBlock { Text = info, FontSize = 10, VerticalAlignment = VerticalAlignment.Center };
-            var line = new Grid { ColumnDefinitions = new("18,*,Auto"), ColumnSpacing = 4, Children = { symbol, label, detail } };
+            var line = new Grid { ColumnDefinitions = new("18,*,Auto"), ColumnSpacing = 4, Children = { entrySymbol, label, detail } };
             Grid.SetColumn(label, 1);
             Grid.SetColumn(detail, 2);
             line.SizeChanged += (_, _) => detail.IsVisible = line.Bounds.Width > 192;
@@ -349,16 +375,16 @@ internal sealed partial class Workspace
         foreach (var (id, button) in sequenceButtons)
         {
             bool active = id == chosenSequence;
-            button.Background = active ? Panels.Accent : Panels.Surface;
-            button.Foreground = active ? Panels.OnAccent : Panels.Text;
+            ApplyMediaButtonStyle(button, active);
+            if (sequenceSymbols.TryGetValue(id, out var symbol))
+                symbol.Foreground = MediaSymbolBrush(active);
         }
         foreach (var (id, button) in mediaButtons)
         {
             bool chosen = mediaSelection.Contains(id);
-            button.Background = chosen ? Panels.Accent : Panels.Surface;
-            button.Foreground = chosen ? Panels.OnAccent : Panels.Text;
+            ApplyMediaButtonStyle(button, chosen);
             if (mediaSymbols.TryGetValue(id, out var symbol))
-                symbol.Foreground = chosen ? Panels.OnAccent : Panels.Icon;
+                symbol.Foreground = MediaSymbolBrush(chosen);
         }
         mediaActions.Children.Clear();
         proxyButtons.Clear();

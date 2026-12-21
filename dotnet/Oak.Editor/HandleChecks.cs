@@ -20,11 +20,48 @@ internal sealed partial class Workspace
         async Task Add(string kind)
         {
             var name = "org.olivevideoeditor.Olive." + kind;
-            Click(effectLibrary.Children.OfType<Button>().Single(b => Equals(b.Tag, name)));
+            var button = effectLibrary.Children.OfType<Button>().Single(b => Equals(b.Tag, name));
+            int count = graph?.Effects.Count ?? 0;
+            ClickEffectItem(button);
             await sequenceViewer.Pending;
             UpdateLayout();
+            CheckEffectSelected(button, true);
+            if ((graph?.Effects.Count ?? 0) != count)
+                throw new Exception($"Single click applied {kind}");
+            DoubleClickEffectItem(button);
+            await sequenceViewer.Pending;
+            UpdateLayout();
+            CheckEffectSelected(button, true);
+            if ((graph?.Effects.Count ?? 0) != count + 1)
+                throw new Exception($"Double click did not apply {kind}");
             sequenceViewer.IdleOverlay();
             if (!sequenceViewer.EditingOverlay) throw new Exception($"Missing {kind} controls {status.Text}");
+        }
+        foreach (var (kind, key) in new[]
+        {
+            ("ociogradingtransformlinear", "ocio_grading_primary_exposure"),
+            ("OCIO_NAMESPACEgradingtransformlog", "OCIO_NAMESPACE_grading_primary_brightness")
+        })
+        {
+            var preset = effectLibrary.Children.OfType<Button>().Single(b =>
+                Equals(b.Tag, "org.olivevideoeditor.Olive." + kind));
+            DoubleClickEffectItem(preset);
+            await sequenceViewer.Pending;
+            UpdateLayout();
+            var effect = graph!.Effects.Single();
+            var sliders = Enumerable.Range(0, 4).Select(i => Find<Slider>($"{key}:{i}")).ToArray();
+            if (sliders.Any(s => s.Value != 0) || sliders.Select(s => Grid.GetRow(s)).Distinct().Count() != 4)
+                throw new Exception($"Expected four neutral slider rows for {kind}");
+            long position = EditHistory.Position;
+            sliders[2].Value = .25;
+            await sequenceViewer.Pending;
+            var stored = document.Parameters(graph!, effect).Single(f => f.Id == key).Value;
+            if (EditHistory.Position != position + 1 || stored.Split(' ') is not ["0", "0", "0.25", "0"])
+                throw new Exception($"Green slider changed other channels: {stored}");
+            Click(undo);
+            Click(undo);
+            Inspect(block.Id);
+            UpdateLayout();
         }
         await Add("transform");
         var uniform = Find<CheckBox>("uniform_scale_in");

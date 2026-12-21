@@ -25,7 +25,14 @@ internal sealed partial class Workspace
         Check(CaptionMotion.Still);
         if (captionButtons.Any(b => !b.IsEnabled) || !effectStack.GetVisualDescendants().OfType<TextBox>()
             .Any(t => Equals(t.Tag, "caption_duration_in"))) throw new Exception("Missing title animation controls");
-        captionButtons.Single(b => Equals(b.Tag, CaptionMotion.Fade)).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        var fade = captionButtons.Single(b => Equals(b.Tag, CaptionMotion.Fade));
+        ClickEffectItem(fade);
+        UpdateLayout();
+        CheckEffectSelected(fade, true);
+        Check(CaptionMotion.Still);
+        DoubleClickEffectItem(fade);
+        UpdateLayout();
+        CheckEffectSelected(fade, true);
         Check(CaptionMotion.Fade);
         var drag = new DataTransfer();
         drag.Add(DataTransferItem.Create(EffectFormat, new EffectDrag(this, () => ApplyMotion(CaptionMotion.Slide), true)));

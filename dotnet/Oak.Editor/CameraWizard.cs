@@ -23,6 +23,7 @@ internal sealed partial class Workspace
         };
 
         var offsetViews = new TextBlock[items.Length];
+        var statusViews = new TextBlock[items.Length];
         var files = new StackPanel { Spacing = 4 };
         for (int i = 0; i < items.Length; i++)
         {
@@ -33,6 +34,14 @@ internal sealed partial class Workspace
                 VerticalAlignment = VerticalAlignment.Center
             };
             offsetViews[i] = offset;
+            var status = new TextBlock
+            {
+                Text = Local("等待", "Waiting"),
+                HorizontalAlignment = HorizontalAlignment.Right,
+                VerticalAlignment = VerticalAlignment.Center,
+                Opacity = 0.75
+            };
+            statusViews[i] = status;
             var file = new TextBlock
             {
                 Text = $"{i + 1}. {Path.GetFileName(items[i].Path)}",
@@ -40,12 +49,30 @@ internal sealed partial class Workspace
                 VerticalAlignment = VerticalAlignment.Center
             };
             ToolTip.SetTip(file, items[i].Path);
-            var row = new Grid { ColumnDefinitions = new("*,Auto"), ColumnSpacing = 12 };
-            Grid.SetColumn(offset, 1);
+            var row = new Grid { ColumnDefinitions = new("*,Auto,Auto"), ColumnSpacing = 12 };
+            Grid.SetColumn(status, 1);
+            Grid.SetColumn(offset, 2);
             row.Children.Add(file);
+            row.Children.Add(status);
             row.Children.Add(offset);
             files.Children.Add(row);
         }
+
+        var progressText = new TextBlock { TextWrapping = TextWrapping.Wrap };
+        var progressBar = new ProgressBar
+        {
+            Minimum = 0,
+            Maximum = Math.Max(1, items.Length),
+            Value = 0,
+            Height = 5
+        };
+        var cancelHint = new TextBlock { TextWrapping = TextWrapping.Wrap, Opacity = 0.75 };
+        var progressPanel = new StackPanel
+        {
+            Spacing = 4,
+            IsVisible = false,
+            Children = { progressText, progressBar, cancelHint }
+        };
 
         var error = new TextBlock { Foreground = Brushes.OrangeRed, TextWrapping = TextWrapping.Wrap };
         var create = new Button { Content = Local("创建", "Create"), IsDefault = true, IsEnabled = false };
@@ -74,6 +101,7 @@ internal sealed partial class Workspace
                         VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
                         Content = files
                     },
+                    progressPanel,
                     error,
                     Row(create, cancel)
                 }
@@ -90,6 +118,22 @@ internal sealed partial class Workspace
         string Seconds(double value) =>
             value.ToString("+0.000;-0.000;0.000", CultureInfo.InvariantCulture) + Local(" 秒", " s");
 
+        string RunningText(int mode, int done) =>
+            mode == 1
+                ? Local($"音频波形分析中：{done}/{items.Length}", $"Analyzing audio waveform: {done}/{items.Length}")
+                : Local($"正在同步：{done}/{items.Length}", $"Syncing: {done}/{items.Length}");
+
+        string DoneText(int mode) =>
+            mode == 1
+                ? Local("音频波形分析完成", "Audio waveform analysis complete")
+                : Local("同步完成", "Sync complete");
+
+        string CancelText(int mode) =>
+            mode == 1
+                ? Local("分析可能耗时较长，可点击“取消”或关闭窗口停止。",
+                    "Analysis may take a while. Click Cancel or close the window to stop.")
+                : Local("可点击“取消”或关闭窗口停止。", "Click Cancel or close the window to stop.");
+
         async void Recalculate()
         {
             if (closed) return;
@@ -101,37 +145,93 @@ internal sealed partial class Workspace
             offsets = null;
             create.IsEnabled = false;
             error.Text = "";
-            foreach (var view in offsetViews) view.Text = "…";
+            progressPanel.IsVisible = false;
+            for (int i = 0; i < items.Length; i++)
+            {
+                offsetViews[i].Text = "—";
+                statusViews[i].Text = "";
+            }
             int mode = sync.SelectedIndex;
             if (mode is < 0 or > 2)
             {
-                foreach (var view in offsetViews) view.Text = "—";
                 if (ReferenceEquals(pending, request)) pending = null;
                 request.Dispose();
                 return;
             }
+
+            var states = new byte[items.Length];
+            int completed = 0;
+            bool active = true;
+            for (int i = 0; i < items.Length; i++)
+                statusViews[i].Text = Local("等待", "Waiting");
+            progressBar.Maximum = Math.Max(1, items.Length);
+            progressBar.Value = 0;
+            progressText.Text = RunningText(mode, 0);
+            cancelHint.Text = CancelText(mode);
+            cancelHint.IsVisible = true;
+            progressPanel.IsVisible = true;
+
+            void ApplyProgress((int Index, bool Done) update)
+            {
+                if (!active || closed || requestVersion != version || token.IsCancellationRequested) return;
+                int index = update.Index;
+                if (index < 0 || index >= items.Length) return;
+                if (update.Done)
+                {
+                    if (states[index] == 2) return;
+                    states[index] = 2;
+                    completed++;
+                    statusViews[index].Text = Local("完成", "Done");
+                    progressBar.Value = completed;
+                    progressText.Text = RunningText(mode, completed);
+                }
+                else if (states[index] == 0)
+                {
+                    states[index] = 1;
+                    statusViews[index].Text = Local("分析中", "Analyzing");
+                }
+            }
+
+            var progress = new Progress<(int Index, bool Done)>(ApplyProgress);
             try
             {
-                var computed = await CameraOffsets(items, mode, token);
+                var computed = await CameraOffsets(items, mode, token, progress);
                 if (closed || requestVersion != version || token.IsCancellationRequested) return;
                 if (computed.Length != items.Length || computed.Any(value => !double.IsFinite(value)))
                     throw new InvalidOperationException(Local("无法计算有效的同步偏移。",
                         "Could not calculate valid sync offsets."));
+                active = false;
                 for (int i = 0; i < items.Length; i++)
+                {
+                    statusViews[i].Text = Local("完成", "Done");
                     offsetViews[i].Text = Seconds(computed[i]);
+                }
+                progressBar.Value = items.Length;
+                progressText.Text = DoneText(mode);
+                cancelHint.IsVisible = false;
                 offsets = computed;
                 create.IsEnabled = true;
             }
-            catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+            catch (OperationCanceledException) when (token.IsCancellationRequested)
+            {
+                active = false;
+            }
             catch (Exception ex)
             {
+                active = false;
                 if (closed || requestVersion != version || token.IsCancellationRequested) return;
                 offsets = null;
-                foreach (var view in offsetViews) view.Text = "—";
+                for (int i = 0; i < items.Length; i++)
+                {
+                    statusViews[i].Text = "";
+                    offsetViews[i].Text = "—";
+                }
+                progressPanel.IsVisible = false;
                 error.Text = ex.Message;
             }
             finally
             {
+                active = false;
                 if (ReferenceEquals(pending, request)) pending = null;
                 request.Dispose();
             }

@@ -55,4 +55,30 @@ public sealed class WaveformTests
         Assert.Throws<InvalidOperationException>(() => Synchronization.Align(pair, _ => [1], false, default));
         Assert.Throws<OperationCanceledException>(() => Synchronization.Align(pair, _ => [1], false, new(true)));
     }
+
+    [Fact]
+    public void CameraFailuresIdentifyTheSourceAndCancellationStopsFallback()
+    {
+        Footage[] pair = [new(1, "first.mov", 1, 1, new(30,1), new(1,1), true),
+            new(2, "second.mov", 1, 1, new(30,1), new(1,1), true)];
+        Assert.Throws<ArgumentException>(() => Synchronization.CameraAudio(pair, default, [1]));
+        var seen = new List<(int, int)>();
+        double[] Read(int index, int stream)
+        {
+            seen.Add((index, stream));
+            return (index, stream) switch
+            {
+                (0, 0) => throw new IOException(),
+                (0, 1) => [1, 2, 3, 4, 5, 6],
+                _ => new double[20]
+            };
+        }
+        var error = Assert.Throws<InvalidDataException>(() =>
+            Synchronization.AlignCameras(pair, [2, 2], Read, default, null));
+        Assert.Equal("second.mov", error.Message);
+        Assert.Equal(new[] { (0,0), (0,1), (1,0), (1,1) }, seen);
+        using var cts = new CancellationTokenSource();
+        Assert.Throws<OperationCanceledException>(() =>
+            Synchronization.AlignCameras(pair, [2, 2], (_, _) => { cts.Cancel(); return []; }, cts.Token, null));
+    }
 }

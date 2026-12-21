@@ -46,7 +46,16 @@ public sealed unsafe partial class EditorSession : IDisposable
             session.Dispose();
             throw new InvalidOperationException("Missing editor project");
         }
-        try { NormalizeWorkingColorSpace(); }
+        try
+        {
+            // The initial workspace can open without going through ProjectSwitch.
+            // OCIO nodes pass their input through when no processor is available.
+            // Bootstrap once, preserving an explicitly configured active session.
+            if (ColorGeneration == 0)
+                lock (renderLock)
+                    if (ColorGeneration == 0) ResetColorConfig();
+            NormalizeWorkingColorSpace();
+        }
         catch
         {
             project.Dispose();

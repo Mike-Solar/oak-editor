@@ -71,6 +71,11 @@ internal sealed partial class Workspace
             };
             string[]? components = componentCount > 0 ? SplitComponents(field.Value, componentCount) : null;
             var componentBoxes = new List<TextBox>();
+            var componentSliders = new List<Slider>();
+            bool ocioComponents = components is { Length: 4 } &&
+                node.Type.StartsWith("org.olivevideoeditor.Olive.", StringComparison.Ordinal) &&
+                (field.Id.StartsWith("ocio_grading_primary_", StringComparison.Ordinal) ||
+                 field.Id.StartsWith("OCIO_NAMESPACE_grading_primary_", StringComparison.Ordinal));
             TextBox? box = null;
             Slider? slider = null;
             CheckBox? check = null;
@@ -123,33 +128,97 @@ internal sealed partial class Workspace
             else if (components != null)
             {
                 string[] names = InspectorNumericMath.ComponentLabels(field.Id, componentCount, Labels.Chinese);
-                var vectorEditor = new WrapPanel
+                if (ocioComponents)
                 {
-                    Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Left
-                };
-                for (int i = 0; i < componentCount; i++)
-                {
-                    string componentName = names[i];
-                    var componentBox = new TextBox
+                    var vectorEditor = new Grid
                     {
-                        Text = components[i], Width = 72, MinWidth = 0, Tag = $"{field.Id}:{i}",
-                        HorizontalAlignment = HorizontalAlignment.Left, IsEnabled = !view.Locked
+                        ColumnDefinitions = new("Auto,*,Auto"),
+                        RowDefinitions = new("Auto,Auto,Auto,Auto"),
+                        ColumnSpacing = 6, RowSpacing = 4, MinWidth = 0,
+                        HorizontalAlignment = HorizontalAlignment.Stretch
                     };
-                    AutomationProperties.SetName(componentBox, $"{label} · {componentName}");
-                    ToolTip.SetTip(componentBox, $"{label} · {componentName}");
-                    componentBoxes.Add(componentBox);
-                    vectorEditor.Children.Add(new StackPanel
+                    var policy = ParameterLimits.For(node.Type, field.Id);
+                    for (int i = 0; i < componentCount; i++)
                     {
-                        Width = 76, Spacing = 2, Margin = new Thickness(0, 0, 6, 6),
-                        Children =
+                        string componentName = names[i];
+                        double number = Number(components[i], 0);
+                        var range = ComponentSliderRange(node.Type, field, i, number);
+                        double? manualLow = BoundAt(field.Minimum, i) ?? policy?.Minimum;
+                        double? manualHigh = BoundAt(field.Maximum, i) ?? policy?.Maximum;
+                        string componentHint = $"{label} · {componentName}";
+                        var componentSlider = new Slider
                         {
-                            new TextBlock { Text = componentName, TextWrapping = TextWrapping.Wrap },
-                            componentBox
-                        }
-                    });
+                            Minimum = range.Minimum, Maximum = range.Maximum,
+                            Value = Math.Clamp(number, range.Minimum, range.Maximum),
+                            SmallChange = range.Step, LargeChange = range.Step * 10,
+                            TickFrequency = range.Step,
+                            HorizontalAlignment = HorizontalAlignment.Stretch,
+                            VerticalAlignment = VerticalAlignment.Center,
+                            MinWidth = 0, MinHeight = 28, IsEnabled = !view.Locked,
+                            Tag = $"{field.Id}:{i}"
+                        };
+                        var componentBox = new TextBox
+                        {
+                            Text = PassiveNumber(components[i]), Width = 68, MinWidth = 0, MinHeight = 28,
+                            Padding = new Thickness(4, 2), TextAlignment = TextAlignment.Left,
+                            HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center,
+                            Tag = $"{field.Id}:{i}", IsEnabled = !view.Locked
+                        };
+                        AutomationProperties.SetName(componentSlider, componentHint);
+                        ToolTip.SetTip(componentSlider,
+                            $"{componentHint} [{CompactNumber(range.Minimum)}, {CompactNumber(range.Maximum)}]");
+                        AutomationProperties.SetName(componentBox, componentHint);
+                        ToolTip.SetTip(componentBox, manualLow is { } lo && manualHigh is { } hi ?
+                            $"{componentHint} [{CompactNumber(lo)}, {CompactNumber(hi)}]" : componentHint);
+                        componentSliders.Add(componentSlider);
+                        componentBoxes.Add(componentBox);
+                        var componentLabel = new TextBlock
+                        {
+                            Text = componentName, TextWrapping = TextWrapping.NoWrap,
+                            VerticalAlignment = VerticalAlignment.Center
+                        };
+                        Grid.SetRow(componentLabel, i);
+                        Grid.SetRow(componentSlider, i);
+                        Grid.SetRow(componentBox, i);
+                        Grid.SetColumn(componentSlider, 1);
+                        Grid.SetColumn(componentBox, 2);
+                        vectorEditor.Children.Add(componentLabel);
+                        vectorEditor.Children.Add(componentSlider);
+                        vectorEditor.Children.Add(componentBox);
+                    }
+                    editor = vectorEditor;
+                    focusTarget = componentBoxes[0];
                 }
-                editor = vectorEditor;
-                focusTarget = componentBoxes[0];
+                else
+                {
+                    var vectorEditor = new WrapPanel
+                    {
+                        Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Left
+                    };
+                    for (int i = 0; i < componentCount; i++)
+                    {
+                        string componentName = names[i];
+                        var componentBox = new TextBox
+                        {
+                            Text = components[i], Width = 72, MinWidth = 0, Tag = $"{field.Id}:{i}",
+                            HorizontalAlignment = HorizontalAlignment.Left, IsEnabled = !view.Locked
+                        };
+                        AutomationProperties.SetName(componentBox, $"{label} · {componentName}");
+                        ToolTip.SetTip(componentBox, $"{label} · {componentName}");
+                        componentBoxes.Add(componentBox);
+                        vectorEditor.Children.Add(new StackPanel
+                        {
+                            Width = 76, Spacing = 2, Margin = new Thickness(0, 0, 6, 6),
+                            Children =
+                            {
+                                new TextBlock { Text = componentName, TextWrapping = TextWrapping.Wrap },
+                                componentBox
+                            }
+                        });
+                    }
+                    editor = vectorEditor;
+                    focusTarget = componentBoxes[0];
+                }
             }
             else if (field.Kind == ParameterKind.Boolean)
             {
@@ -217,6 +286,14 @@ internal sealed partial class Workspace
                     choice.SelectedIndex = selected;
                 if (slider != null && TryNumber(text, out double number))
                     slider.Value = Math.Clamp(number, slider.Minimum, slider.Maximum);
+                if (componentSliders.Count > 0)
+                {
+                    string[] values = SplitComponents(text, componentSliders.Count);
+                    for (int i = 0; i < componentSliders.Count; i++)
+                        if (TryNumber(values[i], out double componentNumber))
+                            componentSliders[i].Value = Math.Clamp(componentNumber,
+                                componentSliders[i].Minimum, componentSliders[i].Maximum);
+                }
                 if (picker != null && InspectorColorMath.TryParseColor(text, out var picked))
                     picker.Value = picked;
                 if (wheel != null && InspectorColorMath.TryParseColor(text, out var turned))
@@ -234,7 +311,9 @@ internal sealed partial class Workspace
                     {
                         string[] values = SplitComponents(text, components.Length);
                         Array.Copy(values, components, components.Length);
-                        for (int i = 0; i < componentBoxes.Count; i++) componentBoxes[i].Text = components[i];
+                        for (int i = 0; i < componentBoxes.Count; i++)
+                            componentBoxes[i].Text = ocioComponents && !componentBoxes[i].IsFocused ?
+                                PassiveNumber(components[i]) : components[i];
                         if (matrix && field.Id == "scale_in") updateScale?.Invoke();
                     }
                     SyncVisual(text);
@@ -246,10 +325,12 @@ internal sealed partial class Workspace
             var refresh = node.Role == GraphRole.Effect ? RefreshScope.VideoEffect : RefreshScope.Project;
             void EditParameter(Action edit) => Change(edit, scope: refresh);
 
-            void Commit()
+            bool Commit()
             {
                 string text = Value();
-                if (syncing || writing || view.Locked || field.Keys.Count != 0 || text == committed) return;
+                if (syncing || writing) return false;
+                if (view.Locked || field.Keys.Count != 0 || text == committed) return true;
+                bool saved = false;
                 writing = true;
                 try
                 {
@@ -262,10 +343,21 @@ internal sealed partial class Workspace
                             throw new InvalidOperationException(Local($"{label} 的允许范围为 {lo[0]} 至 {hi[0]}。",
                                 $"{label} must be between {lo[0]} and {hi[0]}."));
                         }
+                        catch (ArgumentOutOfRangeException) when (ocioComponents)
+                        {
+                            SetText(committed);
+                            var (low, high) = ManualRange(node.Type, field, componentCount);
+                            throw new InvalidOperationException(double.IsFinite(low) && double.IsFinite(high) ?
+                                Local($"{label} 的允许范围为 {CompactNumber(low)} 至 {CompactNumber(high)}。",
+                                    $"{label} must be between {CompactNumber(low)} and {CompactNumber(high)}.") :
+                                Local($"{label} 的数值超出允许范围。", $"{label} is outside the allowed range."));
+                        }
                         committed = text;
+                        saved = true;
                     }));
                 }
                 finally { writing = false; }
+                return saved;
             }
 
             void BeginGesture()
@@ -339,8 +431,20 @@ internal sealed partial class Workspace
                     if (syncing) return;
                     if (component >= 0)
                     {
-                        components![component] = edit.Text ?? "";
+                        string edited = edit.Text ?? "";
+                        components![component] = edited;
                         current = string.Join(" ", components);
+                        if (component < componentSliders.Count && TryNumber(edited, out double typed))
+                        {
+                            var target = componentSliders[component];
+                            double clamped = Math.Clamp(typed, target.Minimum, target.Maximum);
+                            if (target.Value != clamped)
+                            {
+                                syncing = true;
+                                try { target.Value = clamped; }
+                                finally { syncing = false; }
+                            }
+                        }
                         if (component == 0 && matrix && field.Id == "scale_in") updateScale?.Invoke();
                         return;
                     }
@@ -351,10 +455,19 @@ internal sealed partial class Workspace
                 };
                 edit.GotFocus += (_, _) =>
                 {
-                    if (!numericEdit || syncing) return;
-                    syncing = true;
-                    try { edit.Text = current; }
-                    finally { syncing = false; }
+                    if (syncing) return;
+                    if (ocioComponents && component >= 0)
+                    {
+                        syncing = true;
+                        try { edit.Text = components![component]; }
+                        finally { syncing = false; }
+                    }
+                    else if (numericEdit && component < 0)
+                    {
+                        syncing = true;
+                        try { edit.Text = current; }
+                        finally { syncing = false; }
+                    }
                 };
                 edit.KeyDown += (_, e) =>
                 {
@@ -371,13 +484,13 @@ internal sealed partial class Workspace
                 };
                 edit.LostFocus += (_, _) =>
                 {
-                    Commit();
-                    if (numericEdit) SetText(current);
+                    bool valid = Commit();
+                    if (numericEdit) SetText(valid ? current : committed);
                 };
             }
 
             if (box != null) WireTextEditor(box, numeric, -1);
-            for (int i = 0; i < componentBoxes.Count; i++) WireTextEditor(componentBoxes[i], false, i);
+            for (int i = 0; i < componentBoxes.Count; i++) WireTextEditor(componentBoxes[i], ocioComponents, i);
 
             if (matrix && field.Id == "scale_in" && components is { Length: 2 })
             {
@@ -413,9 +526,31 @@ internal sealed partial class Workspace
                     Commit();
                 };
             }
-            if (slider != null)
+            void WireSliderGesture(Slider target)
             {
                 IPointer? pointer = null;
+                target.AddHandler(PointerPressedEvent, (_, e) =>
+                {
+                    if (!e.GetCurrentPoint(target).Properties.IsLeftButtonPressed || gesturing) return;
+                    BeginGesture();
+                    if (gesturing) pointer = e.Pointer;
+                }, RoutingStrategies.Tunnel);
+                target.AddHandler(PointerReleasedEvent, (_, e) =>
+                {
+                    if (e.Pointer != pointer) return;
+                    pointer = null;
+                    EndGesture(true);
+                }, RoutingStrategies.Tunnel, true);
+                target.AddHandler(PointerCaptureLostEvent, (_, e) =>
+                {
+                    if (e.Pointer != pointer) return;
+                    pointer = null;
+                    EndGesture(false);
+                }, RoutingStrategies.Bubble, true);
+            }
+
+            if (slider != null)
+            {
                 slider.ValueChanged += (_, _) =>
                 {
                     if (syncing || view.Locked) return;
@@ -424,24 +559,23 @@ internal sealed partial class Workspace
                         slider.Value.ToString("R", CultureInfo.InvariantCulture));
                     ValueChanged();
                 };
-                slider.AddHandler(PointerPressedEvent, (_, e) =>
+                WireSliderGesture(slider);
+            }
+            for (int i = 0; i < componentSliders.Count; i++)
+            {
+                int component = i;
+                var target = componentSliders[component];
+                target.ValueChanged += (_, _) =>
                 {
-                    if (!e.GetCurrentPoint(slider).Properties.IsLeftButtonPressed || gesturing) return;
-                    BeginGesture();
-                    if (gesturing) pointer = e.Pointer;
-                }, RoutingStrategies.Tunnel);
-                slider.AddHandler(PointerReleasedEvent, (_, e) =>
-                {
-                    if (e.Pointer != pointer) return;
-                    pointer = null;
-                    EndGesture(true);
-                }, RoutingStrategies.Tunnel, true);
-                slider.AddHandler(PointerCaptureLostEvent, (_, e) =>
-                {
-                    if (e.Pointer != pointer) return;
-                    pointer = null;
-                    EndGesture(false);
-                }, RoutingStrategies.Bubble, true);
+                    if (syncing || view.Locked) return;
+                    components![component] = target.Value.ToString("R", CultureInfo.InvariantCulture);
+                    current = string.Join(" ", components);
+                    syncing = true;
+                    try { componentBoxes[component].Text = PassiveNumber(components[component]); }
+                    finally { syncing = false; }
+                    ValueChanged();
+                };
+                WireSliderGesture(target);
             }
             if (picker != null)
             {
@@ -519,6 +653,43 @@ internal sealed partial class Workspace
             uniformScale.IsCheckedChanged += (_, _) => updateScale();
         }
     }
+
+    private static NumericSliderRange ComponentSliderRange(string nodeType, EffectParameter field, int index, double value)
+    {
+        double? boundLow = BoundAt(field.Minimum, index);
+        double? boundHigh = BoundAt(field.Maximum, index);
+        double? minimum = boundLow, maximum = boundHigh;
+        if (ParameterLimits.For(nodeType, field.Id) is { } policy)
+        {
+            minimum = Math.Max(minimum ?? policy.Minimum, policy.Low);
+            maximum = Math.Min(maximum ?? policy.Maximum, policy.High);
+        }
+        if (minimum is double low && maximum is double high && double.IsFinite(low) && double.IsFinite(high) &&
+            low < high && high - low <= 16384 && double.IsFinite(value))
+        {
+            // Keep an HDR value reachable on the slider instead of pinning its thumb
+            // to a soft bound where a press would overwrite it.
+            if (value < low || value > high)
+                return InspectorNumericMath.Range(value, Math.Min(low, value), Math.Max(high, value), false);
+            return InspectorNumericMath.Range(value, low, high, false);
+        }
+        return InspectorNumericMath.Range(double.IsFinite(value) ? value : 0, boundLow, boundHigh, false);
+    }
+
+    private static (double Low, double High) ManualRange(string nodeType, EffectParameter field, int count)
+    {
+        var policy = ParameterLimits.For(nodeType, field.Id);
+        double low = double.PositiveInfinity, high = double.NegativeInfinity;
+        for (int i = 0; i < count; i++)
+        {
+            low = Math.Min(low, BoundAt(field.Minimum, i) ?? policy?.Minimum ?? double.NegativeInfinity);
+            high = Math.Max(high, BoundAt(field.Maximum, i) ?? policy?.Maximum ?? double.PositiveInfinity);
+        }
+        return (low, high);
+    }
+
+    private static double? BoundAt(IReadOnlyList<double>? bounds, int index) =>
+        bounds is { Count: > 0 } ? bounds[Math.Min(index, bounds.Count - 1)] : null;
 
     private static string[] SplitComponents(string text, int count)
     {

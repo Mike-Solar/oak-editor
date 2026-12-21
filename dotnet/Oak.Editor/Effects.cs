@@ -20,6 +20,7 @@ internal sealed partial class Workspace
     private readonly HashSet<ulong> collapsedEffects = [];
     private readonly Dictionary<ulong, Action> expandEffect = [];
     private readonly Dictionary<ulong, Button> effectHeaders = [];
+    private Button? selectedEffectItem;
     private readonly StackPanel effectLibrary = new() { Spacing = 4 };
     private readonly StackPanel effectStack = new() { Spacing = 6 };
     private readonly Canvas nodeCanvas = new() { Background = Panels.GraphCanvas };
@@ -36,6 +37,8 @@ internal sealed partial class Workspace
     {
         nodeCanvas.Background = Panels.GraphCanvas;
         dragWire.Stroke = Panels.Text;
+        foreach (var item in effectLibrary.Children.OfType<Button>().Where(b => b.Classes.Contains("effect-item")))
+            ApplyMediaButtonStyle(item, ReferenceEquals(item, selectedEffectItem));
         RefreshGraph(keepOverlay: true);
     }
 
@@ -324,6 +327,7 @@ internal sealed partial class Workspace
     private void BuildEffectItems()
     {
         effectLibrary.Children.Clear();
+        selectedEffectItem = null;
         audioButtons.Clear();
         captionButtons.Clear();
         videoGroups.Clear();
@@ -339,7 +343,7 @@ internal sealed partial class Workspace
         effectLibrary.Children.Add(captionTitle);
         foreach (var motion in Enum.GetValues<CaptionMotion>())
         {
-            var preset = ActionButton(Labels.Motions[(int)motion], () => ApplyMotion(motion), Labels.CaptionStyle);
+            var preset = EffectItemButton(Labels.Motions[(int)motion], () => ApplyMotion(motion), Labels.CaptionStyle);
             preset.HorizontalAlignment = HorizontalAlignment.Stretch;
             WireEffectDrag(preset, () => ApplyMotion(motion), caption: true);
             preset.Tag = motion;
@@ -353,7 +357,7 @@ internal sealed partial class Workspace
         AddGroup(Labels.EffectGroup(EffectCategory.Generator), generators);
         foreach (var kind in Enum.GetValues<VideoGenerator>())
         {
-            var button = ActionButton(GeneratorLabel(kind), () => TextDialog(null, "", kind));
+            var button = EffectItemButton(GeneratorLabel(kind), () => TextDialog(null, "", kind));
             button.Tag = kind;
             button.HorizontalAlignment = HorizontalAlignment.Stretch;
             WireDrag(button, () => DataTransferItem.Create(GeneratorFormat, new GeneratorDrag(this, kind)));
@@ -447,13 +451,71 @@ internal sealed partial class Workspace
                 if (HasHandles(type.Id) && graph is { } updated &&
                     updated.Effects.Except(view.Effects).ToArray() is [var added]) SelectEffect(added);
             }
-            var button = ActionButton(Labels.EffectName(type.Id, type.Name), Insert, Labels.AddEffect);
+            var button = EffectItemButton(Labels.EffectName(type.Id, type.Name), Insert, Labels.AddEffect);
             button.Tag = type.Id;
             button.HorizontalAlignment = HorizontalAlignment.Stretch;
             WireEffectDrag(button, Insert);
             if (attach) effectLibrary.Children.Add(button);
             return button;
         }
+    }
+
+    private void SelectEffectItem(Button button)
+    {
+        if (!ReferenceEquals(selectedEffectItem, button))
+        {
+            if (selectedEffectItem != null) ApplyMediaButtonStyle(selectedEffectItem, false);
+            selectedEffectItem = button;
+        }
+        ApplyMediaButtonStyle(button, true);
+    }
+
+    private Button EffectItemButton(string label, Action apply, string? shortcut = null)
+    {
+        var button = new Button { Content = label };
+        if (shortcut != null) ToolTip.SetTip(button, shortcut);
+        button.Classes.Add("effect-item");
+        ApplyMediaButtonStyle(button, false);
+        button.Click += (_, _) =>
+        {
+            if (button.IsEffectivelyEnabled) SelectEffectItem(button);
+        };
+        IPointer? pendingPointer = null;
+        Point pendingPosition = default;
+        button.AddHandler(PointerPressedEvent, (_, e) =>
+        {
+            pendingPointer = null;
+            if (!e.GetCurrentPoint(button).Properties.IsLeftButtonPressed ||
+                !button.IsEffectivelyEnabled) return;
+            if (e.ClickCount != 2) return;
+            pendingPointer = e.Pointer;
+            pendingPosition = e.GetPosition(button);
+            SelectEffectItem(button);
+        }, RoutingStrategies.Tunnel);
+        button.AddHandler(PointerMovedEvent, (_, e) =>
+        {
+            if (pendingPointer != e.Pointer) return;
+            if (!e.GetCurrentPoint(button).Properties.IsLeftButtonPressed ||
+                ((Vector)(e.GetPosition(button) - pendingPosition)).Length >= 5)
+                pendingPointer = null;
+        }, RoutingStrategies.Tunnel);
+        button.AddHandler(PointerReleasedEvent, (_, e) =>
+        {
+            if (pendingPointer != e.Pointer) return;
+            pendingPointer = null;
+            if (e.InitialPressMouseButton != MouseButton.Left || !button.IsEffectivelyEnabled) return;
+            SelectEffectItem(button);
+            Try(apply);
+        }, RoutingStrategies.Tunnel);
+        button.PointerCaptureLost += (_, _) => pendingPointer = null;
+        button.AddHandler(KeyDownEvent, (_, e) =>
+        {
+            if (e.Key != Key.Enter || !button.IsEffectivelyEnabled) return;
+            e.Handled = true;
+            SelectEffectItem(button);
+            Try(apply);
+        }, RoutingStrategies.Bubble, handledEventsToo: true);
+        return button;
     }
 
     private ScrollViewer inspectorScroll = null!, graphScroll = null!;

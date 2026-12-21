@@ -77,7 +77,8 @@ internal sealed partial class Workspace
         catch (Exception ex) { status.Text = ex.Message; }
     }
 
-    private async Task<double[]> CameraOffsets(Footage[] items, int mode, CancellationToken cancel)
+    private async Task<double[]> CameraOffsets(Footage[] items, int mode, CancellationToken cancel,
+        IProgress<(int Index, bool Done)> progress)
     {
         if (mode == 0) return new double[items.Length];
         if (mode == 2)
@@ -90,7 +91,8 @@ internal sealed partial class Workspace
         foreach (var item in items)
             if (!item.HasAudio) throw new InvalidOperationException(Local("缺少音频", "Missing audio") +
                 " · " + Path.GetFileName(item.Path));
-        try { return await Task.Run(() => Synchronization.CameraAudio(items, cancel), cancel); }
+        var streams = items.Select(item => document.AudioStreamCount(item.Id)).ToArray();
+        try { return await Task.Run(() => Synchronization.CameraAudio(items, cancel, streams, progress), cancel); }
         catch (InvalidDataException ex)
         {
             throw new InvalidOperationException(Local("未找到可靠的音频匹配", "No reliable audio match") + " · " + ex.Message);

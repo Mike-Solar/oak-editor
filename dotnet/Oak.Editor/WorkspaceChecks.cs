@@ -3,6 +3,7 @@ using Avalonia.Controls;
 using Avalonia.Automation;
 using Avalonia.Input;
 using Avalonia.Input.Raw;
+using Avalonia.Media;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Oak.Application;
@@ -13,6 +14,40 @@ internal sealed partial class Workspace
     private static void SendKey(Control target, Key key, KeyModifiers modifiers = KeyModifiers.Control)
     {
         target.RaiseEvent(new KeyEventArgs { RoutedEvent = KeyDownEvent, Key = key, KeyModifiers = modifiers });
+    }
+
+    private static void ClickEffectItem(Button button)
+    {
+        if (!button.IsEffectivelyEnabled) throw new Exception($"Disabled effect {button.Content}");
+        button.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+    }
+
+    private void DoubleClickEffectItem(Button button)
+    {
+        if (!button.IsEffectivelyEnabled) throw new Exception($"Disabled effect {button.Content}");
+        using var pointer = new Pointer(9001, PointerType.Mouse, true);
+        var origin = button.TranslatePoint(new Point(2, 2), this) ?? new Point(2, 2);
+        button.RaiseEvent(new PointerPressedEventArgs(button, pointer, this, origin, 0,
+            new(RawInputModifiers.LeftMouseButton, PointerUpdateKind.LeftButtonPressed), KeyModifiers.None, 2));
+        button.RaiseEvent(new PointerReleasedEventArgs(button, pointer, this, origin, 1,
+            new(RawInputModifiers.None, PointerUpdateKind.LeftButtonReleased), KeyModifiers.None, MouseButton.Left));
+    }
+
+    private static void ApplyEffectItem(Button button)
+    {
+        if (!button.IsEffectivelyEnabled) throw new Exception($"Disabled effect {button.Content}");
+        SendKey(button, Key.Enter, KeyModifiers.None);
+    }
+
+    private static void CheckEffectSelected(Button button, bool selected)
+    {
+        IBrush background = selected ? Panels.Accent : Panels.Surface;
+        IBrush foreground = selected ? Panels.OnAccent : Panels.Text;
+        if (!ReferenceEquals(button.Background, background) ||
+            !ReferenceEquals(button.Resources["ButtonBackground"], background) ||
+            !Equals(button.Foreground, foreground) ||
+            !Equals(button.Resources["ButtonForeground"], foreground))
+            throw new Exception($"Effect selection style {button.Content}");
     }
 
     private void VerifyNavigation()
@@ -1795,6 +1830,19 @@ internal sealed partial class Workspace
         var volume = effectLibrary.Children.OfType<Button>().Single(b => Equals(b.Tag, "org.olivevideoeditor.Olive.volume"));
         if (!volume.IsEffectivelyVisible || !volume.IsEnabled || !videoTitle.IsVisible)
             throw new Exception("Audio library unavailable");
+        var panButton = effectLibrary.Children.OfType<Button>().Single(b => Equals(b.Tag, "org.olivevideoeditor.Olive.pan"));
+        long selectionHistory = EditHistory.Position;
+        ClickEffectItem(volume);
+        UpdateLayout();
+        CheckEffectSelected(volume, true);
+        if (audioChain!.Effects.Count != 0 || EditHistory.Position != selectionHistory)
+            throw new Exception("Audio single click applied effect");
+        ClickEffectItem(panButton);
+        CheckEffectSelected(panButton, true);
+        CheckEffectSelected(volume, false);
+        ClickEffectItem(volume);
+        CheckEffectSelected(volume, true);
+        CheckEffectSelected(panButton, false);
         Button Find(Control parent, string hint) => parent.GetVisualDescendants().OfType<Button>()
             .Single(b => ToolTip.GetTip(b) as string == hint);
         Click(Find(nodeCanvas, Labels.ClipMix));
@@ -1830,8 +1878,9 @@ internal sealed partial class Workspace
         UpdateLayout();
         if (audioChain!.Gain != 1 || audioChain!.Pan != 0 || audioChain.GainKeys.Count != 0)
             throw new Exception("Undo clip mix");
-        Click(volume);
+        ApplyEffectItem(volume);
         UpdateLayout();
+        if (audioChain!.Effects.Count != 1) throw new Exception("Keyboard audio apply");
         if (effectStack.GetVisualDescendants().OfType<Button>().Any(b => ToolTip.GetTip(b) as string == Labels.Apply))
             throw new Exception("Redundant audio apply");
         Click(Find(nodeCanvas, Labels.EditParameters));
@@ -1894,8 +1943,9 @@ internal sealed partial class Workspace
             throw new Exception("Audio automation unavailable");
         Click(effectStack.GetVisualDescendants().OfType<Button>().Single(b => b.Content as string == "0   0.5"));
         if (((TextBox)parameterTargets[0]).Text != "0.5") throw new Exception("Audio key selection");
-        Click(effectLibrary.Children.OfType<Button>().Single(b => Equals(b.Tag, "org.olivevideoeditor.Olive.pan")));
+        DoubleClickEffectItem(effectLibrary.Children.OfType<Button>().Single(b => Equals(b.Tag, "org.olivevideoeditor.Olive.pan")));
         UpdateLayout();
+        if (audioChain!.Effects.Count != 2) throw new Exception("Audio double click apply");
         Click(nodeCanvas.GetVisualDescendants().OfType<Button>().Single(b =>
             ToolTip.GetTip(b) as string == Labels.Later && b.IsEffectivelyEnabled));
         if (audioChain!.Effects[1].Keys.Count != 1) throw new Exception("Audio reorder");
@@ -1914,8 +1964,13 @@ internal sealed partial class Workspace
         if (audioChain!.Effects.Count != 0) throw new Exception("Remove audio effect");
         foreach (var button in audioButtons.Where(b => b.IsVisible).ToArray())
         {
-            Click(button);
-            if (audioChain!.Effects.Single().Type != (string)button.Tag!) throw new Exception("Audio type");
+            ClickEffectItem(button);
+            CheckEffectSelected(button, true);
+            if (audioChain!.Effects.Count != 0) throw new Exception("Audio single click applied effect");
+            ApplyEffectItem(button);
+            UpdateLayout();
+            if (audioChain!.Effects.Count != 1) throw new Exception("Audio keyboard apply");
+            if (audioChain.Effects.Single().Type != (string)button.Tag!) throw new Exception("Audio type");
             if (audioChain.Effects.Single().Type == AudioEffect.Ducking)
             {
                 ComboBox Picker(Control panel) => panel.GetVisualDescendants().OfType<ComboBox>()
@@ -2500,8 +2555,15 @@ internal sealed partial class Workspace
             if (button.IsVisible != (kind is 0 or 1 or 4)) throw new Exception("Plugin filter");
         }
         Console.WriteLine("OFX_GROUPS_OK");
-        button.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        long ofxHistory = EditHistory.Position;
+        ClickEffectItem(button);
         UpdateLayout();
+        CheckEffectSelected(button, true);
+        if (graph?.Effects.Count != 0 || EditHistory.Position != ofxHistory)
+            throw new Exception("OFX single click applied");
+        DoubleClickEffectItem(button);
+        UpdateLayout();
+        CheckEffectSelected(button, true);
         if (graph?.Effects.Count != 1) throw new Exception($"OFX insertion {status.Text}");
         var field = effectStack.GetVisualDescendants().OfType<TextBox>().Single(b => Equals(b.Tag, "gain"));
         if (!field.Focus()) throw new Exception("OFX parameter focus");
@@ -2514,7 +2576,7 @@ internal sealed partial class Workspace
         if (Environment.GetEnvironmentVariable("OAK_TEST_OVERLAY") == "1")
         {
             var insert = effectLibrary.Children.OfType<Button>().Single(b => Equals(b.Tag, "org.quercus.test-plugin.interact"));
-            insert.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+            ApplyEffectItem(insert);
             await sequenceViewer.Pending;
             UpdateLayout();
             ulong interact = graph!.Effects.Last();
@@ -2611,7 +2673,7 @@ internal sealed partial class Workspace
             Console.WriteLine("OVERLAY_UI_OK");
         }
         var slow = effectLibrary.Children.OfType<Button>().Single(b => Equals(b.Tag, "org.quercus.test-plugin.slow"));
-        slow.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        DoubleClickEffectItem(slow);
         for (int i = 0; i < 100 && (!cancelPlugin.IsVisible || shownRender != OpenFxRender.Active); i++) await Task.Delay(40);
         if (!cancelPlugin.IsVisible || !cancelPlugin.IsEnabled || shownRender == null)
             throw new Exception($"Missing progress button {status.Text}");
@@ -2673,7 +2735,7 @@ internal sealed partial class Workspace
         foreach (var kind in Enum.GetValues<VideoGenerator>())
         {
             var preset = videoGroups.SelectMany(g => g.Items).Single(b => Equals(b.Tag, kind));
-            Click(preset);
+            DoubleClickEffectItem(preset);
             await Task.Delay(40);
             var dialog = TextWindow(GeneratorLabel(kind));
             if (dialog.GetVisualDescendants().OfType<TextBox>().Any(t => Equals(t.Tag, "title")))
@@ -2937,7 +2999,15 @@ internal sealed partial class Workspace
             throw new Exception("Caption preset drop");
         Click(undo);
         OpenCaption(original.Id);
-        Click(captionButtons.Single(b => Equals(b.Tag, CaptionMotion.Slide)));
+        var slideButton = captionButtons.Single(b => Equals(b.Tag, CaptionMotion.Slide));
+        var motionBefore = document.ReadCaptions(id).Style(0, original.Id).Motion;
+        ClickEffectItem(slideButton);
+        UpdateLayout();
+        CheckEffectSelected(slideButton, true);
+        if (document.ReadCaptions(id).Style(0, original.Id).Motion != motionBefore)
+            throw new Exception("Caption single click applied");
+        ApplyEffectItem(slideButton);
+        UpdateLayout();
         if (document.ReadCaptions(id).Style(0, original.Id).Motion != CaptionMotion.Slide)
             throw new Exception("Caption motion not applied");
         Click(undo);
@@ -3132,8 +3202,12 @@ internal sealed partial class Workspace
         SelectMedia(sources[0], KeyModifiers.None);
         SelectMedia(sources[1], KeyModifiers.Control);
         if (mediaSelection.Count != 2) throw new Exception("Add to selection");
+        if (mediaButtons.Values.Any(b => b.Resources["ButtonBackgroundPointerOver"] != Panels.PrimaryHover))
+            throw new Exception("Hover obscures multi-selection");
         SelectMedia(sources[1], KeyModifiers.Control);
         if (mediaSelection.Count != 1) throw new Exception("Remove from selection");
+        if (mediaButtons[sources[1].Id].Resources["ButtonBackgroundPointerOver"] != Panels.ControlHover)
+            throw new Exception("Deselected media retained its selection hover");
         CreateCameras();
         var invalidSelection = OwnedWindows.Single();
         invalidSelection.UpdateLayout();

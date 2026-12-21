@@ -184,6 +184,7 @@ public sealed partial class ProjectDocument : IDisposable
             throw new InvalidOperationException("Destination track locked");
     }
 
+    public int AudioStreamCount(ulong id) => session.AudioStreamCount(id);
     public Rational? SourceTimecode(ulong id) => session.SourceTimecode(id);
 
     public ulong CreateMulticam(Sequence? sequence, ulong[] sources, string name, double[]? offsets = null)

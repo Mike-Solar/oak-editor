@@ -19,7 +19,7 @@ internal sealed partial class Workspace
             e.Folder.Contains(query, StringComparison.OrdinalIgnoreCase)))
         {
             var button = MediaEntry(item.Folder!, "▸", Local("文件夹", "Folder"), () =>
-                bins.SelectedItem = bins.Items.OfType<Folder>().First(f => f.Id == item.Id));
+                bins.SelectedItem = bins.Items.OfType<Folder>().First(f => f.Id == item.Id), out _);
             button.ContextMenu = new ContextMenu { Items = {
                 MoveEntryMenu(() => [item.Id]),
                 Item(Local("从项目中移除", "Remove from project"), () => RequestRemoveEntries([item.Id]))

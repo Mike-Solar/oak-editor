@@ -4,6 +4,8 @@ internal static class BinRoutingChecks
 {
     internal static void Run(string mono, string stereo, string output)
     {
+        CheckGrading(Path.GetDirectoryName(mono)!, false);
+        CheckGrading(Path.GetDirectoryName(mono)!, true);
         CheckLight(Path.GetDirectoryName(mono)!);
         using var session = EditorSession.Create();
         ulong a = session.Import(mono), b = session.Import(stereo);
@@ -130,6 +132,14 @@ internal static class BinRoutingChecks
         var shots = doc.ImportFiles([Path.Combine(Path.GetDirectoryName(mono)!, "sync0.mov"),
             Path.Combine(Path.GetDirectoryName(mono)!, "sync1.mov")], null);
         var audio = Synchronization.CameraAudio(shots, default);
+        var dual = doc.ImportFiles([Path.Combine(Path.GetDirectoryName(mono)!, "dual.mov")], null).Single();
+        if (doc.AudioStreamCount(dual.Id) != 2) throw new Exception("Camera audio stream count");
+        foreach (Footage[] pair in new[] { new[] { shots[0], dual }, new[] { dual, shots[0] } })
+        {
+            var result = Synchronization.CameraAudio(pair, default, pair.Select(x => doc.AudioStreamCount(x.Id)).ToArray());
+            if (Math.Abs(result[Array.IndexOf(pair, dual)] - .5) > .015)
+                throw new Exception("Failed to find the live microphone");
+        }
         var timecodes = Synchronization.CameraTimecodes(shots.Select(f => doc.SourceTimecode(f.Id) ??
             throw new Exception("No timecode")).ToArray());
         if (audio[0] != 0 || Math.Abs(audio[1] - .5) > .015 || timecodes[0] != 0 || Math.Abs(timecodes[1] - .5) > .001)
@@ -143,6 +153,52 @@ internal static class BinRoutingChecks
         if (doc.Tracks(host).SelectMany(t => t.Blocks).Count(b => b.IsClip) != 4) throw new Exception("Missing audio cut");
         Console.WriteLine("CAMERA_SYNC_OK");
         Console.WriteLine("BIN_ROUTING_OK");
+    }
+
+    // Run in a fresh process before changing any project color settings.
+    private static void CheckGrading(string folder, bool log)
+    {
+        using var session = EditorSession.Create();
+        var source = session.Import(Path.Combine(folder, "sync0.mov"));
+        var seq = session.CreateSequence("Grading", 96, 64, new(30, 1));
+        var clip = session.PlaceVideo(source, 0, 0, 3);
+        float Green() => session.RenderAsync(seq, new(0, 1), 96, 64).GetAwaiter().GetResult().Pixels.Span[501];
+        var before = Green();
+        var type = log ? "OCIO_NAMESPACEgradingtransformlog" : "ociogradingtransformlinear";
+        var node = session.InsertEffect(session.Graph(seq, clip), "org.olivevideoeditor.Olive." + type);
+        if (Math.Abs(Green() - before) > .001) throw new Exception("Non-neutral default " + type);
+        string prefix = log ? "OCIO_NAMESPACE_grading_primary_" : "ocio_grading_primary_";
+        void Set(string input, string value) =>
+            session.SetParameter(session.Graph(seq, clip), node, input, -1, value);
+        // Exercise every primary control, including dependent ones. A pivot
+        // needs non-neutral contrast and a clamp needs its enable switch.
+        foreach (var (key, value) in new (string, string)[]
+        {
+            ("contrast", "1.5 1 1 1"), ("saturation", "0"), ("pivot", ".4"),
+            ("clampBlack", ".1"), ("clampWhite", ".12"),
+            (log ? "gamma" : "offset", log ? "1.5 1 1 1" : ".15 0 0 0")
+        })
+        {
+            var field = session.Parameters(session.Graph(seq, clip), node).Single(f => f.Id == prefix + key);
+            var toggle = key switch { "clampBlack" => "clamp_black_enable_in", "clampWhite" => "clamp_white_enable_in", _ => null };
+            if (toggle != null) Set(toggle, "1");
+            if (key == "pivot") Set(prefix + "contrast", "1.5 1 1 1");
+            var initial = Green();
+            Set(field.Id, value);
+            if (!(Math.Abs(Green() - initial) > .001)) throw new Exception("Inactive control " + field.Id);
+            Set(field.Id, field.Value);
+            if (toggle != null) Set(toggle, "0");
+            if (key == "pivot") Set(prefix + "contrast", "1 1 1 1");
+        }
+        session.SetParameter(session.Graph(seq, clip), node,
+            log ? "OCIO_NAMESPACE_grading_primary_brightness" : "ocio_grading_primary_exposure",
+            -1, log ? "0.4 0 0 0" : "-2 0 0 0");
+        var after = Green();
+        if (!(log ? after > before + .1 : after < before - .1)) throw new Exception("No preview change " + type);
+        session.ExportAsync(seq, Path.Combine(folder, log ? "log.mp4" : "linear.mp4"),
+            ExportPreset.H264, false).GetAwaiter().GetResult();
+        EditHistory.Clear();
+        Console.WriteLine($"GRADE_PREVIEW {type} {before} {after}");
     }
 
     private static void CheckLight(string folder)

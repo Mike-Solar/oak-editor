@@ -10,7 +10,10 @@ for i in 0 1; do
     ffmpeg -nostdin -v error -f lavfi -i color=green:s=96x64:r=30:d=9 -ss "0.$((5*i))" -i artifacts/sync.wav \
         -t 9 -timecode "01:00:00:$(printf %02d $((15*i)))" -c:v mpeg4 -c:a pcm_s16le -y "artifacts/sync$i.mov"
 done
-rm -f artifacts/routed.wav artifacts/before-light.mp4 artifacts/after-light.mp4
+# A camera with a silent first microphone must fall back to the live microphone.
+ffmpeg -nostdin -v error -i artifacts/sync1.mov -f lavfi -i anullsrc=r=48000:cl=mono -t 9 \
+    -map 0:v -map 1:a -map 0:a -c:v copy -c:a pcm_s16le -timecode 01:00:00:15 -y artifacts/dual.mov
+rm -f artifacts/log.mp4 artifacts/linear.mp4 artifacts/routed.wav artifacts/before-light.mp4 artifacts/after-light.mp4
 timeout 40 "$1" --bin-routing "$PWD/artifacts/mono.wav" "$PWD/artifacts/stereo.wav" "$PWD/artifacts/routed.wav"
 ffmpeg -nostdin -v error -i artifacts/routed.wav -f f32le - | python3 -c '
 import array,sys
@@ -20,9 +23,12 @@ print("ROUTED_WAVE_OK")'
 python3 - <<'PYLIGHT'
 import statistics, subprocess
 def green(name):
-    raw = subprocess.check_output(["ffmpeg","-nostdin","-v","error","-i","artifacts/"+name+"-light.mp4","-frames:v","1","-f","rawvideo","-pix_fmt","rgb24","-"])
+    raw = subprocess.check_output(["ffmpeg","-nostdin","-v","error","-i","artifacts/"+name+".mp4","-frames:v","1","-f","rawvideo","-pix_fmt","rgb24","-"])
     return statistics.mean(raw[1::3])
-before, after = green("before"), green("after")
+before, after = green("before-light"), green("after-light")
+linear, log = green("linear"), green("log")
+assert linear < before - 20 and log > before + 20
+print("GRADE_EXPORT", before, linear, log)
 print("LIGHT_EXPORT", before, after)
 assert 0 < after < before - 10
 PYLIGHT
