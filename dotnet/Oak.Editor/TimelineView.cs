@@ -176,24 +176,24 @@ internal sealed partial class TimelineView : DockPanel
         scroll.Offset = new Vector(Math.Max(0, anchor * pixelsPerSecond - center), scroll.Offset.Y);
     }
 
-    internal static Vector ScrollDelta(Vector delta, PointerWheelPlatformDeltaUnit unit, KeyModifiers keys)
+    internal static TimelineWheel ScrollDelta(Vector delta, PointerWheelPlatformDeltaUnit unit, KeyModifiers keys)
     {
         bool wheel = unit is PointerWheelPlatformDeltaUnit.Value120 or PointerWheelPlatformDeltaUnit.Detents
             or PointerWheelPlatformDeltaUnit.Lines;
-        return delta.X == 0 && (wheel || keys == KeyModifiers.Shift) ? new Vector(delta.Y, 0) : delta;
+        return TimelineWheel.Resolve(delta.X, delta.Y, wheel, keys.HasFlag(KeyModifiers.Control),
+            keys.HasFlag(KeyModifiers.Alt), keys.HasFlag(KeyModifiers.Shift), keys.HasFlag(KeyModifiers.Meta));
     }
 
     private void Scroll(object? sender, PointerWheelEventArgs e)
     {
         if (drag != null) { e.Handled = true; return; }
-        if ((e.KeyModifiers & (KeyModifiers.Control | KeyModifiers.Alt | KeyModifiers.Meta)) != 0)
+        var d = ScrollDelta(e.Delta, e.PlatformDeltaInfo.Unit, e.KeyModifiers);
+        if (d.Zoom != 0)
         {
-            double steps = e.Delta.Y != 0 ? e.Delta.Y : e.Delta.X;
-            Zoom(Math.Pow(1.25, Math.Clamp(steps, -4, 4)), Math.Clamp(e.GetPosition(scroll).X, 0, scroll.Viewport.Width));
+            Zoom(Math.Pow(1.25, Math.Clamp(d.Zoom, -4, 4)), Math.Clamp(e.GetPosition(scroll).X, 0, scroll.Viewport.Width));
             e.Handled = true;
             return;
         }
-        var d = ScrollDelta(e.Delta, e.PlatformDeltaInfo.Unit, e.KeyModifiers);
         scroll.Offset = new Vector(Math.Clamp(scroll.Offset.X - d.X * 48, 0,
             Math.Max(0, scroll.Extent.Width - scroll.Viewport.Width)), Math.Clamp(scroll.Offset.Y - d.Y * 48, 0,
             Math.Max(0, scroll.Extent.Height - scroll.Viewport.Height)));

@@ -194,4 +194,44 @@ public sealed class AssistantTests
             client.AskAsync("test", overview, false, n => n, default, (_, _) => proposals++));
         Assert.Equal(expected, proposals);
     }
+
+    [Fact]
+    public async Task ExtendedModeFinishesWithAToolFreeSummaryAfterBudget()
+    {
+        int requests = 0;
+        using var service = Open(new(data =>
+        {
+            requests++;
+            if (data["tools"] != null) return Calls(ExampleMcpTools.ProjectInfo);
+            Assert.Contains("Summarize", data["messages"]!.AsArray().Last()!["content"]!.GetValue<string>());
+            return Text;
+        }));
+        Assert.Equal("回复", await service.AskAsync("test", true, false, _ => "{}", default, extended: true));
+        Assert.Equal(13, requests);
+    }
+
+    [Fact]
+    public async Task ExtendedModeCanReadFiveToolsInOneRound()
+    {
+        int rounds = 0;
+        using var service = Open(new(data =>
+        {
+            if (++rounds > 1)
+            {
+                Assert.Equal(5, data["messages"]!.AsArray().Count(m => m!["role"]!.GetValue<string>() == "tool"));
+                return Text;
+            }
+            var result = JsonNode.Parse(Calls(ExampleMcpTools.TimelineGet))!;
+            var calls = result["choices"]![0]!["message"]!["tool_calls"]!.AsArray();
+            for (int i = 0; i < 4; i++)
+            {
+                var next = calls[0]!.DeepClone();
+                next["id"] = $"call{i}";
+                calls.Add(next);
+            }
+            return result.ToJsonString();
+        }));
+        Assert.Equal("回复", await service.AskAsync("test", true, false, _ => "{}", default, extended: true));
+        Assert.Equal(2, rounds);
+    }
 }

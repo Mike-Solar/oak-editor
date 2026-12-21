@@ -119,8 +119,12 @@ public sealed partial class ProjectDocument
         return new JsonObject { ["count"] = items.Count, ["footages"] = items };
     }
 
-    private JsonObject ExampleTimeline(JsonObject args)
+    internal JsonObject AssistantTimeline(ulong sequence, int offset) =>
+        ExampleTimeline(new JsonObject { ["sequence"] = Key(sequence) }, offset);
+
+    private JsonObject ExampleTimeline(JsonObject args, int? offset = null)
     {
+        int count = 0;
         string? filter = args["sequence"]?.GetValue<string>();
         ulong? current = session.CurrentSequence;
         var sequences = new JsonArray();
@@ -138,6 +142,8 @@ public sealed partial class ProjectDocument
                 {
                     if ((Int128)block.End.Numerator * contentLength.Denominator >
                         (Int128)contentLength.Numerator * block.End.Denominator) contentLength = block.End;
+                    int ordinal = count++;
+                    if (offset is int first && (ordinal < first || ordinal - first >= 100)) continue;
                     var clip = new JsonObject
                     {
                         ["id"] = Key(block.Id), ["name"] = block.Name,
@@ -145,6 +151,12 @@ public sealed partial class ProjectDocument
                         ["media_in"] = ExampleTime(block.MediaIn), ["enabled"] = block.Enabled
                     };
                     if (block.FootageId is ulong footage) clip["footage"] = Key(footage);
+                    if (offset.HasValue)
+                    {
+                        var links = new JsonArray();
+                        foreach (var partner in session.LinkedBlocks(block.Id)) links.Add((JsonNode)Key(partner));
+                        clip["linked"] = links;
+                    }
                     clips.Add((JsonNode)clip);
                 }
                 tracks.Add((JsonNode)new JsonObject
@@ -164,11 +176,13 @@ public sealed partial class ProjectDocument
             });
         }
         if (!found) throw new InvalidDataException("Unknown sequence");
-        return new JsonObject
+        var result = new JsonObject
         {
             ["revision"] = Revision, ["current_sequence"] = current is ulong id ? Key(id) : null,
             ["sequences"] = sequences
         };
+        if (offset is int start && count - start > 100) result["next_offset"] = start + 100;
+        return result;
     }
 
     private JsonObject ExampleMarkers()

@@ -26,6 +26,7 @@ internal sealed partial class Workspace
 
     private void LoadGrants(string? endpoint)
     {
+        autoEdit.IsChecked = false;
         loadingGrants = true;
         var value = AssistantGrants.None;
         try

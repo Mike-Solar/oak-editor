@@ -21,7 +21,7 @@ if (args is ["--peaks", var waveFile]) { TrackChecks.Peaks(waveFile); return; }
 if (args is ["--capture", var captureFile]) { RecordingChecks.Run(captureFile); return; }
 if (args is ["--track-mixer", var trackFile]) { TrackAudioSessionTests.Run(); TrackMixerChecks.Run(Path.GetFullPath(trackFile)); return; }
 if (args is ["--audio", var audioFile]) { AudioChecks.Run(Path.GetFullPath(audioFile)); return; }
-if (args is ["--afv", var leftAudio, var rightAudio]) { GraphChecks.Run(leftAudio); TrackChecks.Run(leftAudio); ProxyChecks.Run(leftAudio, rightAudio); CameraChecks.AudioFollow(leftAudio, rightAudio); return; }
+if (args is ["--afv", var leftAudio, var rightAudio]) { AutonomousChecks.RoughCut(leftAudio); GraphChecks.Run(leftAudio); TrackChecks.Run(leftAudio); ProxyChecks.Run(leftAudio, rightAudio); CameraChecks.AudioFollow(leftAudio, rightAudio); return; }
 if (args is ["--sdr", var sdr, var pq, var whitePq, var whiteHlg]) { TrackChecks.Color(sdr, pq, whitePq, whiteHlg); return; }
 if (args is ["--bin-routing", var monoFile, var stereoFile, var routedFile]) { BinRoutingChecks.Run(monoFile, stereoFile, routedFile); return; }
 if (args is ["--angles", var firstAngle, var secondAngle]) { CameraChecks.Run(firstAngle, secondAngle); return; }
@@ -52,6 +52,7 @@ if (FrameTime.Count(rounded, new(30, 1)) != 2 || FrameTime.Count(rounded, new(60
 var dir = Directory.CreateTempSubdirectory("oak-sdk-");
 try
 {
+    AutonomousChecks.Run(Directory.CreateDirectory(Path.Combine(dir.FullName, "assistant")).FullName);
     var file = Path.Combine(dir.FullName, "剪辑 🎬.ove");
     const string name = "素材 · 序列一 🎬";
     Expect<InvalidDataException>(() => EditorSession.Open(file).Dispose());

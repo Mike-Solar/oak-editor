@@ -50,6 +50,20 @@ internal sealed partial class Workspace
         },
         IsChecked = false
     };
+    // Direct writes are granted to one submitted prompt only. Do not include
+    // this control in saved service preferences, retries or queued messages.
+    private readonly CheckBox autoEdit = new()
+    {
+        Content = new TextBlock { Text = Local("自主剪辑 · 本次直接修改当前序列，可逐步撤销",
+            "Autonomous edit · change this sequence now, undo one step at a time"), TextWrapping = TextWrapping.Wrap },
+        IsChecked = false, IsEnabled = false
+    };
+    private readonly CheckBox previewEdits = new()
+    {
+        Content = new TextBlock { Text = Local("允许助手按需查看序列画面（最多 8 帧）",
+            "Let the assistant inspect up to 8 sequence frames on demand"), TextWrapping = TextWrapping.Wrap },
+        IsChecked = false, IsVisible = false
+    };
     private readonly CheckBox allowEdit = new()
     {
         Content = new TextBlock { Text = Labels.AiEdits, TextWrapping = TextWrapping.Wrap },
@@ -267,6 +281,8 @@ internal sealed partial class Workspace
         };
         shareProject.IsCheckedChanged += (_, _) =>
         {
+            autoEdit.IsEnabled = shareProject.IsChecked == true && assistantCancel == null;
+            if (!autoEdit.IsEnabled) autoEdit.IsChecked = false;
             allowEdit.IsEnabled = shareProject.IsChecked == true;
             if (!allowEdit.IsEnabled) allowEdit.IsChecked = false;
             SaveGrants();
@@ -275,12 +291,20 @@ internal sealed partial class Workspace
         shareShots.IsCheckedChanged += (_, _) => SaveGrants();
         shareMedia.IsCheckedChanged += (_, _) => SaveGrants();
         shareNodes.IsCheckedChanged += (_, _) => SaveGrants();
+        autoEdit.IsCheckedChanged += (_, _) =>
+        {
+            previewEdits.IsVisible = autoEdit.IsChecked == true;
+            if (!previewEdits.IsVisible) previewEdits.IsChecked = false;
+            allowEdit.IsEnabled = assistantCancel == null && shareProject.IsChecked == true && autoEdit.IsChecked != true;
+            UpdateAssistantContextSummary();
+        };
+        ToolTip.SetTip(autoEdit, Local("请先在本次请求上下文中共享工程概览。", "Share the project overview in context first."));
         allowEdit.IsCheckedChanged += (_, _) => SaveGrants();
         UpdateAssistantContextSummary();
         var context = new StackPanel
         {
             Spacing = 5, Margin = new Thickness(12, 7, 12, 0),
-            Children = { contextToggle, new ScrollViewer { MaxHeight = 185, Content = contextOptions } }
+            Children = { autoEdit, previewEdits, contextToggle, new ScrollViewer { MaxHeight = 185, Content = contextOptions } }
         };
 
         question.AddHandler(InputElement.KeyDownEvent, OnAssistantQuestionKeyDown, RoutingStrategies.Tunnel);
@@ -464,7 +488,8 @@ internal sealed partial class Workspace
         if (shareProject.IsChecked == true) selected.Add(Local("工程", "Project"));
         if (shareMedia.IsChecked == true) selected.Add(Local("素材", "Media"));
         if (shareNodes.IsChecked == true) selected.Add(Local("节点", "Nodes"));
-        if (allowEdit.IsChecked == true) selected.Add(Local("剪辑建议", "Edit suggestion"));
+        if (autoEdit.IsChecked == true) selected.Add(Local("自主剪辑", "Autonomous edit"));
+        else if (allowEdit.IsChecked == true) selected.Add(Local("剪辑建议", "Edit suggestion"));
         return selected.Count == 0 ? Local("关闭", "Off") : string.Join(" · ", selected);
     }
 
@@ -585,6 +610,7 @@ internal sealed partial class Workspace
     {
         assistantQueuedPrompt = null;
         assistantQueuedReplaced = false;
+        autoEdit.IsChecked = false;
         assistantCancel?.Cancel();
     }
 
@@ -675,6 +701,38 @@ internal sealed partial class Workspace
         ResumeAssistantQueue();
     }
 
+    private static string EditLabel(string name) => name switch
+    {
+        "track_add" => Local("添加轨道", "Add track"),
+        "track_set" => Local("切换静音", "Set mute"),
+        "title_add" => Local("插入文字", "Insert title"),
+        "marker_add" => Local("添加标记", "Add marker"),
+        "clip_place" or "clip_place_linked" => Local("放置素材", "Place media"),
+        "clip_move" => Local("移动片段", "Move clip"),
+        "clip_trim" => Local("修剪片段", "Trim clip"),
+        "clip_split" => Local("切割片段", "Split clip"),
+        "clip_delete" => Local("移除片段", "Remove clip"),
+        "clip_slide" => Local("滑动", "Slide"),
+        "clip_slip" => Local("滑移", "Slip"),
+        "clip_speed" => Local("变速", "Change speed"),
+        "clip_set" => Local("切换片段启用状态", "Set clip state"),
+        "transition_add" => Local("添加转场", "Add transition"),
+        "caption_track_add" => Local("添加字幕轨", "Add caption track"),
+        "caption_add" => Local("插入字幕", "Insert caption"),
+        "caption_update" => Local("更新字幕", "Update caption"),
+        "caption_delete" => Local("删除字幕", "Remove caption"),
+        "audio_gain" => Local("调整增益", "Adjust gain"),
+        "audio_pan" => Local("调整声像", "Adjust pan"),
+        "audio_fades" => Local("调整淡入淡出", "Adjust fades"),
+        "effect_add" => Local("添加效果", "Add effect"),
+        "effect_remove" => Local("删除效果", "Remove effect"),
+        "effect_enable" => Local("切换效果启用状态", "Set effect state"),
+        "effect_set_param" => Local("调整效果参数", "Set parameter"),
+        "effect_keyframe" => Local("设置关键帧", "Set keyframe"),
+        "undo" => Local("撤销上一步", "Undo last edit"),
+        _ => name
+    };
+
     private async Task RunAssistantOnceAsync(string prompt, bool alreadyShown)
     {
         var grants = Grants;
@@ -687,13 +745,17 @@ internal sealed partial class Workspace
         bool overview = grants.HasFlag(AssistantGrants.Project);
         bool media = grants.HasFlag(AssistantGrants.Media);
         bool nodes = grants.HasFlag(AssistantGrants.Nodes);
-        bool propose = overview && grants.HasFlag(AssistantGrants.Suggest);
+        bool direct = !alreadyShown && overview && autoEdit.IsChecked == true;
+        bool inspect = direct && previewEdits.IsChecked == true;
+        autoEdit.IsChecked = false;
+        autoEdit.IsEnabled = false;
+        bool propose = !direct && overview && grants.HasFlag(AssistantGrants.Suggest);
         using var stop = new CancellationTokenSource();
         long generation = ++assistantRunGeneration;
         bool Current() => !windowClosed && assistantRunGeneration == generation;
         assistantCancel = stop;
         assistantFailure = null;
-        assistantLastPrompt = prompt;
+        assistantLastPrompt = direct ? null : prompt;
         if (!alreadyShown)
         {
             conversation.Children.Add(AssistantBubble(true, AssistantMessageText(prompt)));
@@ -722,21 +784,44 @@ internal sealed partial class Workspace
             }
             if (!string.IsNullOrWhiteSpace(assistantSessionModel)) settings = settings with { Model = assistantSessionModel };
             using var service = new Assistant(settings, assistantTransport());
+            if (direct || propose) EnsureApplied();
             long revision = document.Revision, selectionAtSend = selectionRevision;
+            AutonomousTools? autonomous = null;
+            if (direct)
+            {
+                if (selected is not Sequence active) { answerBlock.Text = Labels.Select; return; }
+                var project = document;
+                autonomous = new AutonomousTools(project, active, media, nodes,
+                    () => Current() && !stop.IsCancellationRequested && document == project &&
+                        selectionRevision == selectionAtSend && selected?.Id == active.Id &&
+                        assistantDisplayedEndpoint == settings.Endpoint.AbsoluteUri,
+                    edit => Change(edit));
+                var audit = AssistantMessageText(Local("自主剪辑 · 尚未执行修改", "Autonomous edit · no changes yet"));
+                var steps = new List<string>();
+                conversation.Children.Insert(conversation.Children.Count - 1, AssistantBubble(false, audit));
+                autonomous.Edited += name =>
+                {
+                    steps.Add(EditLabel(name));
+                    audit.Text = Local($"已执行 {steps.Count} 步 · 可逐步撤销", $"{steps.Count} edits · undo one step at a time") +
+                        "\n" + string.Join(" → ", steps);
+                    ScrollAssistantToEnd();
+                };
+            }
             EditProposal? plan = null;
             Action<string, System.Text.Json.Nodes.JsonObject>? resolve = null;
             if (propose)
             {
                 if (selected is not Sequence seq) { answerBlock.Text = Labels.Select; return; }
-                EnsureApplied();
                 var tracks = document.Tracks(seq.Id);
                 resolve = (name, args) => plan = EditProposal.Resolve(seq, tracks, name, args);
             }
             var frames = await AssistantFrames(grants, alreadyShown ? queuedContext.Position : sequenceViewer.Position, stop.Token);
             if (!Current()) return;
             if (assistantDisplayedEndpoint != settings.Endpoint.AbsoluteUri) { answerBlock.Text = Labels.AiConfig; return; }
+            async Task<AssistantFrame> Inspect(long frame, CancellationToken token) =>
+                (await AssistantFrames(AssistantGrants.Frame, frame, token)).Single();
             var text = await TypeAnswer(delta => service.AskAsync(prompt, overview, media, document.AssistantRead,
-                stop.Token, resolve, nodes, extended: true, delta: delta, frames: frames), answerBlock, Current, stop.Token);
+                stop.Token, resolve, nodes, extended: true, delta: delta, frames: frames, autonomous: autonomous, preview: inspect ? Inspect : null), answerBlock, Current, stop.Token);
             if (!Current()) return;
             if (!stop.IsCancellationRequested)
             {
@@ -775,7 +860,7 @@ internal sealed partial class Workspace
                 assistantCancel = null;
                 if (!windowClosed)
                 {
-                    allowEdit.IsEnabled = shareProject.IsChecked == true;
+                    autoEdit.IsEnabled = allowEdit.IsEnabled = shareProject.IsChecked == true;
                     shareFrame.IsEnabled = shareShots.IsEnabled = shareProject.IsEnabled = shareMedia.IsEnabled = shareNodes.IsEnabled = question.IsEnabled = true;
                     UpdateAssistantEmptyState();
                     UpdateAssistantSendButton(false);

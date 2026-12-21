@@ -57,7 +57,7 @@ internal sealed partial class Workspace
         {
             var input = new Vector(0, -.25);
             if (TimelineView.ScrollDelta(input, unit, KeyModifiers.None) !=
-                (unit == PointerWheelPlatformDeltaUnit.Pixels ? input : new Vector(-.25, 0)))
+                (unit == PointerWheelPlatformDeltaUnit.Pixels ? new TimelineWheel(0, -.25, 0) : new TimelineWheel(-.25, 0, 0)))
                 throw new Exception($"Wrong timeline axis {unit}");
         }
         using var pointer = new Pointer(1, PointerType.Mouse, true);
@@ -77,7 +77,14 @@ internal sealed partial class Workspace
         if (scroll.Offset.X != 96) throw new Exception("Shift scroll");
         Wheel(scroll, new(1, 0), KeyModifiers.Shift);
         if (scroll.Offset.X != 48) throw new Exception("Touchpad horizontal scroll");
-        foreach (var mod in new[] { KeyModifiers.Control, KeyModifiers.Alt })
+        double beforeControl = timeline.CanvasWidth;
+        Wheel(scroll, new(0, 1), KeyModifiers.Control);
+        if (scroll.Offset.X != 48 || scroll.Offset.Y != 0 || timeline.CanvasWidth != beforeControl)
+            throw new Exception("Ctrl wheel must scroll vertically without zooming");
+        Wheel(scroll, new(0, -1), KeyModifiers.Control);
+        if (scroll.Offset.X != 48 || scroll.Offset.Y <= 0 || timeline.CanvasWidth != beforeControl)
+            throw new Exception("Ctrl wheel did not return to the lower tracks");
+        foreach (var mod in new[] { KeyModifiers.Alt, KeyModifiers.Meta })
         {
             double oldWidth = timeline.CanvasWidth;
             Wheel(scroll, new(0, 1), mod);
@@ -3830,6 +3837,7 @@ internal sealed partial class Workspace
         internal int Count;
         internal ulong? Cut;
         internal bool Mark;
+        internal int AutoRound;
         internal bool HoldNoTools;
         internal bool FailNext;
         internal bool SimpleReply;
@@ -3837,6 +3845,23 @@ internal sealed partial class Workspace
         {
             var json = System.Text.Json.Nodes.JsonNode.Parse(await request.Content!.ReadAsStringAsync(cancel))!;
             Count++;
+            if (AutoRound > 0)
+            {
+                await Task.Yield();
+                if (json["messages"]![0]!["role"]!.GetValue<string>() != "system")
+                    throw new Exception("Missing autonomous mode");
+                if (AutoRound == 6 && !json["messages"]!.AsArray().Last()!.ToJsonString().Contains("data:image/png;base64,"))
+                    throw new Exception("Missing autonomous preview");
+                string reply = AutoRound++ switch
+                {
+                    1 => """{"choices":[{"message":{"tool_calls":[{"id":"q","type":"function","function":{"name":"timeline_get","arguments":"{}"}}]}}]}""",
+                    2 or 3 => """{"choices":[{"message":{"tool_calls":[{"id":"a","type":"function","function":{"name":"track_add","arguments":"{\"kind\":\"audio\"}"}}]}}]}""",
+                    5 => """{"choices":[{"message":{"tool_calls":[{"id":"p","type":"function","function":{"name":"preview_frame","arguments":"{\"time\":0}"}}]}}]}""",
+                    4 => """{"choices":[{"message":{"tool_calls":[{"id":"v","type":"function","function":{"name":"timeline_get","arguments":"{}"}}]}}]}""",
+                    _ => """{"choices":[{"message":{"content":"Done"}}]}"""
+                };
+                return new HttpResponseMessage { Content = new StringContent(reply) };
+            }
             if (FailNext)
             {
                 FailNext = false;
@@ -4083,6 +4108,20 @@ internal sealed partial class Workspace
         if (answer.Text != "重试成功" || conversation.Children.Count != failedBubbles + 2 ||
             assistantFailure != null || assistantStrip.IsVisible || retryAssistant.IsVisible)
             throw new Exception($"Assistant retry {answer.Text} {assistantStrip.Text}");
+        int original = AudioTracks();
+        autoEdit.IsChecked = true;
+        previewEdits.IsChecked = true;
+        fixture.AutoRound = 1;
+        question.Text = "Add two audio tracks";
+        Click();
+        for (int i = 0; i < 160 && assistantCancel != null; i++) await Task.Delay(25);
+        if (answer.Text != "Done" || fixture.AutoRound != 7 || previewEdits.IsChecked == true || autoEdit.IsChecked == true ||
+            AudioTracks() != original + 2 || suggestion.Children.Count != 0)
+            throw new Exception($"Autonomous edits {answer.Text} {fixture.AutoRound} {AudioTracks()}");
+        Change(document.Undo);
+        Change(document.Undo);
+        if (AudioTracks() != original) throw new Exception("Autonomous undo");
+        Console.WriteLine("AUTONOMOUS_UI_OK");
         Console.WriteLine("ASSISTANT_OK");
         Close();
     }
