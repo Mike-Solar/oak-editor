@@ -28,6 +28,7 @@ public sealed unsafe partial class EditorSession
         CheckAccess();
         if (graph.Owner != this || !graph.Nodes.Any(n => n.Id == node && n.Role == GraphRole.Effect))
             throw new ArgumentException("Not an effect in this graph");
+        string type = graph.Nodes.First(n => n.Id == node).Type;
         using var handle = new ParamHandle(Native.editor_params_snapshot(session, node));
         if (handle.IsInvalid) throw new InvalidOperationException("Missing effect");
         var result = new List<EffectParameter>();
@@ -82,6 +83,12 @@ public sealed unsafe partial class EditorSession
                     if (key.value.has_pod == 0 || key.value.pod.kind != (int)kind) continue;
                     keys.Add(new(key.time, ParameterValue.Format(key.value.pod), (CurveMode)key.interpolation,
                         key.bezier_in_x, key.bezier_in_y, key.bezier_out_x, key.bezier_out_y));
+                }
+                if (kind is ParameterKind.Float or ParameterKind.Integer or ParameterKind.Vector2 or ParameterKind.Vector3 or ParameterKind.Vector4 &&
+                    ParameterLimits.For(type, id) is { } policy)
+                {
+                    min = min?.Select(x => Math.Max(x, policy.Minimum)).ToArray() ?? [policy.Minimum];
+                    max = max?.Select(x => Math.Min(x, policy.Maximum)).ToArray() ?? [policy.Maximum];
                 }
                 result.Add(new(id, label, element, kind, text, kind != ParameterKind.Text && (raw.flags & 2) == 0,
                     keys.AsReadOnly(), options.AsReadOnly()) { Minimum = min, Maximum = max });

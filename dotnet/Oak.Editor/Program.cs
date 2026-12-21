@@ -638,7 +638,7 @@ internal sealed partial class Workspace : Window
         undoItem.IsEnabled = undo.IsEnabled = CanUndo;
         redoItem.IsEnabled = redo.IsEnabled = CanRedo;
         var sequences = document.Sequences;
-        selection ??= sequences.FirstOrDefault().Name != null ? sequences[0].Id : null;
+        if (!sequences.Any(seq => seq.Id == selection)) selection = sequences.Count > 0 ? sequences[0].Id : null;
         // Collect SDK data before starting the preview worker. Its render
         // holds the project lock and can block UI-thread reads for a full seek.
         var sources = document.Sources;
@@ -965,6 +965,20 @@ internal sealed partial class Workspace : Window
         return item.TryGetLocalPath() ?? throw new IOException(Labels.LocalOnly);
     }
 
+    private async Task<string[]?> ChooseImportFiles()
+    {
+        var files = await StorageProvider.OpenFilePickerAsync(new() { AllowMultiple = true });
+        try
+        {
+            if (files.Count == 0) return null;
+            return files.Select(file => file.TryGetLocalPath() ?? throw new IOException(Labels.LocalOnly)).ToArray();
+        }
+        finally
+        {
+            foreach (var file in files) file.Dispose();
+        }
+    }
+
     private async void Pick(Operation op, Guid? trackId = null, bool current = false)
     {
         if (picking) return;
@@ -1006,6 +1020,12 @@ internal sealed partial class Workspace : Window
                     return;
                 }
                 if (pendingCommit is { IsCompleted: false } previous) await previous;
+            }
+            if (op == Operation.Import && chooseFile == ChooseFile)
+            {
+                string[]? paths = await ChooseImportFiles();
+                if (paths is { Length: > 0 }) ImportFiles(paths);
+                return;
             }
             string? existing = op == Operation.Save && current ? document.SavedPath : null;
             string? path = existing ?? await chooseFile(op);

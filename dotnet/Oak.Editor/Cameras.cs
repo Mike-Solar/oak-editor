@@ -28,7 +28,7 @@ internal sealed partial class Workspace
         return new DockPanel { Children = { scroll, mosaic } };
     }
 
-    private void CreateCameras()
+    private async void CreateCameras()
     {
         var items = SelectedSources();
         if (items.Length < 2 || items.Any(item => item.Width <= 0))
@@ -63,12 +63,38 @@ internal sealed partial class Workspace
         var current = selected;
         var ids = items.Select(f => f.Id).ToArray();
         string name = current is { } seq ? $"{seq.Name} · {Labels.Cameras}" : Labels.Cameras;
-        ulong host = 0;
-        Change(() => host = document.CreateMulticam(current, ids, name));
-        if (current?.Id != host)
-            Fill(document.Sequences.Single(sequence => sequence.Id == host));
-        sequenceViewer.Seek(0);
-        left.Select(2);
+        try
+        {
+            transport.Stop();
+            if (await CameraWizard(items, name) is not { } result || windowClosed) return;
+            ulong host = 0;
+            Change(() => host = document.CreateMulticam(current, ids, result.Name, result.Offsets));
+            if (current?.Id != host)
+                Fill(document.Sequences.Single(sequence => sequence.Id == host));
+            sequenceViewer.Seek(0);
+            left.Select(2);
+        }
+        catch (Exception ex) { status.Text = ex.Message; }
+    }
+
+    private async Task<double[]> CameraOffsets(Footage[] items, int mode, CancellationToken cancel)
+    {
+        if (mode == 0) return new double[items.Length];
+        if (mode == 2)
+        {
+            var times = items.Select(item => document.SourceTimecode(item.Id) ??
+                throw new InvalidOperationException(Local("缺少源时间码", "Missing source timecode") + " · " +
+                    Path.GetFileName(item.Path))).ToArray();
+            return Synchronization.CameraTimecodes(times);
+        }
+        foreach (var item in items)
+            if (!item.HasAudio) throw new InvalidOperationException(Local("缺少音频", "Missing audio") +
+                " · " + Path.GetFileName(item.Path));
+        try { return await Task.Run(() => Synchronization.CameraAudio(items, cancel), cancel); }
+        catch (InvalidDataException ex)
+        {
+            throw new InvalidOperationException(Local("未找到可靠的音频匹配", "No reliable audio match") + " · " + ex.Message);
+        }
     }
 
     private static Rational SequenceTime(Sequence sequence, long frame) =>
@@ -88,7 +114,7 @@ internal sealed partial class Workspace
         bool fromSelection = shortcut && timeline.IsKeyboardFocusWithin && timeline.Selection().Contains(state.Clip);
         if (!fromSelection && !camerasVisible) return;
         if (!shortcut && state.Node != displayedCamera?.Node) return;
-        Change(() => document.SwitchAngle(seq.Id, time, index, !noCut && (fromSelection || cutAngle.IsChecked == true)));
+        Change(() => document.SwitchAngle(seq.Id, time, index, !noCut && (shortcut || cutAngle.IsChecked == true)));
         if (resume) sequenceViewer.ResumeAt(frame, sample, range);
     }
 

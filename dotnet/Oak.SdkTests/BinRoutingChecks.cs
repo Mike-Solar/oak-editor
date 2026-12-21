@@ -4,6 +4,7 @@ internal static class BinRoutingChecks
 {
     internal static void Run(string mono, string stereo, string output)
     {
+        CheckLight(Path.GetDirectoryName(mono)!);
         using var session = EditorSession.Create();
         ulong a = session.Import(mono), b = session.Import(stereo);
         try { session.EditBin([ulong.MaxValue], null, false); throw new Exception("Unknown entry"); }
@@ -68,6 +69,34 @@ internal static class BinRoutingChecks
         session.DeleteClips(videoSeq, [linked[0].Id]);
         if (session.SequenceLength(videoSeq).Numerator != 0) throw new Exception("Last linked pair");
         EditHistory.Undo();
+        var plan = session.BinRemoval([picture]);
+        if (plan.ClipCount != 2 || plan.SequenceNames.Single() != "Video") throw new Exception("Linked deletion plan");
+        var video = session.Tracks(videoSeq).First(t => t.Media == TrackMedia.Video);
+        session.SetTrack(video.Id, TrackSwitch.Locked, true);
+        if (!session.BinRemoval([picture]).Locked) throw new Exception("Locked clip");
+        try { session.RemoveFromBin([picture], plan); throw new Exception("Removed locked clip"); }
+        catch (InvalidOperationException) { }
+        session.SetTrack(video.Id, TrackSwitch.Locked, false);
+        var second = session.CreateSequence("Other", 128, 72, new(30, 1));
+        var spare = session.PlaceVideo(picture, 0, 0, 30);
+        var light = session.InsertEffect(session.Graph(second, spare), "org.olivevideoeditor.Olive.basiclight");
+        var controls = session.Parameters(session.Graph(second, spare), light).Where(p => p.Kind == ParameterKind.Float).ToArray();
+        if (controls.Length != 7 || controls.Any(p => p.Minimum![0] >= 0 || p.Maximum![0] <= 0)) throw new Exception("Basic light controls");
+        session.SetParameter(session.Graph(second, spare), light, "contrast_in", -1, "-20");
+        var grade = session.InsertEffect(session.Graph(second, spare), "org.olivevideoeditor.Olive.grade");
+        session.SetParameter(session.Graph(second, spare), grade, "whitepoint_in", -1, "12");
+        try { session.SetParameter(session.Graph(second, spare), grade, "blackpoint_in", -1, "258373"); throw new Exception("Point range"); }
+        catch (ArgumentOutOfRangeException) { }
+        try { session.RemoveFromBin([picture], plan); throw new Exception("Stale confirmation"); }
+        catch (InvalidOperationException) { }
+        plan = session.BinRemoval([picture]);
+        if (plan.ClipCount != 3 || plan.SequenceNames.Length != 2) throw new Exception("Missing clip references");
+        session.RemoveFromBin([picture], plan);
+        if (session.MediaItems().Any(m => m.Id == picture) || session.SequenceLength(videoSeq).Numerator != 0 ||
+            session.SequenceLength(second).Numerator != 0 || !File.Exists(Path.Combine(Path.GetDirectoryName(mono)!, "av-bin.mkv")))
+            throw new Exception("Incomplete removal");
+        EditHistory.Undo();
+        if (session.BinRemoval([picture]).ClipCount != 3) throw new Exception("Removal undo");
         var target = session.CreateSequence("Nested", 128, 72, new(30, 1));
         var lane = session.Tracks(target).First(t => t.Media == TrackMedia.Video);
         session.PlaceSequence(target, videoSeq, lane.Id, 3, 30);
@@ -81,6 +110,57 @@ internal static class BinRoutingChecks
         var src = reopened.MediaItems().Single(f => f.Path == Path.GetFullPath(mono));
         if (reopened.AudioRouting(src.Id).Gains[1] != -.5 ||
             reopened.BinEntries().Single(e=>e.Id==src.Id).Parent == null) throw new Exception("Bin/routing round-trip");
+        using var batch = EditorSession.Create();
+        using var doc = new Oak.Application.ProjectDocument(batch, Path.GetDirectoryName(mono)!);
+        var bin = batch.AddFolder("Imports", null);
+        var scene = batch.CreateSequence("Drop", 128, 72, new(30, 1));
+        var laneId = batch.Tracks(scene).First(t => t.Media == TrackMedia.Audio).Id;
+        int saves = 0;
+        doc.Edited += () => saves++;
+        var items = doc.ImportFiles([mono, stereo], bin, doc.Sequences.Single(s => s.Id == scene), laneId, 15);
+        if (items.Length != 2 || saves != 1 || batch.BinEntries().Count(e => e.Parent == bin) != 2 ||
+            Oak.Application.FrameTime.Count(doc.Length(scene), new Rational(30, 1)) != 75)
+            throw new Exception("Batch drop did not import and place both clips");
+        doc.Undo();
+        if (doc.Sources.Count != 0 || doc.Length(scene).Numerator != 0) throw new Exception("Batch undo");
+        batch.SetTrack(laneId, TrackSwitch.Locked, true);
+        try { doc.ImportFiles([mono, stereo], bin, doc.Sequences.Single(s => s.Id == scene), laneId, 0); throw new Exception("Locked drop"); }
+        catch (InvalidOperationException) { }
+        if (doc.Sources.Count != 0) throw new Exception("Partial batch left in bin");
+        var shots = doc.ImportFiles([Path.Combine(Path.GetDirectoryName(mono)!, "sync0.mov"),
+            Path.Combine(Path.GetDirectoryName(mono)!, "sync1.mov")], null);
+        var audio = Synchronization.CameraAudio(shots, default);
+        var timecodes = Synchronization.CameraTimecodes(shots.Select(f => doc.SourceTimecode(f.Id) ??
+            throw new Exception("No timecode")).ToArray());
+        if (audio[0] != 0 || Math.Abs(audio[1] - .5) > .015 || timecodes[0] != 0 || Math.Abs(timecodes[1] - .5) > .001)
+            throw new Exception($"Unexpected offsets {audio[0]}, {audio[1]}, {timecodes[0]}, {timecodes[1]}");
+        var host = doc.CreateMulticam(null, shots.Select(f => f.Id).ToArray(), "Sync", audio);
+        var camera = doc.CameraAt(host, new(1,1)) ?? throw new Exception("No camera");
+        var angleTracks = doc.Tracks(camera.SourceSequence).Where(t => t.Media == TrackMedia.Video).ToArray();
+        if (!angleTracks.Any(t => t.Blocks.Any(b => Math.Abs((double)b.Start.Numerator / b.Start.Denominator - .5) < .001)))
+            throw new Exception("Missing camera offset");
+        doc.SwitchAngle(host, new(1,1), 1, true);
+        if (doc.Tracks(host).SelectMany(t => t.Blocks).Count(b => b.IsClip) != 4) throw new Exception("Missing audio cut");
+        Console.WriteLine("CAMERA_SYNC_OK");
         Console.WriteLine("BIN_ROUTING_OK");
+    }
+
+    private static void CheckLight(string folder)
+    {
+        using var session = EditorSession.Create();
+        var source = session.Import(Path.Combine(folder, "sync0.mov"));
+        var seq = session.CreateSequence("Light", 96, 64, new(30,1));
+        var clip = session.PlaceVideo(source, 0, 0, 3);
+        void Export(EditorSession owner, ulong id, string name) =>
+            owner.ExportAsync(id, Path.Combine(folder, name + ".mp4"), ExportPreset.H264, false).GetAwaiter().GetResult();
+        Export(session, seq, "before-light");
+        var light = session.InsertEffect(session.Graph(seq, clip), "org.olivevideoeditor.Olive.basiclight");
+        session.SetParameter(session.Graph(seq, clip), light, "exposure_in", -1, "-2");
+        var ove = session.CaptureOve();
+        EditHistory.Clear();
+        using var reopened = EditorSession.RestoreOve(ove);
+        var saved = reopened.VideoSequences().Single(s => s.Name == "Light");
+        Export(reopened, saved.Id, "after-light");
+        EditHistory.Clear();
     }
 }

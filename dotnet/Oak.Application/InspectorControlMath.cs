@@ -130,15 +130,34 @@ public static class InspectorColorMath
 
 public static class InspectorNumericMath
 {
-    private const double MaximumSliderSpan = 1000000;
+    public static string[] ComponentLabels(string fieldId, int count, bool chinese)
+    {
+        if (count == 4 && (fieldId.StartsWith("ocio_grading_primary_", StringComparison.Ordinal) ||
+            fieldId.StartsWith("OCIO_NAMESPACE_grading_primary_", StringComparison.Ordinal)))
+            return chinese ? ["总控", "红", "绿", "蓝"] : ["Master", "Red", "Green", "Blue"];
+        if (count == 3 && fieldId is "wb_gain_in" or "luma_coefficients_in")
+            return chinese ? ["红", "绿", "蓝"] : ["Red", "Green", "Blue"];
+        if (count == 2 && fieldId is "size_in" or "resolution_in")
+            return chinese ? ["宽度", "高度"] : ["Width", "Height"];
+        if (count == 2 || fieldId == "points_in") return new[] { "X", "Y", "Z", "W" }[..count];
+        return Enumerable.Range(1, count).Select(i => i.ToString(CultureInfo.InvariantCulture)).ToArray();
+    }
 
     public static NumericSliderRange? SliderRange(string fieldId, double value, double? minimum,
-        double? maximum, bool integer)
+        double? maximum, bool integer, string type = "")
     {
         if (fieldId == "radius_in" || fieldId.EndsWith("_radius_in", StringComparison.Ordinal)) return null;
-        var range = Range(value, minimum, maximum, integer);
-        double span = range.Maximum - range.Minimum;
-        return double.IsFinite(span) && span <= MaximumSliderSpan ? range : null;
+        if (Quercus.ParameterLimits.For(type, fieldId) is { } policy)
+        {
+            minimum = Math.Max(minimum ?? policy.Minimum, policy.Low);
+            maximum = Math.Min(maximum ?? policy.Maximum, policy.High);
+        }
+        // Missing or sentinel bounds are not a display range. Retain the
+        // numeric editor instead of inventing a huge interval or clipping it.
+        if (minimum is not double low || maximum is not double high || !double.IsFinite(low) ||
+            !double.IsFinite(high) || low >= high || high - low > 16384 ||
+            value < low || value > high || !double.IsFinite(value)) return null;
+        return Range(value, low, high, integer);
     }
 
     public static NumericSliderRange Range(double value, double? minimum, double? maximum, bool integer)

@@ -20,6 +20,9 @@ public sealed unsafe partial class EditorSession
         FinishEditGroup(true);
     }
 
+    public void MoveImported(ulong id, ulong parent) =>
+        RunEdit(EditOperation.MoveEntry, new() { a = id, b = parent }, "");
+
     public ulong AddFolder(string name, ulong? parent)
     {
         if (parent == null) return CreateFolder(name);

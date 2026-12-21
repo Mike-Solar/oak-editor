@@ -11,6 +11,43 @@ public static unsafe class Synchronization
 {
     private static double Seconds(Rational value) => (double)value.Numerator / value.Denominator;
 
+    public static double[] CameraTimecodes(Rational[] codes)
+    {
+        if (codes.Length < 2 || codes.Any(c => c.Denominator <= 0))
+            throw new ArgumentException("Invalid timecodes");
+        var times = codes.Select(Seconds).ToArray();
+        double earliest = times.Min();
+        return times.Select(t => t - earliest).ToArray();
+    }
+
+    public static double[] CameraAudio(Footage[] items, CancellationToken cancel)
+    {
+        if (items.Length < 2) throw new ArgumentException("Select at least two angles");
+        // Match can place a candidate before the reference. Reserve the full
+        // search window, then normalize every angle to the earliest recording.
+        var positions = new double[items.Length];
+        positions[0] = 601;
+        double[] reference = [];
+        for (int i = 0; i < items.Length; i++)
+        {
+            var item = items[i];
+            cancel.ThrowIfCancellationRequested();
+            try
+            {
+                var source = new AudioSource(item.Path, 0, Seconds(item.Length), 1, false);
+                var envelope = Envelope(source, Waveform.Extract(item.Path, cancel: cancel), cancel);
+                if (i == 0) reference = envelope;
+                else positions[i] = Seconds(Match(reference, envelope, new(601, 1), item.Id, false).Start);
+            }
+            catch (Exception error) when (error is InvalidDataException or IOException or InvalidOperationException)
+            {
+                throw new InvalidDataException(Path.GetFileName(item.Path), error);
+            }
+        }
+        double earliest = positions.Min();
+        return positions.Select(t => t - earliest).ToArray();
+    }
+
     public static SyncPosition[] SourceTimes(IReadOnlyList<SyncWindow> clips)
     {
         var available = clips.Where(c => c.Timecode != null).ToArray();

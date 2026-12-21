@@ -6,6 +6,13 @@ public sealed record Multicam(ulong Clip, ulong Node, ulong SourceSequence, int 
 
 public sealed unsafe partial class EditorSession
 {
+    public Rational? SourceTimecode(ulong id)
+    {
+        CheckAccess();
+        Rational value;
+        return Native.footage_source_start_time(project, id, &value) != 0 ? value : null;
+    }
+
     public Multicam? CameraAt(ulong sequence, Rational time)
     {
         CheckAccess();
@@ -32,7 +39,7 @@ public sealed unsafe partial class EditorSession
         return new(clip, state.multicam, state.sequence, state.current_source, rows, columns, angles);
     }
 
-    public ulong CreateMulticam(Sequence? format, ReadOnlySpan<ulong> footage, string name)
+    public ulong CreateMulticam(Sequence? format, ReadOnlySpan<ulong> footage, string name, double[]? offsets = null)
     {
         CheckAccess();
         if (footage.Length < 2) throw new ArgumentException("Select at least two angles");
@@ -43,7 +50,7 @@ public sealed unsafe partial class EditorSession
         if (format is { } sequence && SequenceLength(sequence.Id).Numerator == 0 &&
             !Tracks(sequence.Id).Any(t => t.Blocks.Count != 0))
         {
-            CreateMulticam(sequence.Id, footage, name);
+            CreateMulticam(sequence.Id, footage, name, offsets);
             return sequence.Id;
         }
         var first = footage[0];
@@ -51,7 +58,9 @@ public sealed unsafe partial class EditorSession
         int width = format?.Width ?? source.Width, height = format?.Height ?? source.Height;
         var rate = format?.FrameRate ?? source.Rate;
         ValidateFormat(width, height, rate);
-        double[] offsets = new double[footage.Length];
+        offsets ??= new double[footage.Length];
+        if (offsets.Length != footage.Length || offsets.Any(v => !double.IsFinite(v) || v < 0))
+            throw new ArgumentException("Invalid camera offsets");
         fixed (ulong* ids = footage)
         fixed (double* values = offsets)
         {
@@ -69,7 +78,7 @@ public sealed unsafe partial class EditorSession
         }
     }
 
-    public ulong CreateMulticam(ulong host, ReadOnlySpan<ulong> footage, string name)
+    public ulong CreateMulticam(ulong host, ReadOnlySpan<ulong> footage, string name, double[]? offsets = null)
     {
         CheckAccess();
         if (footage.Length < 2) throw new ArgumentException("Select at least two angles");
@@ -78,7 +87,9 @@ public sealed unsafe partial class EditorSession
         var available = MediaItems().Where(f => f.Width > 0).Select(f => f.Id).ToHashSet();
         foreach (ulong id in footage)
             if (!available.Remove(id)) throw new ArgumentException("Expected distinct video sources");
-        double[] offsets = new double[footage.Length];
+        offsets ??= new double[footage.Length];
+        if (offsets.Length != footage.Length || offsets.Any(v => !double.IsFinite(v) || v < 0))
+            throw new ArgumentException("Invalid camera offsets");
         ulong clip;
         fixed (ulong* ids = footage)
         fixed (double* values = offsets)

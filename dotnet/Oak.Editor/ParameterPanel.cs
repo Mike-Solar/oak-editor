@@ -87,7 +87,7 @@ internal sealed partial class Workspace
                 double value = Number(field.Value, 0);
                 double? minimum = field.Minimum is { Count: > 0 } min ? min[0] : null;
                 double? maximum = field.Maximum is { Count: > 0 } max ? max[0] : null;
-                var range = InspectorNumericMath.SliderRange(field.Id, value, minimum, maximum, integer);
+                var range = InspectorNumericMath.SliderRange(field.Id, value, minimum, maximum, integer, node.Type);
                 box = new TextBox
                 {
                     Text = PassiveNumber(field.Value), Width = 88, MinHeight = 32,
@@ -122,8 +122,7 @@ internal sealed partial class Workspace
             }
             else if (components != null)
             {
-                bool size = componentCount == 2 && field.Id.Contains("size", StringComparison.OrdinalIgnoreCase);
-                string[] names = size ? [Labels.Width, Labels.Height] : ["X", "Y", "Z", "W"];
+                string[] names = InspectorNumericMath.ComponentLabels(field.Id, componentCount, Labels.Chinese);
                 var vectorEditor = new WrapPanel
                 {
                     Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Left
@@ -256,7 +255,13 @@ internal sealed partial class Workspace
                 {
                     Try(() => EditParameter(() =>
                     {
-                        document.SetParameter(view, node.Id, field, text);
+                        try { document.SetParameter(view, node.Id, field, text); }
+                        catch (ArgumentOutOfRangeException) when (field.Minimum is { Count: 1 } lo && field.Maximum is { Count: 1 } hi)
+                        {
+                            SetText(committed);
+                            throw new InvalidOperationException(Local($"{label} 的允许范围为 {lo[0]} 至 {hi[0]}。",
+                                $"{label} must be between {lo[0]} and {hi[0]}."));
+                        }
                         committed = text;
                     }));
                 }

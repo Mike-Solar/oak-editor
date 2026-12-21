@@ -184,7 +184,9 @@ public sealed partial class ProjectDocument : IDisposable
             throw new InvalidOperationException("Destination track locked");
     }
 
-    public ulong CreateMulticam(Sequence? sequence, ulong[] sources, string name)
+    public Rational? SourceTimecode(ulong id) => session.SourceTimecode(id);
+
+    public ulong CreateMulticam(Sequence? sequence, ulong[] sources, string name, double[]? offsets = null)
     {
         bool reuse = sequence is { } current && Length(current.Id).Numerator == 0 &&
             !Tracks(current.Id).Any(t => t.Blocks.Count != 0);
@@ -192,7 +194,7 @@ public sealed partial class ProjectDocument : IDisposable
             CheckDestinations(sequence!.Value.Id, true,
                 sources.Length > 0 && Sources.Any(f => f.Id == sources[0] && f.HasAudio));
         ulong host = 0;
-        Change(() => host = session.CreateMulticam(sequence, sources, name));
+        Change(() => host = session.CreateMulticam(sequence, sources, name, offsets));
         return host;
     }
 

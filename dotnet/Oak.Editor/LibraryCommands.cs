@@ -6,6 +6,10 @@ internal sealed partial class Workspace
 {
     private LibraryTarget? targetLibrary;
     private sealed class LibraryBusy(string message) : IOException(message);
+    private sealed class LibraryExitException(int exitCode) : Exception
+    {
+        public int ExitCode { get; } = exitCode;
+    }
     private Avalonia.Controls.ContentControl contention = new();
 
     // The engine caches live SQLite connections by URI. A short-lived helper
@@ -79,6 +83,7 @@ internal sealed partial class Workspace
             Console.Write(id);
             return 0;
         }
+        catch (LibraryExitException exit) { return exit.ExitCode; }
         catch (Exception error) { Console.Error.WriteLine(error.Message); return 1; }
     }
 
@@ -88,7 +93,18 @@ internal sealed partial class Workspace
         var confirmed = new LibraryRevision(uuid, input.ReadInt64(), input.ReadInt64());
         if (remote) BackupRemote(path, confirmed, input.ReadString());
         verify();
-        return EditorSession.DeleteLibraryVersion(path, confirmed, expected);
+        try
+        {
+            return EditorSession.DeleteLibraryVersion(path, confirmed, expected);
+        }
+        catch (LibraryOperationException error)
+        {
+            var failure = LibraryDeleteFeedback.ClassifyFailure(error.Code,
+                () => EditorSession.ProbeWriterLease(path, confirmed.Uuid));
+            if (failure != LibraryDeleteFailure.Failed)
+                throw new LibraryExitException(LibraryDeleteFeedback.ExitCode(failure));
+            throw;
+        }
     }
 
     private async Task<string> ApplyRow(LibraryTarget target, string action, string value, byte[]? snapshot, string? name, string? expected, LibraryRevision? revision = null, Guid? session = null, LibraryRevision? confirmed = null)
@@ -168,6 +184,8 @@ internal sealed partial class Workspace
             }
             throw new IOException(Local("写入结果未知，请重新打开项目库。", "Write outcome unknown. Reopen the library."), failure);
         }
+        if (action == "delete" && LibraryDeleteFeedback.MessageForExitCode(process.ExitCode, Local) is { } deleteFeedback)
+            throw new IOException(deleteFeedback);
         if (target.Remote && process.ExitCode != 0)
             throw new IOException(Local("PostgreSQL 操作失败，请检查连接、权限或项目版本。", "PostgreSQL operation failed. Check the connection, permissions and project version."));
         if (reading && process.ExitCode == 0 && id == "0") return id;
@@ -194,24 +212,26 @@ internal sealed partial class Workspace
         return new StackPanel { Spacing = 6, Children = { contention, columnLabels } };
     }
 
-    private async Task NewProject(string? name = null, string? libraryPath = null)
+    private async Task NewProject()
     {
-        if (picking || document != null || libraryPath != null && targetLibrary?.Path != libraryPath) return;
+        if (picking || document != null || windowClosed) return;
         if (targetLibrary == null) await RestoreNewProjectLibrary();
         if (targetLibrary is not { } target) return;
+        var setup = await ShowNewProjectDialog(target);
+        if (setup == null || windowClosed || targetLibrary != target || document != null) return;
         string path = target.Path;
-        string title = name ?? Labels.NewProject;
+        string title = setup.Name;
         string? id = await WriteLibrary(path, "new", title);
         if (id == null || document != null || targetLibrary is not { } selected || selected.Path != path) return;
         target = selected;
         if (target.Remote)
-        {
             await OpenRemote(target, new(id, title), true);
-            return;
+        else if (library is { } snapshot)
+        {
+            int index = snapshot.Projects.ToList().FindIndex(project => project.Uuid == id);
+            if (index >= 0) await OpenLive(snapshot, target, index);
         }
-        if (library is not { } snapshot) return;
-        int index = snapshot.Projects.ToList().FindIndex(project => project.Uuid == id);
-        if (index >= 0) await OpenLive(snapshot, target, index);
+        await ApplyNewProjectSetup(id, setup);
     }
 
     private async Task ImportLibrary(string path)

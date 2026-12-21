@@ -24,7 +24,8 @@ public sealed unsafe partial class EditorSession
         fixed (byte* root = uri, id = key)
         {
             long seq = Native.storage_library_revision(root, (nuint)uri.Length, id, (nuint)key.Length, &row);
-            if (seq < 0 || row <= 0) throw new IOException($"Cannot read library revision ({seq})");
+            if (seq < 0 || row <= 0) throw new LibraryOperationException(seq < 0 ? (int)seq : LibraryDeleteFeedback.StateCode,
+                $"Cannot read library revision ({seq})");
             return new(uuid, row, seq);
         }
     }

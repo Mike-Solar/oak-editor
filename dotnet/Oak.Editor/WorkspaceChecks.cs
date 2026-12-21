@@ -1639,9 +1639,15 @@ internal sealed partial class Workspace
         var fresh = Path.Combine(Path.GetDirectoryName(path)!, "startup.db");
         EditorSession.CreateEmptyLibrary(fresh);
         RememberLibrary(fresh);
-        await manager.StartProject(["--new-project"]);
+        var creating = manager.StartProject(["--new-project"]);
+        for (int i = 0; i < 250 && manager.OwnedWindows.Count == 0 && !creating.IsCompleted; i++) await Task.Delay(20);
+        var wizard = manager.OwnedWindows.Single();
+        wizard.UpdateLayout();
+        wizard.GetVisualDescendants().OfType<Button>().Single(b => b.IsDefault)
+            .RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        await creating;
         if (manager.targetLibrary?.Path != fresh) throw new Exception("Wrong startup library");
-        if (manager.document == null || !manager.HasWriterLease || EditHistory.CanUndo || manager.RevertPath != null)
+        if (manager.document == null || !manager.HasWriterLease || manager.document.Sequences.Count != 1 || manager.RevertPath != null)
             throw new Exception("History leaked or new project is not live");
         SendKey(manager, Key.F12, KeyModifiers.None);
         if (manager.switching || manager.OwnedWindows.Count != 0) throw new Exception("Reverted unsaved document");
@@ -3177,6 +3183,16 @@ internal sealed partial class Workspace
         Change(document.Undo);
         Change(document.Undo);
         SelectAllMedia(true);
+        async Task AcceptCameraWizard()
+        {
+            var wizard = OwnedWindows.Single(w => w.Title == Labels.CreateCameras);
+            for (int i = 0; i < 80 && !wizard.GetVisualDescendants().OfType<Button>().Any(b => b.IsDefault && b.IsEnabled); i++)
+                await Task.Delay(15);
+            wizard.GetVisualDescendants().OfType<Button>().Single(b => b.IsDefault && b.IsEnabled)
+                .RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+            await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+            await cameraWork;
+        }
         var destination = document.Tracks(ActiveSequence.Id).First(t => t.Media == TrackMedia.Video && t.Index == 1);
         PlaceSelection(SelectedSources(), destination.Id, 3);
         var placed = document.Tracks(ActiveSequence.Id).Single(t => t.Id == destination.Id).Blocks;
@@ -3186,7 +3202,7 @@ internal sealed partial class Workspace
         if (document.Length(ActiveSequence.Id).Numerator != 0) throw new Exception("Group undo");
         mediaButtons[sources[1].Id].ContextMenu!.Items.OfType<MenuItem>().Single(m => Equals(m.Header, Labels.CreateCameras))
             .RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(MenuItem.ClickEvent));
-        await cameraWork;
+        await AcceptCameraWizard();
         if (displayedCamera?.Current != 0 || angleButtons.Children.Count != 2)
             throw new Exception($"Grid creation failed {status.Text}");
         var cameraHost = ActiveSequence;
@@ -3196,7 +3212,7 @@ internal sealed partial class Workspace
         SelectAllMedia(true);
         long nonemptyHistory = EditHistory.Position;
         CreateCameras();
-        await cameraWork;
+        await AcceptCameraWizard();
         if (document.Sequences.Count != originalSequences + 2 || selected == null || selected.Value.Id == cameraHost.Id ||
             EditHistory.Position != nonemptyHistory + 1)
             throw new Exception("Nonempty sequence did not get one grouped camera destination");
@@ -3213,7 +3229,7 @@ internal sealed partial class Workspace
         SelectAllMedia(true);
         long absentHistory = EditHistory.Position;
         CreateCameras();
-        await cameraWork;
+        await AcceptCameraWizard();
         if (document.Sequences.Count != originalSequences + 2 || selected == null ||
             EditHistory.Position != absentHistory + 1)
             throw new Exception("Missing sequence did not get one grouped camera destination");
@@ -3285,6 +3301,12 @@ internal sealed partial class Workspace
         if (displayedCamera?.Current != 1 || timeline.BlockCount != 1)
             throw new Exception($"Camera shortcut failed {status.Text}");
         sequenceViewer.Seek(1);
+        await cameraWork;
+        cutAngle.IsChecked = false;
+        SendKey(cutAngle, Key.D1, KeyModifiers.None);
+        await cameraWork;
+        if (timeline.BlockCount != 2) throw new Exception("Number shortcut did not cut");
+        SendKey(cutAngle, Key.Z);
         await cameraWork;
         cutAngle.IsChecked = true;
         SendKey(cutAngle, Key.D1, KeyModifiers.Control);
@@ -4385,6 +4407,7 @@ internal sealed partial class Workspace
             throw new Exception("Duplicate remote lease");
         }
         catch (LibraryBusy) { }
+        await VerifyLockedDelete(target, revision, title);
         Create();
         if (!await SaveLive() || document.Dirty || liveRevision.Sequence <= revision.Sequence)
             throw new Exception("Remote commit failed " + status.Text);
@@ -4436,6 +4459,19 @@ internal sealed partial class Workspace
         Console.WriteLine("POSTGRES_LIBRARY_OK");
     }
 
+    private async Task VerifyLockedDelete(LibraryTarget target, LibraryRevision revision, string name)
+    {
+        try
+        {
+            string? backup = target.Remote ? Path.Combine(WorkspaceState, Guid.NewGuid().ToString("N") + ".ove") : null;
+            await ApplyRow(target, "delete", revision.Uuid, null, backup, name, confirmed: revision);
+            throw new Exception("Deleted a project held by a writer");
+        }
+        catch (IOException error) when (error.Message == LibraryDeleteFeedback.MessageForExitCode(
+            LibraryDeleteFeedback.LockedExitCode, Local)) { }
+        Console.WriteLine("LOCKED_DELETE_OK");
+    }
+
     internal async Task VerifyLiveLibrary(bool testClose)
     {
         Console.WriteLine($"UI_LANG={System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName}");
@@ -4452,12 +4488,33 @@ internal sealed partial class Workspace
             create.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
             var prompt = OwnedWindows.Single();
             prompt.UpdateLayout();
-            prompt.GetVisualDescendants().OfType<TextBox>().Single().Text = "Library header live";
+            // The redesigned dialog is labeled and exposes named project and
+            // sequence fields plus resolution and frame rate presets.
+            if (prompt.Title != Labels.NewProject) throw new Exception("Unlabeled new project dialog");
+            _ = prompt.GetVisualDescendants().OfType<TextBox>().Single(t => t.Name == "project-name");
+            if (prompt.GetVisualDescendants().OfType<TextBox>().Single(t => t.Name == "sequence-name").Text?.Length == 0 ||
+                prompt.GetVisualDescendants().OfType<ComboBox>().Count() != 2)
+                throw new Exception("Missing new project sequence fields");
+            // Cancelling the dialog must not create a library row.
+            prompt.GetVisualDescendants().OfType<Button>().Single(b => b.IsCancel)
+                .RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+            for (int i = 0; i < 100 && OwnedWindows.Count != 0; i++) await Task.Delay(20);
+            if (OwnedWindows.Count != 0 || document != null || library == null || library.Projects.Count != 1)
+                throw new Exception("Cancelled new project created a row");
+            create.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+            prompt = OwnedWindows.Single();
+            prompt.UpdateLayout();
+            prompt.GetVisualDescendants().OfType<TextBox>().Single(t => t.Name == "project-name").Text = "Library header live";
             prompt.GetVisualDescendants().OfType<Button>().Single(b => b.IsDefault)
                 .RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
             await (opening ?? throw new Exception("Library header create did not start"));
             if (document == null || Title != "Library header live — Oak" || liveRevision.Uuid == original.Uuid)
                 throw new Exception("Library header did not create and open a new row " + status.Text);
+            var seeded = document.Sequences.Single();
+            if (
+                seeded.Name != Labels.SequenceName || seeded.Width != 1920 || seeded.Height != 1080 ||
+                seeded.FrameRate.Numerator != 30 || seeded.FrameRate.Denominator != 1 || seeded.Interlaced)
+                throw new Exception("New project did not seed the dialog sequence " + status.Text);
         }
         else
         {
@@ -4522,6 +4579,7 @@ internal sealed partial class Workspace
             throw new Exception("Acquired two concurrent writer leases");
         }
         catch (LibraryBusy) { }
+        await VerifyLockedDelete(targetLibrary!, liveRevision, document.ProjectName);
         Create();
         if (testClose)
         {
@@ -4538,7 +4596,7 @@ internal sealed partial class Workspace
             int index = saved.Projects.ToList().FindIndex(project => project.Uuid == opened.Uuid);
             if (index < 0) throw new Exception("Header project missing after close");
             using var session = EditorSession.RestoreOve(saved.ReadProject(index));
-            if (session.VideoSequences().Count != 2) throw new Exception("Last edit on close missing");
+            if (session.VideoSequences().Count != 3) throw new Exception("Last edit on close missing");
             using var pin = new LibraryTarget(path);
             await LeaseRequest(pin, saved.Revision(index), competitor, "acquire");
             await LeaseRequest(pin, saved.Revision(index), competitor, "release");

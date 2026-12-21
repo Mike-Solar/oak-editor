@@ -131,7 +131,37 @@ public class InspectorControlMathTests
         Assert.Equal(.875 / 175, bounded.Value.Step, 12);
 
         Assert.NotNull(InspectorNumericMath.SliderRange("radius_in_x", 10, 0, 100, false));
-        Assert.NotNull(InspectorNumericMath.SliderRange("width_in", 0, 0, 1000000, false));
-        Assert.NotNull(InspectorNumericMath.SliderRange("width_in", 2, null, null, false));
+        Assert.Null(InspectorNumericMath.SliderRange("width_in", 0, 0, 1000000, false));
+        Assert.Null(InspectorNumericMath.SliderRange("width_in", 2, null, null, false));
+    }
+
+    [Theory]
+    [InlineData("ocio_grading_primary_exposure")]
+    [InlineData("ocio_grading_primary_offset")]
+    [InlineData("ocio_grading_primary_contrast")]
+    [InlineData("OCIO_NAMESPACE_grading_primary_brightness")]
+    [InlineData("OCIO_NAMESPACE_grading_primary_contrast")]
+    [InlineData("OCIO_NAMESPACE_grading_primary_gamma")]
+    public void OcioComponentsFollowEngineMasterFirstOrder(string id)
+    {
+        Assert.Equal(new[] { "总控", "红", "绿", "蓝" }, InspectorNumericMath.ComponentLabels(id, 4, true));
+        Assert.Equal(new[] { "Master", "Red", "Green", "Blue" }, InspectorNumericMath.ComponentLabels(id, 4, false));
+    }
+
+    [Fact]
+    public void GradingRangesRespectHdrAndPluginOwnership()
+    {
+        const string prefix = "org.olivevideoeditor.Olive.";
+        var black = InspectorNumericMath.SliderRange("blackpoint_in", 0, null, null, false, prefix + "grade");
+        Assert.Equal(-.25, black!.Value.Minimum);
+        Assert.Equal(1, black.Value.Maximum);
+        Assert.Null(InspectorNumericMath.SliderRange("whitepoint_in", 12, null, null, false, prefix + "grade"));
+        Assert.Null(Quercus.ParameterLimits.For("example.plugin", "contrast_in"));
+        Assert.Null(Quercus.ParameterLimits.For(prefix + "basiclight", "contrast_in"));
+        Assert.True(Quercus.ParameterLimits.For(prefix + "grade", "whitepoint_in")!.Value.Maximum >= 12);
+        Assert.True(Quercus.ParameterLimits.For(prefix + "OCIO_NAMESPACEgradingtransformlog", "OCIO_NAMESPACE_grading_primary_pivot")!.Value.Minimum < -.2);
+        Assert.Equal(new[] { "X", "Y" }, InspectorNumericMath.ComponentLabels("pos_in", 2, true));
+        Assert.Equal(new[] { "Width", "Height" }, InspectorNumericMath.ComponentLabels("size_in", 2, false));
+        Assert.Equal(new[] { "Red", "Green", "Blue" }, InspectorNumericMath.ComponentLabels("wb_gain_in", 3, false));
     }
 }

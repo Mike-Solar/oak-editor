@@ -14,7 +14,52 @@ public sealed partial class ProjectDocument
         Change(() => session.EditSource(seq.Id, item.Id, video, audio, start, length, offset, insert));
     }
 
+    // One import gesture is one undo entry and one autosave snapshot. Never
+    // publish a partially imported batch if probing or track placement fails.
+    public Footage[] ImportFiles(string[] paths, ulong? folder, Sequence? sequence = null,
+        ulong? destination = null, long start = 0)
+    {
+        var files = paths.Select(Path.GetFullPath).Distinct().ToArray();
+        if (files.Length == 0) return [];
+        foreach (var path in files)
+            if (!File.Exists(path)) throw new FileNotFoundException(Path.GetFileName(path));
+        Footage[] imported = [];
+        Change(() =>
+        {
+            session.BeginEditGroup("Import media");
+            try
+            {
+                var ids = files.Select(session.Import).ToArray();
+                if (folder is ulong parent)
+                    foreach (var id in ids) session.MoveImported(id, parent);
+                var sources = Sources.ToDictionary(s => s.Id);
+                imported = ids.Select(id => sources[id]).ToArray();
+                if (destination is ulong track)
+                {
+                    var seq = sequence ?? throw new InvalidOperationException("Select a sequence");
+                    PlaceMediaCore(seq, track, start, imported.Select(item =>
+                    {
+                        var duration = item.Width > 0 ? FrameTime.SourceLength(item.Length, item.Rate) : item.Length;
+                        return (item, 0L, FrameTime.Count(duration, seq.FrameRate));
+                    }).ToArray());
+                }
+            }
+            catch { session.FinishEditGroup(false); throw; }
+            session.FinishEditGroup(true);
+        });
+        return imported;
+    }
+
     public void PlaceMedia(Sequence seq, ulong destination, long start,
+        IReadOnlyList<(Footage Item, long Offset, long Length)> items) => Change(() =>
+    {
+        session.BeginEditGroup("Place media");
+        try { PlaceMediaCore(seq, destination, start, items); }
+        catch { session.FinishEditGroup(false); throw; }
+        session.FinishEditGroup(true);
+    });
+
+    private void PlaceMediaCore(Sequence seq, ulong destination, long start,
         IReadOnlyList<(Footage Item, long Offset, long Length)> items)
     {
         if (start < 0 || items.Count == 0) throw new ArgumentOutOfRangeException(nameof(start));
@@ -52,16 +97,7 @@ public sealed partial class ProjectDocument
             start = end;
         }
         session.SelectSequence(seq.Id);
-        Change(() =>
-        {
-            session.BeginEditGroup("Place media");
-            try
-            {
-                session.ClearOverwrites(seq.Id, destinations);
-                foreach (var edit in edits) edit();
-            }
-            catch { session.FinishEditGroup(false); throw; }
-            session.FinishEditGroup(true);
-        });
+        session.ClearOverwrites(seq.Id, destinations);
+        foreach (var edit in edits) edit();
     }
 }

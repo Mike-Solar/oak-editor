@@ -108,8 +108,7 @@ internal sealed partial class Workspace
         };
         var titleText = HubLabel(ManagerText("title", Local("项目管理器", "Project manager")), 21);
         titleText.FontWeight = FontWeight.SemiBold;
-        var create = HubButton(ActionButton(Labels.NewProject, () =>
-            AskValue(Labels.NewProject, "", name => opening = NewProject(name, targetLibrary?.Path)), "Ctrl+N"),
+        var create = HubButton(ActionButton(Labels.NewProject, () => opening = NewProject(), "Ctrl+N"),
             PlusIcon, Labels.NewProject, true);
         create.Tag = "manager-create";
         HubButton(managerImport, "M9,0 H11 V9 L15,5 17,7 10,14 3,7 5,5 9,9 Z M1,13 H3 V17 H17 V13 H19 V19 H1 Z",

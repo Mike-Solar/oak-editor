@@ -25,6 +25,8 @@ public sealed partial class ProjectDocument
     }
 
     public void NewFolder(string name, ulong? parent = null) => Change(() => session.AddFolder(name, parent));
+    public BinRemovalPlan BinRemoval(ulong[] ids) => session.BinRemoval(ids);
+    public void RemoveFromBin(ulong[] ids, BinRemovalPlan plan) => Change(() => session.RemoveFromBin(ids, plan));
     public void EditBin(ulong[] ids, ulong? destination, bool remove = false) => Change(() => session.EditBin(ids, destination, remove));
     public void PlaceSequence(ulong host, ulong source, ulong target, long start)
     {

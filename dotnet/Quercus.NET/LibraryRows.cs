@@ -83,7 +83,7 @@ public sealed unsafe partial class EditorSession
         fixed (byte* root = uri, key = id, data = value.Length == 0 ? new byte[1] : value)
         {
             int result = command(root, (nuint)uri.Length, key, (nuint)id.Length, data, (nuint)value.Length);
-            if (result != 0) throw new IOException($"Library operation failed ({result})");
+            if (result != 0) throw new LibraryOperationException(result, $"Library operation failed ({result})");
         }
         return uuid;
     }

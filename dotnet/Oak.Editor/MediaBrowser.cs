@@ -6,6 +6,7 @@ using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
+using Avalonia.Platform.Storage;
 using Oak.Application;
 using Quercus;
 
@@ -25,7 +26,7 @@ internal sealed partial class Workspace
     private Panel rows = new StackPanel();
     private Button listMode = null!, gridMode = null!;
     private bool gridMedia = App.Defaults.Grid, loadingBins;
-    private ulong? chosenMedia;
+    private ulong? chosenMedia, chosenSequence;
     private ProjectDocument? drawnDocument;
     private ulong? drawnSequence;
     private IReadOnlyList<Sequence> binSequences = [];
@@ -80,7 +81,11 @@ internal sealed partial class Workspace
         } };
         DockPanel.SetDock(top, Dock.Top);
         DockPanel.SetDock(bottom, Dock.Bottom);
-        return new DockPanel { Margin = new Thickness(6), Children = { top, bottom, mediaScroll } };
+        var panel = new DockPanel { Background = Brushes.Transparent, Margin = new Thickness(6), Children = { top, bottom, mediaScroll } };
+        DragDrop.SetAllowDrop(panel, true);
+        DragDrop.AddDragOverHandler(panel, (_, e) => ExternalFiles(e, false));
+        DragDrop.AddDropHandler(panel, (_, e) => ExternalFiles(e, true));
+        return panel;
     }
 
     private void ReloadBrowser(IReadOnlyList<Sequence> sequences, IReadOnlyList<Footage> sources)
@@ -163,13 +168,24 @@ internal sealed partial class Workspace
         DrawFolders(folder, query);
         foreach (var seq in binSequences.Where(s => Match(s.Id, s.Name)))
         {
-            var entry = MediaEntry(seq.Name, "▤", $"{seq.Width} × {seq.Height}", () =>
+            void OpenSequence()
             {
                 EnsureApplied();
                 Fill(seq);
                 DrawBrowser();
                 status.Text = $"{Labels.Editing}   {seq.Name}";
-            }, selected: selection == seq.Id);
+            }
+            var entry = MediaEntry(seq.Name, "▤", $"{seq.Width} × {seq.Height}", () =>
+            {
+                mediaSelection.Clear();
+                chosenSequence = seq.Id;
+                RefreshSelection();
+            });
+            entry.DoubleTapped += (_, e) => { e.Handled = true; Try(OpenSequence); };
+            entry.KeyDown += (_, e) =>
+            {
+                if (e.Key == Key.Enter) { e.Handled = true; Try(OpenSequence); }
+            };
             WireDrag(entry, () => DataTransferItem.Create(SequenceFormat,
                 new SequenceDrag(this, document!, seq.Id)));
             ToolTip.SetTip(entry, $"{seq.Name} · {seq.FrameRate.Numerator}/{seq.FrameRate.Denominator} fps");
@@ -303,6 +319,7 @@ internal sealed partial class Workspace
 
     private void SelectMedia(Footage item, KeyModifiers modifiers)
     {
+        chosenSequence = null;
         var order = binSources.Where(f => mediaButtons.TryGetValue(f.Id, out var b) && b.IsEnabled).Select(f => f.Id).ToList();
         int from = chosenMedia.HasValue ? order.IndexOf(chosenMedia.Value) : -1, to = order.IndexOf(item.Id);
         if (modifiers.HasFlag(KeyModifiers.Shift) && from >= 0 && to >= 0)
@@ -321,6 +338,7 @@ internal sealed partial class Workspace
     private void SelectAllMedia(bool all)
     {
         mediaSelection.Clear();
+        chosenSequence = null;
         if (all) mediaSelection.UnionWith(mediaButtons.Where(pair => pair.Value.IsEnabled).Select(pair => pair.Key));
         RefreshSelection();
     }
@@ -328,6 +346,12 @@ internal sealed partial class Workspace
     private void RefreshSelection()
     {
         mediaCount.Text = mediaSelection.Count > 0 ? $"  {mediaSelection.Count}/{mediaButtons.Count}" : $"  {rows.Children.Count}";
+        foreach (var (id, button) in sequenceButtons)
+        {
+            bool active = id == chosenSequence;
+            button.Background = active ? Panels.Accent : Panels.Surface;
+            button.Foreground = active ? Panels.OnAccent : Panels.Text;
+        }
         foreach (var (id, button) in mediaButtons)
         {
             bool chosen = mediaSelection.Contains(id);
@@ -423,6 +447,31 @@ internal sealed partial class Workspace
         Change(() => document.PlaceGenerator(seq.Id, track, start, end, kind));
     }
 
+    private void ImportFiles(string[] paths, TimelineTrack? target = null, long start = 0)
+    {
+        if (paths.Length == 0) return;
+        Footage[] items = [];
+        Change(() => items = document.ImportFiles(paths, (bins.SelectedItem as Folder)?.Id, selected, target?.Id, start));
+        if (target == null && items.Length == 1) ShowSource(items[0]);
+        status.Text = $"{Labels.Imported}   {items.Length}";
+    }
+
+    private void ExternalFiles(DragEventArgs e, bool drop, TimelineTrack? track = null, long frame = 0, bool onTimeline = false)
+    {
+        if (!e.DataTransfer.Contains(DataFormat.File)) return;
+        bool valid = !picking && document != null && (e.DragEffects & DragDropEffects.Copy) != 0 &&
+            (!onTimeline || selected != null && track is { Locked: false, Media: not TrackMedia.Subtitle });
+        e.Handled = true;
+        e.DragEffects = valid ? DragDropEffects.Copy : DragDropEffects.None;
+        if (drop && valid) Try(() =>
+        {
+            var files = e.DataTransfer.TryGetFiles() ?? throw new IOException(Labels.LocalOnly);
+            var paths = files.Select(file => file is IStorageFile ? file.TryGetLocalPath() ??
+                throw new IOException(Labels.LocalOnly) : throw new IOException(Labels.LocalOnly)).ToArray();
+            ImportFiles(paths, track, frame);
+        });
+    }
+
     private void AcceptMedia()
     {
         DragDrop.SetAllowDrop(timeline.DropSurface, true);
@@ -431,6 +480,11 @@ internal sealed partial class Workspace
             var data = e.DataTransfer.TryGetValue(MediaFormat);
             var point = e.GetPosition(timeline.DropSurface);
             var track = timeline.TrackAt(point);
+            if (e.DataTransfer.Contains(DataFormat.File))
+            {
+                ExternalFiles(e, drop, track, timeline.FrameAt(point.X), true);
+                return;
+            }
             if (e.DataTransfer.TryGetValue(SequenceFormat) is { } sequence)
             {
                 bool allowed = sequence.Owner == this && ReferenceEquals(sequence.Document, document) &&
