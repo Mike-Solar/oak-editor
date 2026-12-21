@@ -54,6 +54,8 @@ public sealed unsafe partial class EditorSession
         {
             Require(b.IsClip && !b.Locked && Native.block_speed(project, b.Id) == 1 &&
                 Native.block_reversed(project, b.Id) == 0);
+            var source = Native.block_footage(project, b.Id);
+            if (Native.node_id_is_valid(source) != 0 && StillSource(source)) return 0;
             var offset = Native.block_media_in(project, b.Id);
             long frame = SourceFrames(offset, rate);
             Require((Int128)frame * rate.Denominator * offset.Denominator ==
@@ -62,13 +64,15 @@ public sealed unsafe partial class EditorSession
         }
         void Check(ClipMove.Span b, long start, long end, long offset)
         {
-            Require(start >= 0 && end > start && offset >= 0 && end <= long.MaxValue / rate.Denominator);
+            Require(start >= 0 && end > start && end <= long.MaxValue / rate.Denominator);
             var source = Native.block_footage(project, b.Id);
             if (Native.node_id_is_valid(source) == 0)
             {
                 Require(tool != PrecisionTool.Slip && Title(Graph(sequence, b.Id)) != null);
                 return;
             }
+            if (StillSource(source)) return;
+            Require(offset >= 0);
             var duration = tracks.Single(t => t.Id == b.Track).Media == TrackMedia.Video
                 ? Native.footage_video_stream_length(project, source, 0) : Native.footage_duration(project, source);
             Require(checked(offset + (end - start)) <= SourceFrames(duration, rate, new Rational(0, 1)));

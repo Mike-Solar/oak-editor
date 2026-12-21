@@ -2,6 +2,7 @@ using Oak.Application;
 using Quercus;
 using System.Runtime.InteropServices;
 
+if (args is ["--still", var imageFile]) { StillChecks.Run(imageFile); return; }
 if (args is ["--check-preview-fd", var vkFile]) { SharedPreviewChecks.Run(vkFile); return; }
 if (args is ["--bench-preview", .. var clipPaths]) { PreviewBenchmark.Run(clipPaths); return; }
 if (args is ["--icc-adobe", var adobe]) { DisplayChecks.Run(adobe); return; }

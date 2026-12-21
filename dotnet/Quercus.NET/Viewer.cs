@@ -22,6 +22,22 @@ public sealed class VulkanImage : IDisposable
 
 public sealed unsafe partial class EditorSession
 {
+    // A standalone image has a nominal decoder cadence but no timed stream.
+    // Five seconds is the default placement, never a limit on either trim edge.
+    // Timed images (APNG, GIF, WebP), videos and embedded cover art retain
+    // their native durations, even when they are shorter than a second.
+    internal static bool IsStill(string path, Rational length, bool audio) =>
+        !audio && length.Numerator == 0 && Path.GetExtension(path).ToLowerInvariant() is
+            ".png" or ".jpg" or ".jpeg" or ".jpe" or ".jfif" or ".bmp" or ".tif" or ".tiff" or
+            ".webp" or ".gif" or ".tga" or ".exr" or ".hdr" or ".dpx" or ".jp2" or ".jxl" or
+            ".avif" or ".heif" or ".heic" or ".ppm" or ".pgm" or ".pbm" or ".psd" or ".svg";
+
+    private bool StillSource(ulong id)
+    {
+        var duration = Native.footage_video_stream_length(project, id, 0);
+        return duration.Numerator == 0 && IsStill(FootagePath(id), duration, Native.footage_audio_stream_count(project, id) > 0);
+    }
+
     public IReadOnlyList<Footage> MediaItems()
     {
         CheckAccess();
@@ -31,9 +47,11 @@ public sealed unsafe partial class EditorSession
             if (Native.footage_filename(project, id, null, 0) <= 0) continue;
             StreamVideoParams video = default;
             bool hasVideo = Native.footage_video_params(project, id, 0, &video) != 0;
-            result.Add(new(id, FootagePath(id), video.width, video.height, video.frame_rate,
-                hasVideo ? Native.footage_video_stream_length(project, id, 0) : Native.footage_duration(project, id),
-                Native.footage_audio_stream_count(project, id) > 0));
+            var path = FootagePath(id);
+            bool audio = Native.footage_audio_stream_count(project, id) > 0;
+            var length = hasVideo ? Native.footage_video_stream_length(project, id, 0) : Native.footage_duration(project, id);
+            if (hasVideo && IsStill(path, length, audio)) length = new(5, 1);
+            result.Add(new(id, path, video.width, video.height, video.frame_rate, length, audio));
         }
         return result;
     }

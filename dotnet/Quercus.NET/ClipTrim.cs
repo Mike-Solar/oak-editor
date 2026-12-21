@@ -112,6 +112,11 @@ public sealed unsafe partial class EditorSession
                 available = Math.Min(available, head ? block.Start : int.MaxValue - block.End);
                 continue;
             }
+            if (tracks.Single(t => t.Id == block.Track).Media == TrackMedia.Video && StillSource(footage))
+            {
+                available = Math.Min(available, head ? block.Start : int.MaxValue - block.End);
+                continue;
+            }
             var offset = Native.block_media_in(project, block.Id);
             if (offset.Numerator < 0 || offset.Denominator <= 0)
                 throw new InvalidOperationException("Invalid source offset");
