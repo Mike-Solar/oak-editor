@@ -11,6 +11,13 @@ public sealed class EditorLogTests : IDisposable
     public void Dispose() => directory.Delete(recursive: true);
     private string FilePath(string name) => Path.Combine(directory.FullName, name);
 
+    // Windows readers must explicitly share the live writer while verifying flushes.
+    private static string ReadActive(string path)
+    {
+        using var reader = new StreamReader(new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite));
+        return reader.ReadToEnd();
+    }
+
     [Theory]
     [InlineData(null, 1)]
     [InlineData("unknown", 1)]
@@ -24,7 +31,7 @@ public sealed class EditorLogTests : IDisposable
         using var log = new EditorLog(directory.FullName, level, () => now);
         for (int i = 0; i <= 4; i++) log.Write(i, $"message-{i}");
 
-        var text = File.ReadAllText(FilePath($"oak-20260101-{Environment.ProcessId}.log"));
+        var text = ReadActive(FilePath($"oak-20260101-{Environment.ProcessId}.log"));
         for (int i = 0; i <= 4; i++)
             Assert.Equal(i >= threshold, text.Contains($"message-{i}", StringComparison.Ordinal));
     }
@@ -49,10 +56,10 @@ public sealed class EditorLogTests : IDisposable
         log.Write(1, "after midnight");
         Assert.False(File.Exists(boundary));
         foreach (var name in unrelated) Assert.True(File.Exists(FilePath(name)));
-        var first = File.ReadAllText(FilePath($"oak-20260101-{Environment.ProcessId}.log"));
+        var first = ReadActive(FilePath($"oak-20260101-{Environment.ProcessId}.log"));
         Assert.Contains("before midnight", first);
         Assert.DoesNotContain("after midnight", first);
-        Assert.Contains("after midnight", File.ReadAllText(FilePath($"oak-20260102-{Environment.ProcessId}.log")));
+        Assert.Contains("after midnight", ReadActive(FilePath($"oak-20260102-{Environment.ProcessId}.log")));
     }
 
     [Fact]

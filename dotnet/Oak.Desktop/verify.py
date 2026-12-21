@@ -55,6 +55,16 @@ with tempfile.TemporaryDirectory() as folder:
                TEMP=str(root), TMP=str(root), TMPDIR=str(root), PYTHONUTF8="1")
     subprocess.run([sys.executable, "-c", fixture, publish / library, root / "项目库.db"],
                    env=env, check=True, timeout=45)
+    # Exercise the normal desktop entry point without opening a user library.
+    quiet = subprocess.run([program, "--opp-read"], env=dict(env, OAK_LOG_LEVEL="Info"),
+                           capture_output=True, timeout=30)
+    if quiet.returncode != 64 or quiet.stdout or quiet.stderr:
+        raise RuntimeError(f"Unexpected desktop console output or exit code: {quiet!r}")
+    logs = (Path(os.environ["LOCALAPPDATA"]) / "Oak" / "Logs" if windows
+            else Path.home() / "Library" / "Logs" / "Oak")
+    if not any("[Error] Expected --opp-read" in path.read_text(encoding="utf-8")
+               for path in logs.glob("oak-*.log")):
+        raise RuntimeError("Missing desktop argument diagnostic in the daily log")
     for case, marker in [("surface", "DESKTOP_SURFACE_OK"), ("welcome", "DESKTOP_SDR_OK"),
                          ("captions", "CAPTIONS_OK"), ("library-live", "LIBRARY_LIVE_OK"),
                          ("library-close", "LIBRARY_CLOSE_OK")]:
