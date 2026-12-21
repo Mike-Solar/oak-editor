@@ -119,11 +119,12 @@ public sealed partial class Assistant : IDisposable
         };
     }
 
-    // Each user message gets a fresh context and its own explicit sharing grants.
+    // Live tool permissions are always determined by the current request.
     public async Task<string> AskAsync(string prompt, bool overview, bool media,
         Func<string, string> read, CancellationToken cancel, Action<string, JsonObject>? propose = null, bool nodes = false, bool extended = false,
         Action<string>? delta = null, IReadOnlyList<AssistantFrame>? frames = null, AutonomousTools? autonomous = null,
-        Func<AssistantPreview, CancellationToken, Task<AssistantFrame>>? preview = null)
+        Func<AssistantPreview, CancellationToken, Task<AssistantFrame>>? preview = null,
+        IReadOnlyList<AssistantTurn>? history = null, Action<string, bool?>? toolStatus = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(prompt);
         if (prompt.Length > 8192) throw new ArgumentException("Prompt too long");
@@ -155,6 +156,7 @@ public sealed partial class Assistant : IDisposable
             }
             messages[0]!["content"] = parts;
         }
+        PrependConversation(messages, history);
         var tools = new JsonArray();
         bool proposed = false;
         var allowed = new HashSet<string>();
@@ -249,18 +251,7 @@ public sealed partial class Assistant : IDisposable
                     "Tool budget exhausted. Summarize completed work and anything unfinished now, without calling tools." });
                 summarize = true;
             }
-            // Drop old bulky read results first. Keep call/result pairs, user
-            // instructions and compact write receipts intact across long edits.
-            var payload = body.ToJsonString();
-            if (autonomous != null && Encoding.UTF8.GetByteCount(payload) - imageBytes > 384 * 1024)
-            {
-                foreach (var old in messages.Take(messages.Count - 1))
-                    if (old?["role"]?.GetValue<string>() == "tool" &&
-                        old["content"]?.GetValue<string>().Length > 2048)
-                        old["content"] = """{"expired":true,"note":"Read this tool again for current data."}""";
-                payload = body.ToJsonString();
-            }
-            if (Encoding.UTF8.GetByteCount(payload) - imageBytes > 512 * 1024) throw new InvalidDataException("Context too large");
+            string payload = Payload(body, messages, imageBytes);
             var message = await CompleteAsync(payload, delta, cancel);
             cancel.ThrowIfCancellationRequested();
             autonomous?.CheckCurrent();
@@ -294,6 +285,9 @@ public sealed partial class Assistant : IDisposable
                     JsonNode.Parse(function?["arguments"]?.GetValue<string>() ?? "null") is not JsonObject args)
                     throw new JsonException("Invalid tool call");
                 string output;
+                string? requested = name;
+                bool skipped = failed;
+                if (!skipped && name != null) toolStatus?.Invoke(name, null);
                 if (!extended && name != null)
                     name = name switch
                     {
@@ -382,6 +376,8 @@ public sealed partial class Assistant : IDisposable
                     }.ToJsonString();
                 }
                 else throw new InvalidDataException("Tool unavailable");
+                if (!skipped && requested != null)
+                    toolStatus?.Invoke(requested, !failed && !output.StartsWith("{\"isError\":true", StringComparison.Ordinal));
                 messages.Add((JsonNode)new JsonObject { ["role"] = "tool", ["tool_call_id"] = id, ["content"] = output });
             }
             if (images.Count != 0)

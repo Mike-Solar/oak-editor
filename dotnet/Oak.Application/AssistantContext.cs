@@ -9,7 +9,7 @@ public enum AssistantGrants { None = 0, Project = 1, Media = 2, Nodes = 4, Sugge
 
 public static class AssistantContext
 {
-    // Only persist switches, never prompts, frame data or credentials. A
+    // This preference file contains switches only. A
     // different API path on the same server is a different recipient.
     public static AssistantGrants Read(string directory, string endpoint)
     {

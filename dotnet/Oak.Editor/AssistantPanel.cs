@@ -72,7 +72,6 @@ internal sealed partial class Workspace
     };
     private Button sendQuestion = null!;
     private Button clearChat = null!;
-    private Button stopAssistant = null!;
     private Button retryAssistant = null!;
     private ToggleButton contextToggle = null!;
     private StackPanel contextOptions = null!;
@@ -115,7 +114,11 @@ internal sealed partial class Workspace
         };
         var target = assistantTarget;
 
-        clearChat = ActionButton(Local("清空", "Clear"), ClearAssistantChat);
+        chatHistory = ActionButton(Local("历史", "History"), ShowChatHistory);
+        chatHistory.FontSize = 11;
+        chatHistory.Padding = new Thickness(9, 4);
+        ToolTip.SetTip(chatHistory, Local("历史会话（保存在本机）", "Chat history (saved locally)"));
+        clearChat = ActionButton(Local("新会话", "New chat"), ClearAssistantChat);
         clearChat.FontSize = 11;
         clearChat.Padding = new Thickness(9, 4);
         clearChat.MinHeight = 28;
@@ -123,20 +126,8 @@ internal sealed partial class Workspace
         clearChat.Background = Brushes.Transparent;
         clearChat.BorderBrush = assistantBorderBrush;
         clearChat.VerticalAlignment = VerticalAlignment.Center;
-        AutomationProperties.SetName(clearChat, Local("清空对话", "Clear chat"));
-        ToolTip.SetTip(clearChat, Local("清空对话", "Clear chat"));
-
-        stopAssistant = ActionButton(Labels.AiStop, StopAssistant);
-        stopAssistant.FontSize = 11;
-        stopAssistant.Padding = new Thickness(9, 4);
-        stopAssistant.MinHeight = 28;
-        stopAssistant.Foreground = assistantTextBrush;
-        stopAssistant.Background = new SolidColorBrush(Color.Parse("#FF36536B"));
-        stopAssistant.BorderBrush = userBorderBrush;
-        stopAssistant.VerticalAlignment = VerticalAlignment.Center;
-        stopAssistant.IsVisible = false;
-        AutomationProperties.SetName(stopAssistant, Labels.AiStop);
-        ToolTip.SetTip(stopAssistant, Local("停止当前请求", "Stop the current run"));
+        AutomationProperties.SetName(clearChat, Local("开始新会话", "Start a new chat"));
+        ToolTip.SetTip(clearChat, Local("开始新会话", "Start a new chat"));
 
         retryAssistant = ActionButton(Labels.AiRetry, RetryAssistantLast);
         retryAssistant.FontSize = 11;
@@ -155,7 +146,7 @@ internal sealed partial class Workspace
             Orientation = Orientation.Horizontal,
             Spacing = 6,
             VerticalAlignment = VerticalAlignment.Center,
-            Children = { stopAssistant, retryAssistant, clearChat }
+            Children = { retryAssistant, chatHistory, clearChat }
         };
 
         var header = new Grid
@@ -301,7 +292,11 @@ internal sealed partial class Workspace
 
         question.AddHandler(InputElement.KeyDownEvent, OnAssistantQuestionKeyDown, RoutingStrategies.Tunnel);
         AutomationProperties.SetName(question, Labels.AiPrompt);
-        sendQuestion = ActionButton(Labels.Ask, () => _ = AskAssistant());
+        sendQuestion = ActionButton(Labels.Ask, () =>
+        {
+            if (assistantCancel != null && string.IsNullOrWhiteSpace(question.Text)) StopAssistant();
+            else _ = AskAssistant();
+        });
         sendQuestion.MinWidth = 68;
         sendQuestion.MinHeight = 36;
         sendQuestion.Margin = new Thickness(8, 0, 0, 0);
@@ -310,6 +305,7 @@ internal sealed partial class Workspace
         sendQuestion.Background = new SolidColorBrush(Color.Parse("#FF36536B"));
         sendQuestion.BorderBrush = userBorderBrush;
         sendQuestion.Foreground = assistantTextBrush;
+        question.TextChanging += (_, _) => UpdateAssistantSendButton(assistantCancel != null);
 
         var composerBox = new Border
         {
@@ -397,6 +393,7 @@ internal sealed partial class Workspace
             assistantTarget.Text = Labels.AiConfig;
             UpdateAssistantModelChoices(Assistant.DefaultModel);
         }
+        UpdateAssistantActions();
     }
 
     private void UpdateAssistantModelChoices(string? selected = null)
@@ -510,17 +507,19 @@ internal sealed partial class Workspace
     };
 
     private static string AssistantFailureMessage(AssistantFailure failure) =>
-        AssistantChat.ComposeStatus(AssistantFailureText(failure.Kind), failure.Detail,
-            null, false, null, null) ?? AssistantFailureText(failure.Kind);
+        failure is { Kind: AssistantFailureKind.TooLarge, Detail: "Context too large" }
+            ? Local("请求上下文过大，请减少共享内容或新建会话。", "Request context too large. Share less or start a new chat.")
+            : AssistantChat.ComposeStatus(AssistantFailureText(failure.Kind), failure.Detail,
+                null, false, null, null) ?? AssistantFailureText(failure.Kind);
 
     private void UpdateAssistantStatus()
     {
         if (assistantStrip is null) return;
-        string? errorText = assistantFailure is { } failure ? AssistantFailureText(failure.Kind) : null;
+        string? errorText = assistantFailure is { } failure ? AssistantFailureMessage(failure) : null;
         string? queuedText = assistantQueuedPrompt != null
             ? (assistantQueuedReplaced ? Labels.AiQueuedReplaced : Labels.AiQueued)
             : null;
-        string? body = AssistantChat.ComposeStatus(errorText, assistantFailure?.Detail,
+        string? body = AssistantChat.ComposeStatus(errorText, null,
             queuedText, assistantCancel != null, Labels.AiBusy, null);
         assistantStrip.Text = body ?? "";
         assistantStrip.IsVisible = body != null;
@@ -530,21 +529,24 @@ internal sealed partial class Workspace
 
     private void UpdateAssistantActions()
     {
-        if (stopAssistant is null || retryAssistant is null || clearChat is null) return;
-        stopAssistant.IsVisible = assistantCancel != null;
+        if (retryAssistant is null || clearChat is null) return;
         retryAssistant.IsVisible = assistantCancel == null && assistantFailure != null && assistantLastPrompt != null;
+        chatHistory.IsEnabled = assistantCancel == null && assistantDisplayedEndpoint != null;
         clearChat.IsEnabled = conversation.Children.Count != 0 && assistantCancel == null;
     }
 
     private void UpdateAssistantSendButton(bool busy)
     {
         if (sendQuestion is null) return;
-        string label = Labels.Ask;
+        bool stopping = busy && string.IsNullOrWhiteSpace(question.Text);
+        string label = stopping ? Labels.AiStop : Labels.Ask;
         sendQuestion.Content = label;
         AutomationProperties.SetName(sendQuestion, label);
-        ToolTip.SetTip(sendQuestion, busy
-            ? Local("发送并排队（Enter）", "Send to queue (Enter)")
-            : Local("发送（Enter）", "Send (Enter)"));
+        ToolTip.SetTip(sendQuestion, stopping
+            ? Local("停止当前请求", "Stop the current run")
+            : busy
+                ? Local("发送并排队（Enter）", "Send to queue (Enter)")
+                : Local("发送（Enter）", "Send (Enter)"));
         UpdateAssistantStatus();
         UpdateAssistantActions();
     }
@@ -562,6 +564,7 @@ internal sealed partial class Workspace
     private void ClearAssistantChat()
     {
         if (assistantCancel != null) return;
+        activeChat = null;
         conversation.Children.Clear();
         suggestion.Children.Clear();
         assistantQueuedPrompt = null;
@@ -729,6 +732,8 @@ internal sealed partial class Workspace
 
     private async Task RunAssistantOnceAsync(string prompt, bool alreadyShown)
     {
+        var scope = ChatScope();
+        if (activeChat != null && chatScope != scope) ClearAssistantChat();
         var grants = Grants;
         if (alreadyShown)
         {
@@ -756,7 +761,20 @@ internal sealed partial class Workspace
         }
         var answerBlock = AssistantMessageText(Labels.AiBusy);
         answer = answerBlock;
-        conversation.Children.Add(AssistantBubble(false, answerBlock));
+        var calls = new List<string>();
+        var log = ToolLog(calls);
+        void ReportTool(string name, bool? ok)
+        {
+            if (!Current()) return;
+            if (ok == null) calls.Add("?" + name);
+            else if (calls.Count > 0) calls[^1] = (ok.Value ? "" : "!") + name;
+            log.IsVisible = true;
+            log.Header = Local($"工具 · {calls.Count}  ", $"Tools · {calls.Count}  ") + CallLine(calls[^1]);
+            ((TextBlock)log.Content!).Text = string.Join("\n", calls.Select(CallLine));
+            ScrollAssistantToEnd();
+        }
+        conversation.Children.Add(AssistantBubble(false, new StackPanel
+            { Spacing = 5, Children = { log, answerBlock } }));
         UpdateAssistantEmptyState();
         UpdateAssistantSendButton(true);
         UpdateAssistantStatus();
@@ -820,13 +838,31 @@ internal sealed partial class Workspace
             }
             if (assistantDisplayedEndpoint != settings.Endpoint.AbsoluteUri) { answerBlock.Text = Labels.AiConfig; return; }
             Task<AssistantFrame> Inspect(AssistantPreview target, CancellationToken token) => CaptureAssistantFrame(target, token);
+            int access = (int)grants | (direct ? 64 : 0);
+            var prior = AllowedHistory(activeChat, access).ToArray();
             var text = await TypeAnswer(delta => service.AskAsync(prompt, overview, media, document.AssistantRead,
-                stop.Token, resolve, nodes, extended: true, delta: delta, frames: frames, autonomous: autonomous, preview: direct ? Inspect : null), answerBlock, Current, stop.Token);
+                stop.Token, resolve, nodes, extended: true, delta: delta, frames: frames, autonomous: autonomous, preview: direct ? Inspect : null,
+                history: prior, toolStatus: ReportTool), answerBlock, Current, stop.Token);
             if (!Current()) return;
             if (!stop.IsCancellationRequested)
             {
                 if (plan != null) ShowSuggestion(plan, revision, selectionAtSend);
                 answerBlock.Text = text;
+                if (scope == ChatScope())
+                {
+                    var turn = new AssistantTurn(prompt, text, calls.ToArray(), access);
+                    try
+                    {
+                        string? id = activeChat?.Id;
+                        activeChat = await Task.Run(() => ChatStore(scope).Append(id, turn));
+                        chatScope = scope;
+                    }
+                    catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or
+                        InvalidDataException or KeyNotFoundException or System.Text.Json.JsonException)
+                    {
+                        status.Text = Local("回复已收到，会话保存失败。", "Reply received. Chat could not be saved.");
+                    }
+                }
             }
             else
             {
@@ -857,6 +893,7 @@ internal sealed partial class Workspace
         {
             if (assistantRunGeneration == generation)
             {
+                if (calls.LastOrDefault() is { } last && last.StartsWith('?')) ReportTool(last[1..], false);
                 assistantCancel = null;
                 if (!windowClosed)
                 {

@@ -4065,7 +4065,7 @@ internal sealed partial class Workspace
                     return new HttpResponseMessage { Content = new StringContent(
                         """{"choices":[{"message":{"tool_calls":[{"id":"e","type":"function","function":CALL}]}}]}""".Replace("CALL", call)) };
                 }
-                var reply = json["messages"]![2]!["content"]!.GetValue<string>();
+                var reply = json["messages"]!.AsArray().Last()!["content"]!.GetValue<string>();
                 if (!System.Text.Json.Nodes.JsonNode.Parse(reply)!["proposed"]!.GetValue<bool>())
                     throw new Exception("Premature application");
                 return new HttpResponseMessage { Content = new StringContent("""{"choices":[{"message":{"content":"建议"}}]}""") };
@@ -4138,6 +4138,15 @@ internal sealed partial class Workspace
         pending.SetResult("第一段和结尾");
         if (await typing != "第一段和结尾" || typed.Text != "第一段和结尾") throw new Exception("Incomplete typewriter output");
         Console.WriteLine("ASSISTANT_VISION_STREAM_OK");
+        var saved = ChatStore(ChatScope()).List().Single(t => t.Id == activeChat?.Id);
+        if (!saved.Turns.Single().Tools.SequenceEqual(new[] { "timeline_get", "media_list", "effect_types", "project_info" }) ||
+            AllowedHistory(saved, 0).Any() || AllowedHistory(saved, (int)Grants).Count() != 1)
+            throw new Exception("Tool log or history permissions");
+        ClearAssistantChat();
+        RestoreChat(saved);
+        if (answer.Text != "测试回复" || activeChat?.Id != saved.Id)
+            throw new Exception("Chat restore");
+        Console.WriteLine("ASSISTANT_HISTORY_OK");
         if (conversation.Children.Count != 2 || !string.IsNullOrEmpty(question.Text))
             throw new Exception("Chat transcript or composer did not update");
         shareFrame.IsChecked = shareShots.IsChecked = false;
@@ -4150,25 +4159,42 @@ internal sealed partial class Workspace
         if (fixture.Count != 3 || assistantCancel == null) throw new Exception("Missing request");
         if (!assistantStrip.IsVisible || assistantStrip.Text != Labels.AiBusy)
             throw new Exception($"Missing busy strip {assistantStrip.Text}");
+        if (sendQuestion.Content as string != Labels.AiStop ||
+            AutomationProperties.GetName(sendQuestion) != Labels.AiStop)
+            throw new Exception($"Busy empty button {sendQuestion.Content}");
+        SendKey(question, Key.Enter, KeyModifiers.None);
+        if (assistantCancel == null || fixture.Count != 3 || assistantQueuedPrompt != null)
+            throw new Exception("Empty Enter stopped the busy run");
+        question.Text = "draft";
+        if (sendQuestion.Content as string != Labels.Ask ||
+            AutomationProperties.GetName(sendQuestion) != Labels.Ask)
+            throw new Exception($"Draft button {sendQuestion.Content}");
+        question.Text = "";
+        if (sendQuestion.Content as string != Labels.AiStop)
+            throw new Exception($"Cleared draft button {sendQuestion.Content}");
         question.Text = "draft";
         Click();
         if (assistantQueuedPrompt != "draft" || assistantQueuedReplaced || question.Text != "" ||
-            assistantStrip.Text != Labels.AiQueued || conversation.Children.Count != 5 || !stopAssistant.IsVisible)
+            assistantStrip.Text != Labels.AiQueued || conversation.Children.Count != 5 ||
+            sendQuestion.Content as string != Labels.AiStop)
             throw new Exception($"Queue assistant {assistantQueuedPrompt} {assistantStrip.Text} {conversation.Children.Count}");
         question.Text = "replacement";
+        if (sendQuestion.Content as string != Labels.Ask)
+            throw new Exception($"Replacement draft button {sendQuestion.Content}");
         Click();
         if (assistantQueuedPrompt != "replacement" || !assistantQueuedReplaced || question.Text != "" ||
-            assistantStrip.Text != Labels.AiQueuedReplaced || conversation.Children.Count != 6)
+            assistantStrip.Text != Labels.AiQueuedReplaced || conversation.Children.Count != 6 ||
+            sendQuestion.Content as string != Labels.AiStop)
             throw new Exception($"Queue replacement {assistantQueuedPrompt} {assistantStrip.Text} {conversation.Children.Count}");
-        stopAssistant.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        sendQuestion.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
         for (int i = 0; i < 100 && fixture.Count < 4; i++) await Task.Delay(25);
         if (fixture.Count != 4 || assistantCancel == null || conversation.Children.Count != 7 ||
-            assistantStrip.Text != Labels.AiBusy || stopAssistant.Content as string != Labels.AiStop)
+            assistantStrip.Text != Labels.AiBusy || sendQuestion.Content as string != Labels.AiStop)
             throw new Exception($"Queued run did not start after stop {fixture.Count} {conversation.Children.Count} {assistantStrip.Text}");
-        stopAssistant.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        sendQuestion.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
         for (int i = 0; i < 100 && assistantCancel != null; i++) await Task.Delay(25);
         if (assistantCancel != null || answer.Text != Labels.AiStopped || !question.IsEnabled ||
-            stopAssistant.IsVisible || assistantStrip.IsVisible)
+            sendQuestion.Content as string != Labels.Ask || assistantStrip.IsVisible)
             throw new Exception($"Stop assistant {answer.Text} {assistantStrip.Text}");
         fixture.HoldNoTools = false;
         fixture.Count = 3;
@@ -4243,7 +4269,7 @@ internal sealed partial class Workspace
         if (assistantFailure is not AssistantFailure failure || failure.Kind != AssistantFailureKind.Api ||
             assistantStrip.Text?.StartsWith(Labels.AiErrorApi) != true ||
             !assistantStrip.Text.Contains("HTTP 503") || !assistantStrip.IsVisible ||
-            !retryAssistant.IsVisible || stopAssistant.IsVisible)
+            !retryAssistant.IsVisible || sendQuestion.Content as string != Labels.Ask)
             throw new Exception($"Assistant error strip {assistantStrip.Text}");
         int failedBubbles = conversation.Children.Count;
         fixture.SimpleReply = true;

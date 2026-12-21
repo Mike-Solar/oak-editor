@@ -30,6 +30,42 @@ public sealed class AssistantTests
         """{"choices":[{"message":{"tool_calls":[{"id":"a","type":"function","function":{"name":"NAME","arguments":"ARGS"}}]}}]}"""
             .Replace("NAME", name).Replace("ARGS", args);
 
+    [Fact]
+    public async Task ImageEscapingDoesNotConsumeTextBudgetAndHistoryIsBounded()
+    {
+        var image = Enumerable.Repeat((byte)251, 800000).ToArray();
+        using var service = Open(new Stub(data =>
+        {
+            var messages = data["messages"]!.AsArray();
+            Assert.Equal(25, messages.Count);
+            Assert.Equal("8", messages[0]!["content"]!.GetValue<string>());
+            Assert.Equal("assistant", messages[1]!["role"]!.GetValue<string>());
+            Assert.Contains(Convert.ToBase64String(image), messages.Last()!["content"]!.AsArray().Last()!["image_url"]!["url"]!.GetValue<string>());
+            return Text;
+        }));
+        var prior = Enumerable.Range(0, 20).Select(i => new AssistantTurn(i.ToString(), "reply", [], 0)).ToArray();
+        Assert.Equal("回复", await service.AskAsync("next", false, false, _ => "", default,
+            history: prior, frames: [new("00:00:00:00", image)]));
+    }
+
+    [Fact]
+    public async Task OversizedToolResultKeepsReceiptAndReportsInvocation()
+    {
+        var events = new List<(string, bool?)>();
+        int round = 0;
+        using var service = Open(new Stub(data =>
+        {
+            if (++round == 1) return Calls("project_get_overview");
+            var receipt = data["messages"]!.AsArray().Last()!;
+            Assert.Equal("a", receipt["tool_call_id"]!.GetValue<string>());
+            Assert.True(JsonNode.Parse(receipt["content"]!.GetValue<string>())!["truncated"]!.GetValue<bool>());
+            return Text;
+        }));
+        Assert.Equal("回复", await service.AskAsync("test", true, false, _ => new string('字', 200000), default,
+            toolStatus: (name, ok) => events.Add((name, ok))));
+        Assert.Equal(new (string, bool?)[] { ("project_get_overview", null), ("project_get_overview", true) }, events);
+    }
+
     [Theory]
     [InlineData("file:///tmp/oak")]
     [InlineData("http://example.invalid")]
