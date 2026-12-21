@@ -204,6 +204,7 @@ internal sealed partial class Workspace
 
     private readonly List<(Button Header, string Label, List<Button> Items)> videoGroups = [];
     private readonly HashSet<Button> foldedGroups = [];
+    private readonly HashSet<Button> expandedGroups = [];
     private readonly List<Button> audioButtons = [];
     private OpenFxGroup? openFxRoot;
 
@@ -227,6 +228,22 @@ internal sealed partial class Workspace
         internal List<Button> Items { get; } = [];
     }
 
+    private bool EffectGroupFolded(Button header, bool available) =>
+        foldedGroups.Contains(header) || !expandedGroups.Contains(header) && !available;
+
+    private void ToggleEffectGroup(Button header, bool available)
+    {
+        bool folded = EffectGroupFolded(header, available);
+        foldedGroups.Remove(header);
+        expandedGroups.Remove(header);
+        if (folded) expandedGroups.Add(header);
+        else foldedGroups.Add(header);
+        FilterEffects();
+    }
+
+    private bool AvailableOpenFx(OpenFxGroup group) =>
+        graph is { Locked: false } && (group.Items.Count > 0 || group.Children.Values.Any(AvailableOpenFx));
+
     private void FilterEffects()
     {
         string query = effectSearch.Text?.Trim() ?? "";
@@ -247,17 +264,19 @@ internal sealed partial class Workspace
         audioTitle.IsVisible = audioButtons.Any(b => b.IsVisible);
         foreach (var (header, label, items) in videoGroups)
         {
-            bool folded = foldedGroups.Contains(header) && query.Length == 0;
-            header.Content = (folded ? "▸  " : "▾  ") + label;
-            header.IsEnabled = query.Length == 0;
             header.IsVisible = false;
             foreach (var button in items)
             {
                 bool show = (kind is 0 or 1 || kind == 4 && label == "OpenFX" || kind == 5 && button.Tag is TransitionStyle) && (Match(label) || Match((string)button.Content!));
                 if (show) header.IsVisible = true;
-                button.IsVisible = show && !folded;
+                button.IsVisible = show;
                 button.IsEnabled = button.Tag is VideoGenerator or TransitionStyle ? selected != null : graph is { Locked: false };
             }
+            bool folded = query.Length == 0 && EffectGroupFolded(header, items.Any(b => b.IsEnabled));
+            header.Content = (folded ? "▸  " : "▾  ") + label;
+            header.IsEnabled = query.Length == 0;
+            if (folded)
+                foreach (var button in items) button.IsVisible = false;
         }
         if (openFxRoot is { } root) FilterOpenFx(root, false, kind is 0 or 1 or 4);
         videoTitle.IsVisible = videoGroups.Any(group => group.Header.IsVisible) || openFxRoot?.Header.IsVisible == true;
@@ -265,7 +284,7 @@ internal sealed partial class Workspace
         bool FilterOpenFx(OpenFxGroup group, bool parentMatch, bool parentVisible)
         {
             bool match = parentMatch || Match(group.Label);
-            bool folded = foldedGroups.Contains(group.Header) && query.Length == 0;
+            bool folded = query.Length == 0 && EffectGroupFolded(group.Header, AvailableOpenFx(group));
             bool childrenVisible = parentVisible && !folded;
             bool any = match;
             foreach (var button in group.Items)
@@ -346,6 +365,7 @@ internal sealed partial class Workspace
         captionButtons.Clear();
         videoGroups.Clear();
         foldedGroups.Clear();
+        expandedGroups.Clear();
         openFxRoot = null;
         pluginPrompt = null;
         effectLibrary.Children.Add(effectKind);
@@ -389,11 +409,22 @@ internal sealed partial class Workspace
             generators.Add(button);
             effectLibrary.Children.Add(button);
         }
+        int generatorInsert = effectLibrary.Children.Count;
         foreach (var group in EditorSession.VideoEffects().GroupBy(t => t.Category).OrderBy(g => g.Key))
         {
             if (group.Key == EffectCategory.OpenFx)
             {
                 AddOpenFxGroups(group);
+                continue;
+            }
+            if (group.Key == EffectCategory.Generator)
+            {
+                foreach (var type in group.OrderBy(t => t.Name))
+                {
+                    var button = Add(type, false, attach: false);
+                    generators.Add(button);
+                    effectLibrary.Children.Insert(generatorInsert++, button);
+                }
                 continue;
             }
             var buttons = new List<Button>();
@@ -405,11 +436,7 @@ internal sealed partial class Workspace
         void AddGroup(string name, List<Button> buttons)
         {
             var header = new Button { HorizontalAlignment = HorizontalAlignment.Stretch };
-            header.Click += (_, _) =>
-            {
-                if (!foldedGroups.Add(header)) foldedGroups.Remove(header);
-                FilterEffects();
-            };
+            header.Click += (_, _) => ToggleEffectGroup(header, buttons.Any(b => b.IsEnabled));
             effectLibrary.Children.Add(header);
             videoGroups.Add((header, name, buttons));
         }
@@ -454,11 +481,7 @@ internal sealed partial class Workspace
 
         void WireOpenFxGroup(OpenFxGroup group)
         {
-            group.Header.Click += (_, _) =>
-            {
-                if (!foldedGroups.Add(group.Header)) foldedGroups.Remove(group.Header);
-                FilterEffects();
-            };
+            group.Header.Click += (_, _) => ToggleEffectGroup(group.Header, AvailableOpenFx(group));
         }
 
         Button Add(EffectType type, bool audio, bool attach = true)

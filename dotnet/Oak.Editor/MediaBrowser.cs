@@ -271,7 +271,29 @@ internal sealed partial class Workspace
 
     private IBrush MediaSymbolBrush(bool selected) => selected && !gridMedia ? Panels.OnAccent : Panels.Icon;
 
+    private const string BinFolderIcon = "M0,3 H7 L9,5 H20 V18 H0 Z";
+
+    private PathIcon FolderSymbol(bool selected = false) => new()
+    {
+        Data = StreamGeometry.Parse(BinFolderIcon),
+        Foreground = MediaSymbolBrush(selected),
+        Width = gridMedia ? 34 : 15,
+        Height = gridMedia ? 25 : 11,
+        HorizontalAlignment = HorizontalAlignment.Center,
+        VerticalAlignment = VerticalAlignment.Center
+    };
+
     private Button MediaEntry(string name, string icon, string info, Action select, out TextBlock symbol,
+        Footage? source = null, bool selected = false)
+    {
+        var entrySymbol = new TextBlock { Text = icon, Foreground = MediaSymbolBrush(selected),
+            VerticalAlignment = VerticalAlignment.Center };
+        symbol = entrySymbol;
+        if (source is { } itemSource) mediaSymbols[itemSource.Id] = entrySymbol;
+        return MediaEntry(name, entrySymbol, info, select, source, selected);
+    }
+
+    private Button MediaEntry(string name, Control entrySymbol, string info, Action select,
         Footage? source = null, bool selected = false)
     {
         var button = ActionButton(name, select);
@@ -280,10 +302,6 @@ internal sealed partial class Workspace
         ApplyMediaButtonStyle(button, selected);
         AutomationProperties.SetName(button, name);
         var label = new TextBlock { Text = name, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
-        var entrySymbol = new TextBlock { Text = icon, Foreground = MediaSymbolBrush(selected),
-            VerticalAlignment = VerticalAlignment.Center };
-        symbol = entrySymbol;
-        if (source is { } itemSource) mediaSymbols[itemSource.Id] = entrySymbol;
         if (gridMedia)
         {
             var tile = new Grid { Height = 65, Background = Panels.Tile, Children = { entrySymbol } };

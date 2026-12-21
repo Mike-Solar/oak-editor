@@ -18,6 +18,11 @@ internal sealed partial class Viewer : DockPanel
     private readonly TextBlock counter = TimeLabel(Labels.CurrentTime, Brush.Parse("#E9B02A"));
     private readonly TextBlock duration = TimeLabel(Labels.Duration, Brushes.LightGray);
     private readonly Button first, previous, next, final, play;
+    private readonly Avalonia.Controls.Shapes.Rectangle pauseGlyph = new()
+    {
+        Width = 9, Height = 9,
+        HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center
+    };
     private readonly List<Button> transportButtons = [];
 
     private static TextBlock TimeLabel(string name, IBrush brush)
@@ -120,6 +125,8 @@ internal sealed partial class Viewer : DockPanel
         this.report = report;
         fixedGrid = gridClick != null;
         play = TransportButton("▶", Labels.Play, TogglePlay);
+        pauseGlyph.Bind(Avalonia.Controls.Shapes.Shape.FillProperty,
+            play.GetObservable(Button.ForegroundProperty));
         Avalonia.Automation.AutomationProperties.SetName(this, label);
         plane = CreatePlane();
         if (WindowBackend.SdrOnly) output.Text = "SDR";
@@ -343,7 +350,7 @@ internal sealed partial class Viewer : DockPanel
             // the position may be ahead of both the published and shown frame.
             Redraw();
         }
-        play.Content = active ? "Ⅱ" : "▶";
+        play.Content = active ? pauseGlyph : "▶";
         string hint = active ? Labels.Pause : Labels.Play;
         ToolTip.SetTip(play, hint);
         Avalonia.Automation.AutomationProperties.SetName(play, hint);

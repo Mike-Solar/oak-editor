@@ -18,8 +18,8 @@ internal sealed partial class Workspace
         foreach (var item in entries.Where(e => e.Folder != null && e.Parent == parent &&
             e.Folder.Contains(query, StringComparison.OrdinalIgnoreCase)))
         {
-            var button = MediaEntry(item.Folder!, "▸", Local("文件夹", "Folder"), () =>
-                bins.SelectedItem = bins.Items.OfType<Folder>().First(f => f.Id == item.Id), out _);
+            var button = MediaEntry(item.Folder!, FolderSymbol(), Local("文件夹", "Folder"), () =>
+                bins.SelectedItem = bins.Items.OfType<Folder>().First(f => f.Id == item.Id));
             button.ContextMenu = new ContextMenu { Items = {
                 MoveEntryMenu(() => [item.Id]),
                 Item(Local("从项目中移除", "Remove from project"), () => RequestRemoveEntries([item.Id]))

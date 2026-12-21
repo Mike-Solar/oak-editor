@@ -11,6 +11,33 @@ internal sealed partial class Workspace
     {
         var block = document.Tracks(sequenceId).First(t => t.Media == TrackMedia.Video && t.Index == 0)
             .Blocks.First(b => b.IsClip);
+        // Exercise the actual folder row and tile templates without changing the project.
+        var savedBrowser = (entries, rows, gridMedia);
+        try
+        {
+            entries = [new EditorSession.BinEntry(1, null, "Bin")];
+            foreach (bool grid in new[] { false, true })
+            {
+                gridMedia = grid;
+                rows = new StackPanel();
+                DrawFolders(null, "");
+                var content = rows.Children.OfType<Button>().Single().Content;
+                var line = (Grid)(grid ? ((StackPanel)content!).Children[0] : content!);
+                if (line.Children[0] is not PathIcon { Data: not null } icon ||
+                    icon.Width != (grid ? 34 : 15))
+                    throw new Exception($"Folder icon missing in grid={grid}");
+            }
+        }
+        finally { (entries, rows, gridMedia) = savedBrowser; }
+        var generatorGroups = videoGroups.Where(g => g.Label == Labels.EffectGroup(EffectCategory.Generator)).ToArray();
+        if (generatorGroups.Length != 1) throw new Exception($"Video generator groups: {generatorGroups.Length}");
+        var expectedGenerators = Enum.GetValues<VideoGenerator>();
+        var generatorPresets = generatorGroups[0].Items.OfType<Button>()
+            .Where(b => b.Tag is VideoGenerator).Select(b => (VideoGenerator)b.Tag!).ToArray();
+        if (generatorPresets.Length != expectedGenerators.Length ||
+            generatorPresets.Distinct().Count() != expectedGenerators.Length ||
+            expectedGenerators.Except(generatorPresets).Any())
+            throw new Exception("VideoGenerator presets changed");
         sequenceViewer.Seek(0);
         Inspect(block.Id);
         UpdateLayout();
@@ -65,7 +92,13 @@ internal sealed partial class Workspace
         }
         await Add("transform");
         var uniform = Find<CheckBox>("uniform_scale_in");
-        if (uniform.IsChecked != true || Find<TextBox>("scale_in:1").IsEnabled)
+        Find<Slider>("scale_in:0");
+        var ySlider = Find<Slider>("scale_in:1");
+        var rotation = Find<Slider>("rot_in");
+        if (Math.Abs(rotation.Minimum + 15) > 1e-9 || Math.Abs(rotation.Maximum - 15) > 1e-9 ||
+            Math.Abs(rotation.SmallChange - .1) > 1e-9)
+            throw new Exception("Rotation slider range");
+        if (uniform.IsChecked != true || Find<TextBox>("scale_in:1").IsEnabled || ySlider.IsEnabled)
             throw new Exception("Linked scale defaults");
         if (!Equals(uniform.Content, Local("链接 X 和 Y", "Link X and Y")))
             throw new Exception("Link toggle title");
@@ -77,21 +110,24 @@ internal sealed partial class Workspace
         uniform.IsChecked = false;
         await sequenceViewer.Pending;
         UpdateLayout();
-        if (!Find<TextBox>("scale_in:1").IsEnabled) throw new Exception("Independent scale disabled");
+        if (!Find<TextBox>("scale_in:1").IsEnabled || !Find<Slider>("scale_in:1").IsEnabled)
+            throw new Exception("Independent scale disabled");
         if (document.Parameters(graph!, selectedEffect!.Value).Single(p => p.Id == "uniform_scale_in").Value != "0")
             throw new Exception("Unlink commit");
         uniform = Find<CheckBox>("uniform_scale_in");
         uniform.IsChecked = true;
         await sequenceViewer.Pending;
         UpdateLayout();
-        if (Find<TextBox>("scale_in:1").IsEnabled) throw new Exception("Relink scale");
+        if (Find<TextBox>("scale_in:1").IsEnabled || Find<Slider>("scale_in:1").IsEnabled)
+            throw new Exception("Relink scale");
         if (document.Parameters(graph!, selectedEffect!.Value).Single(p => p.Id == "uniform_scale_in").Value != "1")
             throw new Exception("Relink commit");
         uniform = Find<CheckBox>("uniform_scale_in");
         uniform.IsChecked = false;
         await sequenceViewer.Pending;
         UpdateLayout();
-        if (!Find<TextBox>("scale_in:1").IsEnabled) throw new Exception("Unlink again");
+        if (!Find<TextBox>("scale_in:1").IsEnabled || !Find<Slider>("scale_in:1").IsEnabled)
+            throw new Exception("Unlink again");
         sequenceViewer.IdleOverlay();
         sequenceViewer.DragGuide(this, .5, .99, .5, .75);
         var scale = document.Parameters(graph!, selectedEffect!.Value).Single(p => p.Id == "scale_in");

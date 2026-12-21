@@ -89,6 +89,8 @@ internal sealed partial class Workspace
                 node.Type.StartsWith("org.olivevideoeditor.Olive.", StringComparison.Ordinal) &&
                 (field.Id.StartsWith("ocio_grading_primary_", StringComparison.Ordinal) ||
                  field.Id.StartsWith("OCIO_NAMESPACE_grading_primary_", StringComparison.Ordinal));
+            bool scaleComponents = matrix && field.Id == "scale_in" && components is { Length: 2 };
+            bool fineRotation = matrix && field.Id == "rot_in" && field.Kind == ParameterKind.Float;
             TextBox? box = null;
             Slider? slider = null;
             CheckBox? check = null;
@@ -105,10 +107,14 @@ internal sealed partial class Workspace
                 double value = Number(field.Value, 0);
                 double? minimum = field.Minimum is { Count: > 0 } min ? min[0] : null;
                 double? maximum = field.Maximum is { Count: > 0 } max ? max[0] : null;
-                var range = InspectorNumericMath.SliderRange(field.Id, value, minimum, maximum, integer, node.Type);
+                NumericSliderRange? range = fineRotation
+                    ? value < -15 || value > 15
+                        ? new NumericSliderRange(value - 15, value + 15, .1)
+                        : new NumericSliderRange(-15, 15, .1)
+                    : InspectorNumericMath.SliderRange(field.Id, value, minimum, maximum, integer, node.Type);
                 box = new TextBox
                 {
-                    Text = PassiveNumber(field.Value), Width = 88, MinHeight = 32,
+                    Text = fineRotation ? field.Value : PassiveNumber(field.Value), Width = 88, MinHeight = 32,
                     HorizontalAlignment = HorizontalAlignment.Left, TextAlignment = TextAlignment.Left,
                     VerticalAlignment = VerticalAlignment.Center, Tag = field.Id, IsEnabled = !view.Locked
                 };
@@ -119,7 +125,7 @@ internal sealed partial class Workspace
                         Minimum = sliderRange.Minimum, Maximum = sliderRange.Maximum,
                         Value = Math.Clamp(value, sliderRange.Minimum, sliderRange.Maximum),
                         SmallChange = sliderRange.Step, LargeChange = sliderRange.Step * 10,
-                        TickFrequency = sliderRange.Step, IsSnapToTickEnabled = integer,
+                        TickFrequency = sliderRange.Step, IsSnapToTickEnabled = integer || fineRotation,
                         HorizontalAlignment = HorizontalAlignment.Stretch,
                         VerticalAlignment = VerticalAlignment.Center, MinWidth = 0, MinHeight = 32,
                         IsEnabled = !view.Locked, Tag = field.Id
@@ -141,7 +147,65 @@ internal sealed partial class Workspace
             else if (components != null)
             {
                 string[] names = InspectorNumericMath.ComponentLabels(field.Id, componentCount, Labels.Chinese);
-                if (ocioComponents)
+                if (scaleComponents)
+                {
+                    var vectorEditor = new WrapPanel
+                    {
+                        Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Left
+                    };
+                    for (int i = 0; i < componentCount; i++)
+                    {
+                        string componentName = names[i];
+                        double number = Number(components[i], 0);
+                        var range = ComponentSliderRange(node.Type, field, i, number);
+                        string componentHint = $"{label} · {componentName}";
+                        var componentSlider = new Slider
+                        {
+                            Minimum = range.Minimum, Maximum = range.Maximum,
+                            Value = Math.Clamp(number, range.Minimum, range.Maximum),
+                            SmallChange = range.Step, LargeChange = range.Step * 10,
+                            TickFrequency = range.Step, IsSnapToTickEnabled = true,
+                            HorizontalAlignment = HorizontalAlignment.Stretch,
+                            VerticalAlignment = VerticalAlignment.Center,
+                            MinWidth = 0, MinHeight = 28, IsEnabled = !view.Locked,
+                            Tag = $"{field.Id}:{i}"
+                        };
+                        var componentBox = new TextBox
+                        {
+                            Text = components[i], Width = 72, MinWidth = 0, MinHeight = 28,
+                            Padding = new Thickness(4, 2), TextAlignment = TextAlignment.Left,
+                            HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center,
+                            Tag = $"{field.Id}:{i}", IsEnabled = !view.Locked
+                        };
+                        AutomationProperties.SetName(componentSlider, componentHint);
+                        ToolTip.SetTip(componentSlider,
+                            $"{componentHint} [{CompactNumber(range.Minimum)}, {CompactNumber(range.Maximum)}]");
+                        AutomationProperties.SetName(componentBox, componentHint);
+                        ToolTip.SetTip(componentBox, componentHint);
+                        componentSliders.Add(componentSlider);
+                        componentBoxes.Add(componentBox);
+                        var componentRow = new Grid
+                        {
+                            ColumnDefinitions = new("*,Auto"), ColumnSpacing = 6, MinWidth = 0,
+                            HorizontalAlignment = HorizontalAlignment.Stretch
+                        };
+                        Grid.SetColumn(componentBox, 1);
+                        componentRow.Children.Add(componentSlider);
+                        componentRow.Children.Add(componentBox);
+                        vectorEditor.Children.Add(new StackPanel
+                        {
+                            Width = 240, Spacing = 2, Margin = new Thickness(0, 0, 6, 6),
+                            Children =
+                            {
+                                new TextBlock { Text = componentName, TextWrapping = TextWrapping.Wrap },
+                                componentRow
+                            }
+                        });
+                    }
+                    editor = vectorEditor;
+                    focusTarget = componentBoxes[0];
+                }
+                else if (ocioComponents)
                 {
                     var vectorEditor = new Grid
                     {
@@ -298,14 +362,28 @@ internal sealed partial class Workspace
                         out int selected) && selected >= 0 && selected < field.Options.Count)
                     choice.SelectedIndex = selected;
                 if (slider != null && TryNumber(text, out double number))
+                {
+                    if (fineRotation && (number < slider.Minimum || number > slider.Maximum))
+                    {
+                        double minimum = number - 15, maximum = number + 15;
+                        if (minimum > slider.Maximum) slider.Maximum = maximum;
+                        slider.Minimum = minimum;
+                        slider.Maximum = maximum;
+                        hint = $"{label} [{CompactNumber(minimum)}, {CompactNumber(maximum)}]";
+                        ToolTip.SetTip(slider, hint);
+                    }
                     slider.Value = Math.Clamp(number, slider.Minimum, slider.Maximum);
+                }
                 if (componentSliders.Count > 0)
                 {
                     string[] values = SplitComponents(text, componentSliders.Count);
                     for (int i = 0; i < componentSliders.Count; i++)
-                        if (TryNumber(values[i], out double componentNumber))
+                    {
+                        string value = scaleComponents && i == 1 && uniformScale?.IsChecked == true ? values[0] : values[i];
+                        if (TryNumber(value, out double componentNumber))
                             componentSliders[i].Value = Math.Clamp(componentNumber,
                                 componentSliders[i].Minimum, componentSliders[i].Maximum);
+                    }
                 }
                 if (picker != null && InspectorColorMath.TryParseColor(text, out var picked))
                     picker.Value = picked;
@@ -319,7 +397,7 @@ internal sealed partial class Workspace
                 syncing = true;
                 try
                 {
-                    if (box != null) box.Text = numeric && !box.IsFocused ? PassiveNumber(text) : text;
+                    if (box != null) box.Text = numeric && !box.IsFocused && !fineRotation ? PassiveNumber(text) : text;
                     if (components != null)
                     {
                         string[] values = SplitComponents(text, components.Length);
@@ -513,9 +591,17 @@ internal sealed partial class Workspace
                 {
                     bool linked = uniformScale?.IsChecked == true;
                     componentBoxes[1].IsEnabled = !view.Locked && !linked;
+                    componentSliders[1].IsEnabled = !view.Locked && !linked;
                     bool wasSyncing = syncing;
                     syncing = true;
-                    try { componentBoxes[1].Text = components[linked ? 0 : 1]; }
+                    try
+                    {
+                        string displayed = components[linked ? 0 : 1];
+                        componentBoxes[1].Text = displayed;
+                        if (TryNumber(displayed, out double number))
+                            componentSliders[1].Value = Math.Clamp(number,
+                                componentSliders[1].Minimum, componentSliders[1].Maximum);
+                    }
                     finally { syncing = wasSyncing; }
                 };
             }
@@ -568,7 +654,8 @@ internal sealed partial class Workspace
                 {
                     if (syncing || view.Locked) return;
                     SetText(field.Kind == ParameterKind.Integer ?
-                        Math.Round(slider.Value).ToString(CultureInfo.InvariantCulture) :
+                        Math.Round(slider.Value).ToString(CultureInfo.InvariantCulture) : fineRotation ?
+                        slider.Value.ToString("0.0", CultureInfo.InvariantCulture) :
                         slider.Value.ToString("R", CultureInfo.InvariantCulture));
                     ValueChanged();
                 };
@@ -584,7 +671,12 @@ internal sealed partial class Workspace
                     components![component] = target.Value.ToString("R", CultureInfo.InvariantCulture);
                     current = string.Join(" ", components);
                     syncing = true;
-                    try { componentBoxes[component].Text = PassiveNumber(components[component]); }
+                    try
+                    {
+                        componentBoxes[component].Text = ocioComponents ?
+                            PassiveNumber(components[component]) : components[component];
+                        if (component == 0 && scaleComponents) updateScale?.Invoke();
+                    }
                     finally { syncing = false; }
                     ValueChanged();
                 };
