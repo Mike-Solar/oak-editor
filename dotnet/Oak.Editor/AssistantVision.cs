@@ -57,18 +57,41 @@ internal sealed partial class Workspace
 
     // Render from the same sequence graph as the viewer, without seeking it,
     // taking a screen capture, or persisting frames to the user's filesystem.
-    private async Task<List<AssistantFrame>> AssistantFrames(AssistantGrants grants, long playhead, CancellationToken token)
+    private async Task<(List<AssistantFrame> Frames, List<string> Notices)> AssistantFrames(
+        AssistantGrants grants, long playhead, CancellationToken token)
     {
         var frames = new List<AssistantFrame>();
-        if ((grants & (AssistantGrants.Frame | AssistantGrants.Shots)) == 0) return frames;
-        var seq = ActiveSequence;
+        var notices = new List<string>();
+        if ((grants & (AssistantGrants.Frame | AssistantGrants.Shots)) == 0) return (frames, notices);
+        if (selected is not Sequence seq)
+        {
+            notices.Add(Local("未选择序列，已跳过序列图片。", "No sequence selected; sequence images skipped."));
+            return (frames, notices);
+        }
         var project = document;
         long revision = project.Revision, selectionStamp = selectionRevision;
+        long length = FrameTime.Count(project.Length(seq.Id), seq.FrameRate);
+        if (length == 0)
+        {
+            notices.Add(Local("序列为空，已跳过序列图片。", "Empty sequence; sequence images skipped."));
+            return (frames, notices);
+        }
         var indices = new List<long>();
-        if (grants.HasFlag(AssistantGrants.Frame)) indices.Add(playhead);
+        if (grants.HasFlag(AssistantGrants.Frame))
+        {
+            if (playhead >= 0 && playhead < length) indices.Add(playhead);
+            else notices.Add(Local("播放头超出序列，已跳过当前帧。", "Playhead outside sequence; current frame skipped."));
+        }
         if (grants.HasFlag(AssistantGrants.Shots))
-            indices.AddRange(AssistantContext.Samples(project.Tracks(seq.Id), seq.FrameRate));
-        if (indices.Count == 0 || project.Length(seq.Id).Numerator <= 0) throw new InvalidOperationException(Labels.NoData);
+        {
+            var samples = AssistantContext.Samples(project.Tracks(seq.Id), seq.FrameRate);
+            var valid = samples.Where(index => index >= 0 && index < length).ToArray();
+            if (samples.Length == 0)
+                notices.Add(Local("没有可采样镜头，已跳过镜头采样。", "No visible clips; shot samples skipped."));
+            else if (valid.Length != samples.Length)
+                notices.Add(Local("镜头采样越界，已跳过对应图片。", "Out-of-range shot samples skipped."));
+            indices.AddRange(valid);
+        }
         foreach (var index in indices.Distinct())
         {
             token.ThrowIfCancellationRequested();
@@ -77,7 +100,7 @@ internal sealed partial class Workspace
             if (document != project || project.Revision != revision || selectionStamp != selectionRevision)
                 throw new InvalidOperationException(Labels.AiStale);
         }
-        return frames;
+        return (frames, notices);
     }
 
     private async Task<AssistantFrame> CaptureAssistantFrame(AssistantPreview target, CancellationToken token, int limit = 768)

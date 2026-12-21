@@ -808,8 +808,16 @@ internal sealed partial class Workspace
                 var tracks = document.Tracks(seq.Id);
                 resolve = (name, args) => plan = EditProposal.Resolve(seq, tracks, name, args);
             }
-            var frames = await AssistantFrames(grants, alreadyShown ? queuedContext.Position : sequenceViewer.Position, stop.Token);
+            var (frames, frameNotices) = await AssistantFrames(grants,
+                alreadyShown ? queuedContext.Position : sequenceViewer.Position, stop.Token);
             if (!Current()) return;
+            if (frameNotices.Count != 0)
+            {
+                var notice = AssistantMessageText(string.Join("\n", frameNotices));
+                notice.Foreground = assistantMutedBrush;
+                conversation.Children.Insert(conversation.Children.Count - 1, AssistantBubble(false, notice));
+                ScrollAssistantToEnd();
+            }
             if (assistantDisplayedEndpoint != settings.Endpoint.AbsoluteUri) { answerBlock.Text = Labels.AiConfig; return; }
             Task<AssistantFrame> Inspect(AssistantPreview target, CancellationToken token) => CaptureAssistantFrame(target, token);
             var text = await TypeAnswer(delta => service.AskAsync(prompt, overview, media, document.AssistantRead,

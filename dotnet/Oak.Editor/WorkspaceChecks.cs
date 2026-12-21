@@ -3949,6 +3949,7 @@ internal sealed partial class Workspace
         internal ulong? Cut;
         internal bool Mark;
         internal int AutoRound;
+        internal int EmptyRound;
         internal ulong AutoSource;
         internal bool HoldNoTools;
         internal bool FailNext;
@@ -3957,6 +3958,20 @@ internal sealed partial class Workspace
         {
             var json = System.Text.Json.Nodes.JsonNode.Parse(await request.Content!.ReadAsStringAsync(cancel))!;
             Count++;
+            if (EmptyRound > 0)
+            {
+                await Task.Yield();
+                if (json["messages"]![0]!["role"]!.GetValue<string>() != "system" ||
+                    json.ToJsonString().Contains("data:image/png;base64,") ||
+                    json["tools"]?.AsArray().Any(t => t!["function"]!["name"]!.GetValue<string>() == "timeline_get") != true)
+                    throw new Exception("Empty sequence did not retain autonomous tools without images");
+                string reply = EmptyRound++ switch
+                {
+                    1 => """{"choices":[{"message":{"tool_calls":[{"id":"empty","type":"function","function":{"name":"timeline_get","arguments":"{}"}}]}}]}""",
+                    _ => """{"choices":[{"message":{"content":"Empty timeline ok"}}]}"""
+                };
+                return new HttpResponseMessage { Content = new StringContent(reply) };
+            }
             if (AutoRound > 0)
             {
                 await Task.Yield();
@@ -4072,7 +4087,6 @@ internal sealed partial class Workspace
         height.Text = "360";
         Create();
         FileAction(Operation.Import, Environment.GetEnvironmentVariable("OAK_LINKED_MEDIA")!);
-        AppendMedia(document.Sources.Single());
         right.Select(3);
         RefreshAssistantConfiguration();
         var aiDraft = AiPreferences();
@@ -4089,6 +4103,24 @@ internal sealed partial class Workspace
         if (aiDraft.Draft().ApiKey != "") throw new Exception("AI credential crossed services");
         aiDraft.Cancel();
         void Click() => sendQuestion.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        fixture.EmptyRound = 1;
+        question.Text = "Empty timeline";
+        shareFrame.IsChecked = shareShots.IsChecked = true;
+        shareProject.IsChecked = shareMedia.IsChecked = shareNodes.IsChecked = true;
+        autoEdit.IsChecked = true;
+        Click();
+        for (int i = 0; i < 160 && assistantCancel != null; i++) await Task.Delay(25);
+        string emptyNotice = Local("序列为空，已跳过序列图片。", "Empty sequence; sequence images skipped.");
+        bool noticeShown = conversation.Children.OfType<Border>().Any(b => b.Child is StackPanel card &&
+            card.Children.OfType<SelectableTextBlock>().Any(t => t.Text == emptyNotice));
+        if (answer.Text != "Empty timeline ok" || fixture.EmptyRound != 3 || !noticeShown ||
+            document.Sources.Count != 1 || document.Length(ActiveSequence.Id).Numerator != 0 || assistantFailure != null)
+            throw new Exception($"Empty sequence assistant {answer.Text} round={fixture.EmptyRound} notice={noticeShown}");
+        Console.WriteLine("ASSISTANT_EMPTY_SEQUENCE_OK");
+        ClearAssistantChat();
+        fixture.EmptyRound = 0;
+        fixture.Count = 0;
+        AppendMedia(document.Sources.Single());
         Click();
         if (fixture.Count != 0) throw new Exception("Empty prompt");
         question.Text = "剪辑";
