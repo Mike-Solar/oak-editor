@@ -1,6 +1,6 @@
 using Quercus;
 
-internal static class CameraChecks
+internal static partial class CameraChecks
 {
     public static void Run(string first, string second)
     {

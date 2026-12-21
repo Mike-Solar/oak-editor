@@ -84,8 +84,12 @@ public sealed unsafe partial class EditorSession
     private static float[]? spare;
 
     public Task<DisplayFrame> RenderAngleAsync(Multicam camera, Angle angle, Rational time,
-        int width, int height, CancellationToken cancel = default, bool forcePq = false) =>
-        RenderAsync(camera.SourceSequence, angle.Track, time, width, height, cancel, forcePq: forcePq);
+        int width, int height, CancellationToken cancel = default, bool forcePq = false)
+    {
+        CheckAccess();
+        var local = Native.block_media_time(project, camera.Clip, time);
+        return RenderAsync(camera.SourceSequence, angle.Track, local, width, height, cancel, forcePq: forcePq);
+    }
 
     private Task<DisplayFrame> RenderAsync(ulong viewer, ulong? track, Rational time, int width, int height,
         CancellationToken cancel, bool thumbnail = false, bool forcePq = false, float[]? destination = null, bool share = false)

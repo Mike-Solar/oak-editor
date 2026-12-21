@@ -78,6 +78,29 @@ public sealed unsafe partial class EditorSession
         {
             if (Native.block_speed(project, block.Id) != 1 || Native.block_reversed(project, block.Id) != 0)
                 throw new InvalidOperationException("Retimed clip");
+            // The linked audio may start with silence or run past the end
+            // of this angle. Both edges are bounded by the nested sequence.
+            ulong host = block.Id;
+            RawMulticamState camera;
+            bool multicam = Native.editor_multicam_state(session, host, &camera) != 0;
+            if (!multicam && tracks.Single(t => t.Id == block.Track).Media == TrackMedia.Audio)
+            {
+                foreach (var linked in LinkedBlocks(block.Id))
+                    if (Native.editor_multicam_state(session, linked, &camera) != 0)
+                    {
+                        host = linked;
+                        multicam = true;
+                        break;
+                    }
+            }
+            if (multicam)
+            {
+                var local = Native.block_media_in(project, host);
+                long room = head ? SourceFrames(local, seq.FrameRate) :
+                    SourceFrames(SequenceLength(camera.sequence), seq.FrameRate, local) - (block.End - block.Start);
+                available = Math.Min(available, Math.Max(0, room));
+                continue;
+            }
             ulong footage = Native.block_footage(project, block.Id);
             if (Native.node_id_is_valid(footage) == 0)
             {

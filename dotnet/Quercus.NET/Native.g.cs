@@ -873,6 +873,10 @@ internal static unsafe partial class Native
     internal static partial byte block_enabled(ProjectHandle project, ulong id);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_block_length")]
     internal static partial Rational block_length(ProjectHandle project, ulong id);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_block_media_time")]
+    internal static partial Rational block_media_time(ProjectHandle project, ulong id, Rational time);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_track_block_containing_time")]
+    internal static partial ulong track_block_containing_time(ProjectHandle project, ulong id, Rational time);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_block_media_in")]
     internal static partial Rational block_media_in(ProjectHandle project, ulong id);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_block_speed")]

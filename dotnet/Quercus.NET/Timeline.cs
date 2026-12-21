@@ -94,6 +94,27 @@ public sealed unsafe partial class EditorSession
                                 Native.block_speed(project, block), Native.block_reversed(project, block) != 0);
                         }
                     }
+                    // Only the thumbnail refers to the selected camera's footage.
+                    // The timeline block still represents the whole nested sequence.
+                    if (type == 5 && kind == (int)TrackMedia.Video && video == null)
+                    {
+                        RawMulticamState camera;
+                        if (Native.editor_multicam_state(session, block, &camera) != 0)
+                        {
+                            string title = NodeLabel(camera.sequence);
+                            if (title.Length != 0) name = title;
+                            var local = Native.block_media_time(project, block, start);
+                            var trackId = Native.editor_multicam_source_track(session, camera.multicam, camera.current_source);
+                            var child = Native.track_block_containing_time(project, trackId, local);
+                            if (Native.node_id_is_valid(child) != 0 && Native.block_enabled(project, child) != 0)
+                            {
+                                var asset = Native.block_footage(project, child);
+                                if (Native.footage_video_params(project, asset, 0, &shape) != 0 && shape.width > 0 && shape.height > 0)
+                                    video = new(asset, FootagePath(asset), Native.block_media_time(project, child, local),
+                                        shape.width, shape.height);
+                            }
+                        }
+                    }
                     blocks.Add(new(block, name, start, end, type == 5) {
                         Audio = audio, Video = video,
                         MediaIn = Native.block_media_in(project, block),

@@ -7,6 +7,7 @@ internal static class BinRoutingChecks
         CheckGrading(Path.GetDirectoryName(mono)!, false);
         CheckGrading(Path.GetDirectoryName(mono)!, true);
         CheckLight(Path.GetDirectoryName(mono)!);
+        CameraChecks.CheckMoves(Path.GetDirectoryName(mono)!);
         using var session = EditorSession.Create();
         ulong a = session.Import(mono), b = session.Import(stereo);
         try { session.EditBin([ulong.MaxValue], null, false); throw new Exception("Unknown entry"); }

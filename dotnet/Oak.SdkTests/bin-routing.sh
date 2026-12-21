@@ -13,6 +13,12 @@ done
 # A camera with a silent first microphone must fall back to the live microphone.
 ffmpeg -nostdin -v error -i artifacts/sync1.mov -f lavfi -i anullsrc=r=48000:cl=mono -t 9 \
     -map 0:v -map 1:a -map 0:a -c:v copy -c:a pcm_s16le -timecode 01:00:00:15 -y artifacts/dual.mov
+# Each recording encodes camera and source second as luma and tone frequency.
+for i in 0 1; do
+    ffmpeg -nostdin -v error -f lavfi -i "nullsrc=s=96x64:r=30:d=6,geq=lum='40+25*floor(N/30)+15*$i':cb=128:cr=128" \
+        -f lavfi -i "aevalsrc=0.25*sin(2*PI*(300+100*floor(t)+50*$i)*t):s=48000:d=6" \
+        -c:v ffv1 -c:a pcm_s16le -y "artifacts/angle$i.mkv"
+done
 rm -f artifacts/log.mp4 artifacts/linear.mp4 artifacts/routed.wav artifacts/before-light.mp4 artifacts/after-light.mp4
 timeout 40 "$1" --bin-routing "$PWD/artifacts/mono.wav" "$PWD/artifacts/stereo.wav" "$PWD/artifacts/routed.wav"
 ffmpeg -nostdin -v error -i artifacts/routed.wav -f f32le - | python3 -c '
