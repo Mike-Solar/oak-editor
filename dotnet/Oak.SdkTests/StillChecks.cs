@@ -21,6 +21,8 @@ internal static class StillChecks
         }
         Red(image.Id, 0);
         Red(seq, 124);
+        Red(seq, 1);
+        Red(image.Id, 119);
         doc.Move(doc.PlanMove(seq, [clip.Id]), 25);
         doc.Trim(session.PlanTrim(seq, clip.Id, true), 0);
         doc.Trim(session.PlanTrim(seq, clip.Id, false), 180);

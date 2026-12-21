@@ -469,6 +469,10 @@ internal unsafe struct QuercusEditResult
 
 internal static unsafe partial class Native
 {
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_core_log_set_sink")]
+    internal static partial void core_log_set_sink(
+        delegate* unmanaged<int, byte*, nuint, nint, void> sink, nint userData,
+        delegate* unmanaged<nint, void> drop);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_ofx_set_progress_handler")]
     internal static partial void ofx_set_progress_handler(
         delegate* unmanaged<byte*, byte*, double, nint, byte> update,
@@ -477,6 +481,8 @@ internal static unsafe partial class Native
     internal static partial ulong editor_edit_subscribe(SessionHandle session,
         delegate* unmanaged<nint, uint, long, void> callback, nint userData,
         delegate* unmanaged<nint, void> drop);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_core_log_set_level")]
+    internal static partial byte core_log_set_level(int level);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_core_colorproc_convert_bgra8")]
     internal static partial byte core_colorproc_convert_bgra8(DisplayHandle this_, byte* data, long pixels);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_core_colorproc_create_display_icc_bgra8")]

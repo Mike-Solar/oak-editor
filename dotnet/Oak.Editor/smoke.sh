@@ -46,7 +46,15 @@ done
 test -S "$runtime/$WAYLAND_DISPLAY"
 export OAK_CAMERA_LEFT="$1" OAK_CAMERA_RIGHT="$(dirname "$1")/other.mkv"
 export OAK_LINKED_MEDIA="$(dirname "$1")/tone.mkv"
-cases=(welcome about about-zh "$1" recover library library-live cameras captions captions-zh tracks export exchange assistant)
+# Invalid input must reach the daily log without leaking into the terminal.
+rc=0
+OAK_LOG_LEVEL=Info timeout 15 "$editor" --opp-read >"$runtime/console" 2>&1 || rc=$?
+test "$rc" = 64 && test ! -s "$runtime/console" || exit 1
+grep -qF "[Info] Oak starting" "$XDG_STATE_HOME"/oak/logs/oak-*.log
+grep -qF "[Error]" "$XDG_STATE_HOME"/oak/logs/oak-*.log
+export OAK_STILL_FIXTURE="$runtime/still.jpeg"
+ffmpeg -v error -nostdin -f lavfi -i color=red:s=808x888 -frames:v 1 "$OAK_STILL_FIXTURE"
+cases=(welcome about about-zh "$1" recover library library-live cameras stills captions captions-zh tracks export exchange assistant)
 if [[ ${OAK_TEST_ALTERNATE_LOCALE:-} != 1 ]]; then
     cases+=(library-close)
     if [[ -n ${OAK_TEST_PG_URL:-} ]]; then cases+=(postgres); fi
@@ -117,6 +125,7 @@ for input in "${cases[@]}"; do
         fi
         grep -x SCOPES_OK artifacts/viewers.log
     fi
+    if [[ $input == stills ]]; then grep -x STILL_TIMELINE_OK artifacts/editor.log; fi
     if [[ $input == cameras ]]; then grep -x SEQUENCE_DROP_OK artifacts/editor.log; grep -x CAMERAS_OK artifacts/editor.log; fi
     if [[ $input == captions ]]; then grep -x CAPTIONS_OK artifacts/editor.log; fi
     if [[ $input == export ]]; then grep -x EXPORT_UI_OK artifacts/editor.log; fi

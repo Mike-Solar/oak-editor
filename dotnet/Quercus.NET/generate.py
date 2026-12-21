@@ -5,6 +5,7 @@ import re
 import sys
 
 functions = """
+core_log_set_level
 core_colorproc_convert_bgra8 core_colorproc_create_display_icc_bgra8 core_colorproc_is_valid core_colorproc_release
 core_displayicc_system_display_icc core_displayicc_system_display_icc_for_monitor core_displayicc_x11_monitor_fingerprint_at core_displayicc_windows_monitor_fingerprint core_displayicc_windows_acm_active
 footage_source_start_time audio_estimate_envelope_offset audio_estimate_stretch_offset
@@ -121,14 +122,21 @@ signature = ("uint64_t quercus_editor_edit_subscribe(void* session, void (* call
 if signature not in header.splitlines():
     raise ValueError("Edit callback signature changed")
 for declaration in (
+    "typedef void (*LogFn)(int32_t level, const uint8_t* message, size_t len, void* userdata);",
+    "typedef void (*LogDropFn)(void* userdata);",
+    "void quercus_core_log_set_sink(LogFn sink, void* userdata, LogDropFn drop_cb);",
     "typedef bool (*ProgressFn)(const char* label, const char* message, double fraction, void* userdata);",
     "typedef void (*ProgressEndFn)(void* userdata);",
     "void quercus_ofx_set_progress_handler(ProgressFn cb, ProgressEndFn end_cb, void* userdata);",
 ):
     if declaration not in header.splitlines():
-        raise ValueError("OpenFX progress signature changed")
+        raise ValueError("Callback signature changed: " + declaration)
 print("""internal static unsafe partial class Native
 {
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_core_log_set_sink")]
+    internal static partial void core_log_set_sink(
+        delegate* unmanaged<int, byte*, nuint, nint, void> sink, nint userData,
+        delegate* unmanaged<nint, void> drop);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_ofx_set_progress_handler")]
     internal static partial void ofx_set_progress_handler(
         delegate* unmanaged<byte*, byte*, double, nint, byte> update,

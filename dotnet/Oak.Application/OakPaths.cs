@@ -8,6 +8,8 @@ public sealed record OakPaths(string Home, string Config, string Data, string St
 {
     public static OakPaths Current { get; } = Resolve();
     public string Library => Path.Combine(Data, "library.db");
+    public string Logs => OperatingSystem.IsMacOS() ? Path.Combine(Home, "Library", "Logs", "Oak") :
+        OperatingSystem.IsWindows() ? Path.Combine(Data, "Logs") : Path.Combine(State, "logs");
 
     private static OakPaths Resolve()
     {

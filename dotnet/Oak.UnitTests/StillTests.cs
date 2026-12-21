@@ -4,6 +4,15 @@ using Xunit;
 public class StillTests
 {
     [Theory]
+    [InlineData("logo.jpg", 1, 25, true)]
+    [InlineData("logo.JPEG", 2, 50, true)]
+    [InlineData("movie.mp4", 1, 25, false)]
+    [InlineData("animated.png", 2, 25, false)]
+    [InlineData("logo.jpg", 1, 50, false)]
+    public void SingleFrameIsIndependentOfDemuxer(string path, int n, int d, bool expected) =>
+        Assert.Equal(expected, EditorSession.IsStill(path, new(n, d), false, new(25, 1)));
+
+    [Theory]
     [InlineData("frame.PNG", 0, false, true)]
     [InlineData("photo.JpEg", 0, false, true)]
     [InlineData("frame.jpg", 0, true, false)]

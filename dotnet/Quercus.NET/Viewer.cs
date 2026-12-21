@@ -22,20 +22,27 @@ public sealed class VulkanImage : IDisposable
 
 public sealed unsafe partial class EditorSession
 {
-    // A standalone image has a nominal decoder cadence but no timed stream.
-    // Five seconds is the default placement, never a limit on either trim edge.
-    // Timed images (APNG, GIF, WebP), videos and embedded cover art retain
-    // their native durations, even when they are shorter than a second.
-    internal static bool IsStill(string path, Rational length, bool audio) =>
-        !audio && length.Numerator == 0 && Path.GetExtension(path).ToLowerInvariant() is
+    // FFmpeg's image2 demuxer reports one frame, whereas image pipes often
+    // report zero duration for the same format. Neither limits trim handles.
+    internal static bool IsStill(string path, Rational length, bool audio, Rational rate = default)
+    {
+        if (audio) return false;
+        bool oneFrame = length.Numerator > 0 && length.Denominator > 0 &&
+            rate.Numerator > 0 && rate.Denominator > 0 &&
+            (Int128)length.Numerator * rate.Numerator == (Int128)length.Denominator * rate.Denominator;
+        if (length.Numerator != 0 && !oneFrame) return false;
+        return Path.GetExtension(path).ToLowerInvariant() is
             ".png" or ".jpg" or ".jpeg" or ".jpe" or ".jfif" or ".bmp" or ".tif" or ".tiff" or
             ".webp" or ".gif" or ".tga" or ".exr" or ".hdr" or ".dpx" or ".jp2" or ".jxl" or
             ".avif" or ".heif" or ".heic" or ".ppm" or ".pgm" or ".pbm" or ".psd" or ".svg";
+    }
 
     private bool StillSource(ulong id)
     {
-        var duration = Native.footage_video_stream_length(project, id, 0);
-        return duration.Numerator == 0 && IsStill(FootagePath(id), duration, Native.footage_audio_stream_count(project, id) > 0);
+        StreamVideoParams video = default;
+        if (Native.footage_video_params(project, id, 0, &video) == 0) return false;
+        return IsStill(FootagePath(id), Native.footage_video_stream_length(project, id, 0),
+            Native.footage_audio_stream_count(project, id) > 0, video.frame_rate);
     }
 
     public IReadOnlyList<Footage> MediaItems()
@@ -50,7 +57,7 @@ public sealed unsafe partial class EditorSession
             var path = FootagePath(id);
             bool audio = Native.footage_audio_stream_count(project, id) > 0;
             var length = hasVideo ? Native.footage_video_stream_length(project, id, 0) : Native.footage_duration(project, id);
-            if (hasVideo && IsStill(path, length, audio)) length = new(5, 1);
+            if (hasVideo && IsStill(path, length, audio, video.frame_rate)) length = new(5, 1);
             result.Add(new(id, path, video.width, video.height, video.frame_rate, length, audio));
         }
         return result;

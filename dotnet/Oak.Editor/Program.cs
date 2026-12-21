@@ -47,6 +47,9 @@ internal sealed class App : Avalonia.Application
     [STAThread]
     public static int Main(string[] args)
     {
+        // The library worker and automation protocols own their standard streams.
+        if (!args.Contains("--smoke") && args is not ["--library-add", ..] and not ["--sqlite-location"])
+            DesktopLog.Start();
 #if OAK_DESKTOP
         if (args is ["--smoke", "surface"])
             return new WindowBackend().Configure(AppBuilder.Configure<SurfaceSmoke>()).StartWithClassicDesktopLifetime(args);
@@ -148,6 +151,14 @@ internal sealed class App : Avalonia.Application
         RequestedThemeVariant = ThemeVariant.Dark;
         Styles.Add(new FluentTheme { DensityStyle = DensityStyle.Compact });
         MenuSpacing.Install(Styles);
+        if (OperatingSystem.IsWindows())
+        {
+            using var image = typeof(App).Assembly.GetManifestResourceStream("Oak.Manager.Icon")!;
+            Styles.Add(new Style(x => x.Is<Window>())
+            {
+                Setters = { new Setter(Window.IconProperty, new WindowIcon(image)) }
+            });
+        }
         Styles.Add(new Style(x => x.Is<TemplatedControl>())
         {
             Setters = { new Setter(TemplatedControl.FontSizeProperty, 12d) }
@@ -190,9 +201,10 @@ internal sealed class App : Avalonia.Application
                 try
                 {
                     if (media == "welcome")
-                        WindowBackend.CheckSdr();
-                    if (media == "welcome")
                     {
+                        WindowBackend.CheckSdr();
+                        if (OperatingSystem.IsWindows() && window.Icon is null)
+                            throw new InvalidOperationException("Missing Oak title bar icon");
                         Console.WriteLine($"UI_LANG={System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName}");
                         window.VerifyLanguageMenu();
                         window.Close();
@@ -200,6 +212,7 @@ internal sealed class App : Avalonia.Application
                     else if (media == "about") window.VerifyAbout();
                     else if (media == "uhd") await window.VerifyUhd();
                     else if (media == "multitrack") await window.VerifyMultitrackPlayback();
+                    else if (media == "stills") await window.VerifyStillTimeline();
                     else if (media == "cameras") await window.VerifyCameras();
                     else if (media == "captions") await window.VerifyCaptions();
                     else if (media == "tracks") await window.VerifyTracks();

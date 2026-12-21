@@ -35,11 +35,14 @@ The Avalonia editor uses the following application directories. Projects, media 
 | Preferences and shortcuts | `$XDG_CONFIG_HOME/oak` | `%APPDATA%\Oak` | `~/Library/Application Support/Oak/Config` |
 | Library, language packs and plug-ins | `$XDG_DATA_HOME/oak` | `%LOCALAPPDATA%\Oak` | `~/Library/Application Support/Oak` |
 | Recovery and last library | `$XDG_STATE_HOME/oak` | `%LOCALAPPDATA%\Oak\State` | `~/Library/Application Support/Oak/State` |
+| Application logs | `$XDG_STATE_HOME/oak/logs` | `%LOCALAPPDATA%\Oak\Logs` | `~/Library/Logs/Oak` |
 | Regenerable media and proxies | `$XDG_CACHE_HOME/oak` | `%LOCALAPPDATA%\Oak\Cache` | `~/Library/Caches/Oak` |
+
+Desktop logs rotate daily at UTC midnight. Oak removes its own logs older than 14 days at startup and on rotation. The default level is `Info`. Set `OAK_LOG_LEVEL` to `Debug`, `Info`, `Warning`, `Error` or `Fatal` before launch to change it.
 
 Linux uses `~/.config`, `~/.local/share`, `~/.local/state` and `~/.cache` respectively when a variable is unset, empty or relative.
 
-The default project library is `library.db` in the data directory. For example, with the default Linux paths, Oak copies `~/.config/oak/library.db` to `~/.local/share/oak/library.db` and copies `~/.config/oak/mediacache` to `~/.cache/oak/mediacache`. Under `~/.oak`, the `config/`, `data/`, `state/` and `cache/` subdirectories map to the four rows above in order. Unclassified files keep their relative paths under the data directory.
+The default project library is `library.db` in the data directory. For example, with the default Linux paths, Oak copies `~/.config/oak/library.db` to `~/.local/share/oak/library.db` and copies `~/.config/oak/mediacache` to `~/.cache/oak/mediacache`. Under `~/.oak`, the `config/`, `data/`, `state/` and `cache/` subdirectories map to the preferences, data, recovery and cache directories respectively. Unclassified files keep their relative paths under the data directory.
 
 - **v0.6 and v0.7** deprecate `~/.oak`. At first launch of each minor version the editor imports legacy files, including preview state from `oak-nativeaot`, into the appropriate roots. It copies the old default Oak database from the configuration directory using SQLite backup so committed WAL pages are included. Close older editors first and allow space for a copy of the media cache.
   If both databases exist, use **Open legacy library** or **Use default library** in the project manager to inspect each one. Oak remembers your selection. The two libraries have independent edit histories. Export a project copy from the older library and import it into the destination to preserve both versions.

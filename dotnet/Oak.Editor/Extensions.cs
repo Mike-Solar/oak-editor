@@ -16,7 +16,7 @@ internal sealed partial class Workspace
         var executable = Path.Combine(AppContext.BaseDirectory, OperatingSystem.IsWindows() ? "oak-opp-reader.exe" : "oak-opp-reader");
         var start = new ProcessStartInfo(executable)
         {
-            UseShellExecute = false, RedirectStandardInput = true, RedirectStandardOutput = true,
+            UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardOutput = true,
             StandardInputEncoding = new UTF8Encoding(false, true),
             StandardOutputEncoding = new UTF8Encoding(false, true),
             ArgumentList = { Path.GetFullPath(manifest) }
