@@ -80,7 +80,8 @@ public static class AssistantChat
             string message = invalid.Message;
             if (message.Contains("Tool limit", StringComparison.OrdinalIgnoreCase))
                 return new(AssistantFailureKind.ToolLimit, Detail(error));
-            if (message.Contains("Context too large", StringComparison.OrdinalIgnoreCase))
+            if (message.Contains("Context too large", StringComparison.OrdinalIgnoreCase) ||
+                message.Contains("Response too large", StringComparison.OrdinalIgnoreCase))
                 return new(AssistantFailureKind.TooLarge, Detail(error));
             return new(AssistantFailureKind.BadResponse, Detail(error));
         }

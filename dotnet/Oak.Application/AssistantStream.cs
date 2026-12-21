@@ -6,7 +6,9 @@ namespace Oak.Application;
 
 public sealed partial class Assistant
 {
-    private const int CompletionResponseLimit = 1024 * 1024;
+    // Bound a single JSON document or event, not the cumulative wire
+    // traffic of a stream. Many services repeat metadata on every token.
+    private const int CompletionResponseLimit = 16 * 1024 * 1024;
 
     private sealed class StreamedToolCall
     {
@@ -57,16 +59,21 @@ public sealed partial class Assistant
             using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token)
                 .ConfigureAwait(false);
             if (!response.IsSuccessStatusCode) throw new HttpRequestException($"HTTP {(int)response.StatusCode}");
-            if (response.Content.Headers.ContentLength > CompletionResponseLimit)
-                throw new InvalidDataException("Response too large");
             await using var stream = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
 
             var encoding = new UTF8Encoding(false, true);
-            var body = new MemoryStream();
-            var line = new MemoryStream();
+            using var body = new MemoryStream();
+            using var line = new MemoryStream();
             var eventData = new StringBuilder();
             var content = new StringBuilder();
             var calls = new SortedDictionary<int, StreamedToolCall>();
+            int decodedSize = 0;
+            void Charge(int size)
+            {
+                if (size > CompletionResponseLimit - decodedSize)
+                    throw new InvalidDataException("Response too large");
+                decodedSize += size;
+            }
             bool hasEventData = false;
             bool sawEventData = false;
             bool done = false;
@@ -96,6 +103,7 @@ public sealed partial class Assistant
                 string? text = StreamString(change["content"], "Invalid assistant delta");
                 if (text is { Length: > 0 })
                 {
+                    Charge(text.Length);
                     content.Append(text);
                     delta?.Invoke(text);
                     token.ThrowIfCancellationRequested();
@@ -108,16 +116,17 @@ public sealed partial class Assistant
                         call["index"] is not JsonValue indexNode ||
                         !indexNode.TryGetValue(out int index) || index < 0)
                         throw new JsonException("Invalid tool call");
+                    Charge(1);
                     if (!calls.TryGetValue(index, out var current))
                         calls.Add(index, current = new StreamedToolCall());
-                    if (StreamString(call["id"], "Invalid tool call") is { } id) current.Id.Append(id);
-                    if (StreamString(call["type"], "Invalid tool call") is { } type) current.Type.Append(type);
+                    if (StreamString(call["id"], "Invalid tool call") is { } id) { Charge(id.Length); current.Id.Append(id); }
+                    if (StreamString(call["type"], "Invalid tool call") is { } type) { Charge(type.Length); current.Type.Append(type); }
                     if (call["function"] is not { } functionNode) continue;
                     if (functionNode is not JsonObject function) throw new JsonException("Invalid tool call");
                     if (StreamString(function["name"], "Invalid tool call") is { } name)
-                        current.Name.Append(name);
+                        { Charge(name.Length); current.Name.Append(name); }
                     if (StreamString(function["arguments"], "Invalid tool call") is { } arguments)
-                        current.Arguments.Append(arguments);
+                        { Charge(arguments.Length); current.Arguments.Append(arguments); }
                 }
             }
 
@@ -159,12 +168,16 @@ public sealed partial class Assistant
                     if (data.StartsWith(' ')) data = data[1..];
                     if (hasEventData) eventData.Append('\n');
                     eventData.Append(data);
+                    if (eventData.Length > CompletionResponseLimit)
+                        throw new InvalidDataException("Response too large");
                     hasEventData = true;
                     sawEventData = true;
                 }
                 else if (value == "data")
                 {
                     if (hasEventData) eventData.Append('\n');
+                    if (eventData.Length > CompletionResponseLimit)
+                        throw new InvalidDataException("Response too large");
                     hasEventData = true;
                     sawEventData = true;
                 }
@@ -175,12 +188,11 @@ public sealed partial class Assistant
             while (!done)
             {
                 token.ThrowIfCancellationRequested();
-                int remaining = CompletionResponseLimit - (int)body.Length;
-                int count = await stream.ReadAsync(buffer.AsMemory(0, Math.Min(buffer.Length, remaining + 1)), token)
-                    .ConfigureAwait(false);
+                int count = await stream.ReadAsync(buffer.AsMemory(), token).ConfigureAwait(false);
                 if (count == 0) break;
-                if (count > remaining) throw new InvalidDataException("Response too large");
-                body.Write(buffer, 0, count);
+                // Some compatible endpoints return ordinary JSON even when
+                // stream=true. Retain this fallback only until the first SSE event.
+                if (!sawEventData) body.Write(buffer, 0, count);
                 foreach (byte value in buffer.AsSpan(0, count))
                 {
                     if (afterCarriageReturn)
@@ -194,8 +206,16 @@ public sealed partial class Assistant
                         afterCarriageReturn = value == (byte)'\r';
                         if (done) break;
                     }
-                    else line.WriteByte(value);
+                    else
+                    {
+                        if (line.Length >= CompletionResponseLimit)
+                            throw new InvalidDataException("Response too large");
+                        line.WriteByte(value);
+                    }
                 }
+                if (sawEventData) body.SetLength(0);
+                else if (body.Length > CompletionResponseLimit)
+                    throw new InvalidDataException("Response too large");
             }
             if (done) return Message();
             if (sawEventData) throw new JsonException("Incomplete assistant stream");

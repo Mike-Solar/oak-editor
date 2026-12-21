@@ -14,7 +14,32 @@ public sealed class AssistantTests
             Assert.Equal("https://example.invalid/v1/chat/completions", request.RequestUri!.AbsoluteUri);
             var data = JsonNode.Parse(await request.Content!.ReadAsStringAsync(token))!;
             Assert.Equal("fixture", data["model"]!.GetValue<string>());
-            return new HttpResponseMessage(status) { Content = new StringContent(respond(data)) };
+            string response = respond(data);
+            if (data["stream"]?.GetValue<bool>() == true) response = Stream(response);
+            return new HttpResponseMessage(status) { Content = new StringContent(response) };
+        }
+
+        private static string Stream(string response)
+        {
+            var message = JsonNode.Parse(response)!["choices"]![0]!["message"]!.AsObject();
+            var delta = new JsonObject();
+            if (message["content"] is { } content) delta["content"] = content.DeepClone();
+            if (message["tool_calls"] is JsonArray calls)
+            {
+                var fragments = new JsonArray();
+                for (int i = 0; i < calls.Count; i++)
+                {
+                    var call = calls[i]!.DeepClone().AsObject();
+                    call["index"] = i;
+                    fragments.Add((JsonNode)call);
+                }
+                delta["tool_calls"] = fragments;
+            }
+            var chunk = new JsonObject
+            {
+                ["choices"] = new JsonArray(new JsonObject { ["delta"] = delta })
+            };
+            return $"data: {chunk.ToJsonString()}\n\ndata: [DONE]\n\n";
         }
     }
 
@@ -26,9 +51,30 @@ public sealed class AssistantTests
     }, stub);
 
     private const string Text = """{"choices":[{"message":{"content":"回复"}}]}""";
-    private static string Calls(string name, string args = "{}") =>
-        """{"choices":[{"message":{"tool_calls":[{"id":"a","type":"function","function":{"name":"NAME","arguments":"ARGS"}}]}}]}"""
-            .Replace("NAME", name).Replace("ARGS", args);
+    private static string Calls(string name, string args = "{}", int count = 1)
+    {
+        var calls = new JsonArray();
+        for (int i = 0; i < count; i++)
+            calls.Add((JsonNode)new JsonObject
+            {
+                ["id"] = count == 1 ? "a" : $"a{i}", ["type"] = "function",
+                ["function"] = new JsonObject { ["name"] = name, ["arguments"] = args }
+            });
+        return new JsonObject
+        {
+            ["choices"] = new JsonArray(new JsonObject
+            {
+                ["message"] = new JsonObject { ["tool_calls"] = calls }
+            })
+        }.ToJsonString();
+    }
+
+    private static string TextAndCall(string text, string name)
+    {
+        var response = JsonNode.Parse(Calls(name))!;
+        response["choices"]![0]!["message"]!["content"] = text;
+        return response.ToJsonString();
+    }
 
     [Fact]
     public async Task ImageEscapingDoesNotConsumeTextBudgetAndHistoryIsBounded()
@@ -194,13 +240,18 @@ public sealed class AssistantTests
     }
 
     [Fact]
-    public async Task EnforcesLimitsAndDoesNotEchoProviderErrors()
+    public async Task CancellationStopsToolLoopsAndDoesNotEchoProviderErrors()
     {
-        using var loop = Open(new(_ => Calls(Assistant.Media)));
-        int count = 0;
-        await Assert.ThrowsAsync<InvalidDataException>(() => loop.AskAsync("test", true, true, _ => (++count).ToString(), default));
-        Assert.Equal(2, count);
-        await Assert.ThrowsAsync<InvalidDataException>(() => loop.AskAsync("test", true, true, _ => new string('x', 524288), default));
+        int requests = 0;
+        using var loop = Open(new(_ =>
+        {
+            if (++requests > 8) throw new InvalidOperationException("Tool loop was not cancelled");
+            return Calls(Assistant.Media);
+        }));
+        using var cancel = new CancellationTokenSource();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => loop.AskAsync("test", true, true,
+            _ => "{}", cancel.Token, toolStatus: (_, ok) => { if (ok == true && requests == 5) cancel.Cancel(); }));
+        Assert.Equal(5, requests);
         using var invalid = Open(new(_ => Calls(Assistant.Overview, "[]")));
         await Assert.ThrowsAsync<JsonException>(() => invalid.AskAsync("test", true, true, _ => "", default));
         using var failure = Open(new(_ => "local-fixture", HttpStatusCode.Forbidden));
@@ -232,18 +283,85 @@ public sealed class AssistantTests
     }
 
     [Fact]
-    public async Task ExtendedModeFinishesWithAToolFreeSummaryAfterBudget()
+    public async Task ExtendedModeFinishesWhenModelReturnsAToolFreeSummary()
     {
         int requests = 0;
         using var service = Open(new(data =>
         {
-            requests++;
-            if (data["tools"] != null) return Calls(ExampleMcpTools.ProjectInfo);
-            Assert.Contains("Summarize", data["messages"]!.AsArray().Last()!["content"]!.GetValue<string>());
-            return Text;
+            if (++requests > 2) throw new InvalidOperationException("Unexpected request after summary");
+            Assert.NotNull(data["tools"]);
+            return requests == 1 ? Calls(ExampleMcpTools.ProjectInfo) : Text;
         }));
         Assert.Equal("回复", await service.AskAsync("test", true, false, _ => "{}", default, extended: true));
-        Assert.Equal(13, requests);
+        Assert.Equal(2, requests);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ToolLoopsCanExceedFormerRoundAndCallBudgets(bool extended)
+    {
+        int requests = 0;
+        using var service = Open(new(_ =>
+        {
+            if (++requests > 34) throw new InvalidOperationException("Tool loop did not finish");
+            return requests == 34 ? Text : Calls(extended ? ExampleMcpTools.ProjectInfo : Assistant.Media, count: 3);
+        }));
+        int calls = 0;
+        string answer = await service.AskAsync("test", true, !extended, _ => "{}", default,
+            extended: extended, toolStatus: (_, ok) => { if (ok != null) calls++; });
+        Assert.Equal("回复", answer);
+        Assert.Equal(34, requests);
+        Assert.Equal(99, calls);
+        Assert.True(requests - 1 > 32);
+        Assert.True(calls > 96);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task JoinsTextFromEveryModelTurn(bool streamed)
+    {
+        int requests = 0;
+        using var service = Open(new(_ =>
+        {
+            if (++requests > 4) throw new InvalidOperationException("Unexpected request after final answer");
+            return requests switch
+            {
+                1 => TextAndCall("先检查", Assistant.Media),
+                2 => Calls(Assistant.Media),
+                3 => TextAndCall("再检查", Assistant.Media),
+                _ => Text
+            };
+        }));
+        var deltas = new List<string>();
+        string answer = await service.AskAsync("test", false, true, _ => "[]", default,
+            delta: streamed ? deltas.Add : null);
+        const string expected = "先检查\n\n再检查\n\n回复";
+        Assert.Equal(expected, answer);
+        Assert.Equal(streamed ? expected : "", string.Concat(deltas));
+        Assert.Equal(4, requests);
+    }
+
+    [Fact]
+    public async Task ContextCompactsOldRoundsWithoutOrphaningToolReceipts()
+    {
+        int requests = 0;
+        bool compacted = false;
+        using var service = Open(new(data =>
+        {
+            var messages = data["messages"]!.AsArray();
+            Assert.Equal("edit", messages[0]!["content"]!.GetValue<string>());
+            compacted |= messages.Any(m => m!["content"]?.GetValue<string>().StartsWith("Earlier tool exchanges") == true);
+            for (int i = 1; i < messages.Count; i++)
+                if (messages[i]!["role"]!.GetValue<string>() == "tool")
+                    Assert.Equal(messages[i - 1]!["tool_calls"]![0]!["id"]!.GetValue<string>(),
+                        messages[i]!["tool_call_id"]!.GetValue<string>());
+            return ++requests <= 12 ? TextAndCall(new string('x', 50000), Assistant.Media) : Text;
+        }));
+        var result = await service.AskAsync("edit", false, true, _ => "{}", default);
+        Assert.True(compacted);
+        Assert.Equal(12 * 50002 + 2, result.Length);
     }
 
     [Fact]

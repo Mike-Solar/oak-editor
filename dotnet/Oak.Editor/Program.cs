@@ -1118,6 +1118,7 @@ internal sealed partial class Workspace : Window
             case Operation.Open:
                 Begin(EditorSession.RestoreOve(File.ReadAllBytes(path)));
                 openedOve = Path.GetFullPath(path);
+                ResumeLastChat();
                 revertItem.IsEnabled = true;
                 RememberProject(path);
                 break;

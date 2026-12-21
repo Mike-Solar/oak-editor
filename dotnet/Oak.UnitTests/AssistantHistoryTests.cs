@@ -38,6 +38,25 @@ public sealed class AssistantHistoryTests : IDisposable
     }
 
     [Fact]
+    public void CheckpointsPreserveCustomTitleAndRejectStaleWriters()
+    {
+        var store = History();
+        var draft = Turn("请帮我做《演唱会》的预告片", "") with { Pending = "a" };
+        var thread = store.Append(null, draft);
+        Assert.Equal("《演唱会》预告片", thread.Title);
+        store.Rename(thread.Id, "开场剪辑");
+        var partial = draft with { Answer = "剪辑中", Tools = Enumerable.Repeat("preview_frame", 1200).ToArray() };
+        store.Checkpoint(thread.Id, "a", partial);
+        var saved = Assert.Single(History().List());
+        Assert.Equal("开场剪辑", saved.Title);
+        Assert.Equal(1200, saved.Turns.Single().Tools.Length);
+        Assert.Throws<ArgumentException>(() => store.Rename(thread.Id, " "));
+        store.Checkpoint(thread.Id, "a", partial with { Pending = null, Answer = "完成" });
+        Assert.Throws<IOException>(() => store.Checkpoint(thread.Id, "a", partial));
+        Assert.Equal("完成", History().List().Single().Turns.Single().Answer);
+    }
+
+    [Fact]
     public void IsolatesProjectsAndEndpointsWithoutPersistingTheirKeys()
     {
         History("private-project", "https://example.invalid/private-endpoint").Append(null, Turn());

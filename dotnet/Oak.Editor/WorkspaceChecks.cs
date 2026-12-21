@@ -4143,7 +4143,8 @@ internal sealed partial class Workspace
             AllowedHistory(saved, 0).Any() || AllowedHistory(saved, (int)Grants).Count() != 1)
             throw new Exception("Tool log or history permissions");
         ClearAssistantChat();
-        RestoreChat(saved);
+        ResumeLastChat();
+        for (int i = 0; i < 100 && activeChat == null; i++) await Task.Delay(20);
         if (answer.Text != "测试回复" || activeChat?.Id != saved.Id)
             throw new Exception("Chat restore");
         Console.WriteLine("ASSISTANT_HISTORY_OK");
@@ -4196,6 +4197,9 @@ internal sealed partial class Workspace
         if (assistantCancel != null || answer.Text != Labels.AiStopped || !question.IsEnabled ||
             sendQuestion.Content as string != Labels.Ask || assistantStrip.IsVisible)
             throw new Exception($"Stop assistant {answer.Text} {assistantStrip.Text}");
+        if (activeChat == null || ChatStore(ChatScope()).List().Single(t => t.Id == activeChat.Id)
+                .Turns.Last() is not { Prompt: "replacement", Pending: not null })
+            throw new Exception("Stopped queued turn missing from history");
         fixture.HoldNoTools = false;
         fixture.Count = 3;
         question.Text = "draft";
@@ -4271,6 +4275,9 @@ internal sealed partial class Workspace
             !assistantStrip.Text.Contains("HTTP 503") || !assistantStrip.IsVisible ||
             !retryAssistant.IsVisible || sendQuestion.Content as string != Labels.Ask)
             throw new Exception($"Assistant error strip {assistantStrip.Text}");
+        if (activeChat == null || ChatStore(ChatScope()).List().Single(t => t.Id == activeChat.Id)
+                .Turns.Last() is not { Prompt: "error test", Pending: not null })
+            throw new Exception("HTTP failure missing from history");
         int failedBubbles = conversation.Children.Count;
         fixture.SimpleReply = true;
         retryAssistant.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));

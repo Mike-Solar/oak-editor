@@ -288,6 +288,102 @@ public sealed class AssistantStreamTests
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task StreamsMoreThanOneMiBOfManySmallEvents(bool chunked)
+    {
+        const int count = 24000;
+        var wire = new StringBuilder();
+        var expected = new StringBuilder();
+        for (int i = 0; i < count; i++)
+        {
+            wire.Append(DeltaContent("abcdefgh"));
+            expected.Append("abcdefgh");
+        }
+        wire.Append(Done);
+        byte[] bytes = Encoding.UTF8.GetBytes(wire.ToString());
+        Assert.True(bytes.Length > 1024 * 1024);
+
+        var handler = new SseHandler((_, body) =>
+        {
+            Assert.True(body["stream"]?.GetValue<bool>());
+            if (chunked)
+            {
+                var stream = new ChunkedStream();
+                stream.Push(bytes);
+                stream.Complete();
+                return SseResponse(stream);
+            }
+            var response = new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new ByteArrayContent(bytes)
+            };
+            response.Content.Headers.ContentType = new MediaTypeHeaderValue("text/event-stream")
+            {
+                CharSet = "utf-8"
+            };
+            response.Content.Headers.ContentLength = bytes.Length;
+            return response;
+        });
+        using var client = Open(handler);
+        var deltas = new List<string>();
+        var answer = await client.AskAsync("大量事件", false, false, _ => "", default, delta: deltas.Add);
+
+        Assert.Equal(expected.ToString(), answer);
+        Assert.Equal(expected.ToString(), string.Concat(deltas));
+    }
+
+    [Fact]
+    public async Task SeparatesTextFromToolRoundAndFinalAnswerWithTwoNewlines()
+    {
+        var handler = new SseHandler((round, body) =>
+        {
+            Assert.True(body["stream"]?.GetValue<bool>());
+            var stream = new ChunkedStream();
+            if (round == 0)
+            {
+                stream.Push(DeltaContent("查看"));
+                stream.Push(DeltaContent("中"));
+                stream.Push(DeltaEvent(new JsonObject
+                {
+                    ["tool_calls"] = new JsonArray(new JsonObject
+                    {
+                        ["index"] = 0,
+                        ["id"] = "call_1",
+                        ["type"] = "function",
+                        ["function"] = new JsonObject
+                        {
+                            ["name"] = "project_get_overview",
+                            ["arguments"] = "{}"
+                        }
+                    })
+                }, "tool_calls"));
+                stream.Push(Done);
+            }
+            else if (round == 1)
+            {
+                stream.Push(DeltaContent("最终"));
+                stream.Push(DeltaContent("答复"));
+                stream.Push(Done);
+            }
+            else
+            {
+                throw new InvalidOperationException("Unexpected request");
+            }
+            stream.Complete();
+            return SseResponse(stream);
+        });
+        using var client = Open(handler);
+        var deltas = new List<string>();
+        var answer = await client.AskAsync("总结", true, false,
+            _ => """{"ok":true}""", default, delta: deltas.Add);
+
+        Assert.Equal("查看中\n\n最终答复", answer);
+        Assert.Equal("查看中\n\n最终答复", string.Concat(deltas));
+        Assert.Equal(2, handler.Requests.Count);
+    }
+
+    [Theory]
     [InlineData("data: not-json\n\n")]
     [InlineData("data: {\"choices\":[{\"delta\":\n\n")]
     [InlineData("data: {\"choices\":[]}\n\ndata: [DONE]\n\n")]

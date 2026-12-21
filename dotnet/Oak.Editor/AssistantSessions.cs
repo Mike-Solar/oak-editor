@@ -12,7 +12,7 @@ internal sealed partial class Workspace
 
     private (string Project, string Endpoint) ChatScope() =>
         (HasWriterLease && targetLibrary != null ? $"library:{targetLibrary.Path}\n{liveRevision.Uuid}" :
-            document?.SavedPath is string path ? "file:" + Path.GetFullPath(path) : "session:" + document?.Id,
+            (document?.SavedPath ?? openedOve) is string path ? "file:" + Path.GetFullPath(path) : "session:" + document?.Id,
             assistantDisplayedEndpoint ?? "");
 
     private static AssistantHistory ChatStore((string Project, string Endpoint) scope) =>
@@ -21,7 +21,7 @@ internal sealed partial class Workspace
     // A later message can revoke access, including access to earlier answers
     // derived from images or autonomous reads. Never replay tool instructions.
     private static IEnumerable<AssistantTurn> AllowedHistory(AssistantThread? thread, int grants) =>
-        (thread?.Turns ?? []).Reverse().TakeWhile(t => (t.Grants & ~grants) == 0).Reverse();
+        (thread?.Turns ?? []).Reverse().TakeWhile(t => t.Pending == null && (t.Grants & ~grants) == 0).Reverse();
 
     private static string CallLabel(string name) => name switch
     {
@@ -51,6 +51,20 @@ internal sealed partial class Workspace
             TextWrapping = TextWrapping.Wrap, FontSize = 11, Foreground = assistantMutedBrush }
     };
 
+    private async void ResumeLastChat()
+    {
+        if (assistantPanel == null || assistantDisplayedEndpoint == null || document == null ||
+            assistantCancel != null || windowClosed) return;
+        var scope = ChatScope();
+        if (activeChat != null && chatScope != scope) ClearAssistantChat();
+        if (activeChat != null || conversation.Children.Count != 0) return;
+        long generation = assistantRunGeneration;
+        var latest = await Task.Run(() => ChatStore(scope).List().FirstOrDefault());
+        if (latest != null && !windowClosed && assistantRunGeneration == generation &&
+            assistantCancel == null && scope == ChatScope() && conversation.Children.Count == 0)
+            RestoreChat(latest);
+    }
+
     private void RestoreChat(AssistantThread thread)
     {
         ClearAssistantChat();
@@ -59,7 +73,8 @@ internal sealed partial class Workspace
         foreach (var turn in thread.Turns)
         {
             conversation.Children.Add(AssistantBubble(true, AssistantMessageText(turn.Prompt)));
-            answer = AssistantMessageText(turn.Answer);
+            answer = AssistantMessageText(turn.Pending == null ? turn.Answer :
+                (turn.Answer + "\n" + Local("此轮未完成", "Incomplete turn")).Trim());
             conversation.Children.Add(AssistantBubble(false, new StackPanel
                 { Spacing = 5, Children = { ToolLog(turn.Tools), answer } }));
         }
@@ -98,6 +113,16 @@ internal sealed partial class Workspace
                     new TextBlock { Text = thread.Title.Replace('\n',' '), MaxLines = 1, TextTrimming = TextTrimming.CharacterEllipsis },
                     new TextBlock { Text = $"{thread.Updated.LocalDateTime:g}  ·  {thread.Turns.Length} " + Local("轮", "turns"), FontSize = 11 }
                 } };
+                var rename = ActionButton(Local("重命名", "Rename"), () =>
+                {
+                    dialog.Close();
+                    AskValue(Local("会话标题", "Chat title"), thread.Title, title =>
+                    {
+                        var renamed = store.Rename(thread.Id, title);
+                        if (activeChat?.Id == thread.Id) activeChat = renamed;
+                    });
+                });
+                DockPanel.SetDock(rename, Dock.Right);
                 bool armed = false;
                 var remove = new Button { Content = Local("删除", "Delete") };
                 remove.Click += (_, _) =>
@@ -113,7 +138,7 @@ internal sealed partial class Workspace
                     catch (UnauthorizedAccessException) { note.Text = Local("无权删除", "Permission denied"); }
                 };
                 DockPanel.SetDock(remove, Dock.Right);
-                list.Children.Add(new DockPanel { Children = { remove, open } });
+                list.Children.Add(new DockPanel { Children = { remove, rename, open } });
             }
             if (list.Children.Count == 0) list.Children.Add(new TextBlock { Text = Local("暂无会话", "No saved chats") });
         }

@@ -5,7 +5,7 @@ using System.Text.Json.Serialization;
 
 namespace Oak.Application;
 
-public sealed record AssistantTurn(string Prompt, string Answer, string[] Tools, int Grants);
+public sealed record AssistantTurn(string Prompt, string Answer, string[] Tools, int Grants, string? Pending = null);
 
 public sealed record AssistantThread(string Id, string Title, DateTimeOffset Updated, AssistantTurn[] Turns);
 
@@ -15,7 +15,6 @@ public sealed class AssistantHistory(string root, string projectKey, string endp
     private const int MaxToolBytes = 4096;
     private const int MaxKeyBytes = 16384;
     private const int MaxIdBytes = 256;
-    private const int MaxTools = 1024;
     private const int MaxTurns = 10000;
     private const int MaxFileBytes = 64 * 1024 * 1024;
     private static readonly UTF8Encoding Utf8 = new(false, true);
@@ -50,7 +49,7 @@ public sealed class AssistantHistory(string root, string projectKey, string endp
         AssistantThread thread;
         if (id is null)
         {
-            thread = new(threadId, turn.Prompt, DateTimeOffset.UtcNow, [turn]);
+            thread = new(threadId, AssistantTitle.Summarize(turn.Prompt), DateTimeOffset.UtcNow, [turn]);
         }
         else
         {
@@ -72,6 +71,34 @@ public sealed class AssistantHistory(string root, string projectKey, string endp
             thread = previous with { Updated = DateTimeOffset.UtcNow, Turns = turns };
         }
 
+        return Save(thread);
+    }
+
+    public AssistantThread Rename(string id, string title)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(title);
+        title = title.Trim();
+        if (title.Length > 200 || title.Any(char.IsControl)) throw new ArgumentException("Invalid title");
+        ValidateText(title, 1024, nameof(title));
+        return Save(Read(Location(ValidId(id))) with { Title = title });
+    }
+
+    // Replace only our own in-flight turn. Never overwrite a subsequent send
+    // or resurrect a thread a user has deleted in another window.
+    public AssistantThread Checkpoint(string id, string pending, AssistantTurn turn)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(pending);
+        var thread = Read(Location(ValidId(id)));
+        if (thread.Id != id || thread.Turns[^1].Pending != pending)
+            throw new IOException("Chat changed");
+        ValidateTurn(turn);
+        thread.Turns[^1] = turn;
+        return Save(thread with { Updated = DateTimeOffset.UtcNow });
+    }
+
+    private AssistantThread Save(AssistantThread thread)
+    {
+        string threadId = thread.Id;
         byte[] json = JsonSerializer.SerializeToUtf8Bytes(thread, AssistantHistoryJson.Default.AssistantThread);
         if (json.Length > MaxFileBytes) throw new InvalidDataException("Assistant history is too large.");
         EnsureDirectory();
@@ -126,8 +153,8 @@ public sealed class AssistantHistory(string root, string projectKey, string endp
     {
         if (turn is null) throw new InvalidDataException("Missing assistant turn.");
         ValidateText(turn.Prompt, MaxTextBytes, nameof(turn.Prompt));
-        ValidateText(turn.Answer, MaxTextBytes, nameof(turn.Answer));
-        if (turn.Tools is null || turn.Tools.Length > MaxTools)
+        ValidateText(turn.Answer, MaxFileBytes, nameof(turn.Answer));
+        if (turn.Tools is null)
             throw new ArgumentException("Invalid tool list.", nameof(turn.Tools));
         foreach (string? tool in turn.Tools) ValidateText(tool, MaxToolBytes, nameof(turn.Tools));
         if (turn.Grants < 0) throw new ArgumentOutOfRangeException(nameof(turn.Grants));

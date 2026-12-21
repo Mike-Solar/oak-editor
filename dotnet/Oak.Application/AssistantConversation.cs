@@ -26,7 +26,7 @@ public sealed partial class Assistant
         }
     }
 
-    private static string Payload(JsonObject body, JsonArray messages, int imageBytes)
+    private static string Payload(JsonObject body, JsonArray messages, ref int imageBytes, int firstRound)
     {
         const int limit = 512 * 1024;
         string payload = body.ToJsonString(WireJson);
@@ -50,8 +50,40 @@ public sealed partial class Assistant
             if (target <= 0) break;
         }
         payload = body.ToJsonString(WireJson);
+        // Long edits also accumulate many small receipts. Evict whole old
+        // exchanges, never orphan a tool result or remove the current request.
         if (Encoding.UTF8.GetByteCount(payload) - imageBytes > limit)
-            throw new InvalidDataException("Context too large");
+        {
+            int keep = messages.Count;
+            int bytes = 0;
+            for (int i = messages.Count - 1; i >= firstRound; i--)
+            {
+                var item = messages[i]!;
+                bytes += Encoding.UTF8.GetByteCount(item.ToJsonString(WireJson));
+                if (item["tool_calls"] is not JsonArray) continue;
+                if (keep < messages.Count && bytes > 256 * 1024) break;
+                keep = i;
+            }
+            if (keep > firstRound && keep < messages.Count)
+            {
+                for (int i = keep - 1; i >= firstRound; i--)
+                {
+                    if (messages[i]?["content"] is JsonArray parts)
+                        foreach (var part in parts)
+                            if (part?["image_url"]?["url"] is JsonValue url)
+                                imageBytes -= url.GetValue<string>().Length;
+                    messages.RemoveAt(i);
+                }
+                messages.Insert(firstRound, (JsonNode)new JsonObject
+                {
+                    ["role"] = "user",
+                    ["content"] = "Earlier tool exchanges expired. Check the current timeline before continuing. Do not repeat edits already completed."
+                });
+                payload = body.ToJsonString(WireJson);
+            }
+            if (Encoding.UTF8.GetByteCount(payload) - imageBytes > limit)
+                throw new InvalidDataException("Context too large");
+        }
         return payload;
     }
 }

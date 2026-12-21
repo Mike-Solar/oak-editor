@@ -236,36 +236,34 @@ public sealed partial class Assistant : IDisposable
                 {"type":"function","function":{"name":"preview_frame","description":"Inspect any frame of imported footage (footage ID from media_list) or a project sequence (sequence ID, default active). Supply either zero-based frame on its native grid or time in seconds. Images follow tool results. Request in small batches separately from edits.","parameters":{"type":"object","properties":{"time":{"type":"number","minimum":0},"frame":{"type":"integer","minimum":0},"footage":{"type":"string"},"sequence":{"type":"string"}},"additionalProperties":false}}}
                 """));
         if (tools.Count > 0) body["tools"] = tools;
-        // Reserve a final answer even if the model keeps requesting more tools.
-        int turns = autonomous != null ? 32 : extended ? 12 : 3;
-        int remaining = autonomous != null ? 96 : 32;
-        bool summarize = false;
-        for (int turn = 0; turn <= turns; turn++)
+        var transcript = new StringBuilder();
+        int firstRound = messages.Count;
+        while (true)
         {
             cancel.ThrowIfCancellationRequested();
             autonomous?.CheckCurrent();
-            if (extended && (turn == turns || remaining == 0 || summarize))
+            string payload = Payload(body, messages, ref imageBytes, firstRound);
+            // A completion is one message. Separate it from previous prose
+            // only when it actually emits text, never between SSE fragments.
+            bool started = false;
+            void Append(string part)
             {
-                body.Remove("tools");
-                messages.Add((JsonNode)new JsonObject { ["role"] = "user", ["content"] =
-                    "Tool budget exhausted. Summarize completed work and anything unfinished now, without calling tools." });
-                summarize = true;
+                if (part.Length == 0) return;
+                if (!started && transcript.Length != 0)
+                {
+                    transcript.Append("\n\n");
+                    delta?.Invoke("\n\n");
+                }
+                started = true;
+                transcript.Append(part);
+                delta?.Invoke(part);
             }
-            string payload = Payload(body, messages, imageBytes);
-            var message = await CompleteAsync(payload, delta, cancel);
+            var message = await CompleteAsync(payload, Append, cancel);
             cancel.ThrowIfCancellationRequested();
             autonomous?.CheckCurrent();
+            if (!started && message["content"]?.GetValue<string>() is { Length: > 0 } plain) Append(plain);
             if (message["tool_calls"] is not JsonArray { Count: > 0 } calls)
-                return message["content"]?.GetValue<string>() is { Length: > 0 } answer
-                    ? answer : throw new JsonException("Missing answer");
-            if (summarize || !extended && (calls.Count > 4 || turn == turns))
-                throw new InvalidDataException("Tool limit reached");
-            if (calls.Count > remaining)
-            {
-                summarize = true;
-                continue;
-            }
-            remaining -= calls.Count;
+                return started ? transcript.ToString() : throw new JsonException("Missing answer");
             var reply = new JsonObject { ["role"] = "assistant", ["tool_calls"] = calls.DeepClone() };
             if (message["content"] is JsonValue content) reply["content"] = content.DeepClone();
             messages.Add((JsonNode)reply);
@@ -383,7 +381,6 @@ public sealed partial class Assistant : IDisposable
             if (images.Count != 0)
                 messages.Add((JsonNode)new JsonObject { ["role"] = "user", ["content"] = images });
         }
-        throw new InvalidOperationException();
     }
 
     public void Dispose() => client.Dispose();

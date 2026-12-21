@@ -384,6 +384,7 @@ internal sealed partial class Workspace
             }
             assistantTarget.Text = $"{Local("服务", "Service")} · {AssistantServiceIdentity(settings.Endpoint)}";
             UpdateAssistantModelChoices(settings.EffectiveModel);
+            ResumeLastChat();
         }
         catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
         {
@@ -763,6 +764,24 @@ internal sealed partial class Workspace
         answer = answerBlock;
         var calls = new List<string>();
         var log = ToolLog(calls);
+        int access = (int)grants | (direct ? 64 : 0);
+        var prior = AllowedHistory(activeChat, access).ToArray();
+        string pending = Guid.NewGuid().ToString("N");
+        string? id = activeChat?.Id;
+        bool completed = false;
+        Task<AssistantThread>? saving = null;
+        long nextSave = Environment.TickCount64 + 1500;
+        void Checkpoint()
+        {
+            if (saving is not { IsCompletedSuccessfully: true } || Environment.TickCount64 < nextSave) return;
+            nextSave = Environment.TickCount64 + 1500;
+            string savedId = saving.Result.Id;
+            var update = new AssistantTurn(prompt, answerBlock.Text == Labels.AiBusy ? "" : answerBlock.Text ?? "",
+                calls.ToArray(), access, pending);
+            saving = Task.Run(() => ChatStore(scope).Checkpoint(savedId, pending, update));
+        }
+        string WithPartial(string notice) => answerBlock.Text is { Length: > 0 } partial && partial != Labels.AiBusy
+            ? partial + "\n\n" + notice : notice;
         void ReportTool(string name, bool? ok)
         {
             if (!Current()) return;
@@ -771,6 +790,7 @@ internal sealed partial class Workspace
             log.IsVisible = true;
             log.Header = Local($"工具 · {calls.Count}  ", $"Tools · {calls.Count}  ") + CallLine(calls[^1]);
             ((TextBlock)log.Content!).Text = string.Join("\n", calls.Select(CallLine));
+            Checkpoint();
             ScrollAssistantToEnd();
         }
         conversation.Children.Add(AssistantBubble(false, new StackPanel
@@ -795,6 +815,7 @@ internal sealed partial class Workspace
             }
             if (!string.IsNullOrWhiteSpace(assistantSessionModel)) settings = settings with { Model = assistantSessionModel };
             using var service = new Assistant(settings, assistantTransport());
+            saving = Task.Run(() => ChatStore(scope).Append(id, new AssistantTurn(prompt, "", [], access, pending)));
             if (direct || propose) EnsureApplied();
             long revision = document.Revision, selectionAtSend = selectionRevision;
             AutonomousTools? autonomous = null;
@@ -838,35 +859,19 @@ internal sealed partial class Workspace
             }
             if (assistantDisplayedEndpoint != settings.Endpoint.AbsoluteUri) { answerBlock.Text = Labels.AiConfig; return; }
             Task<AssistantFrame> Inspect(AssistantPreview target, CancellationToken token) => CaptureAssistantFrame(target, token);
-            int access = (int)grants | (direct ? 64 : 0);
-            var prior = AllowedHistory(activeChat, access).ToArray();
             var text = await TypeAnswer(delta => service.AskAsync(prompt, overview, media, document.AssistantRead,
                 stop.Token, resolve, nodes, extended: true, delta: delta, frames: frames, autonomous: autonomous, preview: direct ? Inspect : null,
-                history: prior, toolStatus: ReportTool), answerBlock, Current, stop.Token);
+                history: prior, toolStatus: ReportTool), answerBlock, Current, stop.Token, Checkpoint);
             if (!Current()) return;
             if (!stop.IsCancellationRequested)
             {
                 if (plan != null) ShowSuggestion(plan, revision, selectionAtSend);
                 answerBlock.Text = text;
-                if (scope == ChatScope())
-                {
-                    var turn = new AssistantTurn(prompt, text, calls.ToArray(), access);
-                    try
-                    {
-                        string? id = activeChat?.Id;
-                        activeChat = await Task.Run(() => ChatStore(scope).Append(id, turn));
-                        chatScope = scope;
-                    }
-                    catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or
-                        InvalidDataException or KeyNotFoundException or System.Text.Json.JsonException)
-                    {
-                        status.Text = Local("回复已收到，会话保存失败。", "Reply received. Chat could not be saved.");
-                    }
-                }
+                completed = true;
             }
             else
             {
-                answerBlock.Text = Labels.AiStopped;
+                answerBlock.Text = WithPartial(Labels.AiStopped);
                 answerBlock.Foreground = assistantMutedBrush;
             }
         }
@@ -876,13 +881,13 @@ internal sealed partial class Workspace
             var failure = AssistantChat.Classify(ex, stop.IsCancellationRequested);
             if (failure.Kind == AssistantFailureKind.Stopped)
             {
-                answerBlock.Text = Labels.AiStopped;
+                answerBlock.Text = WithPartial(Labels.AiStopped);
                 answerBlock.Foreground = assistantMutedBrush;
             }
             else
             {
                 assistantFailure = failure;
-                answerBlock.Text = AssistantFailureMessage(failure);
+                answerBlock.Text = WithPartial(AssistantFailureMessage(failure));
                 if ((grants & (AssistantGrants.Frame | AssistantGrants.Shots)) != 0 &&
                     failure.Kind == AssistantFailureKind.Api)
                     answerBlock.Text += Local(" 请检查模型是否支持图片输入。", " Check whether the model accepts images.");
@@ -894,6 +899,26 @@ internal sealed partial class Workspace
             if (assistantRunGeneration == generation)
             {
                 if (calls.LastOrDefault() is { } last && last.StartsWith('?')) ReportTool(last[1..], false);
+                if (saving != null)
+                {
+                    try
+                    {
+                        var draft = await saving;
+                        var turn = new AssistantTurn(prompt, answerBlock.Text ?? "", calls.ToArray(), access,
+                            completed ? null : pending);
+                        var saved = await Task.Run(() => ChatStore(scope).Checkpoint(draft.Id, pending, turn));
+                        if (Current() && ChatScope() == scope)
+                        {
+                            activeChat = saved;
+                            chatScope = scope;
+                        }
+                    }
+                    catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or
+                        InvalidDataException or KeyNotFoundException or System.Text.Json.JsonException)
+                    {
+                        status.Text = Local("会话保存失败。", "Chat could not be saved.");
+                    }
+                }
                 assistantCancel = null;
                 if (!windowClosed)
                 {

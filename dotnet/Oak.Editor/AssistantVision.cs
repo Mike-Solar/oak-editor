@@ -124,7 +124,7 @@ internal sealed partial class Workspace
     // Network reads may complete off the dispatcher. Coalesce into UI ticks
     // and accelerate long bursts without splitting a UTF-16 surrogate pair.
     private async Task<string> TypeAnswer(Func<Action<string>, Task<string>> send,
-        SelectableTextBlock block, Func<bool> current, CancellationToken token)
+        SelectableTextBlock block, Func<bool> current, CancellationToken token, Action? checkpoint = null)
     {
         var received = new StringBuilder();
         void Append(string part) { lock (received) received.Append(part); }
@@ -135,7 +135,15 @@ internal sealed partial class Workspace
         {
             if (request.IsCompleted && final == null)
             {
-                final = await request;
+                try { final = await request; }
+                catch
+                {
+                    // A provider may fail after already streaming useful progress.
+                    // Keep even the characters the typewriter has yet to paint.
+                    lock (received)
+                        if (current() && received.Length != 0) block.Text = received.ToString();
+                    throw;
+                }
                 lock (received) received.Clear().Append(final);
                 if (shown >= final.Length) return final;
             }
@@ -153,6 +161,7 @@ internal sealed partial class Workspace
             if (text != null)
             {
                 block.Text = text;
+                checkpoint?.Invoke();
                 if (conversationScroll.Extent.Height - conversationScroll.Viewport.Height - conversationScroll.Offset.Y < 60)
                     ScrollAssistantToEnd();
             }

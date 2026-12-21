@@ -111,6 +111,7 @@ internal sealed partial class Workspace
         document.Edited += QueueEdit;
         nextHeartbeat = Environment.TickCount64 + 20_000;
         liveRevision = token;
+        ResumeLastChat();
         historyRows.Clear();
         previousNativeSteps = NativeSteps;
         historyCursor = historyLimit = token.Sequence;
