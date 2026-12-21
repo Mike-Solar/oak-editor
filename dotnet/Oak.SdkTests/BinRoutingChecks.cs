@@ -146,9 +146,10 @@ internal static class BinRoutingChecks
         if (doc.Tracks(audioOnly).Single(t => t.Media == TrackMedia.Audio && t.Index == 0).Blocks.All(b => !b.IsClip))
             throw new Exception("Audio-only drop");
         doc.Undo();
+        var beforeRejectedDrop = doc.Revision;
         try { doc.CreateFromMedia(true, [], [mono, movie], bin, (_,_,_) => (0, -1)); throw new Exception("Invalid range accepted"); }
         catch (InvalidOperationException) { }
-        if (doc.Sources.Count != 0 || doc.Sequences.Count != baseline) throw new Exception("Drop rollback");
+        if (doc.Revision != beforeRejectedDrop || doc.Sources.Count != 0 || doc.Sequences.Count != baseline) throw new Exception("Drop rollback");
         saves = 0;
         Console.WriteLine("AUTO_SEQUENCE_OK");
         var items = doc.ImportFiles([mono, stereo], bin, doc.Sequences.Single(s => s.Id == scene), laneId, 15);

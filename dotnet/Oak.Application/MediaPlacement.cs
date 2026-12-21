@@ -24,24 +24,18 @@ public sealed partial class ProjectDocument
         foreach (var path in files)
             if (!File.Exists(path)) throw new FileNotFoundException(Path.GetFileName(path));
         Footage[] imported = [];
-        Change(() =>
+        MediaGroup("Import media", () =>
         {
-            session.BeginEditGroup("Import media");
-            try
+            imported = ImportCore(files, folder);
+            if (destination is ulong track)
             {
-                imported = ImportCore(files, folder);
-                if (destination is ulong track)
+                var seq = sequence ?? throw new InvalidOperationException("Select a sequence");
+                PlaceMediaCore(seq, track, start, imported.Select(item =>
                 {
-                    var seq = sequence ?? throw new InvalidOperationException("Select a sequence");
-                    PlaceMediaCore(seq, track, start, imported.Select(item =>
-                    {
-                        var duration = item.Width > 0 ? FrameTime.SourceLength(item.Length, item.Rate) : item.Length;
-                        return (item, 0L, FrameTime.Count(duration, seq.FrameRate));
-                    }).ToArray());
-                }
+                    var duration = item.Width > 0 ? FrameTime.SourceLength(item.Length, item.Rate) : item.Length;
+                    return (item, 0L, FrameTime.Count(duration, seq.FrameRate));
+                }).ToArray());
             }
-            catch { session.FinishEditGroup(false); throw; }
-            session.FinishEditGroup(true);
         });
         return imported;
     }
@@ -56,13 +50,24 @@ public sealed partial class ProjectDocument
     }
 
     public void PlaceMedia(Sequence seq, ulong destination, long start,
-        IReadOnlyList<(Footage Item, long Offset, long Length)> items) => Change(() =>
+        IReadOnlyList<(Footage Item, long Offset, long Length)> items) =>
+        MediaGroup("Place media", () => PlaceMediaCore(seq, destination, start, items));
+
+    // A rejected batch has no visible edits. Advance the revision only after
+    // successful commit so a failed drop cannot invalidate a pending edit.
+    private void MediaGroup(string label, Action edits)
     {
-        session.BeginEditGroup("Place media");
-        try { PlaceMediaCore(seq, destination, start, items); }
-        catch { session.FinishEditGroup(false); throw; }
-        session.FinishEditGroup(true);
-    });
+        EnsureChangeAllowed();
+        session.BeginEditGroup(label);
+        try { edits(); }
+        catch
+        {
+            try { session.FinishEditGroup(false); }
+            catch { BeginChange(); throw; } // Native rollback was inconclusive.
+            throw;
+        }
+        Change(() => session.FinishEditGroup(true));
+    }
 
     private void PlaceMediaCore(Sequence seq, ulong destination, long start,
         IReadOnlyList<(Footage Item, long Offset, long Length)> items)
