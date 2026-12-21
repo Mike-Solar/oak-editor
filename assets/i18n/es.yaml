@@ -1390,3 +1390,7 @@
 "captions.nextCue": "Subtítulo siguiente"
 "captions.targetTrack": "Pista de subtítulos de destino"
 "captions.pasteOriginal": "Pegar subtítulo en la posición original"
+"avalonia.AddTextClip": "Añadir clip de texto"
+"node.text3.input.caption_motion_in": "Movimiento de los subtítulos"
+"node.text3.input.caption_duration_in": "Duración de la animación (s)"
+"node.crop.input.fill_in": "Escalar para rellenar"

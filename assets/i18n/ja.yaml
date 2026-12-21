@@ -1390,3 +1390,7 @@
 "captions.nextCue": "次の字幕"
 "captions.targetTrack": "対象の字幕トラック"
 "captions.pasteOriginal": "字幕を元の位置に貼り付け"
+"avalonia.AddTextClip": "テキストクリップを追加"
+"node.text3.input.caption_motion_in": "字幕の動き"
+"node.text3.input.caption_duration_in": "アニメーション時間（秒）"
+"node.crop.input.fill_in": "領域いっぱいに拡大縮小"

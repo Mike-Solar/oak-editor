@@ -1390,3 +1390,7 @@
 "captions.nextCue": "Nächster Untertitel"
 "captions.targetTrack": "Zielspur für Untertitel"
 "captions.pasteOriginal": "Untertitel an Originalposition einfügen"
+"avalonia.AddTextClip": "Textclip hinzufügen"
+"node.text3.input.caption_motion_in": "Untertitelbewegung"
+"node.text3.input.caption_duration_in": "Animationsdauer (s)"
+"node.crop.input.fill_in": "Zum Ausfüllen skalieren"

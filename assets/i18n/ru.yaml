@@ -1390,3 +1390,7 @@
 "captions.nextCue": "Следующий субтитр"
 "captions.targetTrack": "Целевая дорожка субтитров"
 "captions.pasteOriginal": "Вставить субтитр на исходную позицию"
+"avalonia.AddTextClip": "Добавить текстовый клип"
+"node.text3.input.caption_motion_in": "Движение субтитров"
+"node.text3.input.caption_duration_in": "Длительность анимации (с)"
+"node.crop.input.fill_in": "Масштабировать для заполнения"
