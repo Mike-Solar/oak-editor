@@ -56,6 +56,96 @@ public sealed class CaptionTypographyTests
         Assert.Throws<ArgumentOutOfRangeException>(() => CaptionTypography.Points(-1, 1080, culture));
     }
 
+    [Theory]
+    [InlineData(.05, 0, 1080, .1, "0")]
+    [InlineData(.05, .5, 1080, .1, "3")]
+    [InlineData(.05, .5, 1080, .2, "6")]
+    [InlineData(.1, .25, 720, .1, "2")]
+    public void EffectPixelsUseFontSizeHeightAndEmRatio(double size, double effect, int height,
+        double emRatio, string expected)
+    {
+        Assert.Equal(expected, CaptionTypography.EffectPixels(size, effect, height, emRatio,
+            CultureInfo.InvariantCulture));
+    }
+
+    [Fact]
+    public void UnchangedEffectTextPreservesOriginalRatio()
+    {
+        const double original = 1.234567890123;
+        var culture = CultureInfo.GetCultureInfo("de-DE");
+        string display = CaptionTypography.EffectPixels(.047123456789, original, 1080, .1, culture);
+        Assert.True(CaptionTypography.TryEffect(display, original, .047123456789, 1080, .1, culture,
+            out double preserved));
+        Assert.Equal(original, preserved);
+    }
+
+    [Fact]
+    public void EffectInputUsesCurrentCultureAndInvariantFallback()
+    {
+        var culture = CultureInfo.GetCultureInfo("de-DE");
+        foreach (var text in new[] { "2.5", "2,5" })
+        {
+            Assert.True(CaptionTypography.TryEffect(text, .5, .05, 1080, .1, culture,
+                out double effect));
+            Assert.Equal(2.5 / 5.4, effect, 12);
+        }
+    }
+
+    [Fact]
+    public void EffectInputHonorsEditedFontSize()
+    {
+        var culture = CultureInfo.InvariantCulture;
+        string display = CaptionTypography.EffectPixels(.05, .5, 1080, .1, culture);
+        Assert.Equal("3", display);
+        Assert.True(CaptionTypography.TryEffect(display, .5, .1, 1080, .1, culture,
+            out double effect));
+        Assert.Equal(3 / 10.8, effect, 12);
+        Assert.Equal("3", CaptionTypography.EffectPixels(.1, effect, 1080, .1, culture));
+    }
+
+    [Theory]
+    [InlineData(.05, 1080, .1, 1)]
+    [InlineData(.05, 1080, .1, 3)]
+    [InlineData(.047123456789, 1080, .2, 7)]
+    [InlineData(.1, 720, .1, 4)]
+    public void ReconvertedIntegerPixelsDoNotRoundUp(double size, int height, double emRatio, int pixels)
+    {
+        var culture = CultureInfo.InvariantCulture;
+        Assert.True(CaptionTypography.TryEffect(pixels.ToString(culture), 0, size, height, emRatio,
+            culture, out double effect));
+        Assert.True(effect * size * height * emRatio <= pixels);
+        Assert.Equal(pixels.ToString(culture), CaptionTypography.EffectPixels(size, effect, height,
+            emRatio, culture));
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("NaN")]
+    [InlineData("Infinity")]
+    [InlineData("-1")]
+    [InlineData("10.801")]
+    public void RejectsInvalidEffectPixels(string input)
+    {
+        Assert.False(CaptionTypography.TryEffect(input, .5, .05, 1080, .1,
+            CultureInfo.InvariantCulture, out double effect));
+        Assert.Equal(.5, effect);
+    }
+
+    [Fact]
+    public void EffectInputKeepsProjectRatioLimits()
+    {
+        var culture = CultureInfo.InvariantCulture;
+        Assert.True(CaptionTypography.TryEffect("0", 2, .05, 1080, .1, culture, out double zero));
+        Assert.Equal(0, zero);
+        Assert.True(CaptionTypography.TryEffect("3", .5, .05, 1080, .1, culture, out double unchanged));
+        Assert.Equal(.5, unchanged);
+        Assert.True(CaptionTypography.TryEffect("11", 2, .05, 1080, .1, culture, out double maximum));
+        Assert.Equal(2, maximum);
+        Assert.False(CaptionTypography.TryEffect("1", .5, 0, 1080, .1, culture, out _));
+        Assert.False(CaptionTypography.TryEffect("1", .5, .05, 0, .1, culture, out _));
+        Assert.False(CaptionTypography.TryEffect("1", .5, .05, 1080, 0, culture, out _));
+    }
+
     [Fact]
     public void FamilyListPreservesMissingAndExistingSpelling()
     {

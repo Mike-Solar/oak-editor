@@ -807,19 +807,31 @@ internal sealed partial class Workspace
             (sourceViewer.PreviewSignal != expectedSignal || sequenceViewer.PreviewSignal != expectedSignal))
             throw new Exception($"Expected {expectedSignal} on both viewers, got {sourceViewer.PreviewSignal} and {sequenceViewer.PreviewSignal}");
         Console.WriteLine("BOTH_VIEWERS_PRESENTED");
+        async Task WaitForEyedropper()
+        {
+            for (int i = 0; i < 200 && eyedropperPreparation != null; i++) await Task.Delay(10);
+            if (eyedropperPreparation != null) throw new Exception("Eyedropper preparation did not finish");
+        }
         foreach (var viewer in new[] { sourceViewer, sequenceViewer })
         {
             RgbaColor? sampled = null;
             bool? applied = null;
             BeginEyedropper(() => false, _ => throw new Exception("Inactive picker moved"), _ => { });
+            await WaitForEyedropper();
             if (eyedropper != null) throw new Exception("Disabled picker started");
+            int sourceReadbacks = sourceViewer.EyedropperSnapshots, sequenceReadbacks = sequenceViewer.EyedropperSnapshots;
             BeginEyedropper(() => true, c => sampled = c, ok => applied = ok);
+            await WaitForEyedropper();
+            if (eyedropper == null || sourceViewer.EyedropperSnapshots != sourceReadbacks + 1 ||
+                sequenceViewer.EyedropperSnapshots != sequenceReadbacks + 1)
+                throw new Exception("Paused viewers did not both acquire CPU pick previews");
             BeginEyedropper(() => throw new Exception("Nested eyedropper"), _ => { }, _ => { });
             SendKey(viewer, Key.Right, KeyModifiers.None);
             if (applied != null) throw new Exception("Arrow committed picker");
             SendKey(viewer, Key.Escape, KeyModifiers.None);
             if (applied != false || sampled != null) throw new Exception("Cancel eyedropper");
             BeginEyedropper(() => true, c => sampled = c, ok => applied = ok);
+            await WaitForEyedropper();
             using var mouse = new Pointer(99, PointerType.Mouse, true);
             var point = viewer.TranslatePoint(new Point(viewer.Bounds.Width / 2, viewer.Bounds.Height / 2), this)!.Value;
             viewer.RaiseEvent(new PointerEventArgs(PointerMovedEvent, viewer, mouse, this, point, 0,
@@ -2742,6 +2754,35 @@ internal sealed partial class Workspace
                     b.Tag is "pos_in" or "size_in" or "outline_enabled_in" or "outline_color_in"))
                 throw new Exception("Duplicate raw title control");
 
+            string ParameterCaption(string name)
+            {
+                var editor = effectStack.GetVisualDescendants().OfType<TextBox>()
+                    .Single(c => Equals(c.Tag, name) || Equals(c.Tag, $"{name}:0"));
+                var row = editor.GetVisualAncestors().OfType<Grid>()
+                    .First(g => g.Children.OfType<TextBlock>().Any());
+                return row.Children.OfType<TextBlock>().Single().Text ?? "";
+            }
+            foreach (var name in new[] { "outline_width_in", "glow_radius_in", "size_in", "position_in", "pos_in" })
+                if (!IsPixelParameter("org.olivevideoeditor.Olive.text3", name))
+                    throw new Exception($"Missing text pixel parameter {name}");
+            if (IsPixelParameter("org.olivevideoeditor.Olive.text3", "font_size_in") ||
+                IsPixelParameter("org.olivevideoeditor.Olive.transform", "size_in"))
+                throw new Exception("Pixel suffix leaked to an unrelated parameter");
+            var titleView = document.Graph(id, block.Id);
+            var titleIds = document.Parameters(titleView, document.Title(titleView)!.Value.Node)
+                .Select(f => f.Id).ToHashSet();
+            foreach (var name in new[] { "outline_width_in", "glow_radius_in", "size_in", "position_in", "pos_in" })
+            {
+                if (!titleIds.Contains(name)) continue;
+                string caption = ParameterCaption(name);
+                if (!caption.EndsWith(" (px)", StringComparison.Ordinal))
+                    throw new Exception($"Missing pixel suffix on {name}: {caption}");
+            }
+            if (!titleIds.Contains("size_in") || !(titleIds.Contains("pos_in") || titleIds.Contains("position_in")))
+                throw new Exception("Missing title pixel parameters");
+            if (ParameterCaption("font_size_in").Contains("(px)", StringComparison.Ordinal))
+                throw new Exception("Font size must not have a pixel suffix");
+
             double Left(Control control) => control.TranslatePoint(default, effectStack)!.Value.X;
             if (Left(x) <= 0 || Math.Abs(Left(x) - Left(width)) > 1 || Math.Abs(Left(y) - Left(height)) > 1 ||
                 Math.Abs(Left(x) - Left(toggle)) > 1 || Math.Abs(Left(x) - Left(color)) > 1)
@@ -3087,8 +3128,15 @@ internal sealed partial class Workspace
         if (mediaSelection.Count != 2) throw new Exception("Add to selection");
         SelectMedia(sources[1], KeyModifiers.Control);
         if (mediaSelection.Count != 1) throw new Exception("Remove from selection");
-        try { CreateCameras(); throw new Exception("Single camera allowed"); }
-        catch (InvalidOperationException) { }
+        CreateCameras();
+        var invalidSelection = OwnedWindows.Single();
+        invalidSelection.UpdateLayout();
+        if (invalidSelection.Title != Labels.CreateCameras || !invalidSelection.IsVisible ||
+            !invalidSelection.GetVisualDescendants().OfType<TextBlock>().Any(t =>
+                t.Text == Local("请在项目中选择至少两段视频", "Select at least two videos in Project, without audio-only files")))
+            throw new Exception("Missing camera selection feedback");
+        invalidSelection.GetVisualDescendants().OfType<Button>().Single()
+            .RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
         var tile = mediaButtons[sources[0].Id];
         if (!tile.Focus()) throw new Exception("Media focus");
         SendKey(tile, Key.OemPeriod, KeyModifiers.None);
@@ -3118,6 +3166,17 @@ internal sealed partial class Workspace
         SelectMedia(sources[0], KeyModifiers.None);
         SelectMedia(sources[1], KeyModifiers.Shift);
         if (!SelectedSources().SequenceEqual(sources)) throw new Exception("Media range order");
+        // Exercise the keyboard path with no other clips or sequence duration left.
+        AppendMedia(sources[0]);
+        timeline.SelectClips(true);
+        timeline.Focus();
+        SendKey(timeline, Key.Delete, KeyModifiers.None);
+        if (document.Length(ActiveSequence.Id).Numerator != 0 ||
+            document.Tracks(ActiveSequence.Id).SelectMany(t => t.Blocks).Any(b => b.IsClip))
+            throw new Exception($"Delete last timeline clip: {status.Text}");
+        Change(document.Undo);
+        Change(document.Undo);
+        SelectAllMedia(true);
         var destination = document.Tracks(ActiveSequence.Id).First(t => t.Media == TrackMedia.Video && t.Index == 1);
         PlaceSelection(SelectedSources(), destination.Id, 3);
         var placed = document.Tracks(ActiveSequence.Id).Single(t => t.Id == destination.Id).Blocks;
@@ -3130,6 +3189,43 @@ internal sealed partial class Workspace
         await cameraWork;
         if (displayedCamera?.Current != 0 || angleButtons.Children.Count != 2)
             throw new Exception($"Grid creation failed {status.Text}");
+        var cameraHost = ActiveSequence;
+        int originalSequences = document.Sequences.Count;
+        int originalBlocks = timeline.BlockCount;
+        AppendMedia(sources[0]);
+        SelectAllMedia(true);
+        long nonemptyHistory = EditHistory.Position;
+        CreateCameras();
+        await cameraWork;
+        if (document.Sequences.Count != originalSequences + 2 || selected == null || selected.Value.Id == cameraHost.Id ||
+            EditHistory.Position != nonemptyHistory + 1)
+            throw new Exception("Nonempty sequence did not get one grouped camera destination");
+        if (selected.Value.Width != cameraHost.Width || selected.Value.Height != cameraHost.Height ||
+            !selected.Value.FrameRate.Equals(cameraHost.FrameRate) || selected.Value.Interlaced != cameraHost.Interlaced)
+            throw new Exception("Camera destination did not inherit the active sequence format");
+        Fill(cameraHost);
+        Change(document.Undo);
+        if (document.Sequences.Count != originalSequences || EditHistory.Position != nonemptyHistory)
+            throw new Exception("Camera destination and grid did not undo together");
+        Change(document.Undo);
+        if (timeline.BlockCount != originalBlocks) throw new Exception("Camera regression changed the original host");
+        Fill(null);
+        SelectAllMedia(true);
+        long absentHistory = EditHistory.Position;
+        CreateCameras();
+        await cameraWork;
+        if (document.Sequences.Count != originalSequences + 2 || selected == null ||
+            EditHistory.Position != absentHistory + 1)
+            throw new Exception("Missing sequence did not get one grouped camera destination");
+        if (selected.Value.Width != sources[0].Width || selected.Value.Height != sources[0].Height ||
+            !selected.Value.FrameRate.Equals(sources[0].Rate))
+            throw new Exception("Camera destination did not inherit the source format");
+        Fill(cameraHost);
+        Change(document.Undo);
+        if (document.Sequences.Count != originalSequences || EditHistory.Position != absentHistory)
+            throw new Exception("Source-format camera destination did not undo together");
+        sequenceViewer.Seek(0);
+        await cameraWork;
         await sequenceViewer.Pending;
         for (int i = 0; i < 100 && (!mosaic!.Presented || !sequenceViewer.Presented); i++)
         {

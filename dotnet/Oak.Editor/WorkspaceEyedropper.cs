@@ -6,6 +6,7 @@ using Oak.Application;
 internal sealed partial class Workspace
 {
     private EyedropperGesture? eyedropper;
+    private CancellationTokenSource? eyedropperPreparation;
 
     private sealed class EyedropperGesture(Action<RgbaColor> preview, Action<bool> end)
     {
@@ -17,7 +18,7 @@ internal sealed partial class Workspace
     {
         window.AddHandler(KeyDownEvent, (_, e) =>
         {
-            if (eyedropper == null) return;
+            if (eyedropper == null && eyedropperPreparation == null) return;
             e.Handled = true;
             if (e.Key == Key.Escape) EndEyedropper(false);
         }, RoutingStrategies.Tunnel);
@@ -43,53 +44,61 @@ internal sealed partial class Workspace
 
     private void BeginEyedropper(Func<bool> begin, Action<RgbaColor> preview, Action<bool> end)
     {
-        if (eyedropper != null) return;
+        if (eyedropper != null || eyedropperPreparation != null) return;
         // The preview ABI returns either sRGB or PQ BT.2020 regardless of
         // project export settings. Read the signal from the selected frame.
         var playing = transport.Active;
-        bool wait = playing?.NeedsCpuPreview == true;
         transport.Stop();
-        if (wait && playing != null)
-        {
-            _ = PickAfterPause(playing, begin, preview, end);
-            return;
-        }
         sequenceViewer.EndOverlay();
+        var cancel = new CancellationTokenSource();
+        eyedropperPreparation = cancel;
+        _ = PrepareEyedropper(playing, begin, preview, end, cancel);
+    }
+
+    private async Task PrepareEyedropper(Viewer? playing, Func<bool> begin, Action<RgbaColor> preview,
+        Action<bool> end, CancellationTokenSource cancel)
+    {
         bool begun = false;
         try
         {
+            if (playing != null) await playing.Pending.WaitAsync(cancel.Token);
+            var viewers = new[] { sourceViewer, sequenceViewer };
+            if (!viewers.Any(v => v.CanPrepareEyedropper))
+                throw new InvalidOperationException(Labels.Chinese ? "请先在查看器中显示画面" : "Display a frame in a viewer first");
+            var preparations = viewers.Select(v => v.CanPrepareEyedropper
+                ? v.PrepareEyedropper(cancel.Token) : Task.FromResult(true)).ToArray();
+            await Task.WhenAll(preparations).WaitAsync(cancel.Token);
+            cancel.Token.ThrowIfCancellationRequested();
+            if (windowClosed || eyedropperPreparation != cancel) return;
             bool source = sourceViewer.BeginEyedropper();
             bool sequence = sequenceViewer.BeginEyedropper();
-            if (!source && !sequence) throw new InvalidOperationException(Labels.Chinese ? "请先在查看器中显示画面" : "Display a frame in a viewer first");
+            if (!source && !sequence)
+                throw new InvalidOperationException(Local("画面仍在更新，请稍后再试", "Frame not ready. Please retry."));
             begun = begin();
-            if (!begun)
-            {
-                sourceViewer.EndEyedropper();
-                sequenceViewer.EndEyedropper();
-                return;
-            }
+            if (!begun) return;
             eyedropper = new(preview, end);
             status.Text = Labels.Translate("parameter.eyedropper_help",
                 Labels.Chinese ? "在素材或序列查看器中取色，按 Esc 取消" : "Pick a pixel in the source or sequence viewer · Esc cancels");
         }
-        catch
+        catch (OperationCanceledException) { }
+        catch (Exception ex)
         {
-            sourceViewer.EndEyedropper();
-            sequenceViewer.EndEyedropper();
+            if (!windowClosed && eyedropperPreparation == cancel) status.Text = ex.Message;
             if (begun) end(false);
-            throw;
         }
-    }
-
-    private async Task PickAfterPause(Viewer viewer, Func<bool> begin, Action<RgbaColor> preview, Action<bool> end)
-    {
-        var pending = viewer.Pending;
-        try { await pending; }
-        catch (OperationCanceledException) { return; }
-        catch (Exception ex) { if (!windowClosed) status.Text = ex.Message; return; }
-        for (int i = 0; i < 100 && !viewer.Displayed; i++) await Task.Delay(10);
-        if (!windowClosed && pending == viewer.Pending && transport.Active == null && viewer.Displayed)
-            Try(() => BeginEyedropper(begin, preview, end));
+        finally
+        {
+            if (eyedropperPreparation == cancel)
+            {
+                eyedropperPreparation = null;
+                if (eyedropper == null)
+                {
+                    sourceViewer.EndEyedropper();
+                    sequenceViewer.EndEyedropper();
+                }
+            }
+            cancel.Dispose();
+        }
     }
 
     private bool TryEyedropperColor(PointerEventArgs e, out RgbaColor color) =>
@@ -97,7 +106,17 @@ internal sealed partial class Workspace
 
     private void EndEyedropper(bool commit)
     {
-        if (eyedropper is not { } gesture) return;
+        var preparing = eyedropperPreparation;
+        eyedropperPreparation = null;
+        preparing?.Cancel();
+        if (eyedropper is not { } gesture)
+        {
+            if (preparing == null) return;
+            sourceViewer.EndEyedropper();
+            sequenceViewer.EndEyedropper();
+            status.Text = Labels.Cancelled;
+            return;
+        }
         eyedropper = null;
         sourceViewer.EndEyedropper();
         sequenceViewer.EndEyedropper();

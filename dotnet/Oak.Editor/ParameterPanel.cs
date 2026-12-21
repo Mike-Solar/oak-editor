@@ -16,6 +16,11 @@ internal sealed partial class Workspace
         ["shadows_color_in", "midtones_color_in", "highlights_color_in"];
     private readonly Dictionary<ulong, Control> parameterTargets = [];
 
+    private static bool IsPixelParameter(string nodeType, string fieldId) =>
+        nodeType == "org.olivevideoeditor.Olive.text3" &&
+        fieldId is "outline_width_in" or "glow_radius_in" or "size_in" or "pos_in" or "position_in" ||
+        nodeType == "org.olivevideoeditor.Olive.blur" && fieldId == "radius_in";
+
     private void JumpToParameters(ulong node)
     {
         if (!parameterTargets.TryGetValue(node, out var target)) return;
@@ -54,6 +59,7 @@ internal sealed partial class Workspace
         foreach (var field in fields)
         {
             string translated = Labels.ParameterName(node.Type, field.Id, field.Label);
+            if (IsPixelParameter(node.Type, field.Id)) translated += " (px)";
             string label = field.Element < 0 ? translated : $"{translated} [{field.Element}]";
             bool numeric = field.Kind is ParameterKind.Integer or ParameterKind.Float;
             int componentCount = field.Kind switch
@@ -81,32 +87,37 @@ internal sealed partial class Workspace
                 double value = Number(field.Value, 0);
                 double? minimum = field.Minimum is { Count: > 0 } min ? min[0] : null;
                 double? maximum = field.Maximum is { Count: > 0 } max ? max[0] : null;
-                var range = InspectorNumericMath.Range(value, minimum, maximum, integer);
+                var range = InspectorNumericMath.SliderRange(field.Id, value, minimum, maximum, integer);
                 box = new TextBox
                 {
                     Text = PassiveNumber(field.Value), Width = 88, MinHeight = 32,
+                    HorizontalAlignment = HorizontalAlignment.Left, TextAlignment = TextAlignment.Left,
                     VerticalAlignment = VerticalAlignment.Center, Tag = field.Id, IsEnabled = !view.Locked
                 };
-                slider = new Slider
+                if (range is { } sliderRange)
                 {
-                    Minimum = range.Minimum, Maximum = range.Maximum,
-                    Value = Math.Clamp(value, range.Minimum, range.Maximum),
-                    SmallChange = range.Step, LargeChange = range.Step * 10,
-                    TickFrequency = range.Step, IsSnapToTickEnabled = integer,
-                    HorizontalAlignment = HorizontalAlignment.Stretch,
-                    VerticalAlignment = VerticalAlignment.Center, MinWidth = 0, MinHeight = 32,
-                    IsEnabled = !view.Locked, Tag = field.Id
-                };
-                hint = $"{label} [{CompactNumber(range.Minimum)}, {CompactNumber(range.Maximum)}]";
-                var numericRow = new Grid
-                {
-                    ColumnDefinitions = new("*,Auto"), ColumnSpacing = 8, MinWidth = 0, MinHeight = 32,
-                    HorizontalAlignment = HorizontalAlignment.Stretch
-                };
-                Grid.SetColumn(box, 1);
-                numericRow.Children.Add(slider);
-                numericRow.Children.Add(box);
-                editor = numericRow;
+                    slider = new Slider
+                    {
+                        Minimum = sliderRange.Minimum, Maximum = sliderRange.Maximum,
+                        Value = Math.Clamp(value, sliderRange.Minimum, sliderRange.Maximum),
+                        SmallChange = sliderRange.Step, LargeChange = sliderRange.Step * 10,
+                        TickFrequency = sliderRange.Step, IsSnapToTickEnabled = integer,
+                        HorizontalAlignment = HorizontalAlignment.Stretch,
+                        VerticalAlignment = VerticalAlignment.Center, MinWidth = 0, MinHeight = 32,
+                        IsEnabled = !view.Locked, Tag = field.Id
+                    };
+                    hint = $"{label} [{CompactNumber(sliderRange.Minimum)}, {CompactNumber(sliderRange.Maximum)}]";
+                    var numericRow = new Grid
+                    {
+                        ColumnDefinitions = new("*,Auto"), ColumnSpacing = 8, MinWidth = 0, MinHeight = 32,
+                        HorizontalAlignment = HorizontalAlignment.Stretch
+                    };
+                    Grid.SetColumn(box, 1);
+                    numericRow.Children.Add(slider);
+                    numericRow.Children.Add(box);
+                    editor = numericRow;
+                }
+                else editor = box;
                 focusTarget = box;
             }
             else if (components != null)

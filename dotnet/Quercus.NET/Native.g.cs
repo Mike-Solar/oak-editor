@@ -73,6 +73,11 @@ public enum EditOperation : uint
     RemoveNodeKeyframe = 60,
     UpsertClipAudioKeyframe = 76,
     RemoveClipAudioKeyframe = 77,
+    DeleteEntry = 65,
+    MoveEntry = 79,
+    PlaceNestedSequenceClip = 15,
+    SetMulticamEnabled = 71,
+    SetAudioRouting = 80,
 }
 
 [StructLayout(LayoutKind.Sequential)]
@@ -958,6 +963,8 @@ internal static unsafe partial class Native
     internal static partial byte core_colormath_output_spec_to_xyz_d65(float* data, nuint len, byte* gamut, nuint gamut_len, byte* transfer, nuint transfer_len);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_footage_audio_stream_count")]
     internal static partial int footage_audio_stream_count(ProjectHandle project, ulong id);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_footage_audio_routing")]
+    internal static partial int footage_audio_routing(ProjectHandle project, ulong id, int* inputs, float* gains, nuint capacity);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_footage_duration")]
     internal static partial Rational footage_duration(ProjectHandle project, ulong id);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_task_audio_render")]

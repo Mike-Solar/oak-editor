@@ -36,6 +36,7 @@ internal sealed partial class Workspace
     }
     private IReadOnlyList<EditorSession.BinEntry> entries = [];
     private readonly Dictionary<ulong, Button> mediaButtons = [];
+    private readonly Dictionary<ulong, Button> sequenceButtons = [];
     private readonly Dictionary<ulong, TextBlock> mediaSymbols = [];
     private readonly List<(Footage Source, Image Image)> posters = [];
     private CancellationTokenSource? posterRequest;
@@ -44,7 +45,7 @@ internal sealed partial class Workspace
     {
         ContextMenu ProjectMenu() => new() { Items = {
             Item(Local("重命名项目", "Rename project"), RenameProject),
-            Item(Local("项目属性", "Project properties"), EditProjectSettings)
+            Item(Local("项目属性", "Project properties"), EditProjectSettings),
         } };
         var projectHeader = new Border
         {
@@ -59,6 +60,7 @@ internal sealed partial class Workspace
         gridMode = ActionButton(Labels.GridView, () => SetBrowser(true));
         var tools = new WrapPanel { Children = {
             ActionButton(Labels.Import, () => Pick(Operation.Import), "Ctrl+I"),
+            ActionButton(Local("新建文件夹", "New folder"), NewBinFolder),
             ActionButton(Labels.SaveCopy, () => Pick(Operation.Save), "Ctrl+Shift+S"), listMode, gridMode, mediaCount } };
         AutomationProperties.SetName(mediaSearch, Labels.SearchMedia);
         AutomationProperties.SetName(bins, Labels.MediaBins);
@@ -68,12 +70,13 @@ internal sealed partial class Workspace
         var top = new StackPanel { Spacing = 4, Children = { projectHeader, tools, bins, mediaSearch } };
         var bottom = mediaActions;
         mediaScroll.ContextMenu = new ContextMenu { Items = {
+            Item(Local("新建文件夹", "New folder"), NewBinFolder),
             Item(Labels.Import, () => Pick(Operation.Import)),
             Item(Labels.SelectAll, () => SelectAllMedia(true)),
             Item(Labels.SelectNone, () => SelectAllMedia(false)),
             Item(Labels.CreateCameras, CreateCameras),
             Item(Local("重命名项目", "Rename project"), RenameProject),
-            Item(Local("项目属性", "Project properties"), EditProjectSettings)
+            Item(Local("项目属性", "Project properties"), EditProjectSettings),
         } };
         DockPanel.SetDock(top, Dock.Top);
         DockPanel.SetDock(bottom, Dock.Bottom);
@@ -130,6 +133,7 @@ internal sealed partial class Workspace
         StopBrowser();
         browserProjectName.Text = document?.ProjectName ?? "";
         mediaButtons.Clear();
+        sequenceButtons.Clear();
         mediaSymbols.Clear();
         proxyButtons.Clear();
         mediaActions.Children.Clear();
@@ -156,6 +160,7 @@ internal sealed partial class Workspace
         }
         bool Match(ulong id, string name) => (folder == null || visible.Contains(id)) &&
             name.Contains(query, StringComparison.OrdinalIgnoreCase);
+        DrawFolders(folder, query);
         foreach (var seq in binSequences.Where(s => Match(s.Id, s.Name)))
         {
             var entry = MediaEntry(seq.Name, "▤", $"{seq.Width} × {seq.Height}", () =>
@@ -165,11 +170,16 @@ internal sealed partial class Workspace
                 DrawBrowser();
                 status.Text = $"{Labels.Editing}   {seq.Name}";
             }, selected: selection == seq.Id);
+            WireDrag(entry, () => DataTransferItem.Create(SequenceFormat,
+                new SequenceDrag(this, document!, seq.Id)));
             ToolTip.SetTip(entry, $"{seq.Name} · {seq.FrameRate.Numerator}/{seq.FrameRate.Denominator} fps");
             entry.ContextMenu = new ContextMenu { Items = {
                 Item(Local("重命名", "Rename"), () => RenameSequence(seq)),
-                Item(Labels.Properties, () => EditSequenceProperties(seq))
+                Item(Labels.Properties, () => EditSequenceProperties(seq)),
+                MoveEntryMenu(() => [seq.Id]),
+                Item(Local("从项目中移除", "Remove from project"), () => RequestRemoveEntries([seq.Id]))
             } };
+            sequenceButtons.Add(seq.Id, entry);
             rows.Children.Add(entry);
         }
         foreach (var item in binSources)
@@ -191,14 +201,16 @@ internal sealed partial class Workspace
                 Item(Local("追加所选素材", "Append selection"), AppendSelectedMedia),
                 Item(Labels.SelectAll, () => SelectAllMedia(true)),
                 Item(Labels.SelectNone, () => SelectAllMedia(false)),
-                Item(Labels.CreateCameras, CreateCameras)
+                Item(Labels.CreateCameras, CreateCameras),
+                MoveEntryMenu(() => BrowserMediaTargets(item.Id, mediaSelection, binSources.Select(source => source.Id))),
+                Item(Local("从项目中移除", "Remove from project"), () => RequestMediaRemoval(item.Id))
             } };
+            if (item.HasAudio) entry.ContextMenu.Items.Add(Item(Local("音频声道…", "Audio channels…"), () => EditChannels(item)));
             WireDrag(entry, () =>
             {
                 if (!mediaSelection.Contains(item.Id)) SelectMedia(item, modifiers);
                 return DataTransferItem.Create(MediaFormat, new MediaDrag(this, SelectedSources()));
             });
-            entry.IsEnabled = item.Width > 0 || item.HasAudio;
             entry.DoubleTapped += (_, _) => Try(() => ShowSource(item));
             entry.KeyDown += (_, e) =>
             {
@@ -258,6 +270,34 @@ internal sealed partial class Workspace
     private static readonly DataFormat<MediaDrag> MediaFormat = DataFormat.CreateInProcessFormat<MediaDrag>("oak-media");
 
     private Footage[] SelectedSources() => binSources.Where(f => mediaSelection.Contains(f.Id)).ToArray();
+
+    private static ulong[] BrowserMediaTargets(ulong target, HashSet<ulong> selection, IEnumerable<ulong> order)
+    {
+        bool selected = selection.Contains(target);
+        return order.Where(id => selected ? selection.Contains(id) : id == target).ToArray();
+    }
+
+    private void RequestMediaRemoval(ulong id) =>
+        RequestRemoveEntries(BrowserMediaTargets(id, mediaSelection, binSources.Select(item => item.Id)));
+
+    private bool BrowserDelete(KeyEventArgs e)
+    {
+        if (e.Key != Key.Delete || e.KeyModifiers != KeyModifiers.None ||
+            TextOrPickerHasFocus(e) || !mediaScroll.IsKeyboardFocusWithin) return false;
+        foreach (var (id, button) in sequenceButtons)
+            if (button.IsKeyboardFocusWithin)
+            {
+                Try(() => RequestRemoveEntries([id]));
+                return true;
+            }
+        foreach (var (id, button) in mediaButtons)
+            if (button.IsKeyboardFocusWithin)
+            {
+                Try(() => RequestMediaRemoval(id));
+                return true;
+            }
+        return false;
+    }
 
     private void ChooseMedia(Footage item) => SelectMedia(item, KeyModifiers.None);
 
@@ -358,6 +398,18 @@ internal sealed partial class Workspace
         Change(() => document.PlaceMedia(seq, target, start, plan));
     }
 
+    private sealed record SequenceDrag(Workspace Owner, ProjectDocument Document, ulong SourceId);
+    private static readonly DataFormat<SequenceDrag> SequenceFormat =
+        DataFormat.CreateInProcessFormat<SequenceDrag>("oak-sequence");
+
+    private void DropSequence(ulong sourceId, TimelineTrack track, long start)
+    {
+        if (selected is not { } seq) throw new InvalidOperationException(Labels.Select);
+        EnsureApplied();
+        transport.Stop();
+        Change(() => document.PlaceSequence(seq.Id, sourceId, track.Id, start));
+    }
+
     private sealed record GeneratorDrag(Workspace Owner, VideoGenerator Kind);
     private static readonly DataFormat<GeneratorDrag> GeneratorFormat =
         DataFormat.CreateInProcessFormat<GeneratorDrag>("oak-generator");
@@ -379,6 +431,16 @@ internal sealed partial class Workspace
             var data = e.DataTransfer.TryGetValue(MediaFormat);
             var point = e.GetPosition(timeline.DropSurface);
             var track = timeline.TrackAt(point);
+            if (e.DataTransfer.TryGetValue(SequenceFormat) is { } sequence)
+            {
+                bool allowed = sequence.Owner == this && ReferenceEquals(sequence.Document, document) &&
+                    selected is { } seq && seq.Id != sequence.SourceId &&
+                    track is { Locked: false, Media: TrackMedia.Video } && (e.DragEffects & DragDropEffects.Copy) != 0;
+                e.DragEffects = allowed ? DragDropEffects.Copy : DragDropEffects.None;
+                e.Handled = true;
+                if (drop && allowed) Try(() => DropSequence(sequence.SourceId, track!, timeline.FrameAt(point.X)));
+                return;
+            }
             if (e.DataTransfer.TryGetValue(GeneratorFormat) is { } generator)
             {
                 bool allowed = generator.Owner == this && selected != null &&

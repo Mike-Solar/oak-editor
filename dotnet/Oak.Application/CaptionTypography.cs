@@ -29,6 +29,38 @@ public static class CaptionTypography
         return true;
     }
 
+    public static string EffectPixels(double size, double effect, int height, double emRatio,
+        CultureInfo culture)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(height);
+        if (size is not (> 0 and <= 1)) throw new ArgumentOutOfRangeException(nameof(size));
+        if (effect is not (>= 0 and <= 2)) throw new ArgumentOutOfRangeException(nameof(effect));
+        if (emRatio is not (> 0 and < double.PositiveInfinity))
+            throw new ArgumentOutOfRangeException(nameof(emRatio));
+        return Math.Ceiling(size * height * effect * emRatio).ToString("0", culture);
+    }
+
+    public static bool TryEffect(string? text, double original, double size, int height, double emRatio,
+        CultureInfo culture, out double value)
+    {
+        value = original;
+        if (height <= 0 || size is not (> 0 and <= 1) || original is not (>= 0 and <= 2) ||
+            emRatio is not (> 0 and < double.PositiveInfinity)) return false;
+        // An unrelated edit must never quantize the existing stroke or glow.
+        if (text?.Trim() == EffectPixels(size, original, height, emRatio, culture)) return true;
+        if (!double.TryParse(text, NumberStyles.Float, culture, out double pixels) &&
+            !double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out pixels))
+            return false;
+        if (pixels is not (>= 0 and < double.PositiveInfinity)) return false;
+        double scale = size * height * emRatio;
+        double fraction = pixels / scale;
+        if (pixels > 0 && Math.Ceiling(fraction * scale) > pixels)
+            fraction = Math.BitDecrement(pixels) / scale;
+        if (fraction is not (>= 0 and <= 2)) return false;
+        value = fraction;
+        return true;
+    }
+
     public readonly record struct Family(string Name, bool Missing);
 
     public static Family[] Families(IEnumerable<string> installed, string current)

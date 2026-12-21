@@ -184,6 +184,18 @@ public sealed partial class ProjectDocument : IDisposable
             throw new InvalidOperationException("Destination track locked");
     }
 
+    public ulong CreateMulticam(Sequence? sequence, ulong[] sources, string name)
+    {
+        bool reuse = sequence is { } current && Length(current.Id).Numerator == 0 &&
+            !Tracks(current.Id).Any(t => t.Blocks.Count != 0);
+        if (reuse)
+            CheckDestinations(sequence!.Value.Id, true,
+                sources.Length > 0 && Sources.Any(f => f.Id == sources[0] && f.HasAudio));
+        ulong host = 0;
+        Change(() => host = session.CreateMulticam(sequence, sources, name));
+        return host;
+    }
+
     public void CreateMulticam(ulong sequence, ulong[] sources, string name)
     {
         CheckDestinations(sequence, true, sources.Length > 0 && Sources.Any(f => f.Id == sources[0] && f.HasAudio));

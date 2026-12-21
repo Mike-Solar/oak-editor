@@ -102,4 +102,36 @@ public class InspectorControlMathTests
         Assert.Equal(wide.Minimum, ignored.Minimum);
         Assert.Equal(wide.Maximum, ignored.Maximum);
     }
+
+    [Theory]
+    [InlineData("radius_in")]
+    [InlineData("blur_radius_in")]
+    [InlineData("corner_radius_in")]
+    public void SliderRangeOmitsRadiusFields(string fieldId)
+    {
+        Assert.Null(InspectorNumericMath.SliderRange(fieldId, 10, 0, 100, false));
+    }
+
+    [Fact]
+    public void SliderRangeOmitsEnormousSentinelRanges()
+    {
+        Assert.Null(InspectorNumericMath.SliderRange("width_in", 0, 0, float.MaxValue, false));
+        Assert.Null(InspectorNumericMath.SliderRange(
+            "width_in", 0, double.MinValue, double.MaxValue, false));
+        Assert.Null(InspectorNumericMath.SliderRange("width_in", 0, 0, 1000001, false));
+    }
+
+    [Fact]
+    public void SliderRangeRetainsOrdinaryNumericFields()
+    {
+        var bounded = InspectorNumericMath.SliderRange("width_in", .875, 0, 1, false);
+        Assert.NotNull(bounded);
+        Assert.Equal(0, bounded.Value.Minimum);
+        Assert.Equal(1, bounded.Value.Maximum);
+        Assert.Equal(.875 / 175, bounded.Value.Step, 12);
+
+        Assert.NotNull(InspectorNumericMath.SliderRange("radius_in_x", 10, 0, 100, false));
+        Assert.NotNull(InspectorNumericMath.SliderRange("width_in", 0, 0, 1000000, false));
+        Assert.NotNull(InspectorNumericMath.SliderRange("width_in", 2, null, null, false));
+    }
 }

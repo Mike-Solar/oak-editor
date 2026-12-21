@@ -130,6 +130,17 @@ public static class InspectorColorMath
 
 public static class InspectorNumericMath
 {
+    private const double MaximumSliderSpan = 1000000;
+
+    public static NumericSliderRange? SliderRange(string fieldId, double value, double? minimum,
+        double? maximum, bool integer)
+    {
+        if (fieldId == "radius_in" || fieldId.EndsWith("_radius_in", StringComparison.Ordinal)) return null;
+        var range = Range(value, minimum, maximum, integer);
+        double span = range.Maximum - range.Minimum;
+        return double.IsFinite(span) && span <= MaximumSliderSpan ? range : null;
+    }
+
     public static NumericSliderRange Range(double value, double? minimum, double? maximum, bool integer)
     {
         minimum = minimum is { } boundLow && double.IsFinite(boundLow) ? boundLow : null;

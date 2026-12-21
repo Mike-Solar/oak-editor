@@ -1166,6 +1166,7 @@ internal sealed partial class Workspace : Window
         // An empty text undo stack must never fall through to project history.
         if (e.Key is Key.X or Key.C or Key.V or Key.I or Key.O or Key.M or Key.Z or Key.Y or Key.K or Key.A or Key.E or Key.L && (e.Source is TextBox || FocusManager?.GetFocusedElement() is TextBox))
             return;
+        if (BrowserDelete(e)) { e.Handled = true; return; }
         if (e.Source is not TextBox && FocusManager?.GetFocusedElement() is not TextBox &&
             TimelineKey(e.Key, e.KeyModifiers))
         {

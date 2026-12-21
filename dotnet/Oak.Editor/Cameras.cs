@@ -32,11 +32,41 @@ internal sealed partial class Workspace
     {
         var items = SelectedSources();
         if (items.Length < 2 || items.Any(item => item.Width <= 0))
-            throw new InvalidOperationException(Local("请在项目中选择至少两段视频", "Select at least two videos in Project, without audio-only files"));
-        if (selected is not { } seq || document.Length(seq.Id).Numerator != 0)
-            throw new InvalidOperationException(Local("请先选择一条空序列", "Choose an empty sequence first"));
+        {
+            var close = new Button { Content = Local("确定", "OK"), IsDefault = true, IsCancel = true,
+                HorizontalAlignment = HorizontalAlignment.Right };
+            var dialog = new Window
+            {
+                Title = Labels.CreateCameras,
+                Width = 440,
+                SizeToContent = SizeToContent.Height,
+                CanResize = false,
+                WindowStartupLocation = WindowStartupLocation.CenterOwner,
+                Content = new StackPanel
+                {
+                    Margin = new Thickness(20),
+                    Spacing = 16,
+                    Children =
+                    {
+                        new TextBlock { Text = Local("请在项目中选择至少两段视频",
+                            "Select at least two videos in Project, without audio-only files"),
+                            TextWrapping = TextWrapping.Wrap },
+                        close
+                    }
+                }
+            };
+            close.Click += (_, _) => dialog.Close();
+            dialog.Show(this);
+            close.Focus();
+            return;
+        }
+        var current = selected;
         var ids = items.Select(f => f.Id).ToArray();
-        Change(() => document.CreateMulticam(seq.Id, ids, $"{seq.Name} · {Labels.Cameras}"));
+        string name = current is { } seq ? $"{seq.Name} · {Labels.Cameras}" : Labels.Cameras;
+        ulong host = 0;
+        Change(() => host = document.CreateMulticam(current, ids, name));
+        if (current?.Id != host)
+            Fill(document.Sequences.Single(sequence => sequence.Id == host));
         sequenceViewer.Seek(0);
         left.Select(2);
     }

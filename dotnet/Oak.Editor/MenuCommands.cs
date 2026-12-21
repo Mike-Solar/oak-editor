@@ -269,7 +269,7 @@ internal sealed partial class Workspace
         }
         file.Items.Insert(file.Items.Count - 2, Item(Local("项目属性", "Project properties"), EditProjectSettings, "Shift+F10"));
         string folder = Local("新建文件夹", "New folder");
-        file.Items.Insert(2, BindCommand("newfolder", Item(folder, () => AskValue(folder, "", value => Change(() => document.NewFolder(value))))));
+        file.Items.Insert(2, BindCommand("newfolder", Item(folder, NewBinFolder)));
         edit.Items.Add(new Separator());
         Add(edit, "menu.edit.cut", "剪切", "Cut", () => CopySelection(true), "Ctrl+X");
         Add(edit, "menu.edit.copy", "复制", "Copy", () => CopySelection(false), "Ctrl+C");

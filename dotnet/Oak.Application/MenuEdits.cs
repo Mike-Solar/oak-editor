@@ -8,6 +8,8 @@ public sealed partial class ProjectDocument
         Change(() => session.PrecisionAt(sequence, clips, roll, head, frame));
     public void PrecisionEdit(ulong sequence, ulong clip, PrecisionTool tool, bool head, long delta) =>
         Change(() => session.PrecisionEdit(sequence, clip, tool, head, delta));
+    public AudioRouting AudioRouting(ulong id) => session.AudioRouting(id);
+    public void SetAudioRouting(ulong id, AudioRouting routing) => Change(() => session.SetAudioRouting(id, routing));
     public void UseProxies(bool enabled)
     {
         var changed = Sources.Where(item => Proxy(item.Id) is { State: ProxyState.Ready } status &&
@@ -22,7 +24,13 @@ public sealed partial class ProjectDocument
         });
     }
 
-    public void NewFolder(string name) => Change(() => session.CreateFolder(name));
+    public void NewFolder(string name, ulong? parent = null) => Change(() => session.AddFolder(name, parent));
+    public void EditBin(ulong[] ids, ulong? destination, bool remove = false) => Change(() => session.EditBin(ids, destination, remove));
+    public void PlaceSequence(ulong host, ulong source, ulong target, long start)
+    {
+        long frames = FrameTime.Count(Length(source), Sequences.Single(s => s.Id == host).FrameRate);
+        Change(() => session.PlaceSequence(host, source, target, start, frames));
+    }
     public void CopyTimeline(ulong sequence, ulong[] ids) => session.CopyTimeline(sequence, ids);
     public void PasteTimeline(ulong sequence, long frame, bool insert) =>
         Change(() => session.PasteTimeline(sequence, frame, insert));

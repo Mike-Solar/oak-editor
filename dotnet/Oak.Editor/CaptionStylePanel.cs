@@ -37,8 +37,8 @@ internal sealed partial class Workspace
         };
         var error = new TextBlock { Foreground = Brushes.OrangeRed, TextWrapping = TextWrapping.Wrap };
         TextBox Box(string value, string id) => new() { Text = value, Tag = id, Width = 182 };
-        TextBox Number(double value, string id) => Box(value.ToString("R", culture), id);
-        double Read(TextBox value) => double.Parse(value.Text ?? "", NumberStyles.Float, culture);
+        const double strokeEmRatio = 1;
+        const double glowEmRatio = 1;
         var families = CaptionTypography.Families(FontManager.Current.SystemFonts.Select(f => f.Name), current.Font);
         var defaultName = Labels.Translate("captions.fontDefault", Local("默认字体", "Default font"));
         var missing = Labels.Translate("captions.fontMissing", Local("未安装", "Not installed"));
@@ -68,9 +68,24 @@ internal sealed partial class Workspace
         var underline = new CheckBox { Content = language[4], IsChecked = current.Underline };
         var color = Box(current.Color, "rgba");
         var background = Box(current.Background, "background");
-        var stroke = Number(current.Stroke, "stroke");
+        var strokeLabel = Labels.Translate("captions.strokePixels", Local("描边（px）", "Stroke (px)"));
+        var glowLabel = Labels.Translate("captions.glowPixels", Local("发光（px）", "Glow (px)"));
+        var stroke = Box(CaptionTypography.EffectPixels(current.Size, current.Stroke, height,
+            strokeEmRatio, sizeCulture), "stroke");
         var strokeColor = Box(current.StrokeColor, "stroke_color");
-        var glow = Number(current.Glow, "glow");
+        var glow = Box(CaptionTypography.EffectPixels(current.Size, current.Glow, height,
+            glowEmRatio, sizeCulture), "glow");
+        Avalonia.Automation.AutomationProperties.SetName(stroke, strokeLabel);
+        Avalonia.Automation.AutomationProperties.SetName(glow, glowLabel);
+        double ReadEffect(TextBox value, double original, double emRatio, double fontSize)
+        {
+            if (CaptionTypography.TryEffect(value.Text, original, fontSize, height, emRatio,
+                    sizeCulture, out double fraction)) return fraction;
+            value.Focus();
+            throw new ArgumentException(Labels.Translate("captions.effectPixelsInvalid",
+                Local("描边和发光须为非负像素值，且项目比例不能超过 2",
+                    "Stroke and glow need non-negative pixels within the project ratio limit of 2")));
+        }
         var bypass = new CheckBox { Content = Labels.Bypass, IsChecked = current.Bypass };
         var motion = new ComboBox { ItemsSource = Labels.Motions, SelectedIndex = (int)current.Motion, Width = 182 };
         var unit = new ComboBox { ItemsSource = Labels.Units, SelectedIndex = (int)current.Unit, Width = 182 };
@@ -86,14 +101,20 @@ internal sealed partial class Workspace
             };
             return button;
         }
-        var apply = Submit(Labels.Apply, () => current with
+        var apply = Submit(Labels.Apply, () =>
         {
-            Font = font.SelectedIndex < 0 ? current.Font : families[font.SelectedIndex].Name, Size = ReadSize(), Weight = int.Parse(weight.Text ?? "", culture),
-            Italic = italic.IsChecked == true, Underline = underline.IsChecked == true,
-            Color = color.Text ?? "", Background = background.Text ?? "", Stroke = Read(stroke),
-            StrokeColor = strokeColor.Text ?? "", Glow = Read(glow), Bypass = bypass.IsChecked == true,
-            Motion = (CaptionMotion)motion.SelectedIndex, Unit = (CaptionUnit)unit.SelectedIndex,
-            Duration = long.Parse(duration.Text ?? "", culture), Reverse = reverse.IsChecked == true
+            double fontSize = ReadSize();
+            return current with
+            {
+                Font = font.SelectedIndex < 0 ? current.Font : families[font.SelectedIndex].Name, Size = fontSize,
+                Weight = int.Parse(weight.Text ?? "", culture), Italic = italic.IsChecked == true,
+                Underline = underline.IsChecked == true, Color = color.Text ?? "", Background = background.Text ?? "",
+                Stroke = ReadEffect(stroke, current.Stroke, strokeEmRatio, fontSize),
+                StrokeColor = strokeColor.Text ?? "",
+                Glow = ReadEffect(glow, current.Glow, glowEmRatio, fontSize), Bypass = bypass.IsChecked == true,
+                Motion = (CaptionMotion)motion.SelectedIndex, Unit = (CaptionUnit)unit.SelectedIndex,
+                Duration = long.Parse(duration.Text ?? "", culture), Reverse = reverse.IsChecked == true
+            };
         });
         var cancel = new Button { Content = Labels.Discard };
         cancel.Click += (_, _) => window.Close();
@@ -109,8 +130,8 @@ internal sealed partial class Workspace
                     Row(Field(fontLabel, font), Field(sizeLabel, size)),
                     Row(Field(language[2], weight), italic, underline),
                     Row(Field(language[5], color), Field(language[6], background)),
-                    Row(Field(language[7], stroke), Field(language[8], strokeColor)),
-                    Row(Field(language[9], glow), bypass),
+                    Row(Field(strokeLabel, stroke), Field(language[8], strokeColor)),
+                    Row(Field(glowLabel, glow), bypass),
                     Row(Field(language[10], motion), Field(language[11], unit)),
                     Row(Field(language[12], duration), reverse), error, actions
                 }

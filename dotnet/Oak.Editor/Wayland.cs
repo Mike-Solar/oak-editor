@@ -42,7 +42,7 @@ internal sealed partial class Viewer
             {
                 var array = candidates[i];
                 bool Uses(Picture? p) => p != null && p.Frame.Pixels.Equals(new ReadOnlyMemory<float>(array));
-                if (Uses(image) || Uses(eyedropperSnapshot) || presenters.Any(p => Uses(p.Drawing)) ||
+                if (Uses(image) || Uses(eyedropperActive?.Cpu) || Uses(eyedropperPrepared?.Cpu) || presenters.Any(p => Uses(p.Drawing)) ||
                     Uses(Volatile.Read(ref shown))) continue;
                 candidates.RemoveAt(i);
                 buffer = array;

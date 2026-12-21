@@ -215,8 +215,8 @@ internal static class Labels
     public static string Angle => Translate("avalonia.Angle", Chinese ? "选作机位" : "Use as angle");
     public static string CreateCameras => Translate("avalonia.CreateCameras", Chinese ? "新建多机位" : "Create multicam");
     public static string CutAngle => Translate("avalonia.CutAngle", Chinese ? "切换时切割" : "Cut on switch");
-    public static string CameraHint => Chinese ? "在项目中多选至少两段视频，右键新建多机位。请先选择空序列。" :
-        "Select at least two videos in Project and create a multicam clip on an empty sequence.";
+    public static string CameraHint => Chinese ? "在项目中多选至少两段视频，右键新建多机位。" :
+        "Select at least two videos in Project and create a multicam clip.";
     public static string Project => Translate("panel.project", Chinese ? "项目" : "Project");
     public static string Tracks => Translate("panel.timeline", Chinese ? "时间线" : "Timeline");
     public static string ViewMenu => Translate("menu.view", Chinese ? "视图" : "View");

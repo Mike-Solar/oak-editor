@@ -40,6 +40,7 @@ for spec in smpte2084:594 arib-std-b67:767; do
 done
 timeout 35 artifacts/aot/Oak.SdkTests --sdr artifacts/sdr.mkv "$fixture" artifacts/white594.mkv artifacts/white767.mkv
 timeout 35 artifacts/aot/Oak.SdkTests --angles "$fixture" artifacts/other.mkv
+bash bin-routing.sh artifacts/aot/Oak.SdkTests
 make_angle() {
     ffmpeg -nostdin -v error -f lavfi -i "color=$1:s=64x32:r=30:d=1" \
         -f lavfi -i "sine=frequency=$2:sample_rate=48000:duration=1" \
