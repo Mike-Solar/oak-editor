@@ -36,13 +36,29 @@ internal sealed partial class TimelineView
         }
     }
 
-    internal void SelectAfter()
+    internal void SelectAfter() => SelectSide(true);
+    internal void SelectBefore() => SelectSide(false);
+
+    private void SelectSide(bool after)
     {
-        if (drag != null || loaded == null) return;
+        if (drag != null || cueDrag != null || loaded == null) return;
         SelectClips(false);
-        foreach (var clip in snapshot.SelectMany(t => t.Blocks))
-            if (clip.IsClip && FrameTime.Count(clip.Start, rate) >= frame) selectedClips.Add(clip.Id);
+        // Match the Rust timeline: the start determines the side, including
+        // for a clip that spans the playhead. No clip belongs to both sides.
+        foreach (var track in snapshot.Where(t => targets.Contains(t.Id) && !t.Locked))
+        {
+            if (track.Media == TrackMedia.Subtitle)
+            {
+                if (CueLocked(track.Index)) continue;
+                foreach (var cue in captions!.Tracks[track.Index].Cues)
+                    if ((cue.Start >= frame) == after) selectedCues.Add(cue.Id);
+                continue;
+            }
+            foreach (var clip in track.Blocks)
+                if (clip.IsClip && (FrameTime.Count(clip.Start, rate) >= frame) == after) selectedClips.Add(clip.Id);
+        }
         PaintSelection();
+        Focus();
     }
 }
 
@@ -86,18 +102,18 @@ internal sealed partial class Workspace
 
     private void CopySelection(bool cut)
     {
-        if (timeline.SelectedCue is { } cue) { CopyCaption(cue, cut); return; }
+        if (timeline.SelectedCues.Count != 0) { CopyWithCaptions(cut); return; }
         var seq = ActiveSequence;
         var ids = timeline.Selection();
         if (ids.Length == 0) return;
         document.CopyTimeline(seq.Id, ids);
         captionClipboard = null;
-        if (cut) Change(() => document.DeleteClips(seq.Id, ids));
+        if (cut) Change(() => document.DeleteSelection(seq.Id, ids, [], false));
     }
 
     private void PasteSelection(bool insert)
     {
-        if (captionClipboard != null) { PasteCaption(); return; }
+        if (captionClipboard != null) { PasteCaption(insert: insert); return; }
         Change(() => document.PasteTimeline(ActiveSequence.Id, sequenceViewer.Position, insert));
     }
 
@@ -127,7 +143,7 @@ internal sealed partial class Workspace
         var area = document.WorkArea(seq.Id) ?? throw new InvalidOperationException(Local("请先设置入出点", "Mark a range first"));
         long start = FrameTime.Count(area.Start, seq.FrameRate);
         long end = FrameTime.Count(area.End, seq.FrameRate);
-        if (delete) Change(() => document.DeleteRange(seq.Id, start, end, ripple: !first));
+        if (delete) Change(() => document.DeleteTargetRange(seq.Id, start, end, !first, timeline.Targets));
         else sequenceViewer.Seek(first ? start : Math.Max(0, end - 1));
     }
 
@@ -173,19 +189,32 @@ internal sealed partial class Workspace
     private void Nudge(long frames)
     {
         var ids = timeline.Selection();
-        if (ids.Length == 0) return;
-        var plan = document.PlanMove(ActiveSequence.Id, ids);
-        if (plan.Preview(frames, sequenceViewer.Position, 0) == frames)
-            Change(() => document.Move(plan, frames));
+        var cues = timeline.SelectedCues;
+        if (ids.Length == 0 && cues.Count == 0) return;
+        var seq = ActiveSequence.Id;
+        var plan = ids.Length == 0 ? null : document.PlanMove(seq, ids);
+        if (plan != null && plan.Preview(frames, sequenceViewer.Position, 0) != frames) return;
+        if (cues.Count == 0) { Change(() => document.Move(plan!, frames)); return; }
+        var before = document.ReadCaptions(seq);
+        var after = before.MoveCues(cues, frames, 0);
+        if (plan == null) Change(() => document.ReplaceCaptions(seq, before, after));
+        else Change(() => document.Move(plan, frames, null, (before, after)));
     }
 
     private void JumpCut(bool forward)
     {
         var seq = ActiveSequence;
         var position = sequenceViewer.Position;
-        var cuts = document.Tracks(seq.Id).SelectMany(t => t.Blocks)
+        var tracks = document.Tracks(seq.Id).Where(t => timeline.Targets.Contains(t.Id)).ToArray();
+        var cuts = tracks.SelectMany(t => t.Blocks)
             .Where(b => b.IsClip).SelectMany(b => new[] { b.Start, b.End })
             .Select(t => FrameTime.Count(t, seq.FrameRate));
+        if (tracks.Any(t => t.Media == TrackMedia.Subtitle))
+        {
+            var captions = document.ReadCaptions(seq.Id);
+            cuts = cuts.Concat(tracks.Where(t => t.Media == TrackMedia.Subtitle)
+                .SelectMany(t => captions.Tracks[t.Index].Cues).SelectMany(c => new[] { c.Start, c.End }));
+        }
         sequenceViewer.Seek(forward ? cuts.Where(t => t > position).DefaultIfEmpty(position).Min()
             : cuts.Where(t => t < position).DefaultIfEmpty(0).Max());
     }
@@ -278,6 +307,7 @@ internal sealed partial class Workspace
         Add(edit, "menu.edit.duplicate", "创建副本", "Duplicate", () => RunClip(EditOperation.DuplicateClips), "Ctrl+D");
         Add(edit, "menu.edit.rename", "重命名", "Rename", RenameClip, "F2");
         Add(edit, "menu.edit.ripple_delete", "波纹删除", "Ripple delete", () => timeline.DeleteSelection(true), "Shift+Delete");
+        Add(edit, "timeline.context.select_before_playhead", "选择播放头前的所有片段", "Select before playhead", timeline.SelectBefore, "Shift+B");
         Add(edit, "menu.edit.select_after_playhead", "选择播放头后的片段", "Select after playhead", timeline.SelectAfter, "Shift+A");
         Add(edit, "menu.edit.split", "在播放头处切割", "Split at playhead", SplitTargets, "Ctrl+K");
         Add(edit, "menu.edit.speed_duration", "速度", "Speed", EditSpeed, "Ctrl+R");

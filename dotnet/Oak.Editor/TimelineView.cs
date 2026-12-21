@@ -123,18 +123,22 @@ internal sealed partial class TimelineView : DockPanel
         {
             if (area is { } box)
             {
-                ClearCueSelection();
+                Focus();
+                var cueHits = cueButtons.Where(pair => CueTargeted(pair.Value.Track) && !CueLocked(pair.Value.Track) &&
+                    pair.Value.Button.TranslatePoint(default, lanes) is { } point &&
+                    box.Intersects(new Rect(point, pair.Value.Button.Bounds.Size))).Select(pair => pair.Key);
+                BoxSelection.Update(selectedCues, cueHits, modifiers);
                 var ids = BoxSelection.Hits(lanes, clipButtons, box).ToArray();
-                var unlocked = snapshot.Where(t => !t.Locked).SelectMany(t => t.Blocks).Select(b => b.Id).ToHashSet();
+                var unlocked = snapshot.Where(t => !t.Locked && targets.Contains(t.Id)).SelectMany(t => t.Blocks).Select(b => b.Id).ToHashSet();
                 var hits = ids.Where(unlocked.Contains).ToArray();
                 if (hits.Length > 0)
                 {
-                    try { hits = project.LinkedSelection(current!.Value, hits); }
+                    try { hits = project.LinkedSelection(current!.Value, hits).Where(unlocked.Contains).ToArray(); }
                     catch (InvalidOperationException) { /* Locked partners cannot be moved. */ }
                 }
                 BoxSelection.Update(selectedClips, hits, modifiers);
                 PrimaryClip = ids.Length == 1 ? ids[0] : null;
-                Inspect?.Invoke(selectedClips.Count == 1 ? selectedClips.First() : null);
+                Inspect?.Invoke(selectedCues.Count == 0 && selectedClips.Count == 1 ? selectedClips.First() : null);
                 PaintSelection();
             }
             else
@@ -321,7 +325,7 @@ internal sealed partial class TimelineView : DockPanel
         if (lanes.IsKeyboardFocusWithin || names.IsKeyboardFocusWithin) Focus();
         clipButtons.Clear();
         cueButtons.Clear();
-        if (current != sequence?.Id) SelectedCue = null;
+        if (current != sequence?.Id) selectedCues.Clear();
         linkItems.Clear();
         trackRows.Clear();
         if (current != sequence?.Id) selectedClips.Clear();
@@ -444,7 +448,7 @@ internal sealed partial class TimelineView : DockPanel
         lanes.Children.Add(Thumbnails);
         Thumbnails.Refresh();
         Waves.Refresh();
-        if (SelectedCue is { } selected && !cueButtons.ContainsKey(selected)) SelectedCue = null;
+        selectedCues.IntersectWith(cueButtons.Keys);
         selectedClips.IntersectWith(clipButtons.Keys);
         PaintSelection();
         preview.Width = lanes.Width;

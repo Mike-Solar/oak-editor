@@ -10,7 +10,9 @@ internal sealed partial class TimelineView
     internal event Action<ulong, Captions, Func<Captions, Captions>>? EditCues;
     internal Action<int>? CaptionTarget;
     internal Func<Guid, ContextMenu>? CueMenu;
-    internal Guid? SelectedCue { get; private set; }
+    private readonly HashSet<Guid> selectedCues = [];
+    internal IReadOnlySet<Guid> SelectedCues => selectedCues;
+    internal Guid? SelectedCue => selectedCues.Count == 1 && selectedClips.Count == 0 ? selectedCues.Single() : null;
     private readonly Dictionary<Guid, (Button Button, int Track)> cueButtons = [];
     private sealed record CueDrag(IPointer Pointer, Point Origin, CaptionCue Cue, int Track, bool? Head, Border Ghost);
     private CueDrag? cueDrag;
@@ -24,30 +26,26 @@ internal sealed partial class TimelineView
 
     private void ClearCueSelection()
     {
-        if (SelectedCue is { } id && cueButtons.TryGetValue(id, out var entry)) PaintCue(entry.Button, false);
-        SelectedCue = null;
+        foreach (var id in selectedCues)
+            if (cueButtons.TryGetValue(id, out var entry)) PaintCue(entry.Button, false);
+        selectedCues.Clear();
     }
+
+    private bool CueTargeted(int index) => snapshot.Any(t => t.Media == TrackMedia.Subtitle && t.Index == index && targets.Contains(t.Id));
 
     private bool CueLocked(int index) => captions == null || captions.Tracks[index].Locked ||
         !snapshot.Any(t => t.Media == TrackMedia.Subtitle && t.Index == index && !t.Locked);
-
-    private void DeleteSelectedCue()
-    {
-        if (current is not ulong sequence || captions == null || cueDrag != null ||
-            SelectedCue is not { } id || !cueButtons.TryGetValue(id, out var entry) || CueLocked(entry.Track)) return;
-        EditCues?.Invoke(sequence, captions, before => before.Remove(entry.Track, id));
-    }
 
     private void WireCue(Button button, CaptionCue cue, int track)
     {
         cueButtons.Add(cue.Id, (button, track));
         button.BorderThickness = new Thickness(2);
-        PaintCue(button, SelectedCue == cue.Id);
+        PaintCue(button, selectedCues.Contains(cue.Id));
         void Select()
         {
             Focus();
             SelectClips(false);
-            SelectedCue = cue.Id;
+            selectedCues.Add(cue.Id);
             CaptionTarget?.Invoke(track);
             PaintCue(button, true);
         }
@@ -60,7 +58,7 @@ internal sealed partial class TimelineView
         button.ContextMenu = CueMenu?.Invoke(cue.Id);
         button.AddHandler(PointerPressedEvent, (_, e) =>
         {
-            if (e.GetCurrentPoint(button).Properties.IsRightButtonPressed) Select();
+            if (e.GetCurrentPoint(button).Properties.IsRightButtonPressed && !selectedCues.Contains(cue.Id)) Select();
         }, RoutingStrategies.Tunnel);
         button.PointerMoved += (_, e) =>
             button.Cursor = !CueLocked(track) && Edge(e.GetPosition(button).X).HasValue ? trimCursor : null;
@@ -68,6 +66,37 @@ internal sealed partial class TimelineView
         {
             if (drag != null || cueDrag != null || !e.GetCurrentPoint(lanes).Properties.IsLeftButtonPressed) return;
             e.Handled = true;
+            if ((e.KeyModifiers & (KeyModifiers.Control | KeyModifiers.Shift | KeyModifiers.Meta)) != 0)
+            {
+                Focus();
+                if (!CueLocked(track))
+                {
+                    BoxSelection.Update(selectedCues, [cue.Id], e.KeyModifiers);
+                    Inspect?.Invoke(null);
+                    PaintSelection();
+                }
+                return;
+            }
+            if (e.ClickCount == 1 && selectedCues.Contains(cue.Id) && selectedCues.Count + selectedClips.Count > 1 &&
+                Edge(e.GetPosition(button).X) == null && current is ulong seq)
+            {
+                Focus();
+                ClipMove? plan = null;
+                try { if (selectedClips.Count > 0) plan = project.PlanMove(seq, selectedClips); }
+                catch (Exception ex) when (ex is InvalidOperationException or OverflowException)
+                {
+                    MoveError?.Invoke(Labels.CannotMove);
+                    return;
+                }
+                moved = false;
+                transfer = null;
+                previewDelta = null;
+                e.Pointer.Capture(lanes);
+                drag = new(e.Pointer, e.GetPosition(lanes), 0, plan, frame,
+                    magnet.IsChecked == true ? (long)(7d * rate.Numerator / (pixelsPerSecond * rate.Denominator)) : 0,
+                    null, null, null, false, CaptureCues(track));
+                return;
+            }
             Select();
             if (e.ClickCount == 2) { OpenCue?.Invoke(cue.Id); return; }
             if (CueLocked(track)) return;

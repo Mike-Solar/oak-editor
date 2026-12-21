@@ -52,6 +52,127 @@ internal sealed partial class Workspace
             if (timeline.PreviewCount != 0 || sequenceViewer.Position != head) throw new Exception("Cue gesture moved playhead");
         }
 
+        void ToggleHeader(string key)
+        {
+            UpdateLayout();
+            var toggle = timeline.GetVisualDescendants().OfType<Avalonia.Controls.Primitives.ToggleButton>()
+                .Single(b => Equals(b.Content, key) && Avalonia.Automation.AutomationProperties.GetName(b)?.StartsWith("S1 ·") == true);
+            toggle.IsChecked = !toggle.IsChecked;
+            toggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        }
+        ToggleHeader("S1");
+        timeline.Focus();
+        SendKey(timeline, Key.A);
+        if (timeline.SelectedCues.Contains(original.Id) || timeline.SelectedCues.Count != 1)
+            throw new Exception("Ctrl+A ignored the subtitle target");
+        sequenceViewer.Seek(0);
+        SendKey(timeline, Key.A, KeyModifiers.Shift);
+        if (timeline.SelectedCues.Count != 1 || timeline.SelectedCues.Contains(original.Id))
+            throw new Exception("Select later ignored the subtitle target");
+        ToggleHeader("S1");
+        timeline.Focus();
+        sequenceViewer.Seek(original.Start + 1);
+        SendKey(timeline, Key.B, KeyModifiers.Shift);
+        if (!timeline.SelectedCues.Contains(original.Id)) throw new Exception("Select earlier missed cue");
+        SendKey(timeline, Key.K);
+        if (document.ReadCaptions(sequence).Tracks[0].Cues.Count != 2) throw new Exception($"Subtitle split: {status.Text}");
+        UndoEdit();
+        sequenceViewer.Seek(head);
+        ToggleHeader("V");
+        if (document.ReadCaptions(sequence).Tracks[0].Visible) throw new Exception("Hide subtitle track");
+        UndoEdit();
+        ToggleHeader("L");
+        timeline.Focus();
+        SendKey(timeline, Key.A);
+        if (timeline.SelectedCues.Count != 1 || timeline.SelectedCues.Contains(original.Id))
+            throw new Exception("Select all included a locked subtitle");
+        UndoEdit();
+        timeline.Focus();
+        SendKey(timeline, Key.A);
+        if (timeline.SelectedCues.Count != 2) throw new Exception("Select all omitted subtitle tracks");
+        SendKey(timeline, Key.A, KeyModifiers.Control | KeyModifiers.Shift);
+        if (timeline.SelectedCues.Count != 0) throw new Exception("Deselect left cues selected");
+        var first = Find(original.Text);
+        var second = Find(before.Tracks[1].Cues.Single().Text);
+        var startBox = lanes.TranslatePoint(new Point(0, Canvas.GetTop(second) + 4), this)!.Value;
+        var endBox = first.TranslatePoint(new Point(first.Width, 20), this)!.Value;
+        lanes.RaiseEvent(new PointerPressedEventArgs(lanes, mouse, this, startBox, 0,
+            new(RawInputModifiers.LeftMouseButton, PointerUpdateKind.LeftButtonPressed), KeyModifiers.None, 1));
+        lanes.RaiseEvent(new PointerReleasedEventArgs(lanes, mouse, this, endBox, 1,
+            new(RawInputModifiers.None, PointerUpdateKind.LeftButtonReleased), KeyModifiers.None, MouseButton.Left));
+        if (timeline.SelectedCues.Count != 2) throw new Exception("Box missed subtitle tracks");
+        void AddClick(KeyModifiers modifier) => second.RaiseEvent(new PointerPressedEventArgs(second, mouse, this,
+            second.TranslatePoint(new Point(5, 10), this)!.Value, 0,
+            new(RawInputModifiers.LeftMouseButton, PointerUpdateKind.LeftButtonPressed), modifier, 1));
+        AddClick(KeyModifiers.Control);
+        if (timeline.SelectedCue != original.Id) throw new Exception("Toggle cue off");
+        AddClick(KeyModifiers.Shift);
+        if (timeline.SelectedCues.Count != 2) throw new Exception("Add cue selection");
+        SendKey(timeline, Key.C);
+        sequenceViewer.Seek(120);
+        SendKey(timeline, Key.V);
+        var pasted = document.ReadCaptions(sequence);
+        if (pasted.Tracks.Any(t => t.Cues.Count != 2) ||
+            pasted.Tracks[0].Cues[1].Start - pasted.Tracks[1].Cues[1].Start != original.Start - before.Tracks[1].Cues[0].Start)
+            throw new Exception($"Multi-track paste changed relative timing: {status.Text}");
+        UndoEdit();
+        sequenceViewer.Seek(head);
+        timeline.Focus();
+        SendKey(timeline, Key.A);
+        SendKey(timeline, Key.Delete, KeyModifiers.None);
+        if (document.ReadCaptions(sequence).Tracks.Any(t => t.Cues.Count > 0)) throw new Exception("Multi-delete");
+        UndoEdit();
+        Change(() => document.PlaceTitle(sequence, null, 0, 30, "Mixed selection"));
+        timeline.Focus();
+        SendKey(timeline, Key.A);
+        if (timeline.SelectedClipCount != 1 || timeline.SelectedCues.Count != 2) throw new Exception("Mixed selection");
+        Change(() => document.AddTrack(sequence, TrackMedia.Video));
+        var sourceTrack = document.Tracks(sequence).Single(t => t.Blocks.Any(b => b.IsClip));
+        var destination = document.Tracks(sequence).First(t => t.Media == TrackMedia.Video && t.Id != sourceTrack.Id);
+        foreach (string leader in new[] { original.Text, "Mixed selection" })
+        {
+            UpdateLayout();
+            timeline.SelectClips(true);
+            var button = leader == original.Text ? Find(leader) : lanes.Children.OfType<Button>().Single(timeline.IsClipButton);
+            var origin = button.TranslatePoint(new Point(button.Width / 2, 14), this)!.Value;
+            double dy = leader == original.Text ? 0 : (sourceTrack.Index - destination.Index) * (button.Height + 2);
+            var end = origin + new Vector(96, dy);
+            button.RaiseEvent(new PointerPressedEventArgs(button, mouse, this, origin, 0,
+                new(RawInputModifiers.LeftMouseButton, PointerUpdateKind.LeftButtonPressed), KeyModifiers.None, 1));
+            lanes.RaiseEvent(new PointerEventArgs(PointerMovedEvent, lanes, mouse, this, end, 1,
+                new(RawInputModifiers.LeftMouseButton, PointerUpdateKind.Other), KeyModifiers.None));
+            if (timeline.PreviewCount != 3) throw new Exception($"Incomplete mixed drag preview from {leader}: {timeline.PreviewCount}");
+            lanes.RaiseEvent(new PointerReleasedEventArgs(lanes, mouse, this, end, 2,
+                new(RawInputModifiers.None, PointerUpdateKind.LeftButtonReleased), KeyModifiers.None, MouseButton.Left));
+            var title = document.Tracks(sequence).SelectMany(t => t.Blocks).Single(b => b.IsClip);
+            long shift = Oak.Application.FrameTime.Count(title.Start, ActiveSequence.FrameRate);
+            var actual = document.ReadCaptions(sequence);
+            var expectedLane = leader == original.Text ? sourceTrack.Id : destination.Id;
+            if (document.Tracks(sequence).Single(t => t.Blocks.Any(b => b.IsClip)).Id != expectedLane ||
+                shift <= 0 || EditHistory.Position != position + 3 ||
+                actual.Tracks.Where((t, i) => t.Cues.Single().Start != before.Tracks[i].Cues.Single().Start + shift).Any())
+                throw new Exception($"Mixed move from {leader}: {shift}, {status.Text}");
+            undo.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            if (!before.ContentEquals(document.ReadCaptions(sequence))) throw new Exception("Mixed move undo");
+        }
+        undo.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        timeline.Focus();
+        SendKey(timeline, Key.A);
+        // Generated text is not accepted by the native media clipboard.
+        // A failed cut must leave every selected cue and the title intact.
+        SendKey(timeline, Key.X);
+        if (EditHistory.Position != position + 1 || !before.ContentEquals(document.ReadCaptions(sequence)))
+            throw new Exception("Partial cut on unsupported source");
+        SendKey(timeline, Key.Delete, KeyModifiers.None);
+        if (EditHistory.Position != position + 2 || document.ReadCaptions(sequence).Tracks.Any(t => t.Cues.Count > 0)
+            || document.Tracks(sequence).Any(t => t.Blocks.Any(b => b.IsClip)))
+            throw new Exception($"Mixed delete was not atomic: {status.Text}");
+        undo.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        if (!before.ContentEquals(document.ReadCaptions(sequence)) || !document.Tracks(sequence).Any(t => t.Blocks.Any(b => b.IsClip)))
+            throw new Exception("Mixed undo did not restore both kinds of clips");
+        UndoEdit();
+        sequenceViewer.Seek(head);
+
         Gesture(null, 0);
         if (originalCue != null || EditHistory.Position != position) throw new Exception("Single click opened cue editor");
         SendKey(timeline, Key.C);

@@ -35,6 +35,11 @@ internal sealed partial class Workspace
         }
     }
 
+    private MenuItem SelectEarlier() => Item(Labels.Translate("timeline.context.select_before_playhead",
+        Local("选择播放头前的所有片段", "Select before playhead")), timeline.SelectBefore, "Shift+B");
+    private MenuItem SelectLater() => Item(Labels.Translate("menu.edit.select_after_playhead",
+        Local("选择播放头后的所有片段", "Select after playhead")), timeline.SelectAfter, "Shift+A");
+
     private void ConfigureTimelineMenus()
     {
         MenuItem Video() => Item(Labels.NewVideo, () => AddTrack(TrackMedia.Video));
@@ -53,12 +58,14 @@ internal sealed partial class Workspace
             menu.Items.Add(Audio());
             menu.Items.Add(Caption());
             menu.Items.Add(new Separator());
+            menu.Items.Add(SelectEarlier());
+            menu.Items.Add(SelectLater());
             menu.Items.Add(Item(RemoveTrackLabel, () => AskRemoveTrack(track.Id)));
             return menu;
         };
         timeline.DropSurface.ContextMenu = new ContextMenu { Items = {
             Video(), Audio(), Caption(), Item(Labels.AddTextClip, () => TextDialog(null, "")),
-            Item(Local("粘贴", "Paste"), () => PasteSelection(false), "Ctrl+V") } };
+            Item(Local("粘贴", "Paste"), () => PasteSelection(false), "Ctrl+V"), new Separator(), SelectEarlier(), SelectLater() } };
         timeline.ClipMenu = () =>
         {
             var link = Item(Labels.Link, () => EditSelection(ClipAction.ToggleLinks));
@@ -77,7 +84,7 @@ internal sealed partial class Workspace
                 Item(Labels.Translate("timeline.context.sync_source_time", "Sync by source time"), () => _ = SynchronizeSelection(SyncMethod.SourceTime)),
                 Item(Labels.Translate("timeline.context.sync_waveform", "Sync by waveform"), () => _ = SynchronizeSelection(SyncMethod.Waveform), "Ctrl+Shift+W"),
                 Item(Labels.Translate("timeline.context.sync_waveform_speed", "Sync by waveform and speed"), () => _ = SynchronizeSelection(SyncMethod.WaveformAndSpeed)),
-                keyframes, restoreCameraAudio,
+                keyframes, restoreCameraAudio, SelectEarlier(), SelectLater(),
                 Item(Labels.DeleteClips, () => timeline.DeleteSelection()),
                 Item(Local("波纹删除", "Ripple delete"), () => timeline.DeleteSelection(true), "Shift+Delete")
             } };

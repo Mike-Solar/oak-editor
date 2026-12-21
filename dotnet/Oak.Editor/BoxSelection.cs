@@ -66,9 +66,9 @@ internal static class BoxSelection
                 rect.Intersects(new Rect(p, button.Bounds.Size))) yield return id;
     }
 
-    internal static void Update(HashSet<ulong> selection, IEnumerable<ulong> hits, KeyModifiers modifiers)
+    internal static void Update<T>(HashSet<T> selection, IEnumerable<T> hits, KeyModifiers modifiers)
     {
-        if (modifiers.HasFlag(KeyModifiers.Control)) selection.SymmetricExceptWith(hits);
+        if ((modifiers & (KeyModifiers.Control | KeyModifiers.Meta)) != 0) selection.SymmetricExceptWith(hits);
         else
         {
             if (!modifiers.HasFlag(KeyModifiers.Shift)) selection.Clear();

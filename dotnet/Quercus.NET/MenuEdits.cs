@@ -9,12 +9,12 @@ public sealed unsafe partial class EditorSession
         if (CurrentSequence != sequence) SelectSequence(sequence);
     }
 
-    public void CopyTimeline(ulong sequence, ulong[] selection)
+    public void CopyTimeline(ulong sequence, ulong[] selection, bool followLinks = true)
     {
         ActivateSequence(sequence);
         // Wire clipboard timestamps use frames. Reject non-integral bounds
         // before Cut can remove the originals or a paste can shorten them.
-        var ids = PlanMove(sequence, selection).Moving.Select(span => span.Id).ToArray();
+        var ids = PlanMove(sequence, selection, followLinks).Moving.Select(span => span.Id).ToArray();
         var copy = new QuercusClipboardClip[ids.Length];
         clipboard = [];
         fixed (ulong* blocks = ids)

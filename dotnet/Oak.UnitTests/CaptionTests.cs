@@ -6,6 +6,78 @@ public class CaptionTests
     private static Captions Empty => Captions.Decode("""{"tracks":[]}"""u8);
 
     [Fact]
+    public void RemoveAcrossTracksPreservesUnselectedCuesAndRejectsStaleOrLockedIds()
+    {
+        var doc = Empty.AddTrack("A").AddTrack("B").Insert(0, 0, 1, "keep")
+            .Insert(0, 1, 2, "first").Insert(0, 3, 4, "second").Insert(1, 0, 3, "other");
+        var ids = doc.Tracks.SelectMany(t => t.Cues).Skip(1).Select(c => c.Id).ToArray();
+        var after = doc.RemoveCues(ids);
+        Assert.Equal("keep", Assert.Single(after.Tracks[0].Cues).Text);
+        Assert.Empty(after.Tracks[1].Cues);
+        Assert.Throws<InvalidOperationException>(() => after.RemoveCues(ids));
+        Assert.Throws<InvalidOperationException>(() => doc.Configure(1, true, true, 1).RemoveCues(ids));
+        Assert.Equal(3, doc.Tracks[0].Cues.Count);
+    }
+
+    [Fact]
+    public void GroupTransferVacatesSourcesBeforeOverwritingAndKeepsIdentities()
+    {
+        var doc = Empty.AddTrack("A").AddTrack("B").AddTrack("C")
+            .Insert(0, 0, 8, "one").Insert(1, 2, 9, "two").Insert(2, 0, 20, "three");
+        var ids = doc.Tracks.Take(2).Select(t => t.Cues.Single().Id).ToHashSet();
+        var moved = doc.MoveCues(ids, 2, 1);
+        Assert.Empty(moved.Tracks[0].Cues);
+        Assert.Equal(doc.Tracks[0].Cues.Single().Id, moved.Tracks[1].Cues.Single().Id);
+        Assert.Equal(doc.Tracks[1].Cues.Single().Id, moved.Tracks[2].Cues[1].Id);
+        Assert.Equal([0L, 4, 11], moved.Tracks[2].Cues.Select(c => c.Start));
+        Assert.Throws<InvalidOperationException>(() => doc.Configure(2, true, true, 1).MoveCues(ids, 2, 1));
+    }
+
+    [Fact]
+    public void SplitRespectsTargetsLocksAndRelativeWordOffsets()
+    {
+        var doc = Empty.AddTrack("A").AddTrack("B").AddTrack("C")
+            .Insert(0, 5, 15, "one").Insert(1, 5, 15, "two").Insert(2, 5, 15, "three")
+            .Configure(2, true, true, 1);
+        var json = System.Text.Json.Nodes.JsonNode.Parse(doc.Encode())!;
+        json["tracks"]![0]!["cues"]![0]!["words"] = System.Text.Json.Nodes.JsonNode.Parse(
+            """[{"start":0,"end":2},{"start":2,"end":6},{"start":6,"end":10}]""");
+        doc = Captions.Decode(System.Text.Encoding.UTF8.GetBytes(json.ToJsonString()));
+        Assert.Same(doc, doc.SplitAt([0], 5));
+        Assert.Same(doc, doc.SplitAt([0], 15));
+        var next = doc.SplitAt([0, 0, 2], 9);
+        Assert.Single(next.Tracks[1].Cues);
+        Assert.Single(next.Tracks[2].Cues);
+        var parts = next.Tracks[0].Cues;
+        Assert.Equal(doc.Tracks[0].Cues.Single().Id, parts[0].Id);
+        Assert.NotEqual(parts[0].Id, parts[1].Id);
+        var cues = System.Text.Json.Nodes.JsonNode.Parse(next.Encode())!["tracks"]![0]!["cues"]!;
+        Assert.Equal(4, (int)cues[0]!["words"]![1]!["end"]!);
+        Assert.Equal(0, (int)cues[1]!["words"]![0]!["start"]!);
+        Assert.Equal(2, (int)cues[1]!["words"]![1]!["start"]!);
+    }
+
+    [Theory]
+    [InlineData(true, 4, 7, 9)]
+    [InlineData(false, 7, 10, 12)]
+    public void LiftOrExtractOnlyAffectsTargetedEditableCues(bool ripple, long right, long end, long tail)
+    {
+        var doc = Empty.AddTrack("A").AddTrack("B").AddTrack("C").Insert(0, 2, 10, "split")
+            .Insert(0, 12, 14, "tail").Insert(1, 3, 6, "untargeted").Insert(2, 3, 6, "locked")
+            .Configure(2, true, true, 1);
+        var targets = new HashSet<int> { 0, 2 };
+        Assert.Same(doc, doc.DeleteRange(targets, 20, 25, ripple));
+        Assert.Throws<ArgumentOutOfRangeException>(() => doc.DeleteRange(targets, 4, 4, ripple));
+        var result = doc.DeleteRange(targets, 4, 7, ripple);
+        var cues = result.Tracks[0].Cues;
+        Assert.Equal(4, cues[0].End);
+        Assert.Equal((right, end), (cues[1].Start, cues[1].End));
+        Assert.Equal(tail, cues[2].Start);
+        Assert.Equal(doc.Tracks[1].Cues, result.Tracks[1].Cues);
+        Assert.Equal(doc.Tracks[2].Cues, result.Tracks[2].Cues);
+    }
+
+    [Fact]
     public void ReviseAndRemoveById()
     {
         var original = Empty.AddTrack("A").Insert(0, 0, 3, "left").Insert(0, 3, 6, "right");

@@ -414,15 +414,16 @@ internal sealed partial class Workspace
         ulong? Lane(TrackMedia media)
         {
             var rows = tracks.Where(t => t.Media == media).OrderBy(t => t.Index);
-            return (timeline.Targets.Count == 0 ? rows.FirstOrDefault() :
-                rows.FirstOrDefault(t => timeline.Targets.Contains(t.Id)))?.Id;
+            return rows.FirstOrDefault(t => !t.Locked && timeline.Targets.Contains(t.Id))?.Id;
         }
         var duration = item.Width > 0 ? FrameTime.SourceLength(item.Length, item.Rate) : item.Length;
         long count = FrameTime.Count(duration, seq.FrameRate);
         var (offset, length) = sourceViewer.SourceSelection(item.Id, seq.FrameRate, count) ?? (0, count);
         long start = editBoundary ?? sequenceViewer.Position;
-        Change(() => document.EditSource(seq, item, item.Width > 0 ? Lane(TrackMedia.Video) : null,
-            item.HasAudio ? Lane(TrackMedia.Audio) : null, start, length, offset, insert));
+        var video = item.Width > 0 ? Lane(TrackMedia.Video) : null;
+        var audio = item.HasAudio ? Lane(TrackMedia.Audio) : null;
+        if (video == null && audio == null) throw new InvalidOperationException(Labels.Target);
+        Change(() => document.EditSource(seq, item, video, audio, start, length, offset, insert));
         sequenceViewer.Seek(start + length);
         if (sequenceViewer.Position < start + length) editBoundary = start + length;
     }

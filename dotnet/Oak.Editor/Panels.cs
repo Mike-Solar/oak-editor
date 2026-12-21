@@ -650,7 +650,9 @@ internal sealed partial class Workspace
         timeline.CommitPrecision += (id, tool, head, delta) =>
             Try(() => Change(() => document.PrecisionEdit(ActiveSequence.Id, id, tool, head, delta)));
         timeline.CommitTrim += (plan, frame) => Try(() => Change(() => document.Trim(plan, frame)));
-        timeline.DeleteClips += (seq, ids, ripple) => Try(() => Change(() => document.DeleteClips(seq, ids, ripple)));
+        timeline.DeleteClips += (seq, ids, cues, ripple) => Try(() => Change(() => document.DeleteSelection(seq, ids, cues, ripple)));
+        timeline.MoveWithCaptions += (plan, delta, transfer, before, ids, offset) =>
+            Try(() => Change(() => document.Move(plan, delta, transfer, (before, before.MoveCues(ids.ToHashSet(), delta, offset)))));
         timeline.CommitMove += (plan, delta, transfer) => Try(() => Change(() => document.Move(plan, delta, transfer)));
         timeline.MoveError += message => status.Text = message;
         timeline.SwitchTrack += (track, control, value) =>

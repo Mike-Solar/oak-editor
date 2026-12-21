@@ -193,7 +193,8 @@ internal static class Labels
     public static string InvalidTitle => Translate("avalonia.InvalidTitle", Chinese ? "请填写文字和有效的帧范围" : "Enter text and a valid frame range");
     public static string NewVideo => Translate("menu.sequence.add_video_track", Chinese ? "新建视频轨" : "Add video track");
     public static string NewAudio => Translate("menu.sequence.add_audio_track", Chinese ? "新建音频轨" : "Add audio track");
-    public static string Target => Translate("avalonia.Target", Chinese ? "选择切割目标轨 (Ctrl+K)" : "Target track for split (Ctrl+K)");
+    public static string Target => Translate("avalonia.Target", Chinese ? "设为编辑目标轨（全选、范围选择、切割）" : "Target for selection and splitting");
+    public static string CaptionOutput => Translate("avalonia.CaptionOutput", Chinese ? "显示字幕轨" : "Subtitle output");
     public static string VideoOutput => Translate("avalonia.VideoOutput", Chinese ? "显示视频轨" : "Video output");
     public static string Mute => Translate("track.mute", Chinese ? "静音" : "Mute");
     public static string Solo => Translate("avalonia.Solo", Chinese ? "独听" : "Solo");
@@ -207,8 +208,8 @@ internal static class Labels
         "Cannot trim. Check track locks, speed and linked edges";
     public static string CannotMove => Translate("avalonia.CannotMove", Chinese ? "请检查轨道锁定和片段的帧边界" : "Check track locks and clip frame boundaries");
     public static string Split => Translate("menu.edit.split", Chinese ? "切割目标轨" : "Split targeted tracks");
-    public static string NothingToSplit => Chinese ? "请选择播放头下有片段的未锁定音视频轨" :
-        "Target an unlocked video or audio clip spanning the playhead";
+    public static string NothingToSplit => Chinese ? "请选择播放头下有片段的未锁定目标轨" :
+        "Target an unlocked clip or subtitle spanning the playhead";
     public static string ZoomOut => Translate("menu.view.zoom_out", Chinese ? "缩小时间线" : "Zoom out timeline");
     public static string ZoomIn => Translate("menu.view.zoom_in", Chinese ? "放大时间线" : "Zoom in timeline");
     public static string Cameras => Translate("panel.multicam", Chinese ? "多机位" : "Multicam");

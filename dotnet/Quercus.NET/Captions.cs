@@ -126,6 +126,26 @@ public sealed partial class Captions
     public Captions Revise(int index, Guid id, long start, long end, string text) =>
         Write(index, id, start, end, text);
 
+    // Clone only once, even when selecting an entire subtitle reel.
+    public Captions RemoveCues(IEnumerable<Guid> ids)
+    {
+        var remaining = ids.ToHashSet();
+        var copy = root.DeepClone();
+        for (int i = 0; i < Tracks.Count; i++)
+        {
+            var track = Tracks[i];
+            var cues = copy["tracks"]![i]!["cues"]!.AsArray();
+            for (int j = track.Cues.Count - 1; j >= 0; j--)
+            {
+                if (!remaining.Remove(track.Cues[j].Id)) continue;
+                if (track.Locked) throw new InvalidOperationException("Track locked");
+                cues.RemoveAt(j);
+            }
+        }
+        if (remaining.Count != 0) throw new InvalidOperationException("Missing caption");
+        return new(copy);
+    }
+
     public Captions Remove(int index, Guid id)
     {
         var track = Tracks[index];

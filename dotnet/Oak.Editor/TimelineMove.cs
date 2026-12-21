@@ -17,7 +17,7 @@ internal sealed partial class TimelineView
     private readonly HashSet<ulong> selectedClips = [];
     internal ulong? PrimaryClip { get; private set; }
     internal Func<ContextMenu>? ClipMenu;
-    private sealed record Drag(IPointer Pointer, Point Origin, ulong Clip, ClipMove? Plan, long Anchor, long Tolerance, ClipTrim? Trim, string? Error, PrecisionTool? Tool, bool Head);
+    private sealed record Drag(IPointer Pointer, Point Origin, ulong Clip, ClipMove? Plan, long Anchor, long Tolerance, ClipTrim? Trim, string? Error, PrecisionTool? Tool, bool Head, CueGroup? Group = null);
     private Drag? drag;
     private bool moved;
     private long? previewDelta;
@@ -25,7 +25,7 @@ internal sealed partial class TimelineView
     private readonly List<ulong> trackRows = [];
     internal event Action<ulong?>? Inspect;
     internal event Func<ulong, bool>? EditTitle;
-    internal event Action<ulong, ulong[], bool>? DeleteClips;
+    internal event Action<ulong, ulong[], Guid[], bool>? DeleteClips;
     internal event Action<ClipMove, long, ClipMove.Transfer?>? CommitMove;
     internal event Action<ClipTrim, long>? CommitTrim;
     internal event Action<string>? MoveError;
@@ -50,10 +50,15 @@ internal sealed partial class TimelineView
             CancelDrag();
             if (!moved) return;
             if (delta == null) MoveError?.Invoke(d.Error ?? Labels.Occupied);
-            else if (delta != 0 || transfer != null)
+            else if (delta != 0 || transfer != null || d.Group != null && cueOffset != 0)
             {
                 if (d.Tool is { } tool) CommitPrecision?.Invoke(d.Clip, tool, d.Head, delta.Value);
                 else if (d.Trim is { } trim) CommitTrim?.Invoke(trim, trim.Original + delta.Value);
+                else if (d.Group is { } group && current is ulong seq)
+                {
+                    if (d.Plan != null) MoveWithCaptions?.Invoke(d.Plan, delta.Value, transfer, group.Before, group.Ids.ToArray(), cueOffset);
+                    else EditCues?.Invoke(seq, group.Before, before => before.MoveCues(group.Ids, delta.Value, cueOffset));
+                }
                 else if (d.Plan != null) CommitMove?.Invoke(d.Plan, delta.Value, transfer);
             }
         };
@@ -80,7 +85,11 @@ internal sealed partial class TimelineView
         ClearCueSelection();
         selectedClips.Clear();
         PrimaryClip = null;
-        if (all) selectedClips.UnionWith(clipButtons.Keys);
+        if (all)
+        {
+            selectedClips.UnionWith(snapshot.Where(t => targets.Contains(t.Id)).SelectMany(t => t.Blocks).Where(b => clipButtons.ContainsKey(b.Id)).Select(b => b.Id));
+            selectedCues.UnionWith(cueButtons.Where(p => CueTargeted(p.Value.Track) && !CueLocked(p.Value.Track)).Select(p => p.Key));
+        }
         Inspect?.Invoke(null);
         PaintSelection();
     }
@@ -89,14 +98,15 @@ internal sealed partial class TimelineView
 
     internal void DeleteSelection(bool ripple = false)
     {
-        if (SelectedCue != null) { DeleteSelectedCue(); return; }
-        if (current is ulong seq && drag == null && selectedClips.Count != 0)
-            DeleteClips?.Invoke(seq, selectedClips.ToArray(), ripple);
+        if (current is not ulong seq || drag != null || cueDrag != null) return;
+        if (selectedCues.Any(id => !cueButtons.TryGetValue(id, out var item) || CueLocked(item.Track))) return;
+        if (selectedClips.Count + selectedCues.Count != 0)
+            DeleteClips?.Invoke(seq, selectedClips.ToArray(), selectedCues.ToArray(), ripple);
     }
 
     private void PaintSelection()
     {
-        if (selectedClips.Count != 0) ClearCueSelection();
+        foreach (var (id, entry) in cueButtons) PaintCue(entry.Button, selectedCues.Contains(id));
         if (PrimaryClip is { } primary && !selectedClips.Contains(primary)) PrimaryClip = null;
         foreach (var (id, button) in clipButtons)
         {
@@ -135,8 +145,8 @@ internal sealed partial class TimelineView
             if (current is not ulong seq || !e.GetCurrentPoint(button).Properties.IsRightButtonPressed) return;
             try
             {
-                var group = project.LinkedSelection(seq, [id]);
-                if (!selectedClips.Contains(id)) selectedClips.Clear();
+                var group = selectedClips.Contains(id) ? [id] : project.LinkedSelection(seq, [id]);
+                if (!selectedClips.Contains(id)) { selectedClips.Clear(); ClearCueSelection(); }
                 selectedClips.UnionWith(group);
                 PrimaryClip = id;
                 PaintSelection();
@@ -157,7 +167,8 @@ internal sealed partial class TimelineView
         {
             if (current is not ulong seq || drag != null || cueDrag != null || !e.GetCurrentPoint(lanes).Properties.IsLeftButtonPressed)
                 return;
-            bool additive = (e.KeyModifiers & (KeyModifiers.Control | KeyModifiers.Shift)) != 0;
+            bool additive = (e.KeyModifiers & (KeyModifiers.Control | KeyModifiers.Shift | KeyModifiers.Meta)) != 0;
+
             if (!additive && e.ClickCount == 2 && EditTitle?.Invoke(id) == true)
             {
                 e.Handled = true;
@@ -170,7 +181,7 @@ internal sealed partial class TimelineView
             try
             {
                 ulong[] group;
-                try { group = project.LinkedSelection(seq, [id]); }
+                try { group = !additive && !edge.HasValue && tool == null && selectedClips.Contains(id) ? [id] : project.LinkedSelection(seq, [id]); }
                 catch (InvalidOperationException) when (snapshot.Any(t => !t.Locked && t.Blocks.Any(b => b.Id == id)))
                 {
                     // A locked follower prevents movement, but the unlocked clip can still be inspected or muted.
@@ -184,7 +195,11 @@ internal sealed partial class TimelineView
                     e.Handled = true;
                     return;
                 }
-                if (tool != null || edge.HasValue || (!additive && !selectedClips.Contains(id))) selectedClips.Clear();
+                if (tool != null || edge.HasValue || (!additive && !selectedClips.Contains(id)))
+                {
+                    selectedClips.Clear();
+                    ClearCueSelection();
+                }
                 selectedClips.UnionWith(group);
                 PrimaryClip = id;
                 PaintSelection();
@@ -210,7 +225,7 @@ internal sealed partial class TimelineView
                 previewDelta = null;
                 e.Pointer.Capture(lanes);
                 drag = new(e.Pointer, e.GetPosition(lanes), id, plan, frame,
-                    magnet.IsChecked == true ? (long)(7d * rate.Numerator / (pixelsPerSecond * rate.Denominator)) : 0, trim, errorHint, tool, nearerHead);
+                    magnet.IsChecked == true ? (long)(7d * rate.Numerator / (pixelsPerSecond * rate.Denominator)) : 0, trim, errorHint, tool, nearerHead, CaptureCues(null));
             }
             catch (Exception error) when (error is InvalidOperationException or OverflowException)
             {
@@ -227,6 +242,7 @@ internal sealed partial class TimelineView
         double dx = point.X - d.Origin.X;
         if (!moved && Math.Abs(dx) < 3 && Math.Abs(point.Y - d.Origin.Y) < 3) return 0;
         moved = true;
+        if (d.Group != null) return DrawGroup(d, d.Group, point, dx);
         if (d.Plan == null) return null;
         var leader = d.Plan.Moving.Single(b => b.Id == d.Clip);
         int source = trackRows.IndexOf(leader.Track);
@@ -250,11 +266,12 @@ internal sealed partial class TimelineView
                 Canvas.SetTop(ghost, Canvas.GetTop(button));
                 preview.Children.Add(ghost);
             }
+        var mapping = transfer is { } target ? d.Plan.Destinations(target) : null;
         for (int i = 0; i < d.Plan.Moving.Count; i++)
         {
             var button = clipButtons[d.Plan.Moving[i].Id];
             var ghost = (Border)preview.Children[i];
-            Canvas.SetTop(ghost, Canvas.GetTop(button) + (d.Plan.Moving[i].Id == d.Clip ? (row - source) * RowHeight : 0));
+            Canvas.SetTop(ghost, Canvas.GetTop(button) + (mapping?.ContainsKey(d.Plan.Moving[i].Track) == true ? (row - source) * RowHeight : 0));
             ghost.Background = delta.HasValue ? Brushes.DodgerBlue : Brushes.IndianRed;
             double shift = (delta ?? requested) * unit;
             bool? head = d.Tool is PrecisionTool.Roll or PrecisionTool.Ripple ? d.Head : d.Trim?.Head;

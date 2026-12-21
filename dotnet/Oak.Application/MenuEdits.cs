@@ -33,7 +33,20 @@ public sealed partial class ProjectDocument
         long frames = FrameTime.Count(Length(source), Sequences.Single(s => s.Id == host).FrameRate);
         Change(() => session.PlaceSequence(host, source, target, start, frames));
     }
-    public void CopyTimeline(ulong sequence, ulong[] ids) => session.CopyTimeline(sequence, ids);
+    public void CopyTimeline(ulong sequence, ulong[] ids) => session.CopyTimeline(sequence, ids, followLinks: false);
+    public void PasteWithCaptions(ulong sequence, long frame, bool insert, Captions before, Captions after) =>
+        Change(() =>
+        {
+            session.BeginEditGroup("Paste clips and captions");
+            try
+            {
+                session.ReplaceCaptions(sequence, before, after);
+                session.PasteTimeline(sequence, frame, insert);
+            }
+            catch { session.FinishEditGroup(false); throw; }
+            session.FinishEditGroup(true);
+        });
+
     public void PasteTimeline(ulong sequence, long frame, bool insert) =>
         Change(() => session.PasteTimeline(sequence, frame, insert));
     public void ClipCommand(ulong sequence, ulong[] ids, EditOperation op, string name = "", double speed = 1) =>
@@ -43,6 +56,38 @@ public sealed partial class ProjectDocument
         Change(() => session.ClipCommand(sequence, ids, op, name, speed, transitionSeconds));
     public void RemoveTrack(ulong sequence, ulong id) => Change(() => session.RemoveTrack(sequence, id));
     public void RemoveEmptyTrack(ulong sequence, ulong id) => Change(() => session.RemoveEmptyTrack(sequence, id));
+    public void DeleteTargetRange(ulong sequence, long start, long end, bool ripple, IReadOnlySet<ulong> targets)
+    {
+        var tracks = session.Tracks(sequence).Where(t => !t.Locked).ToArray();
+        var lanes = tracks.Where(t => t.Media != TrackMedia.Subtitle).ToArray();
+        var excluded = lanes.Where(t => !targets.Contains(t.Id)).ToArray();
+        var indices = tracks.Where(t => t.Media == TrackMedia.Subtitle && targets.Contains(t.Id))
+            .Select(t => t.Index).ToHashSet();
+        var before = session.ReadCaptions(sequence);
+        var after = before.DeleteRange(indices, start, end, ripple);
+        bool media = excluded.Length < lanes.Length;
+        if (!media && ReferenceEquals(before, after)) return;
+        Change(() =>
+        {
+            session.BeginEditGroup(ripple ? "Extract targeted range" : "Lift targeted range");
+            try
+            {
+                if (!ReferenceEquals(before, after)) session.ReplaceCaptions(sequence, before, after);
+                if (media)
+                {
+                    // The native range command filters by track lock. Scope the
+                    // extra locks to this transaction so rollback, undo and redo
+                    // all leave the user's lock settings unchanged.
+                    foreach (var track in excluded) session.SetTrack(track.Id, TrackSwitch.Locked, true);
+                    session.DeleteRange(sequence, start, end, ripple);
+                    foreach (var track in excluded) session.SetTrack(track.Id, TrackSwitch.Locked, false);
+                }
+            }
+            catch { session.FinishEditGroup(false); throw; }
+            session.FinishEditGroup(true);
+        });
+    }
+
     public void DeleteRange(ulong sequence, long start, long end, bool ripple) =>
         Change(() => session.DeleteRange(sequence, start, end, ripple));
     public IReadOnlyList<(Rational Time, string Label)> Markers(ulong sequence) => session.Markers(sequence);

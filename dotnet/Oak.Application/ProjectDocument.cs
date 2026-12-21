@@ -164,8 +164,11 @@ public sealed partial class ProjectDocument : IDisposable
     public ClipTrim PlanTrim(ulong sequence, ulong clip, bool head) => session.PlanTrim(sequence, clip, head);
     public void Trim(ClipTrim plan, long frame) => Change(() => plan.Apply(session, frame));
 
-    public ClipMove PlanMove(ulong sequence, IEnumerable<ulong> clips) => session.PlanMove(sequence, clips);
-    public void Move(ClipMove plan, long delta, ClipMove.Transfer? transfer = null) => Change(() => plan.Apply(session, delta, transfer));
+    // The timeline already expanded explicit clicks to their linked partners.
+    // Expanding a range selection again would edit disabled target tracks.
+    public ClipMove PlanMove(ulong sequence, IEnumerable<ulong> clips) => session.PlanMove(sequence, clips, followLinks: false);
+    public void Move(ClipMove plan, long delta, ClipMove.Transfer? transfer = null,
+        (Captions Before, Captions After)? captions = null) => Change(() => plan.Apply(session, delta, transfer, captions));
 
     public ulong[] LinkedSelection(ulong sequence, IEnumerable<ulong> clips) =>
         session.LinkedSelection(sequence, clips);
@@ -179,6 +182,9 @@ public sealed partial class ProjectDocument : IDisposable
 
     public void EditClips(ulong sequence, ulong[] clips, ClipAction action) =>
         Change(() => session.EditClips(sequence, clips, action));
+
+    public void DeleteSelection(ulong sequence, ulong[] clips, Guid[] cues, bool ripple) =>
+        Change(() => session.DeleteSelection(sequence, clips, cues, ripple));
 
     public void DeleteClips(ulong sequence, ulong[] clips, bool ripple = false) =>
         Change(() => session.DeleteClips(sequence, clips, ripple));

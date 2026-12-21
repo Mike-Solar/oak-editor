@@ -1,3 +1,4 @@
+using Oak.Application;
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
@@ -22,7 +23,7 @@ internal sealed partial class TimelineView
     }
 
     internal static HashSet<ulong> TargetTracks(IEnumerable<TimelineTrack> tracks, IReadOnlySet<ulong> excluded) =>
-        tracks.Where(t => t.Media != TrackMedia.Subtitle && !excluded.Contains(t.Id)).Select(t => t.Id).ToHashSet();
+        tracks.Where(t => !excluded.Contains(t.Id)).Select(t => t.Id).ToHashSet();
 
     internal IReadOnlySet<ulong> Targets => targets;
     internal ulong? SelectedTrack { get; private set; }
@@ -36,7 +37,12 @@ internal sealed partial class TimelineView
     internal IReadOnlySet<ulong> SplitSelection(Rational time)
     {
         var hits = EditorSession.TargetClips(snapshot, targets, time).ToHashSet();
-        return snapshot.Where(t => t.Blocks.Any(b => hits.Contains(b.Id))).Select(t => t.Id).ToHashSet();
+        var result = snapshot.Where(t => t.Blocks.Any(b => hits.Contains(b.Id))).Select(t => t.Id).ToHashSet();
+        long at = FrameTime.Count(time, rate);
+        foreach (var track in snapshot.Where(t => t.Media == TrackMedia.Subtitle && targets.Contains(t.Id)))
+            if (!CueLocked(track.Index) && captions!.Tracks[track.Index].Cues.Any(c => c.Start < at && at < c.End))
+                result.Add(track.Id);
+        return result;
     }
 
     private Control Header(TimelineTrack track, string name)
@@ -57,7 +63,13 @@ internal sealed partial class TimelineView
         }, RoutingStrategies.Tunnel);
         if (track.Media == TrackMedia.Subtitle)
         {
-            row.Children.Add(new TextBlock { Text = name, Foreground = Panels.Text, Padding = new Thickness(10, 16) });
+            Add(name, Labels.Target, targets.Contains(track.Id), null);
+            if (captions is { } data && track.Index < data.Tracks.Count)
+            {
+                var layer = data.Tracks[track.Index];
+                Add("L", Labels.Lock, layer.Locked, TrackSwitch.Locked);
+                Add("V", Labels.CaptionOutput, layer.Visible, TrackSwitch.Muted);
+            }
             return row;
         }
         void Add(string text, string hint, bool state, TrackSwitch? control)
@@ -78,6 +90,17 @@ internal sealed partial class TimelineView
                 {
                     // The next snapshot reflects a successful edit. Keep the old state on failure.
                     button.IsChecked = state;
+                    if (track.Media == TrackMedia.Subtitle)
+                    {
+                        if (current is ulong sequence && captions is { } fresh && track.Index < fresh.Tracks.Count)
+                        {
+                            var layer = fresh.Tracks[track.Index];
+                            EditCues?.Invoke(sequence, fresh, before => before.Configure(track.Index,
+                                flag == TrackSwitch.Muted ? enabled : layer.Visible,
+                                flag == TrackSwitch.Locked ? enabled : layer.Locked, layer.Anchor));
+                        }
+                        return;
+                    }
                     SwitchTrack?.Invoke(track.Id, flag, flag == TrackSwitch.Muted && track.Media == TrackMedia.Video ? !enabled : enabled);
                 }
                 else if (enabled)

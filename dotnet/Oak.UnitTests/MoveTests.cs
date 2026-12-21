@@ -54,6 +54,19 @@ public class MoveTests
     }
 
     [Fact]
+    public void TransferPreservesSpacingAcrossTracksOfTheSameKind()
+    {
+        var tracks = Enumerable.Range(0, 3).Select(i => new TimelineTrack((ulong)(10 + i),
+            TrackMedia.Video, i, [], false, false, false)).ToArray();
+        var plan = new ClipMove(1, new(30, 1), Items[..2], [1, 2], tracks: tracks);
+        Assert.Equal(3L, plan.Preview(3, 0, 0, new(1, 11)));
+        var dest = plan.Destinations(new(1, 11))!;
+        Assert.Equal(11UL, dest[10]);
+        Assert.Equal(12UL, dest[11]);
+        Assert.Null(plan.Preview(3, 0, 0, new(1, 12)));
+    }
+
+    [Fact]
     public void NonIntegralAudioBlocksOnlyTheFramesItTouches()
     {
         var audio = new TimelineTrack(10, TrackMedia.Audio, 0,

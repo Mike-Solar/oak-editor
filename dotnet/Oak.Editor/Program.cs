@@ -1239,6 +1239,7 @@ internal sealed partial class Workspace : Window
                 ShowCommands(); break;
             case (KeyModifiers.None, Key.F12): SwitchProject(true); break;
             case (KeyModifiers.Shift, Key.F10): Try(EditProjectSettings); break;
+            case (KeyModifiers.Shift, Key.B) when timeline.IsKeyboardFocusWithin: Try(timeline.SelectBefore); break;
             case (KeyModifiers.Shift, Key.A) when timeline.IsKeyboardFocusWithin: Try(timeline.SelectAfter); break;
             case (KeyModifiers.None, Key.F11): ToggleFullScreen(); break;
             case (ctrl | KeyModifiers.Shift, Key.N): Try(NewSequenceDialog); break;
@@ -1252,7 +1253,7 @@ internal sealed partial class Workspace : Window
             case (ctrl, Key.A) when timeline.IsEffectivelyVisible: timeline.SelectClips(true); break;
             case (ctrl | KeyModifiers.Shift, Key.A) when timeline.IsEffectivelyVisible: timeline.SelectClips(false); break;
             case (KeyModifiers.None or KeyModifiers.Shift, Key.Delete or Key.Back)
-                when timeline.IsKeyboardFocusWithin && e.Source is not TextBox && (timeline.Selection().Length != 0 || timeline.SelectedCue != null):
+                when timeline.IsKeyboardFocusWithin && e.Source is not TextBox && (timeline.Selection().Length != 0 || timeline.SelectedCues.Count != 0):
                 timeline.DeleteSelection(e.KeyModifiers == KeyModifiers.Shift);
                 break;
             case (KeyModifiers.None, Key.F2) when timeline.IsKeyboardFocusWithin: RenameClip(); break;

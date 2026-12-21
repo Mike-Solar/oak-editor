@@ -43,12 +43,23 @@ public sealed partial class Captions
 
     private Captions OverwriteRange(JsonNode copy, int targetTrack, long start, long end, JsonNode cue)
     {
+        ApplyOverwrite(copy, targetTrack, start, end, cue);
+        return new(copy);
+    }
+
+    private void ApplyOverwrite(JsonNode copy, int targetTrack, long start, long end, JsonNode cue)
+    {
         if (Tracks[targetTrack].Locked) throw new InvalidOperationException("Track locked");
         if (start < 0 || end <= start || end > int.MaxValue) throw new ArgumentException("Invalid caption range");
         SetCueRange(cue, start, end);
         var cues = copy["tracks"]![targetTrack]!["cues"]!.AsArray();
-        int first = 0;
-        while (first < cues.Count && (long)cues[first]!["end"]! <= start) first++;
+        int first = 0, limit = cues.Count;
+        while (first < limit)
+        {
+            int mid = first + (limit - first) / 2;
+            if ((long)cues[mid]!["end"]! <= start) first = mid + 1;
+            else limit = mid;
+        }
         int past = first;
         while (past < cues.Count && (long)cues[past]!["start"]! < end) past++;
         if (past > first)
@@ -75,7 +86,6 @@ public sealed partial class Captions
             }
         }
         cues.Insert(first, cue);
-        return new(copy);
     }
 
     // Quercus word times are relative to the cue. Preserve each word and

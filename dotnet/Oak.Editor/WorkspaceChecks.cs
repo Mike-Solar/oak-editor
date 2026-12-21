@@ -2488,6 +2488,31 @@ internal sealed partial class Workspace
             if (timeline.SelectedClipCount != 2) throw new Exception("Link test pair selection");
             Expect(Labels.Unlink, true, "linked pair");
 
+            var empty = document.ReadCaptions(seq);
+            var withCue = empty.AddTrack("Clip test").Insert(empty.Tracks.Count, 1, 5, "Mixed");
+            Change(() => document.ReplaceCaptions(seq, empty, withCue));
+            withCue = document.ReadCaptions(seq);
+            var audioBefore = First(TrackMedia.Audio);
+            var targeted = document.Tracks(seq).Where(t => t.Media != TrackMedia.Audio).Select(t => t.Id).ToHashSet();
+            Change(() => document.DeleteTargetRange(seq, 2, 4, true, targeted));
+            if (!audioBefore.Blocks.SequenceEqual(First(TrackMedia.Audio).Blocks) || First(TrackMedia.Audio).Locked ||
+                document.ReadCaptions(seq).Tracks.Last().Cues.Last().End != 3 || EditHistory.Position != savedHistory + 2)
+                throw new Exception("Range delete changed non-target lanes or lost caption timing");
+            Click(undo);
+            if (!withCue.ContentEquals(document.ReadCaptions(seq)) || First(TrackMedia.Audio).Locked)
+                throw new Exception("Range undo changed subtitles or track locks");
+            timeline.Focus();
+            SendKey(timeline, Key.A);
+            SendKey(timeline, Key.C);
+            if (captionClipboard?.MediaStart == null) throw new Exception($"Mixed copy: {status.Text}");
+            sequenceViewer.Seek(0);
+            SendKey(timeline, Key.V);
+            if (EditHistory.Position != savedHistory + 2 || document.ReadCaptions(seq).Tracks.Last().Cues.Single().Id == withCue.Tracks.Last().Cues.Single().Id)
+                throw new Exception($"Mixed paste: {status.Text}");
+            Click(undo);
+            if (!withCue.ContentEquals(document.ReadCaptions(seq))) throw new Exception("Mixed paste undo");
+            Click(undo);
+            sequenceViewer.Seek(savedPosition);
             var audioTrack = First(TrackMedia.Audio);
             Change(() => document.SetTrack(audioTrack.Id, TrackSwitch.Locked, true));
             timeline.SelectClips(true);

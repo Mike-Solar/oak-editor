@@ -6,31 +6,54 @@ internal sealed partial class Workspace
 {
     // A snapshot keeps cut cues alive even after their source track is removed.
     // Clipboard times are in sequence frames, just like the A/V clipboard.
-    private (Captions Snapshot, Guid Id, Rational Rate)? captionClipboard;
+    private sealed record CaptionCopy(Captions Snapshot, (int Track, CaptionCue Cue)[] Items,
+        Rational Rate, long? MediaStart);
+    private CaptionCopy? captionClipboard;
 
-    private void CopyCaption(Guid id, bool cut)
+    private void CopyWithCaptions(bool cut)
     {
         var seq = ActiveSequence;
         var snapshot = document.ReadCaptions(seq.Id);
-        int track = Enumerable.Range(0, snapshot.Tracks.Count).Single(i => snapshot.Tracks[i].Cues.Any(c => c.Id == id));
-        if (cut) Change(() => document.ReplaceCaptions(seq.Id, snapshot, snapshot.Remove(track, id)));
-        captionClipboard = (snapshot, id, seq.FrameRate);
+        var cues = timeline.SelectedCues;
+        var items = snapshot.Tracks.SelectMany((track, i) => track.Cues.Where(c => cues.Contains(c.Id))
+            .Select(c => (i, c))).ToArray();
+        if (items.Length != cues.Count) throw new InvalidOperationException(Labels.Select);
+        var ids = timeline.Selection();
+        long? start = null;
+        if (ids.Length != 0)
+        {
+            start = document.PlanMove(seq.Id, ids).Moving.Min(span => span.Start);
+            document.CopyTimeline(seq.Id, ids);
+        }
+        captionClipboard = new(snapshot, items, seq.FrameRate, start);
+        if (cut) Change(() => document.DeleteSelection(seq.Id, ids, cues.ToArray(), false));
     }
 
-    private void PasteCaption(bool originalTime = false)
+    private void PasteCaption(bool originalTime = false, bool insert = false)
     {
         if (captionClipboard is not { } clip) return;
         var seq = ActiveSequence;
         if (!seq.FrameRate.Equals(clip.Rate))
             throw new InvalidOperationException(Local("字幕帧率与序列不符", "Caption frame rate differs from sequence"));
         var before = document.ReadCaptions(seq.Id);
-        int index = captionTrack.SelectedIndex;
-        if (index < 0 || index >= before.Tracks.Count || before.Tracks[index].Id != captionTrackId)
-            throw new InvalidOperationException(Labels.AddCaptionTrack);
-        long start = originalTime ? clip.Snapshot.Tracks.SelectMany(t => t.Cues).Single(c => c.Id == clip.Id).Start
-            : sequenceViewer.Position;
-        var after = before.PasteCue(clip.Snapshot, clip.Id, index, start);
-        Change(() => document.ReplaceCaptions(seq.Id, before, after));
+        var placements = new List<(Guid, int, long)>();
+        long first = clip.Items.Min(item => item.Cue.Start);
+        if (clip.MediaStart is long media) first = Math.Min(first, media);
+        long shift = originalTime ? 0 : sequenceViewer.Position - first;
+        // Single-track copies target the dropdown. Multi-track copies retain
+        // their lane numbers, including gaps between subtitle tracks.
+        bool retarget = clip.MediaStart == null && clip.Items.All(item => item.Track == clip.Items[0].Track);
+        foreach (var (track, cue) in clip.Items)
+        {
+            int index = retarget ? captionTrack.SelectedIndex : track;
+            if ((uint)index >= before.Tracks.Count || retarget && before.Tracks[index].Id != captionTrackId)
+                throw new InvalidOperationException(Labels.AddCaptionTrack);
+            placements.Add((cue.Id, index, checked(cue.Start + shift)));
+        }
+        var after = before.PasteCues(clip.Snapshot, placements);
+        if (clip.MediaStart is long origin)
+            Change(() => document.PasteWithCaptions(seq.Id, checked(origin + shift), insert, before, after));
+        else Change(() => document.ReplaceCaptions(seq.Id, before, after));
     }
 
     private void JumpCaption(bool next)
@@ -44,9 +67,10 @@ internal sealed partial class Workspace
     private ContextMenu CueMenu(Guid id) => new() { Items =
     {
         Item(Local("编辑字幕", "Edit caption"), () => OpenCaption(id), "Enter"),
-        Item(Local("剪切", "Cut"), () => CopyCaption(id, true), "Ctrl+X"),
-        Item(Local("复制", "Copy"), () => CopyCaption(id, false), "Ctrl+C"),
-        Item(Local("粘贴", "Paste"), () => PasteCaption(), "Ctrl+V"),
+        Item(Local("剪切", "Cut"), () => CopySelection(true), "Ctrl+X"),
+        Item(Local("复制", "Copy"), () => CopySelection(false), "Ctrl+C"),
+        Item(Local("粘贴", "Paste"), () => PasteSelection(false), "Ctrl+V"),
+        SelectEarlier(), SelectLater(),
         Item(Labels.DeleteCaption, () => timeline.DeleteSelection(false), "Delete")
     } };
 

@@ -67,27 +67,42 @@ public sealed class ClipMove
 
     public readonly record struct Transfer(ulong Clip, ulong Track);
 
+    // All selected clips of the dragged kind shift by the same lane offset.
+    // Linked media of other kinds keep their lane and follow the time delta.
+    public Dictionary<ulong, ulong>? Destinations(Transfer target)
+    {
+        if (!ids.Contains(target.Clip)) return null;
+        var leader = moving.Single(b => b.Id == target.Clip);
+        var source = layout.Single(t => t.Id == leader.Track);
+        var dest = layout.FirstOrDefault(t => t.Id == target.Track);
+        if (dest.Id == 0 || dest.Media != source.Media || dest.Locked) return null;
+        var result = new Dictionary<ulong, ulong>();
+        foreach (var lane in moving.Select(b => b.Track).Distinct())
+        {
+            var row = layout.Single(t => t.Id == lane);
+            if (row.Media != source.Media) continue;
+            int index = row.Index + dest.Index - source.Index;
+            var next = layout.FirstOrDefault(t => t.Index == index && t.Media == source.Media);
+            if (next.Id == 0 || next.Locked) return null;
+            result.Add(lane, next.Id);
+        }
+        return result;
+    }
+
     public long? Preview(long requested, long playhead, long tolerance, Transfer? transfer = null)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(tolerance);
         ArgumentOutOfRangeException.ThrowIfNegative(playhead);
-        if (transfer is { } target)
-        {
-            if (!ids.Contains(target.Clip)) return null;
-            var leader = moving.Single(b => b.Id == target.Clip);
-            var source = layout.Single(t => t.Id == leader.Track);
-            if (!layout.Any(t => t.Id == target.Track && !t.Locked && t.Media == source.Media) ||
-                moving.Any(b => b.Id != leader.Id && b.Track == target.Track &&
-                    b.Start < leader.End && b.End > leader.Start)) return null;
-        }
-        else if (requested == 0) return 0;
+        var lanes = transfer is { } target ? Destinations(target) : null;
+        if (transfer != null && lanes == null) return null;
+        if (transfer == null && requested == 0) return 0;
         long delta = Math.Max(min, requested);
         if (delta > max) return null;
         bool Clear(long shift)
         {
             foreach (var b in moving)
             {
-                ulong track = transfer is { } move && move.Clip == b.Id ? move.Track : b.Track;
+                ulong track = lanes?.GetValueOrDefault(b.Track, b.Track) ?? b.Track;
                 if (!occupied.TryGetValue(track, out var blocks)) continue;
                 foreach (var other in blocks)
                 {
@@ -152,19 +167,32 @@ public sealed class ClipMove
         session.CommitMove(moving[0], moving.Skip(1).Select(b => b.Id).ToArray(), delta);
     }
 
-    public void Apply(EditorSession session, long delta, Transfer? transfer = null)
+    public void Apply(EditorSession session, long delta, Transfer? transfer = null,
+        (Captions Before, Captions After)? captions = null)
     {
-        if (delta == 0 && transfer == null) return;
+        if (delta == 0 && transfer == null && captions == null) return;
         Validate(session);
         if (Preview(delta, 0, 0, transfer) != delta) throw new InvalidOperationException("Destination occupied");
-        var first = transfer is { } target ? moving.Single(b => b.Id == target.Clip) with { Track = target.Track } : moving[0];
-        var destinations = moving.Select(b => (b.Id == first.Id ? first.Track : b.Track, b.Start + delta, b.End + delta));
+        var lanes = transfer is { } target ? Destinations(target)! : [];
+        var destinations = moving.Select(b => (lanes.GetValueOrDefault(b.Track, b.Track), b.Start + delta, b.End + delta));
         session.SelectSequence(sequence);
         session.BeginEditGroup("Move clips");
         try
         {
-            session.ClearOverwrites(sequence, destinations, ids);
-            session.CommitMove(first, moving.Where(b => b.Id != first.Id).Select(b => b.Id).ToArray(), delta);
+            if (captions is { } edit) session.ReplaceCaptions(sequence, edit.Before, edit.After);
+            if (delta != 0 || transfer != null)
+            {
+                session.ClearOverwrites(sequence, destinations, ids);
+                // The ABI rehomes only the leader. Vacate outer lanes first so
+                // an inner clip never overwrites a selected neighbour.
+                int Index(ulong lane) => layout.Single(t => t.Id == lane).Index;
+                foreach (var (lane, dest) in lanes.OrderByDescending(p => Index(p.Key) * Math.Sign(Index(p.Value) - Index(p.Key))))
+                    foreach (var block in moving.Where(b => b.Track == lane))
+                        session.CommitMove(block with { Track = dest }, [], delta);
+                var followers = moving.Where(b => !lanes.ContainsKey(b.Track)).ToArray();
+                if (delta != 0 && followers.Length > 0)
+                    session.CommitMove(followers[0], followers.Skip(1).Select(b => b.Id).ToArray(), delta);
+            }
         }
         catch { session.FinishEditGroup(false); throw; }
         session.FinishEditGroup(true);
@@ -173,11 +201,11 @@ public sealed class ClipMove
 
 public sealed unsafe partial class EditorSession
 {
-    public ClipMove PlanMove(ulong sequence, IEnumerable<ulong> selected)
+    public ClipMove PlanMove(ulong sequence, IEnumerable<ulong> selected, bool followLinks = true)
     {
         var rate = VideoSequences().Single(s => s.Id == sequence).FrameRate;
         var tracks = Tracks(sequence);
-        var ids = ResolveSelection(tracks, selected, LinkedBlocks);
+        var ids = ResolveSelection(tracks, selected, followLinks ? LinkedBlocks : _ => []);
         return new(sequence, rate, ClipMove.Spans(tracks, rate, ids.ToHashSet()), ids, this, tracks);
     }
 
@@ -215,10 +243,10 @@ public sealed unsafe partial class EditorSession
 public sealed partial class EditorSession
 {
     /// <summary>Lift or ripple selected clips and their linked partners on unlocked tracks.</summary>
-    public void DeleteClips(ulong sequence, IEnumerable<ulong> selected, bool ripple = false)
+    public void DeleteClips(ulong sequence, IEnumerable<ulong> selected, bool ripple = false, bool followLinks = true)
     {
         var tracks = Tracks(sequence);
-        var ids = ResolveSelection(tracks, selected, LinkedBlocks);
+        var ids = ResolveSelection(tracks, selected, followLinks ? LinkedBlocks : _ => []);
         if (!ripple) { CommitDelete(ids); return; }
         // Remove the last selected clips first. Deleting an entire track
         // should not repeatedly move and record every remaining clip.
@@ -226,11 +254,25 @@ public sealed partial class EditorSession
         CommitDelete(tracks.SelectMany(t => t.Blocks.Reverse()).Select(b => b.Id).Where(removing.Contains), true);
     }
 
-    internal void CommitDelete(IEnumerable<ulong> ids, bool ripple = false)
+    public void DeleteSelection(ulong sequence, ulong[] clips, Guid[] cues, bool ripple)
+    {
+        if (cues.Length == 0) { DeleteClips(sequence, clips, ripple, followLinks: false); return; }
+        var before = ReadCaptions(sequence);
+        var after = before.RemoveCues(cues);
+        if (clips.Length == 0) { ReplaceCaptions(sequence, before, after); return; }
+        var tracks = Tracks(sequence);
+        var ids = ResolveSelection(tracks, clips, _ => []).ToHashSet();
+        // Include both edit types in one native transaction and one journal entry.
+        CommitDelete(tracks.SelectMany(t => t.Blocks.Reverse()).Select(b => b.Id).Where(ids.Contains),
+            ripple, () => ReplaceCaptions(sequence, before, after));
+    }
+
+    internal void CommitDelete(IEnumerable<ulong> ids, bool ripple = false, Action? first = null)
     {
         BeginEditGroup(ripple ? "Ripple delete linked clips" : "Delete linked clips");
         try
         {
+            first?.Invoke();
             foreach (ulong id in ids)
                 RunEdit(ripple ? EditOperation.RippleDeleteClip : EditOperation.DeleteClip, new() { a = id }, "");
         }

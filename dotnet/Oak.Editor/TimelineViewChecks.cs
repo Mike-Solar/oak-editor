@@ -17,16 +17,16 @@ internal sealed partial class TimelineView
             Track(3, TrackMedia.Audio), Track(4, TrackMedia.Subtitle)
         };
         var all = TargetTracks(tracks, new HashSet<ulong>());
-        if (!all.SetEquals([1, 2, 3])) throw new Exception("Default target tracks");
+        if (!all.SetEquals([1, 2, 3, 4])) throw new Exception("Default target tracks");
         var excluded = new HashSet<ulong> { 3 };
         var selected = TargetTracks(tracks, excluded);
-        if (!selected.SetEquals([1, 2])) throw new Exception("Target track opt-out");
+        if (!selected.SetEquals([1, 2, 4])) throw new Exception("Target track opt-out");
         var hits = EditorSession.TargetClips(tracks, selected, new(5, 1));
         if (!hits.SequenceEqual([101UL])) throw new Exception("Locked or excluded split target");
         var added = tracks.Append(Track(5, TrackMedia.Video)).ToArray();
-        if (!TargetTracks(added, excluded).SetEquals([1, 2, 5])) throw new Exception("New track target default");
+        if (!TargetTracks(added, excluded).SetEquals([1, 2, 4, 5])) throw new Exception("New track target default");
         var removed = tracks.Where(t => t.Id != 3).ToArray();
-        if (!TargetTracks(removed, excluded).SetEquals([1, 2])) throw new Exception("Deleted track target cleanup");
+        if (!TargetTracks(removed, excluded).SetEquals([1, 2, 4])) throw new Exception("Deleted track target cleanup");
         if (TargetTracks(tracks, all).Count != 0 ||
             EditorSession.TargetClips(tracks, new HashSet<ulong>(), new(5, 1)).Length != 0)
             throw new Exception("Empty targets must not fall back to all tracks");

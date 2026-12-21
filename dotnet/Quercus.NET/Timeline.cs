@@ -229,7 +229,7 @@ public sealed unsafe partial class EditorSession
         return links;
     }
 
-    /// <summary>Cut only targeted, unlocked A/V tracks in one history entry.
+    /// <summary>Cut only targeted, unlocked tracks in one history entry.
     /// Re-read live tracks to reject stale identities or intervening locks.</summary>
     public int SplitTargets(ulong sequence, IReadOnlySet<ulong> targets, long frame)
     {
@@ -237,8 +237,23 @@ public sealed unsafe partial class EditorSession
         ArgumentOutOfRangeException.ThrowIfNegative(frame);
         var rate = VideoSequences().Single(s => s.Id == sequence).FrameRate;
         var point = new Rational(checked(frame * rate.Denominator), rate.Numerator);
-        var clips = TargetClips(Tracks(sequence), targets, point);
-        return SplitSelected(clips, frame);
+        var tracks = Tracks(sequence);
+        var clips = TargetClips(tracks, targets, point);
+        var subtitles = tracks.Where(t => t.Media == TrackMedia.Subtitle && !t.Locked && targets.Contains(t.Id))
+            .Select(t => t.Index).ToArray();
+        if (subtitles.Length == 0) return SplitSelected(clips, frame);
+        var before = ReadCaptions(sequence);
+        var after = before.SplitAt(subtitles, frame);
+        if (ReferenceEquals(before, after)) return SplitSelected(clips, frame);
+        BeginEditGroup("Split timeline selection");
+        try
+        {
+            ReplaceCaptions(sequence, before, after);
+            SplitSelected(clips, frame);
+        }
+        catch { FinishEditGroup(false); throw; }
+        FinishEditGroup(true);
+        return clips.Length + after.Tracks.Sum(t => t.Cues.Count) - before.Tracks.Sum(t => t.Cues.Count);
     }
 
     private int SplitSelected(ulong[] clips, long frame)

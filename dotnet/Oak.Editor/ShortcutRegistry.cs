@@ -82,6 +82,7 @@ internal static partial class Shortcuts
         new("revert", "menu.file.revert", "f12"),
         new("projectproperties", "menu.file.project_properties", "shift-f10"),
         new("exit", "menu.file.quit", "secondary-q"),
+        new("selectbeforeplayhead", "timeline.context.select_before_playhead", "shift-b"),
         new("selectafterplayhead", "menu.edit.select_after_playhead", "shift-a"),
         new("newproj", "menu.file.new_project", "secondary-n"),
         new("newseq", "menu.file.new_sequence", "secondary-shift-n"),
