@@ -11,16 +11,14 @@ internal sealed partial class Viewer
     private int handleIndex;
     private Point handleOrigin;
     private long lastGuide;
-    private bool cropping;
     private IReadOnlyDictionary<string, string>? handleValues;
 
-    internal void BeginHandles(Sequence target, ulong node, bool crop, IReadOnlyDictionary<string, string> values,
+    internal void BeginHandles(Sequence target, ulong node, string kind, (int Width, int Height)? source, IReadOnlyDictionary<string, string> values,
         Action done, Action<IReadOnlyDictionary<string, string>> apply)
     {
         if (!CanBeginOverlay(target)) return;
-        handles = new EffectHandles(crop, target.Width, target.Height, values);
+        handles = new EffectHandles(kind, target.Width, target.Height, values, source);
         handleValues = values;
-        cropping = crop;
         applyHandles = apply;
         background = Volatile.Read(ref image);
         sequence = target;
@@ -83,7 +81,7 @@ internal sealed partial class Viewer
             var delta = HandlePoint(e) - handleOrigin;
             var values = new Dictionary<string, string>(handleValues!);
             foreach (var pair in handles.Drag(handleIndex, delta.X, delta.Y)) values[pair.Key] = pair.Value;
-            DrawGuides(new EffectHandles(cropping, sequence.Width, sequence.Height, values));
+            DrawGuides(handles.Repositioned(values));
         };
         screen.PointerReleased += (_, e) =>
         {
@@ -129,10 +127,12 @@ internal sealed partial class Viewer
         var points = shape.Points.Select(p => new Point(p.X * (width - 1) / sequence.Width,
             p.Y * (height - 1) / sequence.Height)).ToArray();
         // Bound work even for imported projects with extreme scales.
-        for (int i = 0; i < 8; i++)
+        int perimeter = Math.Min(8, points.Length);
+        int segments = perimeter == 4 ? 4 : perimeter < 8 ? perimeter - 1 : 8;
+        for (int i = 0; i < segments; i++)
         {
             var a = points[i];
-            var delta = points[(i + 1) % 8] - a;
+            var delta = points[(i + 1) % perimeter] - a;
             int steps = Math.Clamp((int)Math.Ceiling(double.Hypot(delta.X, delta.Y)), 1, 4 * Math.Max(width, height));
             for (int j = 0; j < steps; j++)
             {

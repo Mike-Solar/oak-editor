@@ -89,6 +89,7 @@ public sealed partial class ProjectDocument : IDisposable
     public IReadOnlyList<string> Media => session.FootagePaths();
     public IReadOnlyList<EditorSession.BinEntry> BinEntries => session.BinEntries();
     public IReadOnlyList<Footage> Sources => session.MediaItems();
+    public (int Width, int Height)? StillExtent(ulong clip) => session.StillExtent(clip);
     public IReadOnlyList<TimelineTrack> Tracks(ulong sequence) => session.Tracks(sequence);
     public Rational Length(ulong sequence) => session.SequenceLength(sequence);
     public Task<DisplayFrame> RenderSharedAsync(ulong id, Rational time, int width, int height, CancellationToken cancel) =>
@@ -118,6 +119,7 @@ public sealed partial class ProjectDocument : IDisposable
     public void PlaceTitle(ulong sequence, ulong? track, long start, long end, string value) =>
         Change(() => session.PlaceTitle(sequence, track, start, end, value, overwrite: true));
 
+    public (int Width, int Height) TitleExtent(ulong node, Rational time) => session.TitleExtent(node, time);
     public (ulong Node, string Text)? Title(EffectGraph graph) => session.Title(graph);
     public void ReviseTitle(EffectGraph graph, string original, string value) =>
         Change(() => session.ReviseTitle(graph, original, value));

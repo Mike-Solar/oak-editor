@@ -49,6 +49,13 @@ internal sealed partial class Workspace
         inspectedClip = id;
         RefreshGraph();
         if (graph != null || audioChain != null) right.Select(0);
+        if (graph is { } view && selectedEffect == null && !effectOverlaySuppressed && !view.Locked)
+        {
+            var generator = view.Nodes.Where(n => view.Chain.Contains(n.Id)).FirstOrDefault(n => n.Enabled &&
+                n.Type is BuiltIn + "shape" or BuiltIn + "text2" or BuiltIn + "text3");
+            if (generator != null && (generator.Type != BuiltIn + "text3" || document.Title(view)?.Node == generator.Id))
+                SelectEffect(generator.Id);
+        }
     }
 
     private Button RemoveMixer(EffectGraph view, GraphNode node)
@@ -86,7 +93,7 @@ internal sealed partial class Workspace
             else inspectedClip = null;
         }
         else inspectedClip = null;
-        if (graph == null || selectedEffect is ulong selectedId && !graph.Effects.Contains(selectedId))
+        if (graph == null || selectedEffect is ulong selectedId && !CanSelectOverlayNode(graph, selectedId))
             ClearEffectSelection();
 
         FilterEffects();
@@ -107,7 +114,9 @@ internal sealed partial class Workspace
         {
             var edit = ActionButton(Labels.EditTextClip, () => TextDialog(view, text.Text));
             edit.IsEnabled = !view.Locked;
-            effectStack.Children.Add(edit);
+            var controls = ActionButton(Labels.Overlay, () => ToggleEffectOverlay(view, nodes[text.Node]), Labels.OverlayHelp);
+            controls.IsEnabled = !view.Locked;
+            effectStack.Children.Add(Row(edit, controls));
             parameterTargets[text.Node] = edit;
             AddParameters(view, nodes[text.Node]);
             FilterEffects();
@@ -449,6 +458,8 @@ internal sealed partial class Workspace
                 }
                 if (graph is not { Locked: false } view) throw new InvalidOperationException(Labels.ChooseClip);
                 ChangeVideoEffect(() => document.InsertEffect(view, type.Id));
+                if (selectedEffect is ulong prior && !view.Effects.Contains(prior) && !HasHandles(type.Id))
+                    ClearEffectSelection();
                 if (HasHandles(type.Id) && graph is { } updated &&
                     updated.Effects.Except(view.Effects).ToArray() is [var added]) SelectEffect(added);
             }

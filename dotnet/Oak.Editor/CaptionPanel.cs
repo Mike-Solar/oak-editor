@@ -283,6 +283,15 @@ internal sealed partial class Workspace
                     Children =
                     {
                         Row(Field(fields[0], boxes[0]), Field(fields[1], boxes[1])),
+                        PositionControls("caption", Labels.Anchor, track.Locked, axis =>
+                        {
+                            // Caption anchors are a row-major 3×3 grid. Keep the
+                            // other axis and text justification in the same draft.
+                            int a = anchor.SelectedIndex;
+                            if (a < 0) return;
+                            anchor.SelectedIndex = axis == 0 ? a / 3 * 3 + 1 : 3 + a % 3;
+                            boxes[axis].Text = "0";
+                        }),
                         Row(Field(fields[2], boxes[2]), alignment),
                         Row(Field(fields[3], boxes[3]), Field(fields[4], boxes[4]))
                     }

@@ -781,6 +781,8 @@ internal static unsafe partial class Native
     internal static partial int editor_serialize_subtitles_v1(byte* doc, nuint doc_len, nuint track_index, byte* ext, nuint ext_len, int tb_num, int tb_den, uint width, uint height, byte* buf, nuint buf_len);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_editor_text_has_caption_design")]
     internal static partial int editor_text_has_caption_design(SessionHandle session, ulong node);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_editor_text_extent")]
+    internal static partial int editor_text_extent(SessionHandle session, ulong node, Rational time, int* width, int* height);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_editor_multicam_clip_at")]
     internal static partial ulong editor_multicam_clip_at(SessionHandle session, ulong sequence, Rational time);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_editor_multicam_state")]
@@ -881,6 +883,8 @@ internal static unsafe partial class Native
     internal static partial byte block_enabled(ProjectHandle project, ulong id);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_block_length")]
     internal static partial Rational block_length(ProjectHandle project, ulong id);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_block_still_extent")]
+    internal static partial byte block_still_extent(ProjectHandle project, ulong id, int* width, int* height);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_block_media_time")]
     internal static partial Rational block_media_time(ProjectHandle project, ulong id, Rational time);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_block_track")]

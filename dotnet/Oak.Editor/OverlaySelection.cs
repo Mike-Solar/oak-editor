@@ -22,7 +22,7 @@ internal sealed partial class Workspace
 
     private void SelectEffect(ulong id, bool show = true)
     {
-        if (graph is not { } view || !view.Effects.Contains(id)) return;
+        if (graph is not { } view || !CanSelectOverlayNode(view, id)) return;
         if (!effectOverlayEventsWired)
         {
             sequenceViewer.OverlayIdle += SyncSelectedEffectOverlay;
@@ -47,12 +47,27 @@ internal sealed partial class Workspace
         }
     }
 
+    private const string BuiltIn = "org.olivevideoeditor.Olive.";
     private static bool HasHandles(string type) =>
-        type is "org.olivevideoeditor.Olive.transform" or "org.olivevideoeditor.Olive.crop";
+        type.StartsWith(BuiltIn, StringComparison.Ordinal) &&
+        type[BuiltIn.Length..] is "transform" or "ortho" or "crop" or "text2" or "text3" or "shape"
+            or "tile" or "ripple" or "swirl" or "blur" or "ramp" or "checkerboard" or "position" or "cornerpin";
+
+    // Source generators are deliberately absent from the reorderable effect
+    // stack. They can own viewer controls without becoming removable effects.
+    private static bool CanSelectOverlayNode(EffectGraph view, ulong id) =>
+        view.Effects.Contains(id) || view.Chain.Contains(id) &&
+        view.Nodes.Any(n => n.Id == id && n.Role == GraphRole.Effect && HasHandles(n.Type));
+
+    private static bool GeometryField(string key) => key is
+        "pos_in" or "size_in" or "scale_in" or "rot_in" or "anchor_in" or "uniform_scale_in"
+        or "left_in" or "top_in" or "right_in" or "bottom_in" or "position_in" or "auto_size_in"
+        or "offset_in" or "top_left_in" or "top_right_in" or "bottom_left_in" or "bottom_right_in"
+        or "point0_in" or "point1_in" or "radial_center_in";
 
     private bool EffectOverlayEligible(EffectGraph view, GraphNode node) =>
         selected?.Id == view.Sequence && inspectedClip == view.Clip && selectedEffect == node.Id &&
-        view.Effects.Contains(node.Id) && node.Enabled && !view.Locked && (HasHandles(node.Type) || EditorSession.OpenFxEnabled &&
+        CanSelectOverlayNode(view, node.Id) && node.Enabled && !view.Locked && (HasHandles(node.Type) || EditorSession.OpenFxEnabled &&
         EditorSession.VideoEffects().Any(type => type.Id == node.Type && type.OpenFx));
 
     private void SuppressEffectOverlay(bool refresh)
@@ -128,14 +143,30 @@ internal sealed partial class Workspace
             var time = SequenceTime(sequence, sequenceViewer.Position);
             if (!block.Enabled || (Int128)time.Numerator * block.Start.Denominator < (Int128)block.Start.Numerator * time.Denominator ||
                 (Int128)time.Numerator * block.End.Denominator >= (Int128)block.End.Numerator * time.Denominator) return;
-            var fields = document.Parameters(view, node.Id);
+            var fields = document.Parameters(view, node.Id)
+                .Where(f => f.Element == -1 && GeometryField(f.Id)).ToArray();
             if (fields.Any(f => f.Keys.Count != 0 || node.Inputs.Any(i => i.Id == f.Id && i.Connected)))
             {
                 if (manual) status.Text = Local("请在检查器中编辑动画或已连接的参数", "Edit animated or connected parameters in the inspector");
                 return;
             }
-            sequenceViewer.BeginHandles(sequence, node.Id, node.Type.EndsWith(".crop", StringComparison.Ordinal),
-                fields.ToDictionary(f => f.Id, f => f.Value), () => SuppressEffectOverlay(false),
+            var values = fields.ToDictionary(f => f.Id, f => f.Value);
+            string kind = node.Type[BuiltIn.Length..];
+            if (kind == "text3")
+            {
+                if (document.Title(view)?.Node != node.Id) return;
+                if (values.GetValueOrDefault("auto_size_in") is "1" or "true" or "True")
+                {
+                    var extent = document.TitleExtent(node.Id, document.KeyframeTime(sequence.Id, view.Clip, time, true));
+                    values["size_in"] = FormattableString.Invariant($"{extent.Width} {extent.Height}");
+                }
+            }
+            // Only the first active transform sees a native still. Later
+            // transforms operate on its already rasterized sequence frame.
+            var source = kind == "transform" && !view.Chain.TakeWhile(id => id != node.Id)
+                .Any(id => view.Nodes.Any(n => n.Id == id && n.Type == BuiltIn + "transform" && n.Enabled))
+                ? document.StillExtent(view.Clip) : null;
+            sequenceViewer.BeginHandles(sequence, node.Id, kind, source, values, () => SuppressEffectOverlay(false),
                 values => Try(() => ChangeVideoEffect(() => document.ApplyHandleEdit(view, node.Id,
                     Labels.EffectName(node.Type, node.Label), values))));
             return;

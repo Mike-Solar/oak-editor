@@ -2870,11 +2870,42 @@ internal sealed partial class Workspace
                 return document.Parameters(view, title.Node).Single(f => f.Id == name).Value;
             }
 
+            await sequenceViewer.Pending;
+            sequenceViewer.IdleOverlay();
+            if (!sequenceViewer.EditingOverlay || sequenceViewer.OverlayEffect != document.Title(graph!)?.Node)
+                throw new Exception("Selecting a title did not expose its viewer handles");
+            long dragHistory = EditHistory.Position;
+            string preDragPosition = TitleField("pos_in");
+            sequenceViewer.DragGuide(this, .5, .5, .55, .6);
+            if (TitleField("pos_in") == preDragPosition || EditHistory.Position != dragHistory + 1)
+                throw new Exception("Title handle did not commit one move");
+            Click(undo);
+            if (TitleField("pos_in") != preDragPosition) throw new Exception("Undo title move");
+            Inspect(block.Id);
+            UpdateLayout();
+            await sequenceViewer.Pending;
+            sequenceViewer.IdleOverlay();
+            var titleNode = document.Title(graph!)!.Value.Node;
+            var measured = document.TitleExtent(titleNode, new Rational(0, 1));
+            if (TitleField("auto_size_in") != "1") throw new Exception("Moving changed automatic sizing");
+            double edgeX = .5 + measured.Width / (2d * ActiveSequence.Width);
+            double edgeY = .5 + measured.Height / (2d * ActiveSequence.Height);
+            sequenceViewer.DragGuide(this, edgeX, edgeY, edgeX - .05, edgeY - .05);
+            if (EditHistory.Position != dragHistory + 1 || TitleField("auto_size_in") != "0" ||
+                TitleField("size_in") != $"{measured.Width - 32} {measured.Height - 18}" ||
+                TitleField("pos_in") != "-16 -9")
+                throw new Exception($"Title corner did not resize about the opposite corner: {TitleField("size_in")} {TitleField("pos_in")}");
+            Click(undo);
+            if (TitleField("auto_size_in") != "1" || TitleField("pos_in") != preDragPosition)
+                throw new Exception("Undo title resize did not restore automatic sizing and position");
+            Inspect(block.Id);
+            UpdateLayout();
+            Console.WriteLine("TITLE_HANDLES_OK");
             var x = Component("pos_in:0");
             var y = Component("pos_in:1");
             var width = Component("size_in:0");
             var height = Component("size_in:1");
-            string initialPosition = TitleField("pos_in"), initialSize = TitleField("size_in");
+            string initialPosition = TitleField("pos_in"), initialSize = $"{measured.Width} {measured.Height}";
             string originalY = y.Text!;
             if ($"{x.Text} {y.Text}" != initialPosition || $"{width.Text} {height.Text}" != initialSize)
                 throw new Exception($"Title component mismatch: {x.Text} {y.Text} / {width.Text} {height.Text} vs {initialPosition} / {initialSize}");
@@ -2926,6 +2957,19 @@ internal sealed partial class Workspace
             y.Text = "12.5";
             SendKey(y, Key.Enter, KeyModifiers.None);
             if (TitleField("pos_in") != "-3.25 12.5") throw new Exception("Position Y edit changed X");
+            void CenterTitle(int axis)
+            {
+                UpdateLayout();
+                Click(effectStack.GetVisualDescendants().OfType<Button>()
+                    .Single(b => Equals(b.Tag, $"pos_in:center:{axis}")));
+            }
+            CenterTitle(0);
+            if (TitleField("pos_in") != "0 12.5") throw new Exception("Horizontal center changed Y");
+            Click(undo);
+            CenterTitle(1);
+            if (TitleField("pos_in") != "-3.25 0") throw new Exception("Vertical center changed X");
+            Click(undo);
+            if (TitleField("pos_in") != "-3.25 12.5") throw new Exception("Undo centering");
             Click(undo);
             if (TitleField("pos_in") != $"-3.25 {originalY}") throw new Exception("Undo position Y");
             Click(undo);
@@ -3019,6 +3063,21 @@ internal sealed partial class Workspace
         offset.Text = "0.125";
         ComboBox Anchor(int track) => captionRows.Children[track].GetVisualDescendants().OfType<ComboBox>()
             .Single(c => AutomationProperties.GetName(c) == Labels.Anchor);
+        var vertical = ((StackPanel)layout.Content!).GetVisualDescendants().OfType<TextBox>()
+            .Single(b => Equals(b.Tag, Labels.LayoutFields[1]));
+        Anchor(0).SelectedIndex = 8;
+        vertical.Text = "-0.25";
+        void CenterCaption(int axis) => Click(((StackPanel)layout.Content!).GetVisualDescendants().OfType<Button>()
+            .Single(b => Equals(b.Tag, $"caption:center:{axis}")));
+        CenterCaption(1);
+        if (Anchor(0).SelectedIndex != 5 || vertical.Text != "0" || offset.Text != "0.125")
+            throw new Exception("Caption vertical centering");
+        vertical.Text = "-0.25";
+        CenterCaption(0);
+        if (Anchor(0).SelectedIndex != 4 || offset.Text != "0" || vertical.Text != "-0.25")
+            throw new Exception("Caption horizontal centering");
+        vertical.Text = "0";
+        offset.Text = "0.125";
         Anchor(1).SelectedIndex = 5;
         Click(Find(0, Labels.Hide));
         if (status.Text != Labels.PendingLayout || !Track(0).Visible) throw new Exception("Lost layout draft");

@@ -34,6 +34,39 @@ internal static class TextChecks
             return false;
         }
         if (Lit(9) || !Lit(10) || !Lit(69)) throw new Exception("Text render range");
+        string Field(string name) => session.Parameters(session.Graph(seq, id), generator).Single(f => f.Id == name).Value;
+        void Set(string name, string value) => session.SetParameter(session.Graph(seq, id), generator, name, -1, value);
+        var extent = session.TitleExtent(generator, new(0, 1));
+        if (Field("auto_size_in") != "1" || extent.Width <= 0 || extent.Height <= 0 ||
+            Field("halign_in") != "1" || Field("valign_in") != "1")
+            throw new Exception("Auto-size and alignment defaults");
+        Set("font_size_in", "20");
+        var small = session.TitleExtent(generator, new(0, 1));
+        if (small.Width >= extent.Width || small.Height >= extent.Height) throw new Exception("Title did not shrink");
+        long beforeSize = EditHistory.Position;
+        Set("size_in", "600 300");
+        if (EditHistory.Position != beforeSize + 1 || Field("auto_size_in") != "0") throw new Exception("Resize group");
+        EditHistory.Undo();
+        if (Field("auto_size_in") != "1" || session.TitleExtent(generator, new(0, 1)) != small)
+            throw new Exception("Resize undo");
+        EditHistory.Redo();
+        (int X, int Y) FirstPixel(string alignment)
+        {
+            Set("halign_in", alignment);
+            Set("valign_in", alignment);
+            var pixels = session.RenderAsync(seq, new(10, 30), 640, 360).GetAwaiter().GetResult().Pixels.Span;
+            for (int i = 0; i < pixels.Length; i += 4)
+                if (pixels[i] > .1f) return (i / 4 % 640, i / 4 / 640);
+            throw new Exception("Missing aligned text");
+        }
+        var topLeft = FirstPixel("0");
+        var last = FirstPixel("2");
+        if (last.X - topLeft.X < 250 || last.Y - topLeft.Y < 150)
+            throw new Exception($"Title alignment {topLeft} -> {last}");
+        // Restore the font size, text box, and four alignment edits.
+        for (int i = 0; i < 6; i++) EditHistory.Undo();
+        if (EditHistory.Position != beforeSize - 1 || session.TitleExtent(generator, new(0, 1)) != extent)
+            throw new Exception("Alignment history");
         foreach (var (head, frame) in new[] { (true, 4L), (true, 14L), (false, 50L), (false, 78L) })
         {
             session.PlanTrim(seq, id, head).Apply(session, frame);
@@ -105,6 +138,14 @@ internal static class TextChecks
         var clips = copy.Tracks(restored).Single(t => t.Blocks.Count(b => b.IsClip) == 2).Blocks.Where(b => b.IsClip);
         var titles = clips.Select(c => copy.Title(copy.Graph(restored, c.Id))?.Text);
         if (!titles.SequenceEqual([revised, "Next"])) throw new Exception("Title persistence");
+        var reopened = copy.Graph(restored, clips.First().Id);
+        var values = copy.Parameters(reopened, copy.Title(reopened)!.Value.Node);
+        foreach (var input in new[] { "auto_size_in", "halign_in", "valign_in" })
+        {
+            var value = values.Single(p => p.Id == input);
+            if (value.Value != "1" || input != "auto_size_in" && value.Kind != ParameterKind.Combo)
+                throw new Exception($"Missing title setting {input}: {value.Kind} {value.Value}");
+        }
         Console.WriteLine("TEXT_CLIPS_OK");
     }
 }

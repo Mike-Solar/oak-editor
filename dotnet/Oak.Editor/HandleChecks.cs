@@ -67,10 +67,31 @@ internal sealed partial class Workspace
         var uniform = Find<CheckBox>("uniform_scale_in");
         if (uniform.IsChecked != true || Find<TextBox>("scale_in:1").IsEnabled)
             throw new Exception("Linked scale defaults");
+        if (!Equals(uniform.Content, Local("链接 X 和 Y", "Link X and Y")))
+            throw new Exception("Link toggle title");
+        if (uniform.Parent is not StackPanel docked || docked.Children.IndexOf(uniform) != 1 ||
+            docked.Children[0] is not WrapPanel inputs ||
+            !inputs.GetVisualDescendants().OfType<TextBox>().Any(b => Equals(b.Tag, "scale_in:0")) ||
+            !inputs.GetVisualDescendants().OfType<TextBox>().Any(b => Equals(b.Tag, "scale_in:1")))
+            throw new Exception("Link toggle must sit right under the scale inputs");
         uniform.IsChecked = false;
         await sequenceViewer.Pending;
         UpdateLayout();
         if (!Find<TextBox>("scale_in:1").IsEnabled) throw new Exception("Independent scale disabled");
+        if (document.Parameters(graph!, selectedEffect!.Value).Single(p => p.Id == "uniform_scale_in").Value != "0")
+            throw new Exception("Unlink commit");
+        uniform = Find<CheckBox>("uniform_scale_in");
+        uniform.IsChecked = true;
+        await sequenceViewer.Pending;
+        UpdateLayout();
+        if (Find<TextBox>("scale_in:1").IsEnabled) throw new Exception("Relink scale");
+        if (document.Parameters(graph!, selectedEffect!.Value).Single(p => p.Id == "uniform_scale_in").Value != "1")
+            throw new Exception("Relink commit");
+        uniform = Find<CheckBox>("uniform_scale_in");
+        uniform.IsChecked = false;
+        await sequenceViewer.Pending;
+        UpdateLayout();
+        if (!Find<TextBox>("scale_in:1").IsEnabled) throw new Exception("Unlink again");
         sequenceViewer.IdleOverlay();
         sequenceViewer.DragGuide(this, .5, .99, .5, .75);
         var scale = document.Parameters(graph!, selectedEffect!.Value).Single(p => p.Id == "scale_in");

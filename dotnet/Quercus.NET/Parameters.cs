@@ -122,7 +122,8 @@ public sealed unsafe partial class EditorSession
         Rational? time = null, CurveMode mode = CurveMode.Linear)
     {
         CheckEditableParameter(graph, node);
-        var field = Parameters(graph, node).Single(p => p.Id == id && p.Element == element);
+        var fields = Parameters(graph, node);
+        var field = fields.Single(p => p.Id == id && p.Element == element);
         if (time.HasValue && (!field.Animatable || !Enum.IsDefined(mode)))
             throw new ArgumentException("Invalid keyframe");
         if (field.Options.Count > 0 && field.Kind == ParameterKind.Combo &&
@@ -153,7 +154,28 @@ public sealed unsafe partial class EditorSession
                     args.bezier_out_y = previous.OutY;
                 }
             }
-            RunEdit(time.HasValue ? EditOperation.UpsertNodeKeyframe : EditOperation.SetNodeStandardValue, args, "");
+            var edit = time.HasValue ? EditOperation.UpsertNodeKeyframe : EditOperation.SetNodeStandardValue;
+            // A manual resize owns the text box until automatic sizing is enabled again.
+            // Reuse the viewer gesture's transaction when a corner also moves the box.
+            if (id != "size_in" || !fields.Any(f => f.Id == "auto_size_in" && f.Value == "1") ||
+                !graph.Nodes.Any(n => n.Id == node && n.Type == TextType))
+            {
+                RunEdit(edit, args, "");
+                return;
+            }
+            bool ownGroup = !editGroupOpen;
+            if (ownGroup) BeginEditGroup("Resize text box");
+            try
+            {
+                SetParameter(graph, node, "auto_size_in", -1, "0");
+                RunEdit(edit, args, "");
+            }
+            catch
+            {
+                if (ownGroup) FinishEditGroup(false);
+                throw;
+            }
+            if (ownGroup) FinishEditGroup(true);
         }
     }
 

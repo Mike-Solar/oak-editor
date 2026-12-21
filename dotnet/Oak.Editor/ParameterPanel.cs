@@ -42,6 +42,18 @@ internal sealed partial class Workspace
             .ToArray();
         if (node.Type == "org.olivevideoeditor.Olive.text3" && view.Chain.Contains(node.Id))
         {
+            for (int i = 0; i < fields.Length; i++)
+            {
+                if (fields[i].Id == "halign_in")
+                    fields[i] = fields[i] with { Options = [Local("左对齐", "Left"), Local("居中", "Center"), Local("右对齐", "Right")] };
+                if (fields[i].Id == "valign_in")
+                    fields[i] = fields[i] with { Options = [Local("顶部", "Top"), Local("居中", "Middle"), Local("底部", "Bottom")] };
+                if (fields[i].Id == "size_in" && fields.Any(f => f.Id == "auto_size_in" && f.Value == "1"))
+                {
+                    var size = document.TitleExtent(node.Id, new Rational(0, 1));
+                    fields[i] = fields[i] with { Value = FormattableString.Invariant($"{size.Width} {size.Height}") };
+                }
+            }
             int index = Array.FindIndex(fields, f => f.Id == TitleMotionInput && f.Kind == ParameterKind.Combo);
             if (index >= 0)
             {
@@ -56,6 +68,7 @@ internal sealed partial class Workspace
         bool matrix = node.Type is "org.olivevideoeditor.Olive.transform" or "org.olivevideoeditor.Olive.ortho";
         CheckBox? uniformScale = null;
         Action? updateScale = null;
+        StackPanel? linkedScaleColumn = null;
         foreach (var field in fields)
         {
             string translated = Labels.ParameterName(node.Type, field.Id, field.Label);
@@ -621,11 +634,37 @@ internal sealed partial class Workspace
             }
             parameterTargets.TryAdd(node.Id, focusTarget);
 
+            if (matrix && field.Id == "uniform_scale_in" && check != null && linkedScaleColumn != null)
+            {
+                // The scale and link inputs share a column but keep distinct animation tracks.
+                check.Content = Labels.Translate("avalonia.LinkScaleAxes", Local("链接 X 和 Y", "Link X and Y"));
+                AutomationProperties.SetName(check, (string)check.Content);
+                linkedScaleColumn.Children.Insert(1, check);
+                if (!field.Animatable) continue;
+                AddKeys(new(view.Clip, node.Id, $"{field.Id}:{field.Element}",
+                        $"{Labels.EffectName(node.Type, node.Label)} · {label}", check, true), field.Keys, view.Locked, Labels.MediaTime, key => SetText(key.Value),
+                    (time, mode) => EditParameter(() => document.SetParameter(view, node.Id, field, Value(), time, mode)),
+                    time => EditParameter(() => document.RemoveKey(view, node.Id, field, time)), linkedScaleColumn, collapseEmpty: true);
+                continue;
+            }
             var editorColumn = new StackPanel
             {
                 Spacing = 4, MinWidth = 0, HorizontalAlignment = HorizontalAlignment.Stretch
             };
             editorColumn.Children.Add(editor);
+            if (components is { Length: 2 } && HasPositionAxes(node.Type, field.Id))
+            {
+                editorColumn.Children.Add(PositionControls(field.Id, label, view.Locked, axis =>
+                {
+                    // Preserve the other component verbatim, including its precision.
+                    if (selected is not { } sequence) return;
+                    var target = EffectHandles.CenterOffset(field.Id, sequence.Width, sequence.Height);
+                    SetText(FormattableString.Invariant(axis == 0
+                        ? (FormattableString)$"{target.X} {components[1]}" : $"{components[0]} {target.Y}"));
+                    ValueChanged();
+                }));
+            }
+            if (matrix && field.Id == "scale_in" && components is { Length: 2 }) linkedScaleColumn = editorColumn;
             var caption = new TextBlock
             {
                 Text = label, Width = 100, TextWrapping = TextWrapping.Wrap,

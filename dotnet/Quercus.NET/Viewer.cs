@@ -37,6 +37,13 @@ public sealed unsafe partial class EditorSession
             ".avif" or ".heif" or ".heic" or ".ppm" or ".pgm" or ".pbm" or ".psd" or ".svg";
     }
 
+    /// <summary>Sequence-pixel extent of a newly placed still. Legacy clips use the full canvas.</summary>
+    public (int Width, int Height)? StillExtent(ulong clip)
+    {
+        int width, height;
+        return Native.block_still_extent(project, clip, &width, &height) != 0 ? (width, height) : null;
+    }
+
     private bool StillSource(ulong id)
     {
         StreamVideoParams video = default;

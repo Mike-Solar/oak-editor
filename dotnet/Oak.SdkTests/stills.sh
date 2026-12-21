@@ -16,3 +16,5 @@ for format in png jpg bmp tiff jpeg; do
 done
 ffmpeg -nostdin -v error -f lavfi -i 'color=red@0.5:s=128x72:r=25,format=rgba' -frames:v 1 "$work/alpha.png"
 "$1" --still "$work/alpha.png"
+ffmpeg -nostdin -v error -f lavfi -i color=red:s=128x72:r=25 -frames:v 1 "$work/size.png"
+"$1" --still "$work/size.png"

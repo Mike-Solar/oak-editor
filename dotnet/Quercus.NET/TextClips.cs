@@ -116,6 +116,15 @@ public sealed unsafe partial class EditorSession
         return clip;
     }
 
+    public (int Width, int Height) TitleExtent(ulong node, Rational time)
+    {
+        CheckAccess();
+        int width, height;
+        if (Native.editor_text_extent(session, node, time, &width, &height) == 0)
+            throw new ArgumentException("Invalid text generator or time");
+        return (width, height);
+    }
+
     public (ulong Node, string Text)? Title(EffectGraph graph)
     {
         CheckAccess();
