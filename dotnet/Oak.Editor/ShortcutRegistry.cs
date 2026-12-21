@@ -61,6 +61,7 @@ internal static partial class Shortcuts
         new("focusaiassistant", "menu.window.ai_assistant"),
         new("multicamwizard", "menu.sequence.multicam_wizard"),
         new("resetdefaultlayout", "menu.window.reset_layout"),
+        new("add:adjustment", "timeline.context.add_adjustment_layer"),
         new("add:empty", "menu.tools.addable.empty"),
         new("add:bars", "menu.tools.addable.bars"),
         new("add:shape", "menu.tools.addable.shape"),

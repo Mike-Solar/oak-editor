@@ -1821,6 +1821,26 @@ internal sealed partial class Workspace
                 FrameTime.Count(placed.End, seq.FrameRate) != expected.Length)
                 throw new Exception("Linked source offset or length");
         }
+        // Transition selection must be distinct from the underlying clip.
+        AddTimelineTransition(First(video).Blocks.Single(b => b.IsClip).Id, true, TransitionStyle.Fade);
+        var wedge = First(video).Blocks.Single(b => b.Transition != null);
+        var wedgeButton = timeline.DropSurface.Children.OfType<Button>().Single(b => Equals(b.Tag, ("transition", wedge.Id)));
+        timeline.SelectClips(false);
+        Click(wedgeButton);
+        if (timeline.SelectedTransition != wedge.Id || timeline.SelectedClipCount != 0)
+            throw new Exception("Timeline transition selection");
+        var transitionType = effectStack.Children.OfType<StackPanel>().SelectMany(row => row.Children)
+            .OfType<ComboBox>().Single(c => Equals(c.Tag, "transition.type"));
+        transitionType.SelectedIndex = (int)TransitionStyle.Slide;
+        if (First(video).Blocks.Single(b => b.Id == wedge.Id).Transition?.Style != TransitionStyle.Slide)
+            throw new Exception("Transition inspector");
+        timeline.DeleteSelection();
+        if (First(video).Blocks.Any(b => !b.IsClip)) throw new Exception("Transition delete");
+        Click(undo);
+        Click(undo);
+        Click(undo);
+        if (First(video).Blocks.Count != 1) throw new Exception("Transition UI undo");
+        Console.WriteLine("TRANSITION_UI_OK");
         Inspect(First(video).Blocks.Single(b => b.IsClip).Id);
         ChangeVideoEffect(() => document.InsertEffect(graph!, "org.olivevideoeditor.Olive.opacity"));
         UpdateLayout();
@@ -2232,7 +2252,7 @@ internal sealed partial class Workspace
         if (!title.Focus()) throw new Exception("Missing text focus for remapping");
         var unbound = Shortcuts.Registry.Where(entry => entry.Keys.Length == 0).ToArray();
         var missing = unbound.Where(entry => !commandItems.ContainsKey(entry.Id)).ToArray();
-        if (unbound.Length != 65 || missing.Length > 0)
+        if (unbound.Length != 66 || missing.Length > 0)
             throw new Exception("Menu commands missing: " + string.Join(",", missing.Select(a => a.Id)));
         SetShortcuts(ShortcutFile.Parse("focussourceviewer\talt-f8\nfocusprogramviewer\talt-f9\nopenlibrary\tf8"));
         if (commandItems["openlibrary"].InputGesture?.Key != Key.F8) throw new Exception("Library remap");
@@ -2474,7 +2494,8 @@ internal sealed partial class Workspace
         TimelineTrack First(TrackMedia kind) => document.Tracks(seq).Single(t => t.Media == kind && t.Index == 0);
         Button[] Clips() => timeline.GetVisualDescendants().OfType<Button>()
             .Where(timeline.IsClipButton).OrderBy(Canvas.GetTop).ThenBy(Canvas.GetLeft).ToArray();
-        MenuItem LinkItem(Button button) => (MenuItem)button.ContextMenu!.Items[7]!;
+        MenuItem LinkItem(Button button) => button.ContextMenu!.Items.OfType<MenuItem>()
+            .Single(item => Equals(item.Header, Labels.Link) || Equals(item.Header, Labels.Unlink));
         void Expect(string label, bool enabled, string stage)
         {
             UpdateLayout();
@@ -2813,6 +2834,20 @@ internal sealed partial class Workspace
             Click(SubmitText(dialog, Labels.Apply));
             if (dialog.IsVisible || document.Tracks(id).Count != initial + 1)
                 throw new Exception("Generator placement failed: " + kind);
+            if (kind == VideoGenerator.Adjustment)
+            {
+                var adjustment = document.Tracks(id).SelectMany(t => t.Blocks).Single(b => b.IsAdjustment);
+                Inspect(adjustment.Id);
+                var opacityButton = effectLibrary.Children.OfType<Button>().Single(b => Equals(b.Tag, "org.olivevideoeditor.Olive.opacity"));
+                DoubleClickEffectItem(opacityButton);
+                if (graph?.Clip != adjustment.Id || graph.Effects.Count != 1 ||
+                    !effectHeaders.ContainsKey(graph.Effects[0]) ||
+                    !nodeCanvas.Children.OfType<Button>().Any(b => Equals(b.Tag, ("parameters", graph.Effects[0]))))
+                    throw new Exception("Adjustment effect not editable in both inspector and node canvas");
+                Change(() => document.Undo());
+                Inspect(null);
+                Console.WriteLine("ADJUSTMENT_UI_OK");
+            }
             Change(() => document.Undo());
             if (document.Tracks(id).Count != initial) throw new Exception("Generator undo failed");
         }
@@ -3838,6 +3873,7 @@ internal sealed partial class Workspace
         internal ulong? Cut;
         internal bool Mark;
         internal int AutoRound;
+        internal ulong AutoSource;
         internal bool HoldNoTools;
         internal bool FailNext;
         internal bool SimpleReply;
@@ -3850,13 +3886,13 @@ internal sealed partial class Workspace
                 await Task.Yield();
                 if (json["messages"]![0]!["role"]!.GetValue<string>() != "system")
                     throw new Exception("Missing autonomous mode");
-                if (AutoRound == 6 && !json["messages"]!.AsArray().Last()!.ToJsonString().Contains("data:image/png;base64,"))
+                if (AutoRound == 6 && json["messages"]!.AsArray().Last()!.ToJsonString().Split("data:image/png;base64,").Length != 3)
                     throw new Exception("Missing autonomous preview");
                 string reply = AutoRound++ switch
                 {
                     1 => """{"choices":[{"message":{"tool_calls":[{"id":"q","type":"function","function":{"name":"timeline_get","arguments":"{}"}}]}}]}""",
                     2 or 3 => """{"choices":[{"message":{"tool_calls":[{"id":"a","type":"function","function":{"name":"track_add","arguments":"{\"kind\":\"audio\"}"}}]}}]}""",
-                    5 => """{"choices":[{"message":{"tool_calls":[{"id":"p","type":"function","function":{"name":"preview_frame","arguments":"{\"time\":0}"}}]}}]}""",
+                    5 => """{"choices":[{"message":{"tool_calls":[{"id":"p","type":"function","function":{"name":"preview_frame","arguments":"{\"time\":0}"}},{"id":"f","type":"function","function":{"name":"preview_frame","arguments":"{\"footage\":\"SOURCE\",\"frame\":5}"}}]}}]}""".Replace("SOURCE", AutoSource.ToString()),
                     4 => """{"choices":[{"message":{"tool_calls":[{"id":"v","type":"function","function":{"name":"timeline_get","arguments":"{}"}}]}}]}""",
                     _ => """{"choices":[{"message":{"content":"Done"}}]}"""
                 };
@@ -4110,12 +4146,12 @@ internal sealed partial class Workspace
             throw new Exception($"Assistant retry {answer.Text} {assistantStrip.Text}");
         int original = AudioTracks();
         autoEdit.IsChecked = true;
-        previewEdits.IsChecked = true;
+        fixture.AutoSource = document.Sources.First(s => s.Width > 0).Id;
         fixture.AutoRound = 1;
         question.Text = "Add two audio tracks";
         Click();
         for (int i = 0; i < 160 && assistantCancel != null; i++) await Task.Delay(25);
-        if (answer.Text != "Done" || fixture.AutoRound != 7 || previewEdits.IsChecked == true || autoEdit.IsChecked == true ||
+        if (answer.Text != "Done" || fixture.AutoRound != 7 || autoEdit.IsChecked == true ||
             AudioTracks() != original + 2 || suggestion.Children.Count != 0)
             throw new Exception($"Autonomous edits {answer.Text} {fixture.AutoRound} {AudioTracks()}");
         Change(document.Undo);

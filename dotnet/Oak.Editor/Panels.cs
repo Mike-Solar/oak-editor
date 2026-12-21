@@ -645,8 +645,16 @@ internal sealed partial class Workspace
         };
         timeline.Inspect += id => Try(() => Inspect(id));
         timeline.Razor = (targets, at) => Try(() => Change(() => document.Split(ActiveSequence.Id, targets, at)));
-        timeline.Transition = id => Try(() => Change(() =>
-            document.ClipCommand(ActiveSequence.Id, [id], EditOperation.AddDefaultTransition, "", 1, transitionSeconds: preferences.TransitionSeconds)));
+        timeline.Transition = (id, head) => Try(() =>
+        {
+            if (document.Tracks(ActiveSequence.Id).Any(t => t.Media == TrackMedia.Video && t.Blocks.Any(b => b.Id == id)))
+                AddTimelineTransition(id, head, TransitionStyle.CrossDissolve);
+            else Change(() => document.ClipCommand(ActiveSequence.Id, [id], EditOperation.AddDefaultTransition, "", 1, preferences.TransitionSeconds));
+        });
+        timeline.RemoveTransition = id => Try(() => RemoveTimelineTransition(id));
+        timeline.TransitionMenu = id => new ContextMenu { Items = {
+            Item(Labels.Inspector, () => timeline.SelectTransition(id)),
+            Item(RemoveTransitionLabel, () => RemoveTimelineTransition(id), "Delete") } };
         timeline.CommitPrecision += (id, tool, head, delta) =>
             Try(() => Change(() => document.PrecisionEdit(ActiveSequence.Id, id, tool, head, delta)));
         timeline.CommitTrim += (plan, frame) => Try(() => Change(() => document.Trim(plan, frame)));

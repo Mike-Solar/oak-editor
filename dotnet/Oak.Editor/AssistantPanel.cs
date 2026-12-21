@@ -54,15 +54,9 @@ internal sealed partial class Workspace
     // this control in saved service preferences, retries or queued messages.
     private readonly CheckBox autoEdit = new()
     {
-        Content = new TextBlock { Text = Local("自主剪辑 · 本次直接修改当前序列，可逐步撤销",
-            "Autonomous edit · change this sequence now, undo one step at a time"), TextWrapping = TextWrapping.Wrap },
+        Content = new TextBlock { Text = Local("自主剪辑 · 允许查看全部已导入素材和任意帧，直接修改当前序列",
+            "Autonomous edit · inspect all imported media and any frame, edit the current sequence"), TextWrapping = TextWrapping.Wrap },
         IsChecked = false, IsEnabled = false
-    };
-    private readonly CheckBox previewEdits = new()
-    {
-        Content = new TextBlock { Text = Local("允许助手按需查看序列画面（最多 8 帧）",
-            "Let the assistant inspect up to 8 sequence frames on demand"), TextWrapping = TextWrapping.Wrap },
-        IsChecked = false, IsVisible = false
     };
     private readonly CheckBox allowEdit = new()
     {
@@ -293,8 +287,6 @@ internal sealed partial class Workspace
         shareNodes.IsCheckedChanged += (_, _) => SaveGrants();
         autoEdit.IsCheckedChanged += (_, _) =>
         {
-            previewEdits.IsVisible = autoEdit.IsChecked == true;
-            if (!previewEdits.IsVisible) previewEdits.IsChecked = false;
             allowEdit.IsEnabled = assistantCancel == null && shareProject.IsChecked == true && autoEdit.IsChecked != true;
             UpdateAssistantContextSummary();
         };
@@ -304,7 +296,7 @@ internal sealed partial class Workspace
         var context = new StackPanel
         {
             Spacing = 5, Margin = new Thickness(12, 7, 12, 0),
-            Children = { autoEdit, previewEdits, contextToggle, new ScrollViewer { MaxHeight = 185, Content = contextOptions } }
+            Children = { autoEdit, contextToggle, new ScrollViewer { MaxHeight = 185, Content = contextOptions } }
         };
 
         question.AddHandler(InputElement.KeyDownEvent, OnAssistantQuestionKeyDown, RoutingStrategies.Tunnel);
@@ -716,6 +708,8 @@ internal sealed partial class Workspace
         "clip_slip" => Local("滑移", "Slip"),
         "clip_speed" => Local("变速", "Change speed"),
         "clip_set" => Local("切换片段启用状态", "Set clip state"),
+        "transition_remove" => Local("移除转场", "Remove transition"),
+        "adjustment_add" => Local("添加调整图层", "Add adjustment layer"),
         "transition_add" => Local("添加转场", "Add transition"),
         "caption_track_add" => Local("添加字幕轨", "Add caption track"),
         "caption_add" => Local("插入字幕", "Insert caption"),
@@ -746,7 +740,6 @@ internal sealed partial class Workspace
         bool media = grants.HasFlag(AssistantGrants.Media);
         bool nodes = grants.HasFlag(AssistantGrants.Nodes);
         bool direct = !alreadyShown && overview && autoEdit.IsChecked == true;
-        bool inspect = direct && previewEdits.IsChecked == true;
         autoEdit.IsChecked = false;
         autoEdit.IsEnabled = false;
         bool propose = !direct && overview && grants.HasFlag(AssistantGrants.Suggest);
@@ -818,10 +811,9 @@ internal sealed partial class Workspace
             var frames = await AssistantFrames(grants, alreadyShown ? queuedContext.Position : sequenceViewer.Position, stop.Token);
             if (!Current()) return;
             if (assistantDisplayedEndpoint != settings.Endpoint.AbsoluteUri) { answerBlock.Text = Labels.AiConfig; return; }
-            async Task<AssistantFrame> Inspect(long frame, CancellationToken token) =>
-                (await AssistantFrames(AssistantGrants.Frame, frame, token)).Single();
+            Task<AssistantFrame> Inspect(AssistantPreview target, CancellationToken token) => CaptureAssistantFrame(target, token);
             var text = await TypeAnswer(delta => service.AskAsync(prompt, overview, media, document.AssistantRead,
-                stop.Token, resolve, nodes, extended: true, delta: delta, frames: frames, autonomous: autonomous, preview: inspect ? Inspect : null), answerBlock, Current, stop.Token);
+                stop.Token, resolve, nodes, extended: true, delta: delta, frames: frames, autonomous: autonomous, preview: direct ? Inspect : null), answerBlock, Current, stop.Token);
             if (!Current()) return;
             if (!stop.IsCancellationRequested)
             {

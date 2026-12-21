@@ -48,7 +48,7 @@ internal sealed partial class Workspace
         if (inspectedClip != id) ClearEffectSelection();
         inspectedClip = id;
         RefreshGraph();
-        if (graph != null || audioChain != null) right.Select(0);
+        if (graph != null || audioChain != null || timeline.SelectedTransition != null) right.Select(0);
         if (graph is { } view && selectedEffect == null && !effectOverlaySuppressed && !view.Locked)
         {
             var generator = view.Nodes.Where(n => view.Chain.Contains(n.Id)).FirstOrDefault(n => n.Enabled &&
@@ -97,6 +97,7 @@ internal sealed partial class Workspace
             ClearEffectSelection();
 
         FilterEffects();
+        if (inspectedClip == null && InspectTransition()) return;
         if (audioChain is { } chain)
         {
             DrawAudio(chain);
@@ -109,7 +110,10 @@ internal sealed partial class Workspace
             return;
         }
         var nodes = view.Nodes.ToDictionary(n => n.Id);
-        effectStack.Children.Add(new TextBlock { Text = nodes[view.Clip].Label, FontWeight = FontWeight.Bold });
+        var host = nodes[view.Clip];
+        string hostTitle = host.Type == BuiltIn + "adjustment" && host.Label is "" or "Adjustment Layer"
+            ? Labels.AdjustmentLayer : host.Label;
+        effectStack.Children.Add(new TextBlock { Text = hostTitle, FontWeight = FontWeight.Bold });
         if (document.Title(view) is { } text)
         {
             var edit = ActionButton(Labels.EditTextClip, () => TextDialog(view, text.Text));

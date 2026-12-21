@@ -26,6 +26,7 @@ internal sealed partial class Workspace
 
     private string GeneratorLabel(VideoGenerator kind) => kind switch
     {
+        VideoGenerator.Adjustment => Labels.Translate("timeline.context.add_adjustment_layer", Local("添加调整图层", "Add Adjustment Layer")),
         VideoGenerator.Empty => Labels.Translate("menu.tools.addable.empty", Local("空片段", "Empty Clip")),
         VideoGenerator.ColorBars => Labels.Translate("menu.tools.addable.bars", Local("彩条", "Color Bars")),
         VideoGenerator.Shape => Labels.Translate("menu.tools.addable.shape", Local("形状", "Shape")),

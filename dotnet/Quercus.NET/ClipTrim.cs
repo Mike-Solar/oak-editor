@@ -76,6 +76,12 @@ public sealed unsafe partial class EditorSession
         long available = long.MaxValue;
         foreach (var block in group.Moving)
         {
+            if (tracks.Single(t => t.Id == block.Track).Blocks.Single(b => b.Id == block.Id).IsAdjustment)
+            {
+                // The adjusted composite has no finite source handles.
+                available = Math.Min(available, head ? block.Start : int.MaxValue - block.End);
+                continue;
+            }
             if (Native.block_speed(project, block.Id) != 1 || Native.block_reversed(project, block.Id) != 0)
                 throw new InvalidOperationException("Retimed clip");
             // The linked audio may start with silence or run past the end

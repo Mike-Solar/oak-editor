@@ -323,6 +323,7 @@ internal sealed partial class TimelineView : DockPanel
         // Lane and header buttons are rebuilt. Keep keyboard ownership on
         // the persistent timeline without scrolling a clip into view.
         if (lanes.IsKeyboardFocusWithin || names.IsKeyboardFocusWithin) Focus();
+        ResetTransitionButtons(sequence?.Id, tracks);
         clipButtons.Clear();
         cueButtons.Clear();
         if (current != sequence?.Id) selectedCues.Clear();
@@ -387,14 +388,19 @@ internal sealed partial class TimelineView : DockPanel
             names.Children.Add(Header(track, name));
             foreach (var block in track.Blocks)
             {
+                if (block.Transition != null) continue;
                 double x = X(block.Start), width = X(block.End) - x;
                 if (width <= 0) continue;
-                string label = string.IsNullOrEmpty(block.Name) ? $"{name} · {block.Id}" : block.Name;
+                string label = block.IsAdjustment && block.Name is "" or "Adjustment Layer"
+                    ? Labels.AdjustmentLayer
+                    : string.IsNullOrEmpty(block.Name) ? $"{name} · {block.Id}" : block.Name;
                 if (block.Audio is { } audio) Waves.Add(new(x, width, y, audio));
                 if (block.Video is { } video) Thumbnails.Add(x, y, width, video);
-                AddClip(x, width, label, block.Enabled ? color : "#494949",
+                AddClip(x, width, label, !block.Enabled ? "#494949" : block.IsAdjustment ? "#714689" : color,
                     block.IsClip && track.Media != TrackMedia.Subtitle ? block.Id : null);
             }
+            foreach (var block in track.Blocks.Where(b => b.Transition != null))
+                DrawTransition(track, block, y);
             if (track.Media == TrackMedia.Subtitle && captions != null)
             {
                 var layer = captions.Tracks[track.Index];

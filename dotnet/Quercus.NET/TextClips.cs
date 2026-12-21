@@ -1,6 +1,6 @@
 namespace Quercus;
 
-public enum VideoGenerator { ColorBars, Shape, Solid, Empty }
+public enum VideoGenerator { ColorBars, Shape, Solid, Empty, Adjustment }
 
 public sealed unsafe partial class EditorSession
 {
@@ -47,6 +47,7 @@ public sealed unsafe partial class EditorSession
     internal static string GeneratorType(VideoGenerator generator) => "org.olivevideoeditor.Olive." + (generator switch
     {
         VideoGenerator.Solid or VideoGenerator.Empty => "solidgenerator",
+        VideoGenerator.Adjustment => "adjustment",
         VideoGenerator.Shape => "shape",
         VideoGenerator.ColorBars => "colorbars",
         _ => throw new ArgumentOutOfRangeException(nameof(generator))
@@ -70,42 +71,51 @@ public sealed unsafe partial class EditorSession
             index = lane.Index;
         }
         SelectSequence(sequence);
-        ReadOnlySpan<byte> label = generator == null ? "Create text clip"u8 : "Create generator clip"u8;
+        ReadOnlySpan<byte> label = generator == VideoGenerator.Adjustment ? "Add adjustment layer"u8 :
+            generator == null ? "Create text clip"u8 : "Create generator clip"u8;
         fixed (byte* p = label)
             if (Native.undo_group_begin(p, (nuint)label.Length) == 0)
                 throw new InvalidOperationException("An undo group is already open");
         ulong clip;
         try
         {
-            if (!track.HasValue) AddTrack(TrackMedia.Video);
+            if (!track.HasValue) track = AddTrack(TrackMedia.Video);
             else if (overwrite) ClearOverwrites(sequence, [(track.Value, start, end)]);
-            // CreateNode participates in the group, so undo removes the
-            // source node as well as its edge, clip and optional new track.
-            ulong node;
-            if (generator != null)
-            {
-                node = RunEdit(EditOperation.CreateNode, new() { a = sequence }, value).primary;
-                // Use a transparent solid as an editable placeholder. Unlike a
-                // timeline gap it can be trimmed, moved and given effects.
-                if (generator == VideoGenerator.Empty)
-                {
-                    var input = "color_in"u8;
-                    fixed (byte* p = input)
-                        RunEdit(EditOperation.SetNodeStandardValue, new() { a = node, element = -1,
-                            input_id = (nint)p, input_id_len = (nuint)input.Length,
-                            node_value = ParameterValue.Parse(ParameterKind.Color, "0 0 0 0") }, "");
-                }
-            }
+            // An adjustment consumes the composite beneath the block. Attaching
+            // a generator source would replace that composite with new pixels.
+            if (generator == VideoGenerator.Adjustment)
+                clip = RunEdit(EditOperation.CreateAdjustmentLayer,
+                    new() { a = track.Value, in_ts = start, out_ts = end }, "").primary;
             else
             {
-                node = RunEdit(EditOperation.CreateTextFootage, new(), "").primary;
-                var key = "plain_text_in"u8;
-                fixed (byte* p = key)
-                    RunEdit(EditOperation.SetNodeTextValue, new() { a = node, element = -1,
-                        input_id = (nint)p, input_id_len = (nuint)key.Length }, value);
+                // CreateNode participates in the group, so undo removes the
+                // source node as well as its edge, clip and optional new track.
+                ulong node;
+                if (generator != null)
+                {
+                    node = RunEdit(EditOperation.CreateNode, new() { a = sequence }, value).primary;
+                    // Use a transparent solid as an editable placeholder. Unlike a
+                    // timeline gap it can be trimmed, moved and given effects.
+                    if (generator == VideoGenerator.Empty)
+                    {
+                        var input = "color_in"u8;
+                        fixed (byte* p = input)
+                            RunEdit(EditOperation.SetNodeStandardValue, new() { a = node, element = -1,
+                                input_id = (nint)p, input_id_len = (nuint)input.Length,
+                                node_value = ParameterValue.Parse(ParameterKind.Color, "0 0 0 0") }, "");
+                    }
+                }
+                else
+                {
+                    node = RunEdit(EditOperation.CreateTextFootage, new(), "").primary;
+                    var key = "plain_text_in"u8;
+                    fixed (byte* p = key)
+                        RunEdit(EditOperation.SetNodeTextValue, new() { a = node, element = -1,
+                            input_id = (nint)p, input_id_len = (nuint)key.Length }, value);
+                }
+                clip = RunEdit(generator == null ? EditOperation.PlaceTextClip : EditOperation.PlaceGeneratorClip,
+                    new() { a = node, in_ts = start, out_ts = end, track_index = (nuint)index }, "").primary;
             }
-            clip = RunEdit(generator == null ? EditOperation.PlaceTextClip : EditOperation.PlaceGeneratorClip,
-                new() { a = node, in_ts = start, out_ts = end, track_index = (nuint)index }, "").primary;
         }
         catch
         {

@@ -61,7 +61,8 @@ internal static class GeneratorChecks
             catch (ArgumentOutOfRangeException) { }
             if (EditHistory.Position != before) throw new Exception("Inexact gap changed history");
         }
-        foreach (var kind in Enum.GetValues<VideoGenerator>())
+        AdjustmentChecks.Run();
+        foreach (var kind in Enum.GetValues<VideoGenerator>().Where(k => k != VideoGenerator.Adjustment))
         {
             using var session = EditorSession.Create();
             var seq = session.CreateSequence("Generated", 320, 180, new(30, 1));

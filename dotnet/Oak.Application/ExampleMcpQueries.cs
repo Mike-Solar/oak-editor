@@ -91,10 +91,11 @@ public sealed partial class ProjectDocument
         return result;
     }
 
-    private JsonObject ExampleMedia(bool includePrivateMetadata)
+    internal JsonObject ExampleMedia(bool includePrivateMetadata, int offset = 0, int limit = int.MaxValue)
     {
         var items = new JsonArray();
-        foreach (var source in Sources)
+        var sources = Sources;
+        foreach (var source in sources.Skip(offset).Take(limit))
         {
             bool video = source.Width > 0 && source.Height > 0;
             var item = new JsonObject
@@ -116,7 +117,9 @@ public sealed partial class ProjectDocument
             }
             items.Add((JsonNode)item);
         }
-        return new JsonObject { ["count"] = items.Count, ["footages"] = items };
+        var page = new JsonObject { ["count"] = sources.Count, ["footages"] = items };
+        if (offset + items.Count < sources.Count) page["next_offset"] = offset + items.Count;
+        return page;
     }
 
     internal JsonObject AssistantTimeline(ulong sequence, int offset) =>
@@ -138,7 +141,7 @@ public sealed partial class ProjectDocument
             foreach (var track in Tracks(sequence.Id))
             {
                 var clips = new JsonArray();
-                foreach (var block in track.Blocks.Where(b => b.IsClip))
+                foreach (var block in track.Blocks.Where(b => b.IsClip || offset.HasValue && b.Transition != null))
                 {
                     if ((Int128)block.End.Numerator * contentLength.Denominator >
                         (Int128)contentLength.Numerator * block.End.Denominator) contentLength = block.End;
@@ -153,6 +156,13 @@ public sealed partial class ProjectDocument
                     if (block.FootageId is ulong footage) clip["footage"] = Key(footage);
                     if (offset.HasValue)
                     {
+                        if (block.IsAdjustment) clip["adjustment"] = true;
+                        if (block.Transition is {} transition)
+                        {
+                            clip["transition"] = transition.Style.ToString();
+                            if (transition.Previous != 0) clip["previous"] = Key(transition.Previous);
+                            if (transition.Next != 0) clip["next"] = Key(transition.Next);
+                        }
                         var links = new JsonArray();
                         foreach (var partner in session.LinkedBlocks(block.Id)) links.Add((JsonNode)Key(partner));
                         clip["linked"] = links;

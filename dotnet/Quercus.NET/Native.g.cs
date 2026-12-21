@@ -49,6 +49,9 @@ public enum EditOperation : uint
     WorkareaSetUndoable = 41,
     RemoveTrack = 1,
     AddDefaultTransition = 21,
+    AddTransitionAtSeam = 19,
+    AddTransitionAtEdge = 20,
+    CreateAdjustmentLayer = 13,
     DeleteArea = 36,
     RippleDeleteClip = 35,
     RippleTrimClip = 26,
@@ -885,6 +888,10 @@ internal static unsafe partial class Native
     internal static partial Rational block_length(ProjectHandle project, ulong id);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_block_still_extent")]
     internal static partial byte block_still_extent(ProjectHandle project, ulong id, int* width, int* height);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_block_transition_info")]
+    internal static partial byte block_transition_info(ProjectHandle project, ulong id, ulong* previous, ulong* next, Rational* left, Rational* right, int* style);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_block_edit_transition")]
+    internal static partial byte block_edit_transition(ProjectHandle project, ulong id, Rational left, Rational right, int style);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_block_media_time")]
     internal static partial Rational block_media_time(ProjectHandle project, ulong id, Rational time);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_block_track")]

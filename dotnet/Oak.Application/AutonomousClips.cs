@@ -16,19 +16,16 @@ public sealed partial class AutonomousTools
         void Clip(string name, string description, string extra, string required, Func<JsonObject, JsonObject> edit) =>
             Register(name, description, Schema("\"clip\":{\"type\":\"string\"}," + extra, "\"clip\"" + required), true, edit);
 
-        if (media)
-        {
-            const string range = """
-                "footage":{"type":"string"},"start":{"type":"number","minimum":0},"end":{"type":"number","minimum":0},"media_in":{"type":"number","minimum":0},"track_index":{"type":"integer","minimum":0},
-                """;
-            const string required = "\"footage\",\"start\",\"end\"";
-            Register("clip_place", "Overwrite one lane with bin footage. Timeline [start,end) and media_in in seconds. Default video, track_index 0, media_in 0.",
-                Schema(range + "\"kind\":{\"type\":\"string\",\"enum\":[\"video\",\"audio\"]}", required), true,
-                args => ClipPlace(args, false));
-            Register("clip_place_linked", "Overwrite linked video and audio with bin footage. Timeline [start,end) and media_in in seconds. Video track_index and audio_index default to 0.",
-                Schema(range + "\"audio_index\":{\"type\":\"integer\",\"minimum\":0}", required), true,
-                args => ClipPlace(args, true));
-        }
+        const string range = """
+            "footage":{"type":"string"},"start":{"type":"number","minimum":0},"end":{"type":"number","minimum":0},"media_in":{"type":"number","minimum":0},"track_index":{"type":"integer","minimum":0},
+            """;
+        const string required = "\"footage\",\"start\",\"end\"";
+        Register("clip_place", "Overwrite one lane with bin footage. Timeline [start,end) and media_in in seconds. Default video, track_index 0, media_in 0.",
+            Schema(range + "\"kind\":{\"type\":\"string\",\"enum\":[\"video\",\"audio\"]}", required), true,
+            args => ClipPlace(args, false));
+        Register("clip_place_linked", "Overwrite linked video and audio with bin footage. Timeline [start,end) and media_in in seconds. Video track_index and audio_index default to 0.",
+            Schema(range + "\"audio_index\":{\"type\":\"integer\",\"minimum\":0}", required), true,
+            args => ClipPlace(args, true));
         Clip("clip_move", "Move linked clips to start in seconds, overwriting overlaps. Optional destination track ID for the selected kind.",
             """ "start":{"type":"number","minimum":0},"track":{"type":"string"}""", ",\"start\"", args =>
             {
@@ -84,19 +81,35 @@ public sealed partial class AutonomousTools
                 document.ClipCommand(sequence.Id, ids, EditOperation.SetClipsSpeed, speed: speed);
                 return ClipResult(ids);
             });
-        Register("transition_add", "Add the default transition between adjacent clips. Half duration in seconds.",
-            Schema(""" "previous":{"type":"string"},"next":{"type":"string"},"half":{"type":"number","exclusiveMinimum":0,"maximum":30}""", "\"previous\",\"next\",\"half\""),
+        Register("transition_add", "Transition between adjacent video clips. Omit previous or next for a head or tail. Half is seconds per occupied side.",
+            Schema(""" "previous":{"type":"string"},"next":{"type":"string"},"half":{"type":"number","exclusiveMinimum":0,"maximum":30},"style":{"type":"string","enum":["CrossDissolve","Fade","Wipe","Slide","DipToWhite","Iris","Push","Zoom"]}""", "\"half\""),
             true, args =>
             {
-                var first = ClipBlock(Id(args, "previous"));
-                var second = ClipBlock(Id(args, "next"));
-                decimal half = (decimal)Number(args["half"]!);
-                if (half is <= 0 or > 30 || first.Id == second.Id ||
-                    (Int128)first.End.Numerator * second.Start.Denominator != (Int128)second.Start.Numerator * first.End.Denominator ||
-                    !document.Tracks(sequence.Id).Any(t => t.Blocks.Any(b => b.Id == first.Id) && t.Blocks.Any(b => b.Id == second.Id)))
-                    throw new ArgumentException("Invalid seam");
-                document.ClipCommand(sequence.Id, [first.Id, second.Id], EditOperation.AddDefaultTransition, "", 1, 2 * half);
-                return ClipResult([first.Id, second.Id]);
+                ulong previous = args.ContainsKey("previous") ? ClipBlock(Id(args, "previous")).Id : 0;
+                ulong next = args.ContainsKey("next") ? ClipBlock(Id(args, "next")).Id : 0;
+                var frames = Frame(args, "half");
+                if (frames < 1 || Number(args["half"]!) > 30) throw new ArgumentException("Invalid width");
+                var width = new Rational(checked(frames * sequence.FrameRate.Denominator), sequence.FrameRate.Numerator);
+                var style = args["style"]?.GetValue<string>() ?? nameof(TransitionStyle.CrossDissolve);
+                if (!Enum.GetNames<TransitionStyle>().Contains(style)) throw new ArgumentException("Invalid style");
+                var id = document.AddTransition(sequence.Id, previous, next, width, Enum.Parse<TransitionStyle>(style));
+                return new JsonObject { ["transition"] = id.ToString(CultureInfo.InvariantCulture) };
+            });
+        Register("transition_remove", "Remove a video transition without moving clips.",
+            Schema(""" "transition":{"type":"string"}""", "\"transition\""), true, args =>
+            {
+                document.EditTransition(sequence.Id, Id(args, "transition"), null);
+                return new JsonObject { ["ok"] = true };
+            });
+        Register("adjustment_add", "Create a top video adjustment layer. Apply effects to the returned clip. Start and end in seconds.",
+            Schema(""" "start":{"type":"number","minimum":0},"end":{"type":"number","exclusiveMinimum":0}""", "\"start\",\"end\""), true, args =>
+            {
+                long start = Frame(args, "start"), end = Frame(args, "end");
+                if (start >= end) throw new ArgumentException("Empty adjustment");
+                var prior = document.Tracks(sequence.Id).SelectMany(t => t.Blocks).Select(b => b.Id).ToHashSet();
+                document.PlaceGenerator(sequence.Id, null, start, end, VideoGenerator.Adjustment);
+                var layer = document.Tracks(sequence.Id).SelectMany(t => t.Blocks).Single(b => b.IsAdjustment && !prior.Contains(b.Id));
+                return new JsonObject { ["clip"] = layer.Id.ToString(CultureInfo.InvariantCulture) };
             });
     }
 

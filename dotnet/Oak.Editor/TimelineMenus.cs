@@ -54,6 +54,9 @@ internal sealed partial class Workspace
                     "轨道音频效果…", "Track Audio Effects…"), () => OpenTrackAudioEffects(track.Id)));
                 menu.Items.Add(new Separator());
             }
+            if (track.Media == TrackMedia.Video && !track.Locked)
+                menu.Items.Add(Item(GeneratorLabel(VideoGenerator.Adjustment),
+                    () => TextDialog(null, "", VideoGenerator.Adjustment, track.Id)));
             menu.Items.Add(Video());
             menu.Items.Add(Audio());
             menu.Items.Add(Caption());
@@ -65,9 +68,11 @@ internal sealed partial class Workspace
         };
         timeline.DropSurface.ContextMenu = new ContextMenu { Items = {
             Video(), Audio(), Caption(), Item(Labels.AddTextClip, () => TextDialog(null, "")),
+            Item(GeneratorLabel(VideoGenerator.Adjustment), () => TextDialog(null, "", VideoGenerator.Adjustment)),
             Item(Local("粘贴", "Paste"), () => PasteSelection(false), "Ctrl+V"), new Separator(), SelectEarlier(), SelectLater() } };
         timeline.ClipMenu = () =>
         {
+            var transitions = new MenuItem { Header = Labels.Translate("transition.Add", Local("添加转场", "Add transition")) };
             var link = Item(Labels.Link, () => EditSelection(ClipAction.ToggleLinks));
             var keyframes = new MenuItem { Header = QuickKeyLabel };
             var restoreCameraAudio = Item(Local("恢复多机位音频", "Restore multicam audio"),
@@ -76,7 +81,7 @@ internal sealed partial class Workspace
             var menu = new ContextMenu { Items = {
                 Item(Labels.Inspector, () => right.Select(0)), Item(Labels.Nodes, () => center.Select(1)),
                 Item(Local("重命名", "Rename"), RenameClip, "F2"),
-                Item(Local("速度", "Speed"), EditSpeed, "Ctrl+R"),
+                Item(Local("速度", "Speed"), EditSpeed, "Ctrl+R"), transitions,
                 Item(Local("剪切", "Cut"), () => CopySelection(true), "Ctrl+X"),
                 Item(Local("复制", "Copy"), () => CopySelection(false), "Ctrl+C"),
                 Item(Labels.ToggleEnabled, () => EditSelection(ClipAction.ToggleEnabled)),
@@ -92,6 +97,9 @@ internal sealed partial class Workspace
             menu.Opening += (_, _) =>
             {
                 timeline.RefreshLinkMenu();
+                transitions.IsVisible = timeline.PrimaryClip is { } clipId && document.Tracks(ActiveSequence.Id)
+                    .Any(t => t.Media == TrackMedia.Video && !t.Locked && t.Blocks.Any(b => b.Id == clipId));
+                if (transitions.IsVisible && transitions.Items.Count == 0) PopulateTransitionMenu(transitions);
                 keyframes.Items.Clear();
                 if (inspectedClip is { } clip && timeline.Selection().Contains(clip))
                     foreach (var item in KeyframeItems()) keyframes.Items.Add(item);

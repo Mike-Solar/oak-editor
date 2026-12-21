@@ -73,19 +73,29 @@ internal sealed partial class Workspace
         {
             token.ThrowIfCancellationRequested();
             int limit = index == playhead && grants.HasFlag(AssistantGrants.Frame) ? 768 : 448;
-            double scale = Math.Min(1, (double)limit / Math.Max(seq.Width, seq.Height));
-            int Size(int n) => Math.Max(2, (int)Math.Round(n * scale / 2) * 2);
-            var frame = await project.RenderAsync(seq.Id, SequenceTime(seq, index), Size(seq.Width), Size(seq.Height), token);
-            token.ThrowIfCancellationRequested();
+            frames.Add(await CaptureAssistantFrame(new(seq.Id, index, seq.FrameRate, seq.Width, seq.Height), token, limit));
             if (document != project || project.Revision != revision || selectionStamp != selectionRevision)
                 throw new InvalidOperationException(Labels.AiStale);
-            if (frame.IsPq) frame = EditorSession.MapToSdr(frame, new float[frame.Pixels.Length]);
-            using var bitmap = ThumbnailLayer.Create(frame);
-            using var bytes = new MemoryStream();
-            bitmap.Save(bytes, Avalonia.Media.Imaging.PngBitmapEncoderOptions.Default);
-            frames.Add(new(Timecode.Format(index, seq.FrameRate), bytes.ToArray()));
         }
         return frames;
+    }
+
+    private async Task<AssistantFrame> CaptureAssistantFrame(AssistantPreview target, CancellationToken token, int limit = 768)
+    {
+        var project = document;
+        long revision = project.Revision, selectionStamp = selectionRevision;
+        double scale = Math.Min(1, (double)limit / Math.Max(target.Width, target.Height));
+        int Size(int n) => Math.Max(2, (int)Math.Round(n * scale / 2) * 2);
+        var time = new Rational(checked(target.Index * target.Rate.Denominator), target.Rate.Numerator);
+        var frame = await project.RenderAsync(target.Viewer, time, Size(target.Width), Size(target.Height), token);
+        token.ThrowIfCancellationRequested();
+        if (document != project || project.Revision != revision || selectionStamp != selectionRevision)
+            throw new InvalidOperationException(Labels.AiStale);
+        if (frame.IsPq) frame = EditorSession.MapToSdr(frame, new float[frame.Pixels.Length]);
+        using var bitmap = ThumbnailLayer.Create(frame);
+        using var bytes = new MemoryStream();
+        bitmap.Save(bytes, Avalonia.Media.Imaging.PngBitmapEncoderOptions.Default);
+        return new(Timecode.Format(target.Index, target.Rate), bytes.ToArray());
     }
 
     // Network reads may complete off the dispatcher. Coalesce into UI ticks

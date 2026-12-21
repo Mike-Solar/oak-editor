@@ -50,7 +50,14 @@ make_angle() {
 make_angle red 440 tone
 make_angle blue 880 blue
 timeout 35 artifacts/aot/Oak.SdkTests --track-mixer artifacts/tone.mkv
-timeout 35 artifacts/aot/Oak.SdkTests --afv artifacts/tone.mkv artifacts/blue.mkv
+OAK_TRANSITION_EXPORT="$PWD/artifacts/transition.mp4" timeout 35 artifacts/aot/Oak.SdkTests --afv artifacts/tone.mkv artifacts/blue.mkv
+python3 - <<'PYTHON'
+import subprocess
+rgb = subprocess.check_output(["ffmpeg", "-v", "error", "-i", "artifacts/transition.mp4",
+    "-vf", "scale=1:1", "-pix_fmt", "rgb24", "-f", "rawvideo", "-"])
+assert len(rgb) == 24 * 3 and min(rgb[36:39]) > 210 and max(rgb[1:3]) < 100, list(rgb)
+print("TRANSITION_EXPORT_OK")
+PYTHON
 if [[ -n ${OAK_TEST_OFX:-} ]]; then
     : "${OFX_PLUGIN_PATH:?Missing test plugin directory}"
     if [[ ${OAK_TEST_OVERLAY:-} == 1 ]]; then

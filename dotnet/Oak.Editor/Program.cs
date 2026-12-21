@@ -1266,7 +1266,7 @@ internal sealed partial class Workspace : Window
             case (ctrl, Key.A) when timeline.IsEffectivelyVisible: timeline.SelectClips(true); break;
             case (ctrl | KeyModifiers.Shift, Key.A) when timeline.IsEffectivelyVisible: timeline.SelectClips(false); break;
             case (KeyModifiers.None or KeyModifiers.Shift, Key.Delete or Key.Back)
-                when timeline.IsKeyboardFocusWithin && e.Source is not TextBox && (timeline.Selection().Length != 0 || timeline.SelectedCues.Count != 0):
+                when timeline.IsKeyboardFocusWithin && e.Source is not TextBox && (timeline.Selection().Length != 0 || timeline.SelectedCues.Count != 0 || timeline.SelectedTransition != null):
                 timeline.DeleteSelection(e.KeyModifiers == KeyModifiers.Shift);
                 break;
             case (KeyModifiers.None, Key.F2) when timeline.IsKeyboardFocusWithin: RenameClip(); break;

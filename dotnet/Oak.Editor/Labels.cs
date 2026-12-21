@@ -188,6 +188,7 @@ internal static class Labels
         "Enter caption text, a valid start time and a duration of at least one frame";
     public static string[] Anchors => Chinese ? ["左上", "上中", "右上", "左中", "中心", "右中", "左下", "下中", "右下"] :
         ["Top left", "Top center", "Top right", "Middle left", "Center", "Middle right", "Bottom left", "Bottom center", "Bottom right"];
+    public static string AdjustmentLayer => Translate("avalonia.AdjustmentLayer", Chinese ? "调整图层" : "Adjustment Layer");
     public static string AddTextClip => Translate("avalonia.AddTextClip", Chinese ? "添加文字片段" : "Add text clip");
     public static string EditTextClip => Translate("avalonia.EditTextClip", Chinese ? "编辑文字片段" : "Edit text clip");
     public static string InvalidTitle => Translate("avalonia.InvalidTitle", Chinese ? "请填写文字和有效的帧范围" : "Enter text and a valid frame range");

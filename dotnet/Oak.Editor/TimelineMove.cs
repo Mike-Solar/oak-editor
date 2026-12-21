@@ -85,6 +85,7 @@ internal sealed partial class TimelineView
         ClearCueSelection();
         selectedClips.Clear();
         PrimaryClip = null;
+        SelectedTransition = null;
         if (all)
         {
             selectedClips.UnionWith(snapshot.Where(t => targets.Contains(t.Id)).SelectMany(t => t.Blocks).Where(b => clipButtons.ContainsKey(b.Id)).Select(b => b.Id));
@@ -99,6 +100,11 @@ internal sealed partial class TimelineView
     internal void DeleteSelection(bool ripple = false)
     {
         if (current is not ulong seq || drag != null || cueDrag != null) return;
+        if (SelectedTransition is ulong transition)
+        {
+            RemoveTransition?.Invoke(transition);
+            return;
+        }
         if (selectedCues.Any(id => !cueButtons.TryGetValue(id, out var item) || CueLocked(item.Track))) return;
         if (selectedClips.Count + selectedCues.Count != 0)
             DeleteClips?.Invoke(seq, selectedClips.ToArray(), selectedCues.ToArray(), ripple);
@@ -106,6 +112,12 @@ internal sealed partial class TimelineView
 
     private void PaintSelection()
     {
+        if (selectedClips.Count != 0 || selectedCues.Count != 0) SelectedTransition = null;
+        foreach (var (id, button) in transitionButtons)
+        {
+            button.BorderBrush = SelectedTransition == id ? Brushes.White : Brushes.Transparent;
+            button.Resources["ButtonBorderBrushPointerOver"] = button.BorderBrush;
+        }
         foreach (var (id, entry) in cueButtons) PaintCue(entry.Button, selectedCues.Contains(id));
         if (PrimaryClip is { } primary && !selectedClips.Contains(primary)) PrimaryClip = null;
         foreach (var (id, button) in clipButtons)

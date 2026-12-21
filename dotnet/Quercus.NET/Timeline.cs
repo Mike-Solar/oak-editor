@@ -7,6 +7,8 @@ public readonly record struct ClipLinkSelection(ClipLinkAction Action, bool Enab
 public enum TrackSwitch { Locked, Muted, Solo }
 public sealed record TimelineBlock(ulong Id, string Name, Rational Start, Rational End, bool IsClip)
 {
+    public TransitionInfo? Transition { get; init; }
+    public bool IsAdjustment { get; init; }
     public ulong? FootageId { get; init; }
     public Rational MediaIn { get; init; }
     public bool Enabled { get; init; }
@@ -115,7 +117,11 @@ public sealed unsafe partial class EditorSession
                             }
                         }
                     }
-                    blocks.Add(new(block, name, start, end, type == 5) {
+                    // Adjustment layers have no footage but participate in the
+                    // same selection, move, trim and graph commands as video clips.
+                    blocks.Add(new(block, name, start, end, type is 5 or 8) {
+                        IsAdjustment = type == 8,
+                        Transition = type == 7 ? ReadTransition(block) : null,
                         Audio = audio, Video = video,
                         MediaIn = Native.block_media_in(project, block),
                         Enabled = Native.block_enabled(project, block) != 0,

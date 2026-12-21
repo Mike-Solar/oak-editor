@@ -123,7 +123,7 @@ public sealed partial class Assistant : IDisposable
     public async Task<string> AskAsync(string prompt, bool overview, bool media,
         Func<string, string> read, CancellationToken cancel, Action<string, JsonObject>? propose = null, bool nodes = false, bool extended = false,
         Action<string>? delta = null, IReadOnlyList<AssistantFrame>? frames = null, AutonomousTools? autonomous = null,
-        Func<long, CancellationToken, Task<AssistantFrame>>? preview = null)
+        Func<AssistantPreview, CancellationToken, Task<AssistantFrame>>? preview = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(prompt);
         if (prompt.Length > 8192) throw new ArgumentException("Prompt too long");
@@ -229,10 +229,9 @@ public sealed partial class Assistant : IDisposable
                 tools.Add((JsonNode)Tool(EditProposal.Mark));
             }
         }
-        int previewsLeft = 8;
         if (autonomous != null && preview != null)
             tools.Add(JsonNode.Parse("""
-                {"type":"function","function":{"name":"preview_frame","description":"Inspect the current sequence at time in seconds. Request up to 8 frames total. Issue separately from writes. The image follows the tool results.","parameters":{"type":"object","properties":{"time":{"type":"number","minimum":0}},"required":["time"],"additionalProperties":false}}}
+                {"type":"function","function":{"name":"preview_frame","description":"Inspect any frame of imported footage (footage ID from media_list) or a project sequence (sequence ID, default active). Supply either zero-based frame on its native grid or time in seconds. Images follow tool results. Request in small batches separately from edits.","parameters":{"type":"object","properties":{"time":{"type":"number","minimum":0},"frame":{"type":"integer","minimum":0},"footage":{"type":"string"},"sequence":{"type":"string"}},"additionalProperties":false}}}
                 """));
         if (tools.Count > 0) body["tools"] = tools;
         // Reserve a final answer even if the model keeps requesting more tools.
@@ -311,22 +310,38 @@ public sealed partial class Assistant : IDisposable
                             output = """{"isError":true,"error":"Skipped after preceding failure. Recheck state before proceeding."}""";
                         else if (name == "preview_frame" && preview != null)
                         {
-                            if (previewsLeft <= 0 || imageBytes >= 8 * 1024 * 1024)
-                                output = """{"isError":true,"error":"Frame limit reached. Continue without further images."}""";
+                            var target = autonomous.ResolvePreview(args);
+                            var frame = await preview(target, cancel);
+                            cancel.ThrowIfCancellationRequested();
+                            autonomous.CheckCurrent();
+                            if (frame.Png.Length is 0 or > 2_000_000) throw new InvalidDataException("Frame too large");
+                            var url = "data:image/png;base64," + Convert.ToBase64String(frame.Png);
+                            // Age out images already delivered to the model. Keep their
+                            // labels and tool receipts, and never drop this round's frames.
+                            const int budget = 8 * 1024 * 1024;
+                            if (imageBytes + url.Length > budget)
+                            {
+                                foreach (var old in messages)
+                                {
+                                    if (old?["content"] is not JsonArray parts) continue;
+                                    for (int i = 0; i < parts.Count && imageBytes + url.Length > budget; i++)
+                                    {
+                                        if (parts[i]?["image_url"]?["url"] is not JsonValue data) continue;
+                                        imageBytes -= data.GetValue<string>().Length;
+                                        parts[i] = new JsonObject { ["type"] = "text", ["text"] = "Older image omitted. Request it again if needed." };
+                                    }
+                                }
+                            }
+                            if (imageBytes + url.Length > budget)
+                                output = """{"isError":true,"error":"Image batch full. Request this frame in the next round."}""";
                             else
                             {
-                                var index = autonomous.PreviewIndex(args);
-                                previewsLeft--;
-                                var frame = await preview(index, cancel);
-                                cancel.ThrowIfCancellationRequested();
-                                autonomous.CheckCurrent();
-                                var url = "data:image/png;base64," + Convert.ToBase64String(frame.Png);
-                                if (frame.Png.Length is 0 or > 2_000_000 || imageBytes + url.Length > 8 * 1024 * 1024)
-                                    throw new InvalidDataException("Frame too large");
                                 imageBytes += url.Length;
-                                images.Add((JsonNode)new JsonObject { ["type"] = "text", ["text"] = "Sequence preview " + frame.Timecode });
+                                output = new JsonObject { [args.ContainsKey("footage") ? "footage" : "sequence"] =
+                                    target.Viewer.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                                    ["frame"] = target.Index, ["timecode"] = frame.Timecode }.ToJsonString();
+                                images.Add((JsonNode)new JsonObject { ["type"] = "text", ["text"] = "Preview " + output });
                                 images.Add((JsonNode)new JsonObject { ["type"] = "image_url", ["image_url"] = new JsonObject { ["url"] = url } });
-                                output = new JsonObject { ["timecode"] = frame.Timecode }.ToJsonString();
                             }
                         }
                         else output = autonomous.Call(name, args).ToJsonString();

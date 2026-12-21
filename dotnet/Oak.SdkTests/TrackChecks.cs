@@ -97,6 +97,7 @@ internal static class TrackChecks
     public static void Run(string path)
     {
         SequenceMarks();
+        TransitionChecks.Run(path);
         using var session = EditorSession.Create();
         Peaks(path);
         var source = session.Import(path);

@@ -14,11 +14,23 @@ internal static class AutonomousChecks
             ulong id = doc.Create(new Sequence(0, "Rough cut", 64, 32, new Rational(30, 1)));
             var seq = doc.Sequences.Single();
             doc.Import(Path.GetFullPath(path));
-            var tools = new AutonomousTools(doc, seq, true, true);
-            string source = doc.Sources.Single().Id.ToString(CultureInfo.InvariantCulture);
+            ulong item = doc.Sources.Single().Id;
+            doc.NewFolder("Rushes");
+            ulong folder = doc.BinEntries.Single(b => b.Folder == "Rushes").Id;
+            doc.EditBin([item], folder);
+            if (doc.BinEntries.Single(b => b.Id == item).Parent != folder) throw new Exception("Missing source in folder");
+            var tools = new AutonomousTools(doc, seq, false, true);
+            string source = item.ToString(CultureInfo.InvariantCulture);
+            var page = tools.Call("media_list", new() { ["offset"] = 0, ["limit"] = 1 });
+            var entry = page["footages"]!.AsArray().Single()!.AsObject();
+            if (entry["id"]!.GetValue<string>() != source || entry.ContainsKey("path") ||
+                tools.Call("media_list", new() { ["offset"] = 1, ["limit"] = 1 })["footages"]!.AsArray().Count != 0)
+                throw new Exception("Unplaced bin media missing, duplicated or path exposed");
+            CheckFrames(doc, tools, item, source, 10);
             foreach (var kind in new[] { "audio", "video" })
                 tools.Call("track_add", new() { ["kind"] = kind });
             tools.Call("clip_place_linked", new() { ["footage"] = source, ["start"] = 0, ["end"] = .8 });
+            CheckFrames(doc, tools, seq.Id, null, 3);
             TimelineBlock[] Clips(TrackMedia kind) => doc.Tracks(id).Where(t => t.Media == kind)
                 .SelectMany(t => t.Blocks).Where(b => b.IsClip).OrderBy(b => FrameTime.Count(b.Start, seq.FrameRate)).ToArray();
             string Clip(TrackMedia kind) => Clips(kind)[0].Id.ToString(CultureInfo.InvariantCulture);
@@ -44,6 +56,14 @@ internal static class AutonomousChecks
             tools.Call("clip_split", new() { ["clip"] = video, ["time"] = .4 });
             if (Clips(TrackMedia.Audio).Length != 2 || Clips(TrackMedia.Video).Length != 2)
                 throw new Exception("Assistant lost partner");
+            var halves = Clips(TrackMedia.Video);
+            var fxId = tools.Call("transition_add", new() { ["previous"] = halves[0].Id.ToString(),
+                ["next"] = halves[1].Id.ToString(), ["half"] = .1, ["style"] = "Push" })["transition"]!.GetValue<string>();
+            if (!tools.Call("timeline_get", new()).ToJsonString().Contains("Push")) throw new Exception("Missing push");
+            tools.Call("transition_remove", new() { ["transition"] = fxId });
+            var adjustment = tools.Call("adjustment_add", new() { ["start"] = 0d, ["end"] = .5 })["clip"]!.GetValue<string>();
+            if (!Clips(TrackMedia.Video).Any(b => b.Id.ToString() == adjustment && b.IsAdjustment)) throw new Exception("Missing adjustment");
+            tools.Call("clip_delete", new() { ["clip"] = adjustment, ["ripple"] = false });
             tools.Call("clip_delete", new() { ["clip"] = Clip(TrackMedia.Video), ["ripple"] = true });
             foreach (var kind in new[] { TrackMedia.Audio, TrackMedia.Video })
                 if (Clips(kind).Single().Start.Numerator != 0) throw new Exception("Assistant ripple");
@@ -66,8 +86,9 @@ internal static class AutonomousChecks
         var sequence = document.Sequences.Single();
         var tools = new AutonomousTools(document, sequence, false, false);
         var names = tools.OpenAITools().Select(t => t!["function"]!["name"]!.GetValue<string>()).ToArray();
-        if (names.Any(n => n.StartsWith("effect_", StringComparison.Ordinal) || n.StartsWith("clip_place", StringComparison.Ordinal)
-            || n == "media_list")) throw new Exception("Missing grant");
+        if (names.Any(n => n.StartsWith("effect_", StringComparison.Ordinal)) ||
+            !names.Contains("clip_place") || !names.Contains("clip_place_linked") || !names.Contains("media_list"))
+            throw new Exception("Wrong default media or effect permissions");
         int Lanes() => document.Tracks(id).Count(t => t.Media == TrackMedia.Video);
         TimelineBlock[] Clips() => document.Tracks(id).SelectMany(t => t.Blocks)
             .Where(b => b.IsClip).OrderBy(b => FrameTime.Count(b.Start, sequence.FrameRate)).ToArray();
@@ -223,6 +244,83 @@ internal static class AutonomousChecks
                     break;
                 default: throw new Exception("Unexpected assistant round");
             }
+            var body = new JsonObject { ["choices"] = new JsonArray(new JsonObject { ["message"] = message }) };
+            return Task.FromResult(new HttpResponseMessage { Content = new StringContent(body.ToJsonString()) });
+        }
+    }
+
+    // Ten source images together exceed 8 MiB after encoding. The last one
+    // must still arrive with the oldest evicted and tool receipts preserved.
+    private static byte[] ImagePayload(int index, bool large)
+    {
+        var bytes = new byte[large ? 700_000 : 1];
+        bytes[0] = (byte)index;
+        return bytes;
+    }
+
+    private static void CheckFrames(ProjectDocument doc, AutonomousTools tools, ulong viewer, string? source, int count)
+    {
+        var mock = new FrameConversation(source, count);
+        using var service = new Assistant(k => k == "OAK_AI_BASE_URL" ? "https://example.invalid/v1" : "fixture", mock);
+        int seen = 0;
+        Task<AssistantFrame> Preview(AssistantPreview frame, CancellationToken token)
+        {
+            token.ThrowIfCancellationRequested();
+            if (frame.Viewer != viewer || frame.Index != seen || frame.Width <= 0 || frame.Height <= 0 ||
+                frame.Rate.Numerator <= 0 || frame.Rate.Denominator <= 0)
+                throw new Exception("Unexpected preview source, index or format");
+            seen++;
+            return Task.FromResult(new AssistantFrame($"frame {frame.Index}", ImagePayload(seen, source != null)));
+        }
+        var answer = service.AskAsync("Inspect", true, false, doc.AssistantRead, default,
+            nodes: true, extended: true, autonomous: tools, preview: Preview).GetAwaiter().GetResult();
+        if (answer != "Checked" || seen != count) throw new Exception("Incomplete preview conversation");
+    }
+
+    // Request one distinct frame per model turn. Each response must carry
+    // the new image, even after the old eight-frame limit would have fired.
+    private sealed class FrameConversation(string? source, int count) : HttpMessageHandler
+    {
+        private int round;
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            var payload = JsonNode.Parse(request.Content!.ReadAsStringAsync(token).GetAwaiter().GetResult())!;
+            var messages = payload["messages"]!.AsArray();
+            if (round > 0 && round <= count)
+            {
+                string url = "data:image/png;base64," + Convert.ToBase64String(ImagePayload(round, source != null));
+                if (round == 10 && (messages.Count(m => m!["role"]!.GetValue<string>() == "tool") != 10 ||
+                    messages.Count(m => m!["content"] is JsonArray a && a.Any(p => p!["image_url"] != null)) != 8))
+                    throw new Exception("Preview history must retain receipts but evict old images");
+                if (!messages.Any(m => m!["content"] is JsonArray parts &&
+                    parts.Any(p => p!["image_url"]?["url"]?.GetValue<string>() == url)))
+                    throw new Exception($"Missing assistant image at round {round}");
+            }
+            else if (round > count)
+            {
+                var last = messages.Last(m => m!["role"]!.GetValue<string>() == "tool");
+                if (JsonNode.Parse(last!["content"]!.GetValue<string>())!["isError"]?.GetValue<bool>() != true)
+                    throw new Exception("Invalid source or frame was accepted");
+            }
+            JsonObject message;
+            if (round == count + 2)
+                message = new JsonObject { ["content"] = "Checked" };
+            else
+            {
+                var args = new JsonObject { ["frame"] = round == count ? int.MaxValue : round % count };
+                if (round == count + 1) args["footage"] = "18446744073709551615";
+                else if (source != null) args["footage"] = source;
+                message = new JsonObject
+                {
+                    ["tool_calls"] = new JsonArray(new JsonObject
+                    {
+                        ["id"] = $"frame{round}", ["type"] = "function",
+                        ["function"] = new JsonObject { ["name"] = "preview_frame", ["arguments"] = args.ToJsonString() }
+                    })
+                };
+            }
+            round++;
             var body = new JsonObject { ["choices"] = new JsonArray(new JsonObject { ["message"] = message }) };
             return Task.FromResult(new HttpResponseMessage { Content = new StringContent(body.ToJsonString()) });
         }

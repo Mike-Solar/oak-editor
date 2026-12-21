@@ -5,6 +5,9 @@ using Quercus;
 
 namespace Oak.Application;
 
+/// <summary>A validated source and frame on its native time grid.</summary>
+public readonly record struct AssistantPreview(ulong Viewer, long Index, Rational Rate, int Width, int Height);
+
 /// <summary>A short-lived capability for one prompt, bound to one live sequence.
 /// No open/save, shell, export, or path-based import tools are exposed.</summary>
 public sealed partial class AutonomousTools
@@ -135,13 +138,45 @@ public sealed partial class AutonomousTools
             sequence.FrameRate.Denominator, MidpointRounding.AwayFromZero));
     }
 
-    internal long PreviewIndex(JsonObject args)
+    internal AssistantPreview ResolvePreview(JsonObject args)
     {
         CheckCurrent();
-        if (args.Count != 1 || args["time"] == null) throw new JsonException();
-        long index = Frame(args, "time");
-        return index < FrameTime.Count(document.Length(sequence.Id), sequence.FrameRate)
-            ? index : throw new ArgumentOutOfRangeException(nameof(args));
+        if (args.Any(p => p.Key is not ("frame" or "time" or "footage" or "sequence") || p.Value == null) ||
+            args.ContainsKey("frame") == args.ContainsKey("time") ||
+            args.ContainsKey("footage") && args.ContainsKey("sequence")) throw new JsonException("Invalid frame request");
+        // Resolve against bin membership, never a raw native handle supplied by the provider.
+        AssistantPreview target;
+        Rational length;
+        if (args.ContainsKey("footage"))
+        {
+            ulong id = Id(args, "footage");
+            var source = document.Sources.Single(s => s.Id == id);
+            if (source.Width <= 0 || source.Height <= 0) throw new ArgumentException("No picture stream");
+            var rate = source.Rate.Numerator > 0 && source.Rate.Denominator > 0 ? source.Rate : sequence.FrameRate;
+            target = new(id, 0, rate, source.Width, source.Height);
+            length = source.Length;
+        }
+        else
+        {
+            var seq = args.ContainsKey("sequence") ? document.Sequences.Single(s => s.Id == Id(args, "sequence")) : sequence;
+            target = new(seq.Id, 0, seq.FrameRate, seq.Width, seq.Height);
+            length = document.Length(seq.Id);
+        }
+        long index;
+        if (args["frame"] is {} frame)
+        {
+            if (frame.GetValueKind() != JsonValueKind.Number ||
+                !long.TryParse(frame.ToJsonString(), NumberStyles.None, CultureInfo.InvariantCulture, out index))
+                throw new JsonException("Invalid frame number");
+        }
+        else
+        {
+            double seconds = Number(args["time"]!);
+            if (seconds < 0) throw new ArgumentOutOfRangeException(nameof(args));
+            index = checked((long)Math.Floor(seconds * target.Rate.Numerator / target.Rate.Denominator + 1e-9));
+        }
+        if (index >= FrameTime.Count(length, target.Rate)) throw new ArgumentOutOfRangeException(nameof(args));
+        return target with { Index = index };
     }
 
     private void RegisterTimeline()
@@ -160,7 +195,15 @@ public sealed partial class AutonomousTools
         {
             var function = item!["function"]!;
             string name = function["name"]!.GetValue<string>();
-            if (name == ExampleMcpTools.MediaList && !media || name == ExampleMcpTools.EffectTypes && !nodes) continue;
+            if (name == ExampleMcpTools.MediaList)
+            {
+                Register(name, "All imported footage, including unused items and nested bins. Pass next_offset as offset for more.",
+                    """{"type":"object","properties":{"offset":{"type":"integer","minimum":0,"maximum":2147483647},"limit":{"type":"integer","minimum":1,"maximum":100}},"additionalProperties":false}""",
+                    false, args => document.ExampleMedia(media, args["offset"] is {} start ? (int)Number(start) : 0,
+                        args["limit"] is {} limit ? (int)Number(limit) : 50));
+                continue;
+            }
+            if (name == ExampleMcpTools.EffectTypes && !nodes) continue;
             if (name == ExampleMcpTools.EffectTypes)
             {
                 Register(name, "List built-in video effects available for effect_add.", function["parameters"]!.ToJsonString(), false, _ =>

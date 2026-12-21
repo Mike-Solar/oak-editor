@@ -31,7 +31,7 @@ internal sealed partial class TimelineView
 
     internal Key ToolKey => Tools[Math.Max(0, toolPicker.SelectedIndex)].Key;
     internal Action<IReadOnlySet<ulong>, long>? Razor;
-    internal Action<ulong>? Transition;
+    internal Action<ulong, bool>? Transition;
     internal Action<ulong, long>? AddAt, RecordAt;
 
     // Hit-test the lanes before the individual clip captures a move gesture.
@@ -111,7 +111,7 @@ internal sealed partial class TimelineView
             EditTitle?.Invoke(clip.Id);
             return true;
         }
-        if (ToolKey == Key.T) Transition?.Invoke(clip.Id);
+        if (ToolKey == Key.T) Transition?.Invoke(clip.Id, point.X < (X(clip.Start) + X(clip.End)) / 2);
         else if (FrameTime.Count(clip.Start, rate) < at) Razor?.Invoke(new HashSet<ulong> { track.Id }, at);
         return true;
     }
