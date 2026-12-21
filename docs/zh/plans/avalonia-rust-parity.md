@@ -85,6 +85,10 @@
 | [#64](https://github.com/OakVideoEditorCommunity/oak-editor/pull/64) | 响度归一化对话框支持序列或所选片段、目标 LUFS 和可选真峰值上限。SDK 测试已核对实际输出响度与真峰值。 |
 | [#65](https://github.com/OakVideoEditorCommunity/oak-editor/pull/65) | 轨道级效果链支持成组编辑，SDK 测试覆盖实际混音、侧链压低、撤销及重做。 |
 
+未打开序列时，拖入项目素材或本地文件可按首个视频的格式新建序列。多机位面板当前机位按所在序列的视频轨渲染，其他机位只显示各自的效果。
+
+AI 助手支持流式回复及按服务地址保存共享选项。可随问题发送播放头画面及最多八张带时间码的序列采样。采样不等于模型能任意调用 Rust 的取帧接口。素材探测、片段放置、移动、修剪、波纹删除、转场和效果参数、导出及长期记忆仍未对齐。
+
 AI 工具按调用路径核对。已接入九个 example-mcp 名称，包括项目概况、素材清单、节点类型、时间线、标记、历史记录，以及添加轨道、添加标记和切割片段三种编辑建议。其余 [Rust 工具](../../../ai/oak-ai-tools/src/dispatch.rs) 和 [example-mcp](https://github.com/OakVideoEditorCommunity/example-mcp) 需核对参数、当前工程绑定、授权、撤销及失败恢复。工具注册数量不代表助手可执行的操作数。
 
 ## 命令之外的验收

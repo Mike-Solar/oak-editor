@@ -3765,6 +3765,10 @@ internal sealed partial class Workspace
             }
             if (Count == 1)
             {
+                var content = json["messages"]![0]!["content"]!.AsArray();
+                if (json["stream"]?.GetValue<bool>() != true ||
+                    !content.Any(p => p!["image_url"]?["url"]?.GetValue<string>().StartsWith("data:image/png;base64,iVBOR") == true))
+                    throw new Exception("Missing vision context");
                 if (json["tools"]!.AsArray().Count != 6) throw new Exception("Missing tools");
                 return new HttpResponseMessage { Content = new StringContent("""
                     {"choices":[{"message":{"tool_calls":[
@@ -3791,11 +3795,24 @@ internal sealed partial class Workspace
                 if (!path.EndsWith("tone.mkv") || overview.ToJsonString().Contains(path) ||
                     overview["sequences"]![0]!["tracks"]![0]!["clips"]!.AsArray().Count != 1)
                     throw new Exception("Assistant context");
-                return new HttpResponseMessage { Content = new StringContent("""{"choices":[{"message":{"content":"测试回复"}}]}""") };
+                return new HttpResponseMessage { Content = new StringContent("""
+                    data: {"choices":[{"delta":{"content":"测试"}}]}
+
+                    data: {"choices":[{"delta":{"content":"回复"}}]}
+
+                    data: [DONE]
+
+
+                    """, System.Text.Encoding.UTF8, "text/event-stream") };
             }
             if (Count > 3)
             {
-                if (HoldNoTools && json["tools"] != null) throw new Exception("Queued request inherited grants");
+                if (HoldNoTools)
+                {
+                    if (json["tools"]?.AsArray().Any(t => t!["function"]!["name"]!.GetValue<string>() == "media_list") == true)
+                        throw new Exception("Queued request inherited a later grant");
+                    await Task.Delay(Timeout.Infinite, cancel);
+                }
                 if (json["tools"] is not { } tools)
                 {
                     if (HoldNoTools) { await Task.Delay(Timeout.Infinite, cancel); throw new Exception(); }
@@ -3854,13 +3871,24 @@ internal sealed partial class Workspace
         Click();
         if (fixture.Count != 0) throw new Exception("Empty prompt");
         question.Text = "剪辑";
+        shareFrame.IsChecked = shareShots.IsChecked = true;
         shareProject.IsChecked = shareMedia.IsChecked = shareNodes.IsChecked = true;
         Click();
         for (int i = 0; i < 100 && assistantCancel != null; i++) await Task.Delay(25);
-        if (answer.Text != "测试回复" || shareProject.IsChecked == true || shareMedia.IsChecked == true || shareNodes.IsChecked == true)
+        if (answer.Text != "测试回复" || shareProject.IsChecked != true || shareMedia.IsChecked != true || shareNodes.IsChecked != true)
             throw new Exception($"Assistant result {answer.Text}");
+        if (shareFrame.IsChecked != true || shareShots.IsChecked != true) throw new Exception("Lost frame grants");
+        var typed = new SelectableTextBlock();
+        var pending = new TaskCompletionSource<string>();
+        var typing = TypeAnswer(append => { append("第一段"); return pending.Task; }, typed, () => true, default);
+        if (typed.Text != "第") throw new Exception("Typewriter did not begin before completion");
+        pending.SetResult("第一段和结尾");
+        if (await typing != "第一段和结尾" || typed.Text != "第一段和结尾") throw new Exception("Incomplete typewriter output");
+        Console.WriteLine("ASSISTANT_VISION_STREAM_OK");
         if (conversation.Children.Count != 2 || !string.IsNullOrEmpty(question.Text))
             throw new Exception("Chat transcript or composer did not update");
+        shareFrame.IsChecked = shareShots.IsChecked = false;
+        shareProject.IsChecked = shareMedia.IsChecked = shareNodes.IsChecked = false;
         // Busy sends queue instead of cancelling; Stop cancels the live run,
         // and a replacement queued line is shown but the earlier one is not sent.
         fixture.HoldNoTools = true;
@@ -3909,7 +3937,7 @@ internal sealed partial class Workspace
             question.Text = "剪辑";
             Click();
             for (int i = 0; i < 100 && assistantCancel != null; i++) await Task.Delay(25);
-            if (suggestion.Children.Count != 3 || allowEdit.IsChecked == true || EditHistory.Position != before)
+            if (suggestion.Children.Count != 3 || allowEdit.IsChecked != true || EditHistory.Position != before)
                 throw new Exception($"Missing or premature edit {answer.Text}");
         }
         void Decide(int index) => ((Button)suggestion.Children[index]).RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));

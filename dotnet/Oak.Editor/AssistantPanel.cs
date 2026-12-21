@@ -84,6 +84,7 @@ internal sealed partial class Workspace
     private AssistantFailure? assistantFailure;
     private string? assistantLastPrompt;
     private string? assistantQueuedPrompt;
+    private (AssistantGrants Grants, string? Endpoint, long Position, long Selection) queuedContext;
     private bool assistantQueuedReplaced;
     private long assistantRunGeneration;
     private static string AiSettingsFile => AiSettingsStore.DefaultFile;
@@ -247,7 +248,10 @@ internal sealed partial class Workspace
         contextOptions = new StackPanel
         {
             Spacing = 7, Margin = new Thickness(8, 2, 0, 2), IsVisible = false,
-            Children = { shareProject, shareMedia, shareNodes, allowEdit }
+            Children = { shareFrame, shareShots, shareProject, shareMedia, shareNodes, allowEdit,
+                new TextBlock { Text = Local("按服务地址记住选项。发送画面需要支持图片的模型。",
+                    "Selections are saved per endpoint. Frames require a vision model."), TextWrapping = TextWrapping.Wrap,
+                    Foreground = assistantMutedBrush, FontSize = 11 } }
         };
         contextToggle = new ToggleButton
         {
@@ -265,16 +269,18 @@ internal sealed partial class Workspace
         {
             allowEdit.IsEnabled = shareProject.IsChecked == true;
             if (!allowEdit.IsEnabled) allowEdit.IsChecked = false;
-            UpdateAssistantContextSummary();
+            SaveGrants();
         };
-        shareMedia.IsCheckedChanged += (_, _) => UpdateAssistantContextSummary();
-        shareNodes.IsCheckedChanged += (_, _) => UpdateAssistantContextSummary();
-        allowEdit.IsCheckedChanged += (_, _) => UpdateAssistantContextSummary();
+        shareFrame.IsCheckedChanged += (_, _) => SaveGrants();
+        shareShots.IsCheckedChanged += (_, _) => SaveGrants();
+        shareMedia.IsCheckedChanged += (_, _) => SaveGrants();
+        shareNodes.IsCheckedChanged += (_, _) => SaveGrants();
+        allowEdit.IsCheckedChanged += (_, _) => SaveGrants();
         UpdateAssistantContextSummary();
         var context = new StackPanel
         {
             Spacing = 5, Margin = new Thickness(12, 7, 12, 0),
-            Children = { contextToggle, contextOptions }
+            Children = { contextToggle, new ScrollViewer { MaxHeight = 185, Content = contextOptions } }
         };
 
         question.AddHandler(InputElement.KeyDownEvent, OnAssistantQuestionKeyDown, RoutingStrategies.Tunnel);
@@ -359,14 +365,18 @@ internal sealed partial class Workspace
         {
             var settings = ReadAssistantSettings();
             if (assistantDisplayedEndpoint != settings.Endpoint.AbsoluteUri)
+            {
                 assistantScannedModels.Clear();
-            assistantDisplayedEndpoint = settings.Endpoint.AbsoluteUri;
+                assistantDisplayedEndpoint = settings.Endpoint.AbsoluteUri;
+                LoadGrants(assistantDisplayedEndpoint);
+            }
             assistantTarget.Text = $"{Local("服务", "Service")} · {AssistantServiceIdentity(settings.Endpoint)}";
             UpdateAssistantModelChoices(settings.EffectiveModel);
         }
         catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
         {
             assistantDisplayedEndpoint = null;
+            LoadGrants(null);
             assistantScannedModels.Clear();
             assistantTarget.Text = Labels.AiConfig;
             UpdateAssistantModelChoices(Assistant.DefaultModel);
@@ -449,6 +459,8 @@ internal sealed partial class Workspace
     private string AssistantContextSummary()
     {
         var selected = new List<string>();
+        if (shareFrame.IsChecked == true) selected.Add(Local("当前帧", "Frame"));
+        if (shareShots.IsChecked == true) selected.Add(Local("镜头采样", "Shots"));
         if (shareProject.IsChecked == true) selected.Add(Local("工程", "Project"));
         if (shareMedia.IsChecked == true) selected.Add(Local("素材", "Media"));
         if (shareNodes.IsChecked == true) selected.Add(Local("节点", "Nodes"));
@@ -461,9 +473,10 @@ internal sealed partial class Workspace
         if (contextToggle is null || contextOptions is null) return;
         string label = Local("本次请求上下文", "Context for this request");
         string summary = AssistantContextSummary();
-        contextToggle.Content = $"{(contextOptions.IsVisible ? "▾" : "▸")} {label} · {summary}";
+        contextToggle.Content = new TextBlock { Text = $"{(contextOptions.IsVisible ? "▾" : "▸")} {label} · {summary}",
+            TextWrapping = TextWrapping.Wrap };
         AutomationProperties.SetName(contextToggle, $"{label}: {summary}");
-        ToolTip.SetTip(contextToggle, contextToggle.Content);
+        ToolTip.SetTip(contextToggle, $"{label} · {summary}");
     }
 
     private static string AssistantFailureText(AssistantFailureKind kind) => kind switch
@@ -636,9 +649,8 @@ internal sealed partial class Workspace
             }
             assistantQueuedReplaced = assistantQueuedPrompt != null;
             assistantQueuedPrompt = text;
-            // Queued prompts never inherit grants, even if the user toggled
-            // a context checkbox while reviewing the preceding suggestion.
-            shareProject.IsChecked = shareMedia.IsChecked = shareNodes.IsChecked = false;
+            // A later toggle can revoke a queued grant, never add one.
+            queuedContext = (Grants, assistantDisplayedEndpoint, sequenceViewer.Position, selectionRevision);
             UpdateAssistantStatus();
             UpdateAssistantActions();
             return;
@@ -665,10 +677,17 @@ internal sealed partial class Workspace
 
     private async Task RunAssistantOnceAsync(string prompt, bool alreadyShown)
     {
-        bool overview = !alreadyShown && shareProject.IsChecked == true;
-        bool media = !alreadyShown && shareMedia.IsChecked == true;
-        bool nodes = !alreadyShown && shareNodes.IsChecked == true;
-        bool propose = overview && allowEdit.IsChecked == true;
+        var grants = Grants;
+        if (alreadyShown)
+        {
+            if (queuedContext.Endpoint != assistantDisplayedEndpoint) { status.Text = Labels.AiConfig; return; }
+            grants &= queuedContext.Grants;
+            if (queuedContext.Selection != selectionRevision) grants &= ~(AssistantGrants.Frame | AssistantGrants.Shots);
+        }
+        bool overview = grants.HasFlag(AssistantGrants.Project);
+        bool media = grants.HasFlag(AssistantGrants.Media);
+        bool nodes = grants.HasFlag(AssistantGrants.Nodes);
+        bool propose = overview && grants.HasFlag(AssistantGrants.Suggest);
         using var stop = new CancellationTokenSource();
         long generation = ++assistantRunGeneration;
         bool Current() => !windowClosed && assistantRunGeneration == generation;
@@ -689,8 +708,8 @@ internal sealed partial class Workspace
         UpdateAssistantActions();
         ScrollAssistantToEnd();
         question.Focus();
-        if (!alreadyShown) shareProject.IsChecked = shareMedia.IsChecked = shareNodes.IsChecked = false;
-        shareProject.IsEnabled = shareMedia.IsEnabled = shareNodes.IsEnabled = false;
+        shareFrame.IsEnabled = shareShots.IsEnabled = allowEdit.IsEnabled =
+            shareProject.IsEnabled = shareMedia.IsEnabled = shareNodes.IsEnabled = false;
         try
         {
             var settings = ReadAssistantSettings();
@@ -713,7 +732,11 @@ internal sealed partial class Workspace
                 var tracks = document.Tracks(seq.Id);
                 resolve = (name, args) => plan = EditProposal.Resolve(seq, tracks, name, args);
             }
-            var text = await service.AskAsync(prompt, overview, media, document.AssistantRead, stop.Token, resolve, nodes, extended: true);
+            var frames = await AssistantFrames(grants, alreadyShown ? queuedContext.Position : sequenceViewer.Position, stop.Token);
+            if (!Current()) return;
+            if (assistantDisplayedEndpoint != settings.Endpoint.AbsoluteUri) { answerBlock.Text = Labels.AiConfig; return; }
+            var text = await TypeAnswer(delta => service.AskAsync(prompt, overview, media, document.AssistantRead,
+                stop.Token, resolve, nodes, extended: true, delta: delta, frames: frames), answerBlock, Current, stop.Token);
             if (!Current()) return;
             if (!stop.IsCancellationRequested)
             {
@@ -739,6 +762,9 @@ internal sealed partial class Workspace
             {
                 assistantFailure = failure;
                 answerBlock.Text = AssistantFailureMessage(failure);
+                if ((grants & (AssistantGrants.Frame | AssistantGrants.Shots)) != 0 &&
+                    failure.Kind == AssistantFailureKind.Api)
+                    answerBlock.Text += Local(" 请检查模型是否支持图片输入。", " Check whether the model accepts images.");
                 answerBlock.Foreground = assistantErrorBrush;
             }
         }
@@ -749,7 +775,8 @@ internal sealed partial class Workspace
                 assistantCancel = null;
                 if (!windowClosed)
                 {
-                    shareProject.IsEnabled = shareMedia.IsEnabled = shareNodes.IsEnabled = question.IsEnabled = true;
+                    allowEdit.IsEnabled = shareProject.IsChecked == true;
+                    shareFrame.IsEnabled = shareShots.IsEnabled = shareProject.IsEnabled = shareMedia.IsEnabled = shareNodes.IsEnabled = question.IsEnabled = true;
                     UpdateAssistantEmptyState();
                     UpdateAssistantSendButton(false);
                     UpdateAssistantStatus();

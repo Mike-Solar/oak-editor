@@ -1,0 +1,129 @@
+using System.Text;
+using Avalonia.Controls;
+using Avalonia.Media;
+using Oak.Application;
+using Quercus;
+
+internal sealed partial class Workspace
+{
+    private readonly CheckBox shareFrame = new()
+    {
+        Content = new TextBlock { Text = Local("发送播放头处的序列画面", "Send the sequence frame at the playhead"), TextWrapping = TextWrapping.Wrap }
+    };
+    private readonly CheckBox shareShots = new()
+    {
+        Content = new TextBlock { Text = Local("发送序列镜头采样（最多 8 帧）", "Send sequence shot samples (up to 8 frames)"), TextWrapping = TextWrapping.Wrap }
+    };
+    private bool loadingGrants;
+    private static string GrantDirectory => Path.Combine(OakPaths.Current.Config, "assistant-context");
+    private AssistantGrants Grants =>
+        (shareProject.IsChecked == true ? AssistantGrants.Project : 0) |
+        (shareMedia.IsChecked == true ? AssistantGrants.Media : 0) |
+        (shareNodes.IsChecked == true ? AssistantGrants.Nodes : 0) |
+        (allowEdit.IsChecked == true ? AssistantGrants.Suggest : 0) |
+        (shareFrame.IsChecked == true ? AssistantGrants.Frame : 0) |
+        (shareShots.IsChecked == true ? AssistantGrants.Shots : 0);
+
+    private void LoadGrants(string? endpoint)
+    {
+        loadingGrants = true;
+        var value = AssistantGrants.None;
+        try
+        {
+            if (!App.Smoke && endpoint != null) value = AssistantContext.Read(GrantDirectory, endpoint);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { status.Text = ex.Message; }
+        finally
+        {
+            shareProject.IsChecked = value.HasFlag(AssistantGrants.Project);
+            shareMedia.IsChecked = value.HasFlag(AssistantGrants.Media);
+            shareNodes.IsChecked = value.HasFlag(AssistantGrants.Nodes);
+            allowEdit.IsChecked = value.HasFlag(AssistantGrants.Suggest) && shareProject.IsChecked == true;
+            shareFrame.IsChecked = value.HasFlag(AssistantGrants.Frame);
+            shareShots.IsChecked = value.HasFlag(AssistantGrants.Shots);
+            loadingGrants = false;
+            UpdateAssistantContextSummary();
+        }
+    }
+
+    private void SaveGrants()
+    {
+        UpdateAssistantContextSummary();
+        if (App.Smoke || loadingGrants || assistantDisplayedEndpoint is not { } endpoint) return;
+        try { AssistantContext.Write(GrantDirectory, endpoint, Grants); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { status.Text = ex.Message; }
+    }
+
+    // Render from the same sequence graph as the viewer, without seeking it,
+    // taking a screen capture, or persisting frames to the user's filesystem.
+    private async Task<List<AssistantFrame>> AssistantFrames(AssistantGrants grants, long playhead, CancellationToken token)
+    {
+        var frames = new List<AssistantFrame>();
+        if ((grants & (AssistantGrants.Frame | AssistantGrants.Shots)) == 0) return frames;
+        var seq = ActiveSequence;
+        var project = document;
+        long revision = project.Revision, selectionStamp = selectionRevision;
+        var indices = new List<long>();
+        if (grants.HasFlag(AssistantGrants.Frame)) indices.Add(playhead);
+        if (grants.HasFlag(AssistantGrants.Shots))
+            indices.AddRange(AssistantContext.Samples(project.Tracks(seq.Id), seq.FrameRate));
+        if (indices.Count == 0 || project.Length(seq.Id).Numerator <= 0) throw new InvalidOperationException(Labels.NoData);
+        foreach (var index in indices.Distinct())
+        {
+            token.ThrowIfCancellationRequested();
+            int limit = index == playhead && grants.HasFlag(AssistantGrants.Frame) ? 768 : 448;
+            double scale = Math.Min(1, (double)limit / Math.Max(seq.Width, seq.Height));
+            int Size(int n) => Math.Max(2, (int)Math.Round(n * scale / 2) * 2);
+            var frame = await project.RenderAsync(seq.Id, SequenceTime(seq, index), Size(seq.Width), Size(seq.Height), token);
+            token.ThrowIfCancellationRequested();
+            if (document != project || project.Revision != revision || selectionStamp != selectionRevision)
+                throw new InvalidOperationException(Labels.AiStale);
+            if (frame.IsPq) frame = EditorSession.MapToSdr(frame, new float[frame.Pixels.Length]);
+            using var bitmap = ThumbnailLayer.Create(frame);
+            using var bytes = new MemoryStream();
+            bitmap.Save(bytes, Avalonia.Media.Imaging.PngBitmapEncoderOptions.Default);
+            frames.Add(new(Timecode.Format(index, seq.FrameRate), bytes.ToArray()));
+        }
+        return frames;
+    }
+
+    // Network reads may complete off the dispatcher. Coalesce into UI ticks
+    // and accelerate long bursts without splitting a UTF-16 surrogate pair.
+    private async Task<string> TypeAnswer(Func<Action<string>, Task<string>> send,
+        SelectableTextBlock block, Func<bool> current, CancellationToken token)
+    {
+        var received = new StringBuilder();
+        void Append(string part) { lock (received) received.Append(part); }
+        var request = send(Append);
+        int shown = 0;
+        string? final = null;
+        while (true)
+        {
+            if (request.IsCompleted && final == null)
+            {
+                final = await request;
+                lock (received) received.Clear().Append(final);
+                if (shown >= final.Length) return final;
+            }
+            if (!current() || token.IsCancellationRequested) return await request;
+            string? text = null;
+            lock (received)
+            {
+                if (shown < received.Length)
+                {
+                    shown += Math.Max(1, (received.Length - shown + 7) / 8);
+                    if (shown < received.Length && char.IsHighSurrogate(received[shown - 1])) shown++;
+                    text = received.ToString(0, shown);
+                }
+            }
+            if (text != null)
+            {
+                block.Text = text;
+                if (conversationScroll.Extent.Height - conversationScroll.Viewport.Height - conversationScroll.Offset.Y < 60)
+                    ScrollAssistantToEnd();
+            }
+            if (final != null && shown == final.Length) return final;
+            await Task.Delay(18);
+        }
+    }
+}

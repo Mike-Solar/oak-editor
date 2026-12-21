@@ -441,7 +441,13 @@ internal sealed partial class Viewer : DockPanel
 
     // Replacing the image at the current time must not seek, reset the
     // insertion boundary, reschedule timeline edits or stop the audio clock.
-    internal void Redraw() => Request(position, notify: false);
+    internal void Redraw()
+    {
+        // An in-progress grading gesture can change the rendered image
+        // several times before the journal advances to a new revision.
+        DiscardUpcoming();
+        Request(position, notify: false);
+    }
 
     private void Request(long frame, bool notify = true)
     {

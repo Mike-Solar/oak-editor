@@ -121,7 +121,7 @@ for input in "${cases[@]}"; do
     if [[ $input == captions ]]; then grep -x CAPTIONS_OK artifacts/editor.log; fi
     if [[ $input == export ]]; then grep -x EXPORT_UI_OK artifacts/editor.log; fi
     if [[ $input == exchange ]]; then grep -x EXCHANGE_UI_OK artifacts/editor.log; fi
-    if [[ $input == assistant ]]; then grep -x ASSISTANT_OK artifacts/editor.log; fi
+    if [[ $input == assistant ]]; then grep -x ASSISTANT_VISION_STREAM_OK artifacts/editor.log; grep -x ASSISTANT_OK artifacts/editor.log; fi
     if [[ $input == extension ]]; then grep -x EXTENSION_OK artifacts/editor.log; fi
     if [[ $input == ofx ]]; then grep -x OPENFX_UI_OK artifacts/editor.log; fi
     if [[ $input == ofx && ${OAK_TEST_OVERLAY:-} == 1 ]]; then grep -x OVERLAY_UI_OK artifacts/editor.log; fi
