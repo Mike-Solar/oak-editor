@@ -268,6 +268,18 @@ internal sealed partial class Workspace : Window
     private readonly MenuItem undoItem, redoItem;
     private ProjectDocument document = null!;
     private ulong? selection;
+    private bool timelineClosed;
+    private void CloseSequence()
+    {
+        if (selected == null) return;
+        EnsureApplied();
+        transport.Stop();
+        sequenceViewer.EndOverlay();
+        timelineClosed = true;
+        Fill(null);
+        DrawBrowser();
+    }
+
     private Sequence? selected;
     private long selectionRevision;
     private bool picking;
@@ -527,8 +539,9 @@ internal sealed partial class Workspace : Window
             var sequence = new MenuItem { Header = Labels.SequenceMenu };
             sequence.Items.Add(Item(Labels.CreateCameras, CreateCameras));
             sequence.Items.Add(BindCommand("seqsettings", Item(Labels.Properties, () => right.Select(4))));
-            void NewSequence() { right.Select(4); title.Focus(); title.SelectAll(); }
-            sequence.Items.Add(Item(Labels.Create, NewSequence));
+
+            sequence.Items.Add(Item(Labels.Create, NewSequenceDialog));
+            sequence.Items.Add(Item(Local("关闭序列", "Close sequence"), CloseSequence));
             foreach (var button in new[] { addVideo, addAudio, addCaptionTrack, addTitle, split })
             {
                 var linked = Linked(button.Content!.ToString()!, button);
@@ -537,7 +550,7 @@ internal sealed partial class Workspace : Window
                 sequence.Items.Add(linked);
             }
             file.Items.Insert(file.Items.IndexOf(exportMenu!), BindCommand("importsubtitles", Linked(Labels.ImportCaptions, importCaptions)));
-            file.Items.Insert(1, Item(Labels.Create, NewSequence));
+            file.Items.Insert(1, BindCommand("newseq", Item(Labels.Create, NewSequenceDialog)));
             file.Items.Insert(2, BindCommand("projectmanager", Item(Local("项目管理器", "Project manager"), () => ProjectCommand("--project-manager"))));
             var viewMenu = Group(Labels.ViewMenu, (Labels.ZoomIn, () => timeline.Zoom(2)), (Labels.ZoomOut, () => timeline.Zoom(.5)),
                 (Labels.ListView, () => { left.Select(1); SetBrowser(false); }),
@@ -591,6 +604,7 @@ internal sealed partial class Workspace : Window
 
     private void Begin(EditorSession session, string? libraryName = null)
     {
+        timelineClosed = false;
         captionClipboard = null;
         document = new(session, recovery, libraryName);
         ReleaseLibrary();
@@ -638,7 +652,7 @@ internal sealed partial class Workspace : Window
         undoItem.IsEnabled = undo.IsEnabled = CanUndo;
         redoItem.IsEnabled = redo.IsEnabled = CanRedo;
         var sequences = document.Sequences;
-        if (!sequences.Any(seq => seq.Id == selection)) selection = sequences.Count > 0 ? sequences[0].Id : null;
+        if (!sequences.Any(seq => seq.Id == selection)) selection = !timelineClosed && sequences.Count > 0 ? sequences[0].Id : null;
         // Collect SDK data before starting the preview worker. Its render
         // holds the project lock and can block UI-thread reads for a full seek.
         var sources = document.Sources;
@@ -678,6 +692,7 @@ internal sealed partial class Workspace : Window
             inspectedClip = null;
             document.PublishOpenFxProject(null);
         }
+        if (value != null) timelineClosed = false;
         selected = value;
         pluginDuration = document.PublishOpenFxProject(value?.Id);
         selection = value?.Id;
@@ -1226,7 +1241,7 @@ internal sealed partial class Workspace : Window
             case (KeyModifiers.Shift, Key.F10): Try(EditProjectSettings); break;
             case (KeyModifiers.Shift, Key.A) when timeline.IsKeyboardFocusWithin: Try(timeline.SelectAfter); break;
             case (KeyModifiers.None, Key.F11): ToggleFullScreen(); break;
-            case (ctrl | KeyModifiers.Shift, Key.N): right.Select(4); title.Focus(); title.SelectAll(); break;
+            case (ctrl | KeyModifiers.Shift, Key.N): Try(NewSequenceDialog); break;
             case (ctrl, Key.N): Try(() => ProjectCommand("--new-project")); break;
             case (ctrl, Key.O): Try(() => ProjectCommand("--open-project")); break;
             case (ctrl | KeyModifiers.Shift, Key.L) when shortcutFile["openlibrary"] == null: Try(() => ProjectCommand("--open-library")); break;

@@ -117,7 +117,7 @@ for input in "${cases[@]}"; do
         fi
         grep -x SCOPES_OK artifacts/viewers.log
     fi
-    if [[ $input == cameras ]]; then grep -x CAMERAS_OK artifacts/editor.log; fi
+    if [[ $input == cameras ]]; then grep -x SEQUENCE_DROP_OK artifacts/editor.log; grep -x CAMERAS_OK artifacts/editor.log; fi
     if [[ $input == captions ]]; then grep -x CAPTIONS_OK artifacts/editor.log; fi
     if [[ $input == export ]]; then grep -x EXPORT_UI_OK artifacts/editor.log; fi
     if [[ $input == exchange ]]; then grep -x EXCHANGE_UI_OK artifacts/editor.log; fi

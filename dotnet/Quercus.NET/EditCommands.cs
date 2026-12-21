@@ -65,7 +65,7 @@ public sealed unsafe partial class EditorSession
     private QuercusEditResult RunEdit(EditOperation op, QuercusEditParams parameters, string text)
     {
         CheckAccess();
-        if (op is EditOperation.CreateSequence or EditOperation.CreateFolder or EditOperation.ImportFootage
+        if (op is EditOperation.CreateSequence or EditOperation.CreateSequenceFromFootage or EditOperation.CreateFolder or EditOperation.ImportFootage
             or EditOperation.MarkerAdd or EditOperation.CreateMulticamSequence)
             ArgumentException.ThrowIfNullOrWhiteSpace(text);
         var bytes = Utf8.GetBytes(text);
@@ -96,7 +96,7 @@ public sealed unsafe partial class EditorSession
                 var reason = Encoding.UTF8.GetString(length < 0 ? error : error[..length]);
                 throw new EditException(code, $"{op} failed ({code}) {reason}");
             }
-            if ((op is EditOperation.CreateNode or EditOperation.AddTrack or EditOperation.CreateSequence or EditOperation.CreateFolder or EditOperation.ImportFootage or EditOperation.PlaceFootageClip or EditOperation.CreateTextFootage or EditOperation.PlaceTextClip or EditOperation.PlaceGeneratorClip) && Native.node_id_is_valid(result.primary) == 0)
+            if ((op is EditOperation.CreateNode or EditOperation.AddTrack or EditOperation.CreateSequence or EditOperation.CreateSequenceFromFootage or EditOperation.CreateFolder or EditOperation.ImportFootage or EditOperation.PlaceFootageClip or EditOperation.CreateTextFootage or EditOperation.PlaceTextClip or EditOperation.PlaceGeneratorClip) && Native.node_id_is_valid(result.primary) == 0)
                 throw new InvalidDataException("Command returned an invalid node");
             return result;
         }
@@ -106,6 +106,9 @@ public sealed unsafe partial class EditorSession
 
     public ulong Import(string path) =>
         RunEdit(EditOperation.ImportFootage, default, Path.GetFullPath(path)).primary;
+
+    public ulong CreateSequenceFromFootage(ulong footage, string name) =>
+        RunEdit(EditOperation.CreateSequenceFromFootage, new() { a = footage }, name).primary;
 
     public ulong CreateSequence(string name, int width, int height, Rational frameRate, bool interlaced = false)
     {

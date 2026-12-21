@@ -105,13 +105,25 @@ internal static partial class CameraChecks
         EditHistory.Redo();
         if (session.CanRestoreCameraAudio(host, [video.Clip])) throw new Exception("Duplicate camera sound");
         float Sample() => session.RenderAsync(host, new(9, 4), 96, 64).GetAwaiter().GetResult().Pixels.Span[501];
+        float Tile(int index)
+        {
+            var at = new Rational(9, 4);
+            var camera = session.CameraAt(host, at)!;
+            return session.RenderAngleAsync(camera, camera.Angles[index], at, 96, 64)
+                .GetAwaiter().GetResult().Pixels.Span[501];
+        }
+        var rawZero = Tile(0);
         var baseline = Sample();
         var grade = session.InsertEffect(session.Graph(host, video.Clip), "org.olivevideoeditor.Olive.ociogradingtransformlinear");
         if (!(baseline > .001 && Math.Abs(Sample() - baseline) < .002))
             throw new Exception($"Camera black under grade {baseline} -> {Sample()}");
         session.SetParameter(session.Graph(host, video.Clip), grade, "ocio_grading_primary_exposure", -1, "1 0 0 0");
         if (!(Sample() > baseline + .001)) throw new Exception("Camera grade bypassed");
+        if (Math.Abs(Tile(1) - Sample()) > .002 || Math.Abs(Tile(0) - rawZero) > .002)
+            throw new Exception($"Program tile bypassed grade: {Tile(1)} vs {Sample()}");
         session.SwitchAngle(host, new(2, 1), 0, false);
+        if (!(Sample() > rawZero + .001) || Math.Abs(Tile(0) - Sample()) > .002 || Math.Abs(Tile(1) - baseline) > .002)
+            throw new Exception("Grade failed to follow current camera");
         if (!session.Tracks(host).SelectMany(t => t.Blocks).Any(b => b.Audio != null && b.FootageId == sources[0]))
             throw new Exception("Camera sound did not follow through effect");
         using (var snapshot = EditorSession.RestoreOve(session.CaptureOve()))
@@ -121,6 +133,20 @@ internal static partial class CameraChecks
                 || snapshot.CameraAt(id, new(2, 1))?.Current != 0)
                 throw new Exception("Lost camera or caption in snapshot");
         }
+        // Both halves of a camera cut inherit the grade, but each resolves
+        // a different source. Check the exported pixels against these samples.
+        session.SwitchAngle(host, new(3, 1), 1, true);
+        float AfterCut() => session.RenderAsync(host, new(13, 4), 96, 64).GetAwaiter().GetResult().Pixels.Span[501];
+        var switched = session.CameraAt(host, new(13, 4))!;
+        var referenceTile = session.RenderAngleAsync(switched, switched.Angles[1], new(13, 4), 96, 64)
+            .GetAwaiter().GetResult().Pixels.Span[501];
+        var ungraded = session.RenderAsync(sources[1], new(9, 4), 96, 64).GetAwaiter().GetResult().Pixels.Span[501];
+        if (switched.Current != 1 || !(AfterCut() > ungraded + .001) || Math.Abs(AfterCut() - referenceTile) > .002)
+            throw new Exception($"Cut lost camera grade {AfterCut()} vs {ungraded}");
+        File.WriteAllLines(Path.Combine(folder, "graded-camera.txt"),
+            [FormattableString.Invariant($"{Sample()}"), FormattableString.Invariant($"{AfterCut()}")]);
+        session.ExportAsync(host, Path.Combine(folder, "graded-camera.mp4"), ExportPreset.H264, false)
+            .GetAwaiter().GetResult();
         EditHistory.Clear();
         using var restored = EditorSession.RestoreOve(bytes);
         var saved = restored.VideoSequences().Single(s => s.Name == "Cameras").Id;

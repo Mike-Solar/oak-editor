@@ -19,6 +19,7 @@ public readonly struct Rational
 public enum EditOperation : uint
 {
     CreateSequence = 5,
+    CreateSequenceFromFootage = 68,
     SetSequenceParameters = 6,
     CreateFolder = 8,
     CreateTextFootage = 9,
@@ -876,6 +877,8 @@ internal static unsafe partial class Native
     internal static partial Rational block_length(ProjectHandle project, ulong id);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_block_media_time")]
     internal static partial Rational block_media_time(ProjectHandle project, ulong id, Rational time);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_block_track")]
+    internal static partial ulong block_track(ProjectHandle project, ulong id);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_track_block_containing_time")]
     internal static partial ulong track_block_containing_time(ProjectHandle project, ulong id, Rational time);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_block_media_in")]

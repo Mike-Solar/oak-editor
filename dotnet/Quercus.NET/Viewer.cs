@@ -87,6 +87,17 @@ public sealed unsafe partial class EditorSession
         int width, int height, CancellationToken cancel = default, bool forcePq = false)
     {
         CheckAccess();
+        // The live tile includes the host cut's grade. Render just its track
+        // in timeline time, excluding titles and unrelated upper tracks.
+        // Other tiles stay in source time and retain only their own effects.
+        if (camera.HostSequence is ulong host && (uint)camera.Current < camera.Angles.Count &&
+            camera.Angles[camera.Current].Track == angle.Track)
+        {
+            ulong track = Native.block_track(project, camera.Clip);
+            if (Native.node_id_is_valid(track) != 0 &&
+                Native.track_block_containing_time(project, track, time) == camera.Clip)
+                return RenderAsync(host, track, time, width, height, cancel, forcePq: forcePq);
+        }
         var local = Native.block_media_time(project, camera.Clip, time);
         return RenderAsync(camera.SourceSequence, angle.Track, local, width, height, cancel, forcePq: forcePq);
     }

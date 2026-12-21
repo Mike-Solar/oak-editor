@@ -65,7 +65,7 @@ internal sealed partial class Workspace
         {
             target.RaiseEvent(new PointerWheelEventArgs(target, pointer, this, default, 0, new(), modifiers, delta));
         }
-        var scroll = timeline.Children.OfType<ScrollViewer>().Single();
+        var scroll = timeline.DropSurface.GetVisualAncestors().OfType<ScrollViewer>().First();
         timeline.UpdateLayout();
         scroll.Offset = default;
         Wheel(scroll, new(-1, -1));
@@ -685,7 +685,7 @@ internal sealed partial class Workspace
             throw new Exception("Cancelled project picker");
         chooseFile = ChooseFile;
         Create();
-        if (menu.Items.Count != 8 || undoItem.IsEnabled || rows.Children.Count < 1) throw new Exception("Missing controls");
+        if (menu.Items.Count != 8 || !undoItem.IsEnabled || rows.Children.Count < 1) throw new Exception("Missing controls");
         VerifyToolsMenu();
         var languages = menu.Items.OfType<MenuItem>().Single(m => Equals(m.Header, Labels.ViewMenu))
             .Items.OfType<MenuItem>().Single(m => Equals(m.Header, "Language"));
@@ -1211,7 +1211,7 @@ internal sealed partial class Workspace
         }
         if (!sequenceViewer.Presented) throw new Exception("Input fixture not presented");
         await Task.Delay(200);
-        var scroll = timeline.Children.OfType<ScrollViewer>().Single();
+        var scroll = timeline.DropSurface.GetVisualAncestors().OfType<ScrollViewer>().First();
         async Task Step(string command, Control control, Point offset, Func<bool> done)
         {
             UpdateLayout();
@@ -1712,7 +1712,7 @@ internal sealed partial class Workspace
     // The short fixture normally fits in full, masking focus-induced scrolling.
     private async Task VerifyStationaryTimeline(Button clip)
     {
-        var scroll = timeline.Children.OfType<ScrollViewer>().Single();
+        var scroll = timeline.DropSurface.GetVisualAncestors().OfType<ScrollViewer>().First();
         var saved = (scroll.Offset, clip.Width, Left: Canvas.GetLeft(clip), timeline.Head);
         using var mouse = new Pointer(37, PointerType.Mouse, true);
         try
@@ -2395,7 +2395,7 @@ internal sealed partial class Workspace
         Click(redo);
         if (timeline.BlockCount != 4) throw new Exception("Incomplete split redo");
         timeline.Zoom(2);
-        timeline.Children.OfType<ScrollViewer>().Single().Offset = default;
+        timeline.DropSurface.GetVisualAncestors().OfType<ScrollViewer>().First().Offset = default;
         for (int i = 0; i < 120 && (timeline.Waves.Columns < 165 || timeline.Thumbnails.Drawn != 2); i++) await Task.Delay(25);
         if (timeline.Waves.Columns < 165 || timeline.Waves.Extractions != 1)
             throw new Exception($"Split waveform {timeline.Waves.Columns}, reads {timeline.Waves.Extractions}");
@@ -3233,6 +3233,34 @@ internal sealed partial class Workspace
         left.Select(1);
         UpdateLayout();
         var sources = binSources.ToArray();
+        var prior = ActiveSequence;
+        CloseSequence();
+        UpdateLayout();
+        if (!timeline.EmptyDrop.IsEffectivelyVisible || timeline.MatchSource.IsChecked != true)
+            throw new Exception("Empty timeline is not ready for a matching drop");
+        var dragData = new DataTransfer();
+        dragData.Add(DataTransferItem.Create(MediaFormat, new MediaDrag(this, document, sources)));
+        foreach (var routed in new[] { DragDrop.DragOverEvent, DragDrop.DropEvent })
+        {
+            var drag = new DragEventArgs(routed, dragData, timeline.EmptyDrop, default, KeyModifiers.None)
+                { DragEffects = DragDropEffects.Copy };
+            timeline.EmptyDrop.RaiseEvent(drag);
+            if (!drag.Handled || drag.DragEffects != DragDropEffects.Copy) throw new Exception("Rejected drop");
+        }
+        if (selected is not { } drop || drop.Id == prior.Id || drop.Width != sources[0].Width ||
+            !drop.FrameRate.Equals(sources[0].Rate) || document.Length(drop.Id).Numerator == 0)
+            throw new Exception("Missing matched sequence: " + status.Text);
+        Change(document.Undo);
+        if (ActiveSequence != prior || document.Sequences.Count != 1 || binSources.Count != 2)
+            throw new Exception("Drop damaged original sequence");
+        SendKey(this, Key.N, KeyModifiers.Control | KeyModifiers.Shift);
+        var createDialog = OwnedWindows.Single(w => w.Title == Labels.Create);
+        createDialog.UpdateLayout();
+        createDialog.GetVisualDescendants().OfType<Button>().Single(b => b.IsDefault)
+            .RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        if (ActiveSequence.Id == prior.Id || ActiveSequence.Name == prior.Name) throw new Exception("Manual sequence");
+        Change(document.Undo);
+        Console.WriteLine("SEQUENCE_DROP_OK");
         SetLightTheme(true);
         if (mediaButtons.Values.Any(b => b.Background != Panels.Surface && b.Background != Panels.Accent) ||
             timeline.ruler.Background != Panels.Surface) throw new Exception("Stale browser or ruler theme");

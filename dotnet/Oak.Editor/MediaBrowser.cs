@@ -62,6 +62,7 @@ internal sealed partial class Workspace
         gridMode = ActionButton(Labels.GridView, () => SetBrowser(true));
         var tools = new WrapPanel { Children = {
             ActionButton(Labels.Import, () => Pick(Operation.Import), "Ctrl+I"),
+            ActionButton(Labels.Create, NewSequenceDialog),
             ActionButton(Local("新建文件夹", "New folder"), NewBinFolder),
             ActionButton(Labels.SaveCopy, () => Pick(Operation.Save), "Ctrl+Shift+S"), listMode, gridMode, mediaCount } };
         AutomationProperties.SetName(mediaSearch, Labels.SearchMedia);
@@ -72,6 +73,7 @@ internal sealed partial class Workspace
         var top = new StackPanel { Spacing = 4, Children = { projectHeader, tools, bins, mediaSearch } };
         var bottom = mediaActions;
         mediaScroll.ContextMenu = new ContextMenu { Items = {
+            Item(Labels.Create, NewSequenceDialog),
             Item(Local("新建文件夹", "New folder"), NewBinFolder),
             Item(Labels.Import, () => Pick(Operation.Import)),
             Item(Labels.SelectAll, () => SelectAllMedia(true)),
@@ -228,7 +230,7 @@ internal sealed partial class Workspace
             WireDrag(entry, () =>
             {
                 if (!mediaSelection.Contains(item.Id)) SelectMedia(item, modifiers);
-                return DataTransferItem.Create(MediaFormat, new MediaDrag(this, SelectedSources()));
+                return DataTransferItem.Create(MediaFormat, new MediaDrag(this, document!, SelectedSources()));
             });
             entry.DoubleTapped += (_, _) => Try(() => ShowSource(item));
             entry.KeyDown += (_, e) =>
@@ -308,7 +310,7 @@ internal sealed partial class Workspace
     }
 
     private readonly HashSet<ulong> mediaSelection = [];
-    private sealed record MediaDrag(Workspace Owner, Footage[] Sources);
+    private sealed record MediaDrag(Workspace Owner, ProjectDocument Document, Footage[] Sources);
     private static readonly DataFormat<MediaDrag> MediaFormat = DataFormat.CreateInProcessFormat<MediaDrag>("oak-media");
 
     private Footage[] SelectedSources() => binSources.Where(f => mediaSelection.Contains(f.Id)).ToArray();
@@ -486,7 +488,7 @@ internal sealed partial class Workspace
     {
         if (!e.DataTransfer.Contains(DataFormat.File)) return;
         bool valid = !picking && document != null && (e.DragEffects & DragDropEffects.Copy) != 0 &&
-            (!onTimeline || selected != null && track is { Locked: false, Media: not TrackMedia.Subtitle });
+            (!onTimeline || selected == null || track is { Locked: false, Media: not TrackMedia.Subtitle });
         e.Handled = true;
         e.DragEffects = valid ? DragDropEffects.Copy : DragDropEffects.None;
         if (drop && valid) Try(() =>
@@ -494,16 +496,48 @@ internal sealed partial class Workspace
             var files = e.DataTransfer.TryGetFiles() ?? throw new IOException(Labels.LocalOnly);
             var paths = files.Select(file => file is IStorageFile ? file.TryGetLocalPath() ??
                 throw new IOException(Labels.LocalOnly) : throw new IOException(Labels.LocalOnly)).ToArray();
-            ImportFiles(paths, track, frame);
+            if (onTimeline && selected == null) CreateOnDrop([], paths);
+            else ImportFiles(paths, track, frame);
         });
+    }
+
+    private void CreateOnDrop(Footage[] sources, string[] paths)
+    {
+        if (selected != null) throw new InvalidOperationException(Labels.Pending);
+        Change(() => selection = document.CreateFromMedia(timeline.MatchSource.IsChecked == true,
+            sources, paths, (bins.SelectedItem as Folder)?.Id, paths.Length == 0 ? sourceViewer.SourceSelection : null));
     }
 
     private void AcceptMedia()
     {
+        timeline.MatchSource.Content = Local("匹配素材分辨率和帧率", "Match source resolution and frame rate");
+        ToolTip.SetTip(timeline.MatchSource, Local("使用首个视频的设置。纯音频或未勾选时使用 1920 × 1080、30 fps。",
+            "Use the first video. Audio-only or unchecked uses 1920 × 1080 at 30 fps."));
+        timeline.EmptyDrop.Child = new StackPanel
+        {
+            HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
+            Spacing = 8, Children = {
+                new TextBlock { Text = Local("拖入素材以新建序列", "Drop media here to create a sequence"), FontWeight = FontWeight.SemiBold },
+                timeline.MatchSource, ActionButton(Labels.Create, NewSequenceDialog)
+            }
+        };
+        DragDrop.SetAllowDrop(timeline.EmptyDrop, true);
+        DragDrop.AddDragOverHandler(timeline.EmptyDrop, (_, e) => Handle(e, false));
+        DragDrop.AddDropHandler(timeline.EmptyDrop, (_, e) => Handle(e, true));
         DragDrop.SetAllowDrop(timeline.DropSurface, true);
         void Handle(DragEventArgs e, bool drop)
         {
             var data = e.DataTransfer.TryGetValue(MediaFormat);
+            if (selected == null)
+            {
+                if (e.DataTransfer.Contains(DataFormat.File)) { ExternalFiles(e, drop, onTimeline: true); return; }
+                bool create = !picking && data?.Owner == this && ReferenceEquals(data.Document, document) &&
+                    data.Sources.Length > 0 && (e.DragEffects & DragDropEffects.Copy) != 0;
+                e.DragEffects = create ? DragDropEffects.Copy : DragDropEffects.None;
+                e.Handled = true;
+                if (drop && create) Try(() => CreateOnDrop(data!.Sources, []));
+                return;
+            }
             var point = e.GetPosition(timeline.DropSurface);
             var track = timeline.TrackAt(point);
             if (e.DataTransfer.Contains(DataFormat.File))
@@ -530,7 +564,7 @@ internal sealed partial class Workspace
                 if (drop && allowed) Try(() => DropGenerator(generator.Kind, track!.Id, timeline.FrameAt(point.X)));
                 return;
             }
-            bool valid = data?.Owner == this && data.Sources.Length > 0 && track is { Locked: false, Media: not TrackMedia.Subtitle }
+            bool valid = data?.Owner == this && ReferenceEquals(data.Document, document) && data.Sources.Length > 0 && track is { Locked: false, Media: not TrackMedia.Subtitle }
                 && data.Sources.All(item => track.Media == TrackMedia.Video ? item.Width > 0 : item.HasAudio)
                 && (e.DragEffects & DragDropEffects.Copy) != 0;
             e.DragEffects = valid ? DragDropEffects.Copy : DragDropEffects.None;

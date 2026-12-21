@@ -29,11 +29,7 @@ public sealed partial class ProjectDocument
             session.BeginEditGroup("Import media");
             try
             {
-                var ids = files.Select(session.Import).ToArray();
-                if (folder is ulong parent)
-                    foreach (var id in ids) session.MoveImported(id, parent);
-                var sources = Sources.ToDictionary(s => s.Id);
-                imported = ids.Select(id => sources[id]).ToArray();
+                imported = ImportCore(files, folder);
                 if (destination is ulong track)
                 {
                     var seq = sequence ?? throw new InvalidOperationException("Select a sequence");
@@ -48,6 +44,15 @@ public sealed partial class ProjectDocument
             session.FinishEditGroup(true);
         });
         return imported;
+    }
+
+    private Footage[] ImportCore(IEnumerable<string> files, ulong? folder)
+    {
+        var ids = files.Select(session.Import).ToArray();
+        if (folder is ulong parent)
+            foreach (var id in ids) session.MoveImported(id, parent);
+        var sources = Sources.ToDictionary(s => s.Id);
+        return ids.Select(id => sources[id]).ToArray();
     }
 
     public void PlaceMedia(Sequence seq, ulong destination, long start,

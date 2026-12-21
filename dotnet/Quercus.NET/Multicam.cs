@@ -2,7 +2,10 @@ namespace Quercus;
 
 public sealed record Angle(ulong Track, string Name);
 public sealed record Multicam(ulong Clip, ulong Node, ulong SourceSequence, int Current,
-    int Rows, int Columns, IReadOnlyList<Angle> Angles);
+    int Rows, int Columns, IReadOnlyList<Angle> Angles)
+{
+    internal ulong? HostSequence { get; init; }
+}
 
 public sealed unsafe partial class EditorSession
 {
@@ -36,7 +39,7 @@ public sealed unsafe partial class EditorSession
                     throw new InvalidDataException("Camera label changed");
             angles.Add(new(track, size > 0 ? Utf8.GetString(text, 0, size) : (i + 1).ToString()));
         }
-        return new(clip, state.multicam, state.sequence, state.current_source, rows, columns, angles);
+        return new(clip, state.multicam, state.sequence, state.current_source, rows, columns, angles) { HostSequence = sequence };
     }
 
     public ulong CreateMulticam(Sequence? format, ReadOnlySpan<ulong> footage, string name, double[]? offsets = null)

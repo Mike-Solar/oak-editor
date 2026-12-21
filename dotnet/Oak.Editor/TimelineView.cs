@@ -35,6 +35,9 @@ internal sealed partial class TimelineView : DockPanel
     private Captions? captions;
     internal event Action<Guid>? OpenCue;
     internal Canvas DropSurface => lanes;
+    internal readonly Border EmptyDrop = new() { Background = Panels.Canvas, IsVisible = false };
+    internal readonly CheckBox MatchSource = new() { IsChecked = true };
+
     internal TimelineTrack? TrackAt(Point p)
     {
         int row = (int)Math.Floor((p.Y - RulerHeight) / RowHeight);
@@ -140,7 +143,7 @@ internal sealed partial class TimelineView : DockPanel
                 seek(FrameAt(start.X));
             }
         });
-        Children.Add(scroll);
+        Children.Add(new Grid { Children = { scroll, EmptyDrop } });
     }
 
     private void UpdateVerticalOffsets()
@@ -202,7 +205,7 @@ internal sealed partial class TimelineView : DockPanel
     }
     internal void RefreshRulerTheme()
     {
-        lanes.Background = Panels.Canvas;
+        EmptyDrop.Background = lanes.Background = Panels.Canvas;
         headers.Background = Panels.Header;
         ruler.Background = Panels.Surface;
         foreach (var child in names.Children)
@@ -296,6 +299,8 @@ internal sealed partial class TimelineView : DockPanel
     {
         CancelDrag();
         revalidateSources?.Stop();
+        EmptyDrop.IsVisible = sequence == null && tracks.Count == 0;
+        scroll.IsVisible = headers.IsVisible = !EmptyDrop.IsVisible;
         var area = sequence is { } activeArea ? project.WorkArea(activeArea.Id) : null;
         IReadOnlyList<(Rational Time, string Label)> markers =
             sequence is { } activeMarkers ? project.Markers(activeMarkers.Id) : [];

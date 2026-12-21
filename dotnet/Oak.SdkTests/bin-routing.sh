@@ -19,8 +19,8 @@ for i in 0 1; do
         -f lavfi -i "aevalsrc=0.25*sin(2*PI*(300+100*floor(t)+50*$i)*t):s=48000:d=6" \
         -c:v ffv1 -c:a pcm_s16le -y "artifacts/angle$i.mkv"
 done
-rm -f artifacts/log.mp4 artifacts/linear.mp4 artifacts/routed.wav artifacts/before-light.mp4 artifacts/after-light.mp4
-timeout 40 "$1" --bin-routing "$PWD/artifacts/mono.wav" "$PWD/artifacts/stereo.wav" "$PWD/artifacts/routed.wav"
+rm -f artifacts/graded-camera.mp4 artifacts/log.mp4 artifacts/linear.mp4 artifacts/routed.wav artifacts/before-light.mp4 artifacts/after-light.mp4
+timeout 90 "$1" --bin-routing "$PWD/artifacts/mono.wav" "$PWD/artifacts/stereo.wav" "$PWD/artifacts/routed.wav"
 ffmpeg -nostdin -v error -i artifacts/routed.wav -f f32le - | python3 -c '
 import array,sys
 s=array.array("f",sys.stdin.buffer.read())
@@ -28,6 +28,12 @@ assert len(s)==96000 and max(s)>.02 and max(abs(l*.5+r) for l,r in zip(s[::2],s[
 print("ROUTED_WAVE_OK")'
 python3 - <<'PYLIGHT'
 import statistics, subprocess
+with open("artifacts/graded-camera.txt") as expected:
+    for when, line in zip(("2.25", "3.25"), expected, strict=True):
+        raw = subprocess.check_output(["ffmpeg","-nostdin","-v","error","-ss",when,"-i","artifacts/graded-camera.mp4","-frames:v","1","-f","rawvideo","-pix_fmt","rgb24","-"])
+        actual = statistics.mean(raw[1::3])
+        assert abs(actual - float(line)*255) < 6, (when, actual, line)
+        print("CAMERA_GRADE_EXPORT", when, actual)
 def green(name):
     raw = subprocess.check_output(["ffmpeg","-nostdin","-v","error","-i","artifacts/"+name+".mp4","-frames:v","1","-f","rawvideo","-pix_fmt","rgb24","-"])
     return statistics.mean(raw[1::3])

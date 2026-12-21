@@ -120,6 +120,37 @@ internal static class BinRoutingChecks
         var laneId = batch.Tracks(scene).First(t => t.Media == TrackMedia.Audio).Id;
         int saves = 0;
         doc.Edited += () => saves++;
+        int baseline = doc.Sequences.Count;
+        string movie = Path.Combine(Path.GetDirectoryName(mono)!, "sync0.mov");
+        var drop = doc.CreateFromMedia(true, [], [mono, movie], bin);
+        var created = doc.Sequences.Single(s => s.Id == drop);
+        var videoSource = doc.Sources.Single(i => i.Width > 0);
+        if (created.Width != videoSource.Width || created.Height != videoSource.Height ||
+            !created.FrameRate.Equals(videoSource.Rate) || saves != 1 ||
+            doc.Tracks(drop).SelectMany(t => t.Blocks).Count(b => b.IsClip) != 3)
+            throw new Exception("Auto sequence batch / linked audio");
+        doc.Undo();
+        if (doc.Sources.Count != 0 || doc.Sequences.Count != baseline) throw new Exception($"Auto sequence batch undo {doc.Sources.Count} {doc.Sequences.Count} vs {baseline}");
+        doc.Redo();
+        var original = doc.Sequences.Single(s => s.Id == scene);
+        var footage = doc.Sources.Single(i => i.Width > 0);
+        var next = doc.CreateFromMedia(false, [footage], [], null, (_,_,_) => (2, 4));
+        var defaultSequence = doc.Sequences.Single(s => s.Id == next);
+        if (defaultSequence.Width != 1920 || defaultSequence.Height != 1080 ||
+            Oak.Application.FrameTime.Count(doc.Length(next), defaultSequence.FrameRate) != 4 ||
+            doc.Sequences.Single(s => s.Id == scene) != original || doc.Length(scene).Numerator != 0)
+            throw new Exception("Default sequence or in/out marks");
+        doc.Undo();
+        doc.Undo();
+        var audioOnly = doc.CreateFromMedia(true, [], [mono], null);
+        if (doc.Tracks(audioOnly).Single(t => t.Media == TrackMedia.Audio && t.Index == 0).Blocks.All(b => !b.IsClip))
+            throw new Exception("Audio-only drop");
+        doc.Undo();
+        try { doc.CreateFromMedia(true, [], [mono, movie], bin, (_,_,_) => (0, -1)); throw new Exception("Invalid range accepted"); }
+        catch (InvalidOperationException) { }
+        if (doc.Sources.Count != 0 || doc.Sequences.Count != baseline) throw new Exception("Drop rollback");
+        saves = 0;
+        Console.WriteLine("AUTO_SEQUENCE_OK");
         var items = doc.ImportFiles([mono, stereo], bin, doc.Sequences.Single(s => s.Id == scene), laneId, 15);
         if (items.Length != 2 || saves != 1 || batch.BinEntries().Count(e => e.Parent == bin) != 2 ||
             Oak.Application.FrameTime.Count(doc.Length(scene), new Rational(30, 1)) != 75)
