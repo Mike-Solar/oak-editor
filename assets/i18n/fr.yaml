@@ -1403,3 +1403,7 @@
 "node.text3.input.caption_motion_in": "Mouvement des sous-titres"
 "node.text3.input.caption_duration_in": "Durée de l’animation (s)"
 "node.crop.input.fill_in": "Mettre à l’échelle pour remplir"
+"menu.edit.quick_keyframe": "Ajouter ou modifier une image clé à la tête de lecture"
+"avalonia.QuickKey": "Image clé"
+"avalonia.KeyOutsideClip": "Placez la tête de lecture dans le clip sélectionné déverrouillé."
+"avalonia.KeySelectClip": "Sélectionnez un clip déverrouillé avec des paramètres animables."

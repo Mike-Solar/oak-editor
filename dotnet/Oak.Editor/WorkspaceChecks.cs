@@ -1409,7 +1409,7 @@ internal sealed partial class Workspace
             throw new Exception($"Commit opacity {status.Text}");
         var keyEditor = (Grid)ParameterButton(Labels.SetKey).Parent!;
         if (keyEditor.IsVisible) throw new Exception("Empty key editor expanded");
-        var reveal = ((StackPanel)keyEditor.Parent!).Children.OfType<Avalonia.Controls.Primitives.ToggleButton>().Last();
+        var reveal = ((StackPanel)keyEditor.Parent!).GetVisualDescendants().OfType<Avalonia.Controls.Primitives.ToggleButton>().Last();
         reveal.IsChecked = true;
         UpdateLayout();
         if (!keyEditor.IsVisible || keyEditor.Children.OfType<TextBlock>().Count(t => !string.IsNullOrEmpty(t.Text)) != 2 ||
@@ -1814,6 +1814,21 @@ internal sealed partial class Workspace
                 FrameTime.Count(placed.End, seq.FrameRate) != expected.Length)
                 throw new Exception("Linked source offset or length");
         }
+        Inspect(First(video).Blocks.Single(b => b.IsClip).Id);
+        ChangeVideoEffect(() => document.InsertEffect(graph!, "org.olivevideoeditor.Olive.opacity"));
+        UpdateLayout();
+        var animated = graph!.Effects.Last();
+        sequenceViewer.Seek(1);
+        var opacityKey = quickTargets.Single(t => t.Field.Node == animated && t.Field.Input.StartsWith("opacity_in:", StringComparison.Ordinal));
+        opacityKey.Write();
+        UpdateLayout();
+        var atMedia = document.Parameters(graph!, animated).Single(f => f.Id == "opacity_in").Keys.Single();
+        if (FrameTime.Count(atMedia.Time, seq.FrameRate) != expected.Offset + 1)
+            throw new Exception("Quick opacity key ignored source offset");
+        Click(undo);
+        Click(undo);
+        Inspect(null);
+        sequenceViewer.Seek(0);
         Click(undo);
         sourceViewer.MarkSource(null);
         AppendMedia(item);
@@ -1853,6 +1868,29 @@ internal sealed partial class Workspace
         Click(Find(effectStack, Labels.ClipGain));
         UpdateLayout();
         if (audioChain!.Gain != .25) throw new Exception("Clip gain");
+        long beforeQuickKeys = EditHistory.Position;
+        sequenceViewer.Seek(2);
+        Click(effectStack.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Tag, "quick-key")));
+        UpdateLayout();
+        if (audioChain!.GainKeys.Count != 1 || FrameTime.Count(audioChain.GainKeys[0].Time, seq.FrameRate) != 2 ||
+            EditHistory.Position != beforeQuickKeys + 1) throw new Exception("Quick gain button " + status.Text);
+        var keyedGain = (TextBox)parameterTargets[ClipMixTarget];
+        if (!keyedGain.Focus()) throw new Exception("Focus automated gain");
+        keyedGain.Text = "0.6";
+        SendKey(keyedGain, Key.K, KeyModifiers.Alt);
+        UpdateLayout();
+        if (audioChain!.GainKeys.Single().Value != "0.6") throw new Exception("Quick gain shortcut " + status.Text);
+        sequenceViewer.Seek(3);
+        var keyMenu = quickTargets.Single().Field.Row.ContextMenu!;
+        keyMenu.Items.OfType<MenuItem>().Single().RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(MenuItem.ClickEvent));
+        UpdateLayout();
+        if (audioChain!.GainKeys.Count != 2 || EditHistory.Position != beforeQuickKeys + 3)
+            throw new Exception("Quick gain menu " + status.Text);
+        Click(undo); Click(undo); Click(undo);
+        sequenceViewer.Seek(0);
+        UpdateLayout();
+        if (audioChain!.GainKeys.Count != 0) throw new Exception("Quick key undo");
+        Console.WriteLine("QUICK_KEYS_OK");
         ((TextBox)parameterTargets[ClipMixTarget]).Text = "0.75";
         Click(Find(effectStack, Labels.SetKey));
         UpdateLayout();

@@ -1180,6 +1180,15 @@ internal sealed partial class Workspace : Window
             e.Handled = true;
             return;
         }
+        // A numeric inspector field can key its pending value without first
+        // losing focus. Ordinary text editors retain their own shortcuts.
+        if (e.Key == Key.K && e.KeyModifiers == KeyModifiers.Alt &&
+            quickTargets.Any(t => t.Field.Row.IsKeyboardFocusWithin))
+        {
+            Try(QuickKeyframe);
+            e.Handled = true;
+            return;
+        }
         if (CaptionKey(e)) { e.Handled = true; return; }
         if (e.Key == Key.Escape && CancelGraphGesture()) { e.Handled = true; return; }
         if (e.Key == Key.Escape && timeline.CancelDrag()) { e.Handled = true; return; }
@@ -1249,6 +1258,7 @@ internal sealed partial class Workspace : Window
             case (KeyModifiers.None, Key.O) when timeline.IsKeyboardFocusWithin: Try(() => MarkRange(false)); break;
             case (KeyModifiers.None, Key.M) when timeline.IsKeyboardFocusWithin: Try(() => SetMarker(true)); break;
             case (ctrl, Key.K) when split.IsEnabled: Try(SplitTargets); break;
+            case (KeyModifiers.Alt, Key.K) when !TextOrPickerHasFocus(e): Try(QuickKeyframe); break;
             case (ctrl, Key.M): Try(SequenceExportDialog); break;
             case (ctrl, Key.I): Pick(Operation.Import); break;
             case (ctrl, Key.S): Pick(Operation.Save, current: true); break;

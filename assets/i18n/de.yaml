@@ -1403,3 +1403,7 @@
 "node.text3.input.caption_motion_in": "Untertitelbewegung"
 "node.text3.input.caption_duration_in": "Animationsdauer (s)"
 "node.crop.input.fill_in": "Zum Ausfüllen skalieren"
+"menu.edit.quick_keyframe": "Keyframe am Abspielkopf hinzufügen oder aktualisieren"
+"avalonia.QuickKey": "Keyframe"
+"avalonia.KeyOutsideClip": "Abspielkopf in den ausgewählten, entsperrten Clip bewegen."
+"avalonia.KeySelectClip": "Einen entsperrten Clip mit animierbaren Parametern auswählen."

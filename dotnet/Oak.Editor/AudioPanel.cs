@@ -15,7 +15,7 @@ internal sealed partial class Workspace
     {
         var panel = new StackPanel { Spacing = 4, IsEnabled = !chain.Locked };
         panel.Children.Add(new TextBlock { Text = Labels.ClipMix, FontWeight = FontWeight.Bold });
-        TextBox Number(string label, double value, AudioControl range, Action<double> write, bool enabled)
+        (TextBox Box, Control Row) Number(string label, double value, AudioControl range, Action<double> write, bool enabled)
         {
             var box = new TextBox { Width = 120, Text = value.ToString("R", CultureInfo.InvariantCulture) };
             AutomationProperties.SetName(box, label);
@@ -27,10 +27,11 @@ internal sealed partial class Workspace
                 ChangeAudio(() => write(v));
             }, label);
             apply.IsEnabled = enabled;
-            panel.Children.Add(Field(label, Row(box, apply)));
-            return box;
+            var row = Field(label, Row(box, apply));
+            panel.Children.Add(row);
+            return (box, row);
         }
-        var gain = Number(Labels.ClipGain, chain.Gain, AudioChain.ClipGain,
+        var (gain, gainRow) = Number(Labels.ClipGain, chain.Gain, AudioChain.ClipGain,
             v => document.SetClipGain(chain, v), chain.GainAutomationAvailable && chain.GainKeys.Count == 0);
         parameterTargets[ClipMixTarget] = gain;
         if (!chain.GainAutomationAvailable)
@@ -38,7 +39,8 @@ internal sealed partial class Workspace
             gain.IsReadOnly = true;
             panel.Children.Add(new TextBlock { Text = Labels.UpdateGain, TextWrapping = TextWrapping.Wrap });
         }
-        AddKeys(chain.GainKeys, chain.Locked || !chain.GainAutomationAvailable, Labels.SequenceTime, key => gain.Text = key.Value,
+        AddKeys(new(chain.Clip, ClipMixTarget, "gain", Labels.ClipGain, gainRow, false),
+            chain.GainKeys, chain.Locked || !chain.GainAutomationAvailable, Labels.SequenceTime, key => gain.Text = key.Value,
             (time, mode) =>
             {
                 double v = double.Parse(gain.Text ?? "", NumberStyles.Float, CultureInfo.InvariantCulture);
@@ -152,7 +154,8 @@ internal sealed partial class Workspace
                 field.IsEnabled = !chain.Locked;
                 effectStack.Children.Add(field);
                 if (control.Id is "volume_in" or "panning_in")
-                    AddKeys(effect.Keys, chain.Locked, Labels.SequenceTime, key =>
+                    AddKeys(new(chain.Clip, (ulong)index, control.Id, $"{index + 1}. {title} · {label}", field, false),
+                        effect.Keys, chain.Locked, Labels.SequenceTime, key =>
                     {
                         box.Text = key.Value;
                         slider.Value = double.Parse(key.Value, NumberStyles.Float, CultureInfo.InvariantCulture);

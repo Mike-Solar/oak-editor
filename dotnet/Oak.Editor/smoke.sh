@@ -128,7 +128,7 @@ for input in "${cases[@]}"; do
     if [[ $input == postgres ]]; then grep -x POSTGRES_LIBRARY_OK artifacts/editor.log; fi
     if [[ $input == library-close ]]; then grep -x LIBRARY_CLOSE_OK artifacts/editor.log; fi
     if [[ $input == library-live ]]; then grep -x JOURNAL_UNDO_OK artifacts/editor.log; grep -x LIBRARY_LIVE_OK artifacts/editor.log; fi
-    if [[ $input == tracks ]]; then grep -x COLOR_CONTROLS_OK artifacts/editor.log; grep -x TIMELINE_LAYOUT_OK artifacts/editor.log; grep -x TIMELINE_DRAG_ANCHOR_OK artifacts/editor.log; grep -x AUDIO_PANEL_OK artifacts/editor.log; grep -x PROXY_CONTROLS_OK artifacts/editor.log; grep -x TRACKS_OK artifacts/editor.log; fi
+    if [[ $input == tracks ]]; then grep -x COLOR_CONTROLS_OK artifacts/editor.log; grep -x TIMELINE_LAYOUT_OK artifacts/editor.log; grep -x TIMELINE_DRAG_ANCHOR_OK artifacts/editor.log; grep -x QUICK_KEYS_OK artifacts/editor.log; grep -x AUDIO_PANEL_OK artifacts/editor.log; grep -x PROXY_CONTROLS_OK artifacts/editor.log; grep -x TRACKS_OK artifacts/editor.log; fi
     grep -x OAK_EDITOR_OK artifacts/editor.log
     test -z "$(find "$runtime" -maxdepth 1 -name 'oak-library-copy-*' -print -quit)"
 done

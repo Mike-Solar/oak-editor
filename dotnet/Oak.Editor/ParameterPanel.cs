@@ -643,7 +643,8 @@ internal sealed partial class Workspace
             group.Children.Add(row);
 
             if (!field.Animatable) continue;
-            AddKeys(field.Keys, view.Locked, Labels.MediaTime, key => SetText(key.Value),
+            AddKeys(new(view.Clip, node.Id, $"{field.Id}:{field.Element}",
+                    $"{Labels.EffectName(node.Type, node.Label)} · {label}", row, true), field.Keys, view.Locked, Labels.MediaTime, key => SetText(key.Value),
                 (time, mode) => EditParameter(() => document.SetParameter(view, node.Id, field, Value(), time, mode)),
                 time => EditParameter(() => document.RemoveKey(view, node.Id, field, time)), editorColumn, collapseEmpty: true);
         }
@@ -712,7 +713,7 @@ internal sealed partial class Workspace
     private static RgbaColor ColorValue(string text, RgbaColor fallback) =>
         InspectorColorMath.TryParseColor(text, out var color) ? InspectorColorMath.Clamp(color) : fallback;
 
-    private void AddKeys(IReadOnlyList<EffectKey> keys, bool locked, string hint, Action<EffectKey> select,
+    private void AddKeys(KeyField target, IReadOnlyList<EffectKey> keys, bool locked, string hint, Action<EffectKey> select,
         Action<Rational, CurveMode> set, Action<Rational> remove, StackPanel? container = null,
         bool collapseEmpty = false)
     {
@@ -758,6 +759,8 @@ internal sealed partial class Workspace
         Place(time, 1, 0);
         Place(curve, 1, 1);
         Place(write, 1, 2);
+        var actions = new WrapPanel { Children = { RegisterKeyField(target, locked, keys, set) } };
+        container.Children.Add(actions);
         if (collapseEmpty && keys.Count == 0)
         {
             var reveal = new Avalonia.Controls.Primitives.ToggleButton
@@ -776,7 +779,7 @@ internal sealed partial class Workspace
             }
             reveal.IsCheckedChanged += (_, _) => ShowEditor(reveal.IsChecked == true);
             ShowEditor(false);
-            container.Children.Add(reveal);
+            actions.Children.Add(reveal);
         }
         container.Children.Add(editor);
         foreach (var key in keys)

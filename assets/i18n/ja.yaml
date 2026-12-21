@@ -1403,3 +1403,7 @@
 "node.text3.input.caption_motion_in": "字幕の動き"
 "node.text3.input.caption_duration_in": "アニメーション時間（秒）"
 "node.crop.input.fill_in": "領域いっぱいに拡大縮小"
+"menu.edit.quick_keyframe": "再生ヘッドの位置にキーフレームを追加または更新"
+"avalonia.QuickKey": "キーを追加"
+"avalonia.KeyOutsideClip": "選択したロックされていないクリップ内に再生ヘッドを移動してください。"
+"avalonia.KeySelectClip": "アニメーション可能なパラメーターを持つロックされていないクリップを選択してください。"

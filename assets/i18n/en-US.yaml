@@ -1403,3 +1403,7 @@
 "captions.nextCue": "Next caption"
 "captions.targetTrack": "Target caption track"
 "captions.pasteOriginal": "Paste caption at original time"
+"menu.edit.quick_keyframe": "Add or update keyframe at playhead"
+"avalonia.QuickKey": "Add key"
+"avalonia.KeyOutsideClip": "Move the playhead inside the selected unlocked clip."
+"avalonia.KeySelectClip": "Select an unlocked clip with animatable parameters."

@@ -1403,3 +1403,7 @@
 "captions.nextCue": "下一条字幕"
 "captions.targetTrack": "目标字幕轨"
 "captions.pasteOriginal": "按原时间粘贴字幕"
+"menu.edit.quick_keyframe": "在播放头处添加或更新关键帧"
+"avalonia.QuickKey": "添加关键帧"
+"avalonia.KeyOutsideClip": "请将播放头移到选中的未锁定片段内。"
+"avalonia.KeySelectClip": "请选择带有可动画参数的未锁定片段。"

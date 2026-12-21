@@ -101,6 +101,7 @@ internal static partial class Shortcuts
         new("delete", "menu.edit.delete", "delete", "backspace"),
         new("rippledelete", "menu.edit.ripple_delete", "shift-delete", "shift-backspace"),
         new("split", "menu.edit.split", "secondary-k"),
+        new("quickkeyframe", "menu.edit.quick_keyframe", "alt-k"),
         new("speeddur", "menu.edit.speed_duration", "secondary-r"),
         new("deftransition", "menu.edit.default_transition", "secondary-shift-d"),
         new("linkunlink", "menu.edit.link_unlink", "secondary-l"),

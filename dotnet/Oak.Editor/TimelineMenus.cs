@@ -62,6 +62,7 @@ internal sealed partial class Workspace
         timeline.ClipMenu = () =>
         {
             var link = Item(Labels.Link, () => EditSelection(ClipAction.ToggleLinks));
+            var keyframes = new MenuItem { Header = QuickKeyLabel };
             var restoreCameraAudio = Item(Local("恢复多机位音频", "Restore multicam audio"),
                 () => Change(() => document.RestoreCameraAudio(ActiveSequence.Id, timeline.Selection().ToArray())));
             restoreCameraAudio.IsVisible = false;
@@ -76,7 +77,7 @@ internal sealed partial class Workspace
                 Item(Labels.Translate("timeline.context.sync_source_time", "Sync by source time"), () => _ = SynchronizeSelection(SyncMethod.SourceTime)),
                 Item(Labels.Translate("timeline.context.sync_waveform", "Sync by waveform"), () => _ = SynchronizeSelection(SyncMethod.Waveform), "Ctrl+Shift+W"),
                 Item(Labels.Translate("timeline.context.sync_waveform_speed", "Sync by waveform and speed"), () => _ = SynchronizeSelection(SyncMethod.WaveformAndSpeed)),
-                restoreCameraAudio,
+                keyframes, restoreCameraAudio,
                 Item(Labels.DeleteClips, () => timeline.DeleteSelection()),
                 Item(Local("波纹删除", "Ripple delete"), () => timeline.DeleteSelection(true), "Shift+Delete")
             } };
@@ -84,6 +85,10 @@ internal sealed partial class Workspace
             menu.Opening += (_, _) =>
             {
                 timeline.RefreshLinkMenu();
+                keyframes.Items.Clear();
+                if (inspectedClip is { } clip && timeline.Selection().Contains(clip))
+                    foreach (var item in KeyframeItems()) keyframes.Items.Add(item);
+                keyframes.IsEnabled = keyframes.Items.Count > 0;
                 restoreCameraAudio.IsVisible = document.CanRestoreCameraAudio(ActiveSequence.Id, timeline.Selection().ToArray());
             };
             return menu;

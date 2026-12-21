@@ -191,7 +191,7 @@ internal sealed partial class Workspace
                 // with non-text gestures may be forwarded while typing.
                 if (e.Key is not (>= Key.F1 and <= Key.F24) &&
                     (e.KeyModifiers is KeyModifiers.None or KeyModifiers.Shift ||
-                     e.Key is Key.X or Key.C or Key.V or Key.A or Key.Z or Key.Y or Key.Left or Key.Right
+                     e.Key is Key.X or Key.C or Key.V or Key.A or Key.Z or Key.Y or Key.K or Key.Left or Key.Right
                         or Key.Home or Key.End or Key.Back or Key.Delete)) return;
                 if (target != null && !(target.Key == Key.F12 && target.KeyModifiers == KeyModifiers.None ||
                     target.Key == Key.F10 && target.KeyModifiers == KeyModifiers.Shift ||

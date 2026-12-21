@@ -72,6 +72,7 @@ internal sealed partial class Workspace
         outputButton = null;
         effectStack.Children.Clear();
         parameterTargets.Clear();
+        quickTargets.Clear();
         expandEffect.Clear();
         effectHeaders.Clear();
         nodeCanvas.Children.Clear();

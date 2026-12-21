@@ -1403,3 +1403,7 @@
 "node.text3.input.caption_motion_in": "Движение субтитров"
 "node.text3.input.caption_duration_in": "Длительность анимации (с)"
 "node.crop.input.fill_in": "Масштабировать для заполнения"
+"menu.edit.quick_keyframe": "Добавить или обновить ключевой кадр в позиции курсора"
+"avalonia.QuickKey": "Добавить ключ"
+"avalonia.KeyOutsideClip": "Переместите курсор внутрь выбранного незаблокированного клипа."
+"avalonia.KeySelectClip": "Выберите незаблокированный клип с анимируемыми параметрами."

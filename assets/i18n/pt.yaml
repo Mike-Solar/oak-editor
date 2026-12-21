@@ -1403,3 +1403,7 @@
 "node.text3.input.caption_motion_in": "Movimento das legendas"
 "node.text3.input.caption_duration_in": "Duração da animação (s)"
 "node.crop.input.fill_in": "Escalar para preencher"
+"menu.edit.quick_keyframe": "Adicionar ou atualizar quadro-chave no cursor"
+"avalonia.QuickKey": "Quadro-chave"
+"avalonia.KeyOutsideClip": "Posicione o cursor dentro do clipe selecionado e desbloqueado."
+"avalonia.KeySelectClip": "Selecione um clipe desbloqueado com parâmetros animáveis."

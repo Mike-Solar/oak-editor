@@ -8,6 +8,32 @@ internal static partial class CameraChecks
         var sources = new[] { session.Import(Path.Combine(folder, "angle0.mkv")), session.Import(Path.Combine(folder, "angle1.mkv")) };
         var seq = session.CreateSequence("Cameras", 96, 64, new(30, 1));
         var clip = session.CreateMulticam(seq, sources, "Live", [1, 0]);
+        var clock = session.CreateSequence("Keyframe clock", 96, 64, new(30, 1));
+        var timedClip = session.PlaceVideo(sources[0], 0, 30, 90, sourceStart: 60);
+        var timedTrack = session.Tracks(clock).Single(t => t.Blocks.Any(b => b.Id == timedClip));
+        static void Throws<T>(Action action) where T : Exception
+        {
+            try { action(); }
+            catch (T) { return; }
+            throw new Exception($"Expected {typeof(T).Name}");
+        }
+        void CheckMediaTime(Rational playhead, Rational expected)
+        {
+            var actual = session.KeyframeTime(clock, timedClip, playhead, true);
+            if (!actual.Equals(expected))
+                throw new Exception($"Media time {actual.Numerator}/{actual.Denominator}, expected {expected.Numerator}/{expected.Denominator}");
+        }
+        CheckMediaTime(new(1, 1), new(2, 1));
+        CheckMediaTime(new(2, 1), new(3, 1));
+        CheckMediaTime(new(89, 30), new(119, 30));
+        var original = session.KeyframeTime(clock, timedClip, new(4, 2), false);
+        if (original.Numerator != 4 || original.Denominator != 2) throw new Exception("Timeline keyframe time changed");
+        Throws<ArgumentException>(() => session.KeyframeTime(seq, timedClip, new(2, 1), true));
+        foreach (var outside in new Rational[] { default, new(29999, 30000), new(3, 1), new(30001, 10000) })
+            Throws<ArgumentOutOfRangeException>(() => session.KeyframeTime(clock, timedClip, outside, true));
+        session.SetTrack(timedTrack.Id, TrackSwitch.Locked, true);
+        Throws<InvalidOperationException>(() => session.KeyframeTime(clock, timedClip, new(2, 1), false));
+        session.SetTrack(timedTrack.Id, TrackSwitch.Locked, false);
         void Check(int tick, int angle, int second)
         {
             var time = new Rational(tick * 4 + 1, 4);
