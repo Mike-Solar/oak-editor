@@ -71,6 +71,25 @@ public sealed partial class Captions
         return new(copy);
     }
 
+    /// <summary>Build an ordered transcript track in a single snapshot, without
+    /// cloning the entire project caption tree for each spoken phrase.</summary>
+    public Captions AddTranscript(string name, string language, IEnumerable<(long Start, long End, string Text)> lines)
+    {
+        var snapshot = AddTrack(name, language);
+        var cues = snapshot.root["tracks"]![Tracks.Count]!["cues"]!.AsArray();
+        long previous = 0;
+        foreach (var (start, end, text) in lines)
+        {
+            ValidateCue(start, end, text);
+            if (start < previous) throw new InvalidOperationException("Overlapping transcript segments");
+            cues.Add((JsonNode)new JsonObject { ["id"] = Guid.NewGuid().ToString(), ["start"] = start,
+                ["end"] = end, ["text"] = text });
+            previous = end;
+        }
+        if (cues.Count == 0) throw new ArgumentException("Empty transcript");
+        return new(snapshot.root);
+    }
+
     private static void CheckAnchor(int anchor)
     {
         if ((uint)anchor > 8) throw new ArgumentOutOfRangeException(nameof(anchor));
@@ -162,11 +181,16 @@ public sealed partial class Captions
         throw new ArgumentException("Missing caption", nameof(id));
     }
 
-    private Captions Write(int index, Guid? id, long start, long end, string text)
+    private static void ValidateCue(long start, long end, string text)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(text);
         if (text.Contains('\0')) throw new ArgumentException("Invalid caption text");
         if (start < 0 || end <= start || end > int.MaxValue) throw new ArgumentException("Invalid caption range");
+    }
+
+    private Captions Write(int index, Guid? id, long start, long end, string text)
+    {
+        ValidateCue(start, end, text);
         var track = Tracks[index];
         if (track.Locked) throw new InvalidOperationException("Track locked");
         var copy = root.DeepClone();

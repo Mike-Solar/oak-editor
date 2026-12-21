@@ -52,6 +52,13 @@ internal sealed partial class Workspace
     };
     // Direct writes are granted to one submitted prompt only. Do not include
     // this control in saved service preferences, retries or queued messages.
+    private readonly CheckBox shareSpeech = new()
+    {
+        Content = new TextBlock { Text = Local("本次允许 AI 检索所有素材和序列的台词及静音区间（仅发送文本和时间）",
+            "Allow transcript and silence searches across all media and sequences for this request (text and timing only)"),
+            TextWrapping = TextWrapping.Wrap },
+        IsVisible = false
+    };
     private readonly CheckBox autoEdit = new()
     {
         Content = new TextBlock { Text = Local("自主剪辑 · 允许查看全部已导入素材和任意帧，直接修改当前序列",
@@ -278,6 +285,8 @@ internal sealed partial class Workspace
         shareNodes.IsCheckedChanged += (_, _) => SaveGrants();
         autoEdit.IsCheckedChanged += (_, _) =>
         {
+            shareSpeech.IsVisible = autoEdit.IsChecked == true;
+            if (!shareSpeech.IsVisible) shareSpeech.IsChecked = false;
             allowEdit.IsEnabled = assistantCancel == null && shareProject.IsChecked == true && autoEdit.IsChecked != true;
             UpdateAssistantContextSummary();
         };
@@ -287,7 +296,7 @@ internal sealed partial class Workspace
         var context = new StackPanel
         {
             Spacing = 5, Margin = new Thickness(12, 7, 12, 0),
-            Children = { autoEdit, contextToggle, new ScrollViewer { MaxHeight = 185, Content = contextOptions } }
+            Children = { autoEdit, shareSpeech, contextToggle, new ScrollViewer { MaxHeight = 185, Content = contextOptions } }
         };
 
         question.AddHandler(InputElement.KeyDownEvent, OnAssistantQuestionKeyDown, RoutingStrategies.Tunnel);
@@ -746,6 +755,7 @@ internal sealed partial class Workspace
         bool media = grants.HasFlag(AssistantGrants.Media);
         bool nodes = grants.HasFlag(AssistantGrants.Nodes);
         bool direct = !alreadyShown && overview && autoEdit.IsChecked == true;
+        bool speech = direct && shareSpeech.IsChecked == true;
         autoEdit.IsChecked = false;
         autoEdit.IsEnabled = false;
         bool propose = !direct && overview && grants.HasFlag(AssistantGrants.Suggest);
@@ -764,7 +774,7 @@ internal sealed partial class Workspace
         answer = answerBlock;
         var calls = new List<string>();
         var log = ToolLog(calls);
-        int access = (int)grants | (direct ? 64 : 0);
+        int access = (int)grants | (direct ? 64 : 0) | (speech ? 128 : 0);
         var prior = AllowedHistory(activeChat, access).ToArray();
         string pending = Guid.NewGuid().ToString("N");
         string? id = activeChat?.Id;
@@ -827,7 +837,7 @@ internal sealed partial class Workspace
                     () => Current() && !stop.IsCancellationRequested && document == project &&
                         selectionRevision == selectionAtSend && selected?.Id == active.Id &&
                         assistantDisplayedEndpoint == settings.Endpoint.AbsoluteUri,
-                    edit => Change(edit));
+                    edit => Change(edit)) { SpeechEnabled = speech };
                 var audit = AssistantMessageText(Local("自主剪辑 · 尚未执行修改", "Autonomous edit · no changes yet"));
                 var steps = new List<string>();
                 conversation.Children.Insert(conversation.Children.Count - 1, AssistantBubble(false, audit));

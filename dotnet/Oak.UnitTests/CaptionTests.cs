@@ -6,6 +6,20 @@ public class CaptionTests
     private static Captions Empty => Captions.Decode("""{"tracks":[]}"""u8);
 
     [Fact]
+    public void TranscriptIsAtomicAndRetainsExistingTracks()
+    {
+        var before = Empty.AddTrack("Keep").Insert(0, 1, 4, "before");
+        var result = before.AddTranscript("Speech", "zh", [(0, 3, "早"), (3, 6, "好")]);
+        Assert.Single(before.Tracks);
+        Assert.Equal(before.Tracks[0].Id, result.Tracks[0].Id);
+        Assert.Equal("zh", result.Tracks[1].Language);
+        Assert.Equal(["早", "好"], result.Tracks[1].Cues.Select(c => c.Text));
+        Assert.Throws<InvalidOperationException>(() => before.AddTranscript("Speech", "en", [(1, 4, "a"), (3, 6, "b")]));
+        Assert.Throws<ArgumentException>(() => before.AddTranscript("Speech", "en", []));
+        Assert.Throws<ArgumentException>(() => before.AddTranscript("Speech", "en", [(1, 2, " ")]));
+    }
+
+    [Fact]
     public void RemoveAcrossTracksPreservesUnselectedCuesAndRejectsStaleOrLockedIds()
     {
         var doc = Empty.AddTrack("A").AddTrack("B").Insert(0, 0, 1, "keep")

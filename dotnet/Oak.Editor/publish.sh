@@ -18,3 +18,10 @@ if [[ -n ${OAK_OPP_READER:-} ]]; then
 else
     rm -f artifacts/aot/oak-opp-reader
 fi
+speech=${QUERCUS_SPEECH_LIB:-$QUERCUS_LIB}
+if [[ -f "$speech/libquercus_speech.so" ]]; then
+    install -m755 "$speech/libquercus_speech.so" "$speech/libwhisper.so.1" artifacts/aot/
+    install -m644 "$speech/whisper.LICENSE" artifacts/aot/
+else
+    rm -f artifacts/aot/{libquercus_speech.so,libwhisper.so.1,whisper.LICENSE}
+fi

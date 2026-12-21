@@ -11,6 +11,7 @@ internal sealed partial class Workspace
     private readonly MenuItem exportSubtitleMenu = new() { Header = Labels.ExportCaptions, IsEnabled = false };
     private Button addCaptionTrack = null!;
     private Button importCaptions = null!;
+    private Button speechCaptions = null!;
     private readonly StackPanel captionRows = new() { Spacing = 12 };
     private readonly ComboBox captionTrack = new() { Name = "captionTrack", HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Stretch };
     private readonly TextBox captionText = new() { AcceptsReturn = true, MinHeight = 72, TextWrapping = TextWrapping.Wrap };
@@ -183,12 +184,15 @@ internal sealed partial class Workspace
             }, RoutingStrategies.Tunnel);
         addCaptionTrack = ActionButton(Labels.AddCaptionTrack, AddCaptionTrack);
         importCaptions = ActionButton(Labels.ImportCaptions, () => Pick(Operation.ImportCaptions));
+        speechCaptions = ActionButton(Local("语音转写…", "Speech transcription…"), SpeechDialog);
+        speechCaptions.Tag = "speech-captions";
         return ListPanel(new StackPanel
         {
             Spacing = 10,
             Children =
             {
                 importCaptions,
+                speechCaptions,
                 Field(Labels.Translate("captions.targetTrack", Local("目标字幕轨", "Target caption track")), captionTrack),
                 cueEditor,
                 captionInput,
@@ -226,7 +230,7 @@ internal sealed partial class Workspace
     {
         exportSubtitleMenu.Items.Clear();
         exportSubtitleMenu.IsEnabled = false;
-        importCaptions.IsEnabled = addCaptionTrack.IsEnabled = sequence.HasValue;
+        importCaptions.IsEnabled = addCaptionTrack.IsEnabled = speechCaptions.IsEnabled = sequence.HasValue;
         Guid? selectedId = captionTrackId;
         CloseCue();
         var pending = layoutReaders.ToDictionary(p => p.Key, p => p.Value());

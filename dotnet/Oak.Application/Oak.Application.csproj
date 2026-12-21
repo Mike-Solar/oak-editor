@@ -21,5 +21,6 @@
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Oak.UnitTests" />
+    <InternalsVisibleTo Include="Oak.SdkTests" />
   </ItemGroup>
 </Project>

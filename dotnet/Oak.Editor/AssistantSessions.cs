@@ -27,6 +27,11 @@ internal sealed partial class Workspace
     {
         "timeline_get" => Local("查看时间线", "Read timeline"),
         "media_list" => Local("查看素材", "List media"),
+        "transcribe_media" => Local("转录素材", "Transcribe media"),
+        "transcribe_sequence" => Local("转录序列", "Transcribe sequence"),
+        "get_transcript" => Local("读取台词", "Read transcript"),
+        "search_transcripts" => Local("搜索台词", "Search transcripts"),
+        "detect_silence" => Local("检测静音", "Detect silence"),
         "preview_frame" => Local("查看画面", "Preview frame"),
         "effect_types" => Local("查看效果库", "List effects"),
         "project_info" => Local("查看项目", "Read project"),

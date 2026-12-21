@@ -2872,6 +2872,15 @@ internal sealed partial class Workspace
         Button Find(int index, string label) => captionRows.Children[index].GetVisualDescendants()
             .OfType<Button>().Single(b => b.Content as string == label);
         var id = selected!.Value.Id;
+        Click(speechCaptions);
+        await Task.Delay(40);
+        var speechDialog = OwnedWindows.Single(w => Equals(w.Tag, "speech-dialog"));
+        speechDialog.UpdateLayout();
+        Button SpeechAction(string tag) => speechDialog.GetVisualDescendants().OfType<Button>()
+            .Single(b => Equals(b.Tag, tag));
+        if (SpeechAction("speech-transcribe").IsEnabled || SpeechAction("speech-generate").IsEnabled)
+            throw new Exception("Empty sequence speech controls enabled");
+        speechDialog.Close();
         CaptionTrack Track(int index) => document.ReadCaptions(id).Tracks[index];
         Window TextWindow(string name)
         {
@@ -3977,6 +3986,8 @@ internal sealed partial class Workspace
                 await Task.Yield();
                 if (json["messages"]![0]!["role"]!.GetValue<string>() != "system")
                     throw new Exception("Missing autonomous mode");
+                if (!json["tools"]!.AsArray().Any(t => t!["function"]!["name"]!.GetValue<string>() == "transcribe_media"))
+                    throw new Exception("Speech tools missing after explicit consent");
                 if (AutoRound == 6 && json["messages"]!.AsArray().Last()!.ToJsonString().Split("data:image/png;base64,").Length != 3)
                     throw new Exception("Missing autonomous preview");
                 string reply = AutoRound++ switch
@@ -4287,12 +4298,14 @@ internal sealed partial class Workspace
             throw new Exception($"Assistant retry {answer.Text} {assistantStrip.Text}");
         int original = AudioTracks();
         autoEdit.IsChecked = true;
+        if (!shareSpeech.IsVisible || shareSpeech.IsChecked == true) throw new Exception("Speech requires opt-in");
+        shareSpeech.IsChecked = true;
         fixture.AutoSource = document.Sources.First(s => s.Width > 0).Id;
         fixture.AutoRound = 1;
         question.Text = "Add two audio tracks";
         Click();
         for (int i = 0; i < 160 && assistantCancel != null; i++) await Task.Delay(25);
-        if (answer.Text != "Done" || fixture.AutoRound != 7 || autoEdit.IsChecked == true ||
+        if (answer.Text != "Done" || fixture.AutoRound != 7 || autoEdit.IsChecked == true || shareSpeech.IsChecked == true ||
             AudioTracks() != original + 2 || suggestion.Children.Count != 0)
             throw new Exception($"Autonomous edits {answer.Text} {fixture.AutoRound} {AudioTracks()}");
         Change(document.Undo);
