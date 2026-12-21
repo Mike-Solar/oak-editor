@@ -1390,3 +1390,7 @@
 "avalonia.KeyInterpolation": "插值方式"
 "avalonia.Keyframes": "关键帧"
 "avalonia.KeyTimeHint": "秒，例如 0.5 或 1/2."
+"captions.previousCue": "上一条字幕"
+"captions.nextCue": "下一条字幕"
+"captions.targetTrack": "目标字幕轨"
+"captions.pasteOriginal": "按原时间粘贴字幕"

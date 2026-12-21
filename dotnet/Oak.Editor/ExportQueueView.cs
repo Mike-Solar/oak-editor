@@ -42,11 +42,18 @@ internal sealed partial class Workspace
             : Local("整个序列", "Entire sequence"));
         panel.Detail(Local("时长", "Duration"), Seconds(job.Duration));
         panel.Section(Local("输出设置", "Output settings"));
-        if (job.Preset != ExportPreset.Wave)
+        if (job.Preset is not (ExportPreset.Wave or ExportPreset.Flac or ExportPreset.M4a))
         {
-            panel.Detail(Local("视频", "Video"), job.Preset == ExportPreset.H264 ? "H.264 · MP4" : "ProRes 422 · MOV");
+            string video = job.Preset switch
+            {
+                ExportPreset.H264 => "H.264 · MP4",
+                ExportPreset.H264Mkv => "H.264 · Matroska",
+                ExportPreset.Hevc => "HEVC · MP4",
+                _ => "ProRes 422 · MOV"
+            };
+            panel.Detail(Local("视频", "Video"), video);
             panel.Detail(Local("画面", "Picture"), job.VideoInfo);
-            if (job.Preset == ExportPreset.H264)
+            if (job.Preset is ExportPreset.H264 or ExportPreset.H264Mkv or ExportPreset.Hevc)
             {
                 var quality = job.Quality ?? new VideoQuality(VideoQualityMode.Crf, 18);
                 panel.Detail(Local("质量", "Quality"), quality.Mode switch
@@ -60,8 +67,14 @@ internal sealed partial class Workspace
             panel.Detail(Local("字幕", "Captions"), job.Captions
                 ? Local("烧录可见字幕", "Burn visible captions") : Local("关闭", "Off"));
         }
-        var audio = job.Preset == ExportPreset.H264 ? $"AAC · {job.Settings.AacKbps} kb/s"
-            : job.Preset == ExportPreset.Wave ? "PCM · WAV" : "PCM";
+        var audio = job.Preset switch
+        {
+            ExportPreset.H264 or ExportPreset.H264Mkv or ExportPreset.Hevc or ExportPreset.M4a =>
+                $"AAC · {job.Settings.AacKbps} kb/s",
+            ExportPreset.Wave => "PCM · WAV",
+            ExportPreset.Flac => "FLAC",
+            _ => "PCM"
+        };
         panel.Detail(Local("音频", "Audio"), job.Settings.IncludeAudio
             ? $"{audio} · 48 kHz · {Local("立体声", "Stereo")}" : Local("关闭", "Off"));
         panel.Section(Local("任务记录", "Job history"));

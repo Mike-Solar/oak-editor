@@ -1390,3 +1390,7 @@
 "avalonia.KeyInterpolation": "Interpolation"
 "avalonia.Keyframes": "Keyframes"
 "avalonia.KeyTimeHint": "Seconds, e.g. 0.5 or 1/2."
+"captions.previousCue": "Previous caption"
+"captions.nextCue": "Next caption"
+"captions.targetTrack": "Target caption track"
+"captions.pasteOriginal": "Paste caption at original time"

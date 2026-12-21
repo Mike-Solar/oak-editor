@@ -67,6 +67,12 @@ internal static class ExportChecks
                 settings: cut).GetAwaiter().GetResult();
             session.ExportAsync(sequence, destination + "-mute.mp4", ExportPreset.H264, false,
                 settings: cut with { IncludeAudio = false }).GetAwaiter().GetResult();
+            foreach (var preset in new[] { ExportPreset.Hevc, ExportPreset.H264Mkv, ExportPreset.M4a, ExportPreset.Flac })
+            {
+                Console.WriteLine($"Encoding {preset}");
+                session.ExportAsync(sequence, destination + "-" + preset + EditorSession.ExportExtension(preset), preset, false)
+                    .GetAwaiter().GetResult();
+            }
             var work = session.ExportAsync(sequence, video, ExportPreset.H264, true);
             session.ReplaceCaptions(sequence, captions, original);
             work.GetAwaiter().GetResult();

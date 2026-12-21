@@ -52,6 +52,7 @@ internal sealed partial class TimelineView
         {
             row.Focus();
             HighlightTrack(track.Id);
+            if (track.Media == TrackMedia.Subtitle) CaptionTarget?.Invoke(track.Index);
             SelectClips(false);
         }, RoutingStrategies.Tunnel);
         if (track.Media == TrackMedia.Subtitle)

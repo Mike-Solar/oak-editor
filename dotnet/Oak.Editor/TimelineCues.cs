@@ -8,6 +8,8 @@ using Quercus;
 internal sealed partial class TimelineView
 {
     internal event Action<ulong, Captions, Func<Captions, Captions>>? EditCues;
+    internal Action<int>? CaptionTarget;
+    internal Func<Guid, ContextMenu>? CueMenu;
     internal Guid? SelectedCue { get; private set; }
     private readonly Dictionary<Guid, (Button Button, int Track)> cueButtons = [];
     private sealed record CueDrag(IPointer Pointer, Point Origin, CaptionCue Cue, int Track, bool? Head, Border Ghost);
@@ -43,8 +45,10 @@ internal sealed partial class TimelineView
         PaintCue(button, SelectedCue == cue.Id);
         void Select()
         {
+            Focus();
             SelectClips(false);
             SelectedCue = cue.Id;
+            CaptionTarget?.Invoke(track);
             PaintCue(button, true);
         }
         bool? Edge(double x)
@@ -53,6 +57,11 @@ internal sealed partial class TimelineView
             return x < zone ? true : x >= button.Bounds.Width - zone ? false : null;
         }
         button.Click += (_, _) => Select();
+        button.ContextMenu = CueMenu?.Invoke(cue.Id);
+        button.AddHandler(PointerPressedEvent, (_, e) =>
+        {
+            if (e.GetCurrentPoint(button).Properties.IsRightButtonPressed) Select();
+        }, RoutingStrategies.Tunnel);
         button.PointerMoved += (_, e) =>
             button.Cursor = !CueLocked(track) && Edge(e.GetPosition(button).X).HasValue ? trimCursor : null;
         button.AddHandler(PointerPressedEvent, (_, e) =>

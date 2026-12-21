@@ -1386,3 +1386,7 @@
 "avalonia.KeyInterpolation": "Интерполяция"
 "avalonia.Keyframes": "Ключевые кадры"
 "avalonia.KeyTimeHint": "Секунды, например 0.5 или 1/2."
+"captions.previousCue": "Предыдущий субтитр"
+"captions.nextCue": "Следующий субтитр"
+"captions.targetTrack": "Целевая дорожка субтитров"
+"captions.pasteOriginal": "Вставить субтитр на исходную позицию"

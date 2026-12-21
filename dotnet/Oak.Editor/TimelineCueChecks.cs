@@ -54,6 +54,41 @@ internal sealed partial class Workspace
 
         Gesture(null, 0);
         if (originalCue != null || EditHistory.Position != position) throw new Exception("Single click opened cue editor");
+        SendKey(timeline, Key.C);
+        captionTrack.SelectedIndex = 1;
+        UpdateLayout();
+        if (captionRows.Children.Count(t => t.IsVisible) != 1 || !captionRows.Children[1].IsVisible)
+            throw new Exception("Track dropdown did not select exactly one track");
+        sequenceViewer.Seek(head + 1);
+        SendKey(timeline, Key.V, KeyModifiers.Control | KeyModifiers.Alt);
+        if (!document.ReadCaptions(sequence).Tracks[1].Cues.Any(c => c.Text == original.Text && c.Start == original.Start))
+            throw new Exception("Caption paste at original time");
+        UndoEdit();
+        sequenceViewer.Seek(head);
+        timeline.Focus();
+        SendKey(timeline, Key.V);
+        var copied = document.ReadCaptions(sequence);
+        var copy = copied.Tracks[1].Cues.Single(c => c.Text == original.Text);
+        if (copy.Id == original.Id || copy.Start != head || copy.End - copy.Start != original.End - original.Start ||
+            copied.Tracks[0].Cues.Single() != original) throw new Exception("Caption clipboard changed source or timing");
+        UndoEdit();
+        Gesture(null, 0);
+        SendKey(timeline, Key.X);
+        if (document.ReadCaptions(sequence).Tracks[0].Cues.Count != 0) throw new Exception("Cut did not lift cue");
+        UndoEdit();
+        Gesture(null, 0);
+        SendKey(timeline, Key.Enter, KeyModifiers.None);
+        UpdateLayout();
+        if (originalCue?.Id != original.Id || captionInput.IsVisible || captionSubmit != captionUpdateButton)
+            throw new Exception("Caption edit shortcut or mode");
+        captionTrack.SelectedIndex = 1;
+        cueText.Text = "Updated";
+        SendKey(cueText, Key.Enter);
+        var revised = document.ReadCaptions(sequence);
+        if (revised.Tracks[0].Cues.Count != 0 || !revised.Tracks[1].Cues.Any(c => c.Id == original.Id && c.Text == "Updated"))
+            throw new Exception($"Update and move failed: {status.Text}");
+        UndoEdit();
+        sequenceViewer.Seek(head);
         Gesture(true, 4);
         if (document.ReadCaptions(sequence).Tracks[0].Cues.Single() != (original with { Start = original.Start + 4 }))
             throw new Exception("Subtitle trim start");

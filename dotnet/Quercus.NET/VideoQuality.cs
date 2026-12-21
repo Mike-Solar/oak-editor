@@ -27,14 +27,14 @@ public readonly record struct VideoQuality(VideoQualityMode Mode, double Value)
         {
             return preset switch
             {
-                ExportPreset.H264 => (1, DefaultCrf, 0L),
+                ExportPreset.H264 or ExportPreset.H264Mkv or ExportPreset.Hevc => (1, DefaultCrf, 0L),
                 ExportPreset.ProRes => (0, 0, 0L),
-                ExportPreset.Wave => (1, DefaultCrf, 0L),
+                ExportPreset.Wave or ExportPreset.Flac or ExportPreset.M4a => (1, DefaultCrf, 0L),
                 _ => throw new ArgumentOutOfRangeException(nameof(preset))
             };
         }
-        if (preset != ExportPreset.H264)
-            throw new ArgumentException("Quality is only supported for H.264 exports", nameof(quality));
+        if (preset is not (ExportPreset.H264 or ExportPreset.H264Mkv or ExportPreset.Hevc))
+            throw new ArgumentException("Quality is only supported for H.264 and HEVC video exports", nameof(quality));
 
         var option = quality.Value;
         double value = option.Value;

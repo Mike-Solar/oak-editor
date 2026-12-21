@@ -20,9 +20,27 @@ internal sealed partial class Workspace
         _ => throw new ArgumentOutOfRangeException(nameof(op))
     };
 
-    private async Task<string?> ChooseExport(Operation operation, Window? owner = null)
+    private static string ExportTitle(ExportPreset preset, bool captions) => preset switch
     {
-        var (preset, _, title) = Profile(operation);
+        ExportPreset.H264 => captions ? Labels.VideoExport : Labels.CleanExport,
+        ExportPreset.ProRes => Labels.ProResExport,
+        ExportPreset.Wave => Labels.WaveExport,
+        ExportPreset.Hevc => Local("HEVC 导出", "HEVC export"),
+        ExportPreset.H264Mkv => Local("H.264 Matroska 导出", "H.264 Matroska export"),
+        ExportPreset.Flac => Local("FLAC 导出", "FLAC export"),
+        ExportPreset.M4a => Local("M4A 导出", "M4A export"),
+        _ => throw new ArgumentOutOfRangeException(nameof(preset))
+    };
+
+    private Task<string?> ChooseExport(Operation operation, Window? owner = null)
+    {
+        var (preset, captions, _) = Profile(operation);
+        return ChooseExport(preset, captions, owner);
+    }
+
+    private async Task<string?> ChooseExport(ExportPreset preset, bool captions, Window? owner = null)
+    {
+        string title = ExportTitle(preset, captions);
         string ext = EditorSession.ExportExtension(preset)[1..];
         using var file = await (owner ?? this).StorageProvider.SaveFilePickerAsync(new()
         {

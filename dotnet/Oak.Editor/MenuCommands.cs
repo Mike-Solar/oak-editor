@@ -86,15 +86,20 @@ internal sealed partial class Workspace
 
     private void CopySelection(bool cut)
     {
+        if (timeline.SelectedCue is { } cue) { CopyCaption(cue, cut); return; }
         var seq = ActiveSequence;
         var ids = timeline.Selection();
         if (ids.Length == 0) return;
         document.CopyTimeline(seq.Id, ids);
+        captionClipboard = null;
         if (cut) Change(() => document.DeleteClips(seq.Id, ids));
     }
 
-    private void PasteSelection(bool insert) =>
+    private void PasteSelection(bool insert)
+    {
+        if (captionClipboard != null) { PasteCaption(); return; }
         Change(() => document.PasteTimeline(ActiveSequence.Id, sequenceViewer.Position, insert));
+    }
 
     private void RunClip(EditOperation operation, string name = "", double speed = 1)
     {
@@ -332,6 +337,10 @@ internal sealed partial class Workspace
         Add(sequence, "menu.sequence.audio_properties", "音频属性", "Audio properties", () => right.Select(0));
         Add(sequence, "menu.sequence.audio_normalize_loudness", "响度归一化…", "Normalize Loudness…", LoudnessDialog);
         windows.Items.Add(BindCommand("focusprogramviewer", Item(Labels.Timeline, () => center.FocusPanel(0))));
+        Add(sequence, "avalonia.AddCaptionTrack", "新建字幕轨", "Add caption track", AddCaptionTrack, "Ctrl+Alt+C");
+        Add(sequence, "captions.pasteOriginal", "按原时间粘贴字幕", "Paste caption at original time", () => PasteCaption(true), "Ctrl+Alt+V");
+        Add(sequence, "captions.previousCue", "上一条字幕", "Previous caption", () => JumpCaption(false), "Alt+Up");
+        Add(sequence, "captions.nextCue", "下一条字幕", "Next caption", () => JumpCaption(true), "Alt+Down");
         Add(sequence, "captions.title", "字幕轨道", "Caption tracks", () => right.Select(2));
         Add(sequence, "timeline.context.sync_source_time", "按源时间同步", "Sync by source time", () => _ = SynchronizeSelection(SyncMethod.SourceTime));
         Add(sequence, "timeline.context.sync_waveform_speed", "按波形和速度同步", "Sync by waveform and speed", () => _ = SynchronizeSelection(SyncMethod.WaveformAndSpeed));
@@ -366,7 +375,7 @@ internal sealed partial class Workspace
         tools.Items.Add(Item(Local("批量切换已就绪素材的代理", "Toggle ready proxies on footage"), ToggleProxies));
         var add = new MenuItem { Header = Local("添加", "Add") };
         tools.Items.Add(add);
-        Add(add, "menu.tools.addable.subtitle", "添加字幕", "Add subtitle", StartCaption);
+        Add(add, "menu.tools.addable.subtitle", "添加字幕", "Add subtitle", StartCaption, "Ctrl+Shift+C");
         Add(add, "menu.tools.addable.title", "添加标题", "Add title", () => TextDialog(null, ""));
         foreach (var kind in Enum.GetValues<VideoGenerator>())
         {

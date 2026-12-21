@@ -1,14 +1,29 @@
 namespace Quercus;
 
-public enum ExportPreset { H264, Wave, ProRes }
+public enum ExportPreset { H264, Wave, ProRes, Hevc, H264Mkv, Flac, M4a }
 
 public sealed unsafe partial class EditorSession
 {
     public static string ExportExtension(ExportPreset preset) => preset switch
     {
-        ExportPreset.H264 => ".mp4",
+        ExportPreset.H264 or ExportPreset.Hevc => ".mp4",
+        ExportPreset.H264Mkv => ".mkv",
         ExportPreset.Wave => ".wav",
         ExportPreset.ProRes => ".mov",
+        ExportPreset.Flac => ".flac",
+        ExportPreset.M4a => ".m4a",
+        _ => throw new ArgumentOutOfRangeException(nameof(preset))
+    };
+
+    internal static (int Format, int VideoCodec, int AudioCodec) ExportCodecs(ExportPreset preset) => preset switch
+    {
+        ExportPreset.H264 => (2, 1, 12),
+        ExportPreset.Wave => (7, 1, 13),
+        ExportPreset.ProRes => (4, 6, 13),
+        ExportPreset.Hevc => (2, 3, 12),
+        ExportPreset.H264Mkv => (1, 1, 12),
+        ExportPreset.Flac => (10, 1, 16),
+        ExportPreset.M4a => (14, 1, 12),
         _ => throw new ArgumentOutOfRangeException(nameof(preset))
     };
 
@@ -19,11 +34,12 @@ public sealed unsafe partial class EditorSession
     {
         CheckAccess();
         cancel.ThrowIfCancellationRequested();
-        if (quality is not null && preset != ExportPreset.H264)
-            throw new ArgumentException("Quality is only supported for H.264 exports", nameof(quality));
+        if (quality is not null && preset is not (ExportPreset.H264 or ExportPreset.H264Mkv or ExportPreset.Hevc))
+            throw new ArgumentException("Quality is only supported for H.264 and HEVC video exports", nameof(quality));
         string path = Path.GetFullPath(destination);
-        bool video = preset != ExportPreset.Wave;
+        bool video = preset is ExportPreset.H264 or ExportPreset.H264Mkv or ExportPreset.Hevc or ExportPreset.ProRes;
         bool proRes = preset == ExportPreset.ProRes;
+        var codecs = ExportCodecs(preset);
         if (!Path.GetExtension(path).Equals(ExportExtension(preset), StringComparison.OrdinalIgnoreCase))
             throw new ArgumentException("Invalid export extension");
         if (File.Exists(path) || Directory.Exists(path)) throw new IOException("Output already exists");
@@ -40,13 +56,13 @@ public sealed unsafe partial class EditorSession
         var qualitySettings = VideoQuality.Resolve(preset, quality, duration, audioRate);
         var options = new EncodingParams
         {
-            format = proRes ? 4 : video ? 2 : 7, video_enabled = video ? (byte)1 : (byte)0,
-            video_codec = proRes ? 6 : 1, video_width = sequence.Width, video_height = sequence.Height,
+            format = codecs.Format, video_enabled = video ? (byte)1 : (byte)0,
+            video_codec = codecs.VideoCodec, video_width = sequence.Width, video_height = sequence.Height,
             video_time_base_num = checked((int)sequence.FrameRate.Denominator),
             video_time_base_den = checked((int)sequence.FrameRate.Numerator),
             // U10 asks the GPU pack pass for a 16-bit container. Quercus
             // chooses YUV422P10LE as the ProRes encoder input.
-            video_pixel_format = proRes ? 1 : 0, audio_enabled = settings.IncludeAudio ? (byte)1 : (byte)0, audio_codec = preset == ExportPreset.H264 ? 12 : 13,
+            video_pixel_format = proRes ? 1 : 0, audio_enabled = settings.IncludeAudio ? (byte)1 : (byte)0, audio_codec = codecs.AudioCodec,
             audio_sample_rate = 48000, audio_channel_layout = 3, audio_bit_rate = audioRate,
             export_length_num = checked((int)duration.Numerator), export_length_den = checked((int)duration.Denominator),
             video_bit_rate = qualitySettings.BitRate, video_rate_control = qualitySettings.RateControl,

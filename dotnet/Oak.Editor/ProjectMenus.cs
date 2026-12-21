@@ -92,6 +92,8 @@ internal sealed partial class Workspace
 
     private void StartCaption()
     {
+        EnsureCueApplied();
+        CloseCue();
         if (document.ReadCaptions(ActiveSequence.Id).Tracks.Count == 0) AddCaptionTrack();
         right.Select(2);
         captionTiming.Playhead.IsChecked = true;

@@ -93,4 +93,94 @@ public sealed class OverwriteCaptionsTests
         Assert.Throws<ArgumentException>(() => before.OverwriteInsert(0, 0, 1, "x\0"));
         Assert.Equal(new CaptionCue(id, 1, 3, "a"), before.Tracks[0].Cues.Single());
     }
+
+    [Fact]
+    public void PasteCueClonesJsonUsesFreshIdKeepsDurationAndOverwritesRange()
+    {
+        var json = JsonNode.Parse(Start.Insert(0, 10, 16, "one two").Encode())!;
+        var sourceCue = json["tracks"]![0]!["cues"]![0]!;
+        sourceCue["words"] = JsonNode.Parse("""[{"start":0,"end":2},{"start":2,"end":6}]""");
+        sourceCue["actor"] = "Alice";
+        sourceCue["spans"] = JsonNode.Parse("""[{"start":0,"end":3,"bold":true}]""");
+        var source = Captions.Decode(Encoding.UTF8.GetBytes(json.ToJsonString()));
+        var sourceId = source.Tracks[0].Cues.Single().Id;
+        var style = new CaptionStyle { Font = "Inter", Weight = 600 };
+        source = source.SetStyle(0, sourceId, style);
+        var before = Start.Insert(1, 0, 4, "left").Insert(1, 4, 8, "covered").Insert(1, 8, 12, "right");
+        var after = before.PasteCue(source, sourceId, 1, 5);
+        var cues = after.Tracks[1].Cues;
+        Assert.Equal(4, cues.Count);
+        Assert.Equal(before.Tracks[1].Cues[0], cues[0]);
+        Assert.Equal(new CaptionCue(cues[1].Id, 4, 5, "covered"), cues[1]);
+        Assert.Equal(5, cues[2].Start);
+        Assert.Equal(11, cues[2].End);
+        Assert.Equal("one two", cues[2].Text);
+        Assert.Equal(new CaptionCue(cues[3].Id, 11, 12, "right"), cues[3]);
+        Assert.NotEqual(sourceId, cues[2].Id);
+        Assert.Equal(4, cues.Select(c => c.Id).Distinct().Count());
+        Assert.Equal(style, after.Style(1, cues[2].Id));
+        var pasted = JsonNode.Parse(after.Encode())!["tracks"]![1]!["cues"]![2]!;
+        Assert.True(JsonNode.DeepEquals(sourceCue["words"], pasted["words"]));
+        Assert.True(JsonNode.DeepEquals(sourceCue["spans"], pasted["spans"]));
+        Assert.Equal("Alice", (string?)pasted["actor"]);
+        Assert.Equal(new CaptionCue(sourceId, 10, 16, "one two"), source.Tracks[0].Cues.Single());
+        Assert.Equal(3, before.Tracks[1].Cues.Count);
+    }
+
+    [Fact]
+    public void PasteCuePreservesEffectiveInheritedStyleAcrossTracks()
+    {
+        var style = new CaptionStyle { Font = "Inter", Weight = 600 };
+        var destinationStyle = new CaptionStyle { Font = "Serif" };
+        var source = Start.Insert(0, 2, 10, "source").SetStyle(0, null, style);
+        var sourceId = source.Tracks[0].Cues.Single().Id;
+        var before = Start.Insert(1, 0, 4, "covered").SetStyle(1, null, destinationStyle);
+        var after = before.PasteCue(source, sourceId, 1, 4);
+        var pasted = after.Tracks[1].Cues[1];
+        Assert.Equal(new CaptionCue(pasted.Id, 4, 12, "source"), pasted);
+        Assert.NotEqual(sourceId, pasted.Id);
+        Assert.Equal(style, after.Style(1, pasted.Id));
+        Assert.Equal(destinationStyle, after.Style(1));
+        var raw = JsonNode.Parse(after.Encode())!["tracks"]![1]!["cues"]![1]!;
+        Assert.True(JsonNode.DeepEquals(JsonNode.Parse(source.Encode())!["tracks"]![0]!["style"], raw["style"]));
+        Assert.Null(JsonNode.Parse(source.Encode())!["tracks"]![0]!["cues"]![0]!["style"]);
+    }
+
+    [Fact]
+    public void PasteCueFromSameSnapshotKeepsRelativeWordsAndSourceUnchanged()
+    {
+        var json = JsonNode.Parse(Start.Insert(0, 3, 9, "ab cd").Encode())!;
+        var cue = json["tracks"]![0]!["cues"]![0]!;
+        cue["words"] = JsonNode.Parse("""[{"start":0,"end":3},{"start":3,"end":6}]""");
+        var before = Captions.Decode(Encoding.UTF8.GetBytes(json.ToJsonString()));
+        var id = before.Tracks[0].Cues.Single().Id;
+        var after = before.PasteCue(before, id, 1, 10);
+        var pasted = after.Tracks[1].Cues.Single();
+        Assert.Equal(new CaptionCue(pasted.Id, 10, 16, "ab cd"), pasted);
+        Assert.NotEqual(id, pasted.Id);
+        Assert.Equal(before.Tracks[0].Cues.Single(), after.Tracks[0].Cues.Single());
+        var raw = JsonNode.Parse(after.Encode())!["tracks"]![1]!["cues"]![0]!;
+        Assert.True(JsonNode.DeepEquals(cue["words"], raw["words"]));
+    }
+
+    [Fact]
+    public void PasteCueValidatesArgumentsAndKeepsSnapshotsImmutable()
+    {
+        var source = Start.Insert(0, 2, 5, "a").Configure(0, true, true, 7);
+        var id = source.Tracks[0].Cues.Single().Id;
+        var destination = Start.Insert(1, 1, 3, "b").Configure(1, true, true, 7);
+        var empty = Start;
+        Assert.Throws<ArgumentNullException>(() => destination.PasteCue(null!, id, 1, 0));
+        Assert.Throws<ArgumentException>(() => destination.PasteCue(source, Guid.Empty, 1, 0));
+        Assert.Throws<InvalidOperationException>(() => destination.PasteCue(source, id, 1, 0));
+        Assert.Throws<ArgumentOutOfRangeException>(() => empty.PasteCue(source, id, 2, 0));
+        Assert.Throws<ArgumentException>(() => empty.PasteCue(source, id, 0, -1));
+        Assert.Throws<ArgumentException>(() => empty.PasteCue(source, id, 0, int.MaxValue - 1));
+        Assert.Empty(empty.Tracks[0].Cues);
+        Assert.Equal(new CaptionCue(id, 2, 5, "a"), source.Tracks[0].Cues.Single());
+        var copied = empty.PasteCue(source, id, 0, 0);
+        Assert.Equal(new CaptionCue(copied.Tracks[0].Cues.Single().Id, 0, 3, "a"),
+            copied.Tracks[0].Cues.Single());
+        Assert.NotEqual(id, copied.Tracks[0].Cues.Single().Id);
+    }
 }

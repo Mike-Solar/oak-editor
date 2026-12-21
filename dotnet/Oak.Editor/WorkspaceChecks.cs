@@ -2114,7 +2114,7 @@ internal sealed partial class Workspace
         if (!title.Focus()) throw new Exception("Missing text focus for remapping");
         var unbound = Shortcuts.Registry.Where(entry => entry.Keys.Length == 0).ToArray();
         var missing = unbound.Where(entry => !commandItems.ContainsKey(entry.Id)).ToArray();
-        if (unbound.Length != 66 || missing.Length > 0)
+        if (unbound.Length != 65 || missing.Length > 0)
             throw new Exception("Menu commands missing: " + string.Join(",", missing.Select(a => a.Id)));
         SetShortcuts(ShortcutFile.Parse("focussourceviewer\talt-f8\nfocusprogramviewer\talt-f9\nopenlibrary\tf8"));
         if (commandItems["openlibrary"].InputGesture?.Key != Key.F8) throw new Exception("Library remap");
@@ -2800,6 +2800,7 @@ internal sealed partial class Workspace
             throw new Exception($"Caption tracks {status.Text}");
         void Insert(int index, string start, string length, string text)
         {
+            captionTrack.SelectedIndex = index;
             captionStart.Text = start;
             captionLength.Text = length;
             captionText.Text = text;
@@ -3963,12 +3964,19 @@ internal sealed partial class Workspace
             var captions = Tagged<CheckBox>(dialog, "export-captions");
             var mode = Tagged<ComboBox>(dialog, "export-quality-mode");
             var quality = Tagged<TextBox>(dialog, "export-quality-value");
-            if (format.SelectedIndex != 0 || format.ItemCount != 3 ||
+            if (format.SelectedIndex != 0 || format.ItemCount != 7 ||
                 captions.IsChecked != true || !captions.IsEnabled ||
                 mode.SelectedIndex != 0 || mode.ItemCount != 4 || quality.Text != "18" ||
                 !dialog.GetVisualDescendants().OfType<TextBlock>()
                     .Any(text => text.Text == Local("CRF（0–51）", "CRF (0–51)")))
                 throw new Exception("Sequence export H264 CRF default");
+            foreach (int choice in new[] { 3, 4, 5, 6 })
+            {
+                format.SelectedIndex = choice;
+                dialog.UpdateLayout();
+                if (captions.IsEnabled != (choice < 5) || quality.IsEffectivelyVisible != (choice < 5))
+                    throw new Exception($"Export options for format {choice}");
+            }
             format.SelectedIndex = 2;
             dialog.UpdateLayout();
             if (captions.IsEnabled || captions.IsChecked != false || quality.IsEffectivelyVisible)

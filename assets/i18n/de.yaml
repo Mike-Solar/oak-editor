@@ -1386,3 +1386,7 @@
 "avalonia.KeyInterpolation": "Interpolation"
 "avalonia.Keyframes": "Keyframes"
 "avalonia.KeyTimeHint": "Sekunden, z. B. 0.5 oder 1/2."
+"captions.previousCue": "Vorheriger Untertitel"
+"captions.nextCue": "Nächster Untertitel"
+"captions.targetTrack": "Zielspur für Untertitel"
+"captions.pasteOriginal": "Untertitel an Originalposition einfügen"

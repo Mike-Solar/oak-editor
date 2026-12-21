@@ -638,6 +638,11 @@ internal sealed partial class Workspace
         timeline.RecordAt = (track, at) => Try(() => RecordDialog(track, at));
         timeline.OpenCue += id => Try(() => OpenCaption(id));
         timeline.EditCues += EditCues;
+        timeline.CueMenu = CueMenu;
+        timeline.CaptionTarget = index =>
+        {
+            if (originalCue == null && index >= 0 && index < captionTrack.ItemCount) captionTrack.SelectedIndex = index;
+        };
         timeline.Inspect += id => Try(() => Inspect(id));
         timeline.Razor = (targets, at) => Try(() => Change(() => document.Split(ActiveSequence.Id, targets, at)));
         timeline.Transition = id => Try(() => Change(() =>

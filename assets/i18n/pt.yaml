@@ -1386,3 +1386,7 @@
 "avalonia.KeyInterpolation": "Interpolação"
 "avalonia.Keyframes": "Quadros-chave"
 "avalonia.KeyTimeHint": "Segundos, p. ex. 0.5 ou 1/2."
+"captions.previousCue": "Legenda anterior"
+"captions.nextCue": "Próxima legenda"
+"captions.targetTrack": "Faixa de legendas de destino"
+"captions.pasteOriginal": "Colar legenda na posição original"

@@ -1386,3 +1386,7 @@
 "avalonia.KeyInterpolation": "Interpolation"
 "avalonia.Keyframes": "Images clés"
 "avalonia.KeyTimeHint": "Secondes, p. ex. 0.5 ou 1/2."
+"captions.previousCue": "Sous-titre précédent"
+"captions.nextCue": "Sous-titre suivant"
+"captions.targetTrack": "Piste de sous-titres cible"
+"captions.pasteOriginal": "Coller le sous-titre à sa position initiale"

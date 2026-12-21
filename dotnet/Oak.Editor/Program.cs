@@ -591,6 +591,7 @@ internal sealed partial class Workspace : Window
 
     private void Begin(EditorSession session, string? libraryName = null)
     {
+        captionClipboard = null;
         document = new(session, recovery, libraryName);
         ReleaseLibrary();
         BuildLayout();
@@ -1159,6 +1160,7 @@ internal sealed partial class Workspace : Window
             e.Handled = true;
             return;
         }
+        if (CaptionKey(e)) { e.Handled = true; return; }
         if (e.Key == Key.Escape && CancelGraphGesture()) { e.Handled = true; return; }
         if (e.Key == Key.Escape && timeline.CancelDrag()) { e.Handled = true; return; }
         // An empty text undo stack must never fall through to project history.

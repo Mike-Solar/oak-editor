@@ -35,6 +35,23 @@ if sys.argv[2:] == ["--exchange"]:
     sys.exit(0)
 
 
+for suffix, video_codec, audio_codec in [
+    ("-Hevc.mp4", "hevc", "aac"), ("-H264Mkv.mkv", "h264", "aac"),
+    ("-M4a.m4a", None, "aac"), ("-Flac.flac", None, "flac"),
+]:
+    file = str(base) + suffix
+    streams = probe(file)
+    assert streams["audio"]["codec_name"] == audio_codec, streams
+    samples = decode(file, "-vn", "-ac", "1", "-ar", "48000", "-f", "s16le")
+    assert 47000 <= len(samples) // 2 <= 50000 and any(samples), suffix
+    if video_codec:
+        assert streams["video"]["codec_name"] == video_codec
+        assert len(decode(file, "-an", "-pix_fmt", "rgb24", "-f", "rawvideo")) == 640 * 360 * 3 * 30
+    else:
+        assert "video" not in streams
+print("EXPORT_FORMATS_OK")
+
+
 # Source frames 6..17. Both streams start at zero in the delivered file.
 for suffix, expected in [("-cut.mp4", {"video", "audio"}), ("-mute.mp4", {"video"})]:
     streams = probe(str(base) + suffix)

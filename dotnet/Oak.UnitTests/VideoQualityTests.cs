@@ -16,19 +16,33 @@ public sealed class VideoQualityTests
         Assert.Equal((1, 18, 0L), result);
     }
 
-    [Fact]
-    public void NonH264DefaultsKeepExistingRateControl()
+    [Theory]
+    [InlineData(ExportPreset.H264Mkv)]
+    [InlineData(ExportPreset.Hevc)]
+    public void AdditionalVideoPresetsReuseVideoQuality(ExportPreset preset)
     {
-        Assert.Equal((0, 0, 0L), Resolve(ExportPreset.ProRes, null));
-        Assert.Equal((1, 18, 0L), Resolve(ExportPreset.Wave, null));
+        Assert.Equal((1, 18, 0L), Resolve(preset, null));
+        Assert.Equal((2, 23, 0L), Resolve(preset, new VideoQuality(VideoQualityMode.Cqp, 23)));
+        Assert.Equal((0, 0, 2_500_000L), Resolve(preset, new VideoQuality(VideoQualityMode.Megabits, 2.5)));
     }
 
     [Fact]
-    public void NonH264RejectsExplicitQuality()
+    public void DefaultsWithoutQualityControlsKeepExistingRateControl()
+    {
+        Assert.Equal((0, 0, 0L), Resolve(ExportPreset.ProRes, null));
+        Assert.Equal((1, 18, 0L), Resolve(ExportPreset.Wave, null));
+        Assert.Equal((1, 18, 0L), Resolve(ExportPreset.Flac, null));
+        Assert.Equal((1, 18, 0L), Resolve(ExportPreset.M4a, null));
+    }
+
+    [Fact]
+    public void UnsupportedPresetsRejectExplicitQuality()
     {
         var quality = new VideoQuality(VideoQualityMode.Crf, 18);
         Assert.Throws<ArgumentException>(() => Resolve(ExportPreset.Wave, quality));
         Assert.Throws<ArgumentException>(() => Resolve(ExportPreset.ProRes, quality));
+        Assert.Throws<ArgumentException>(() => Resolve(ExportPreset.Flac, quality));
+        Assert.Throws<ArgumentException>(() => Resolve(ExportPreset.M4a, quality));
         Assert.Throws<ArgumentException>(() =>
             Resolve(ExportPreset.ProRes, new VideoQuality(VideoQualityMode.Megabits, 10)));
     }

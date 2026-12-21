@@ -1386,3 +1386,7 @@
 "avalonia.KeyInterpolation": "補間方式"
 "avalonia.Keyframes": "キーフレーム"
 "avalonia.KeyTimeHint": "秒（例：0.5 または 1/2）"
+"captions.previousCue": "前の字幕"
+"captions.nextCue": "次の字幕"
+"captions.targetTrack": "対象の字幕トラック"
+"captions.pasteOriginal": "字幕を元の位置に貼り付け"
