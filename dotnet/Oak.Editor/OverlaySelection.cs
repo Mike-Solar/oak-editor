@@ -60,7 +60,8 @@ internal sealed partial class Workspace
         effectOverlaySuppressed = true;
         effectOverlayAttempt = null;
         sequenceViewer.EndOverlay();
-        if (refresh) Refresh();
+        // Closing viewer controls must leave unapplied caption drafts intact.
+        if (refresh) RefreshInspectorEdit(RefreshScope.VideoEffect);
     }
 
     private void ToggleEffectOverlay(EffectGraph view, GraphNode node)

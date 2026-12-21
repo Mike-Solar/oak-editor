@@ -3014,6 +3014,9 @@ internal sealed partial class Workspace
         OpenCaption(original.Id);
         if (cueText.Text != original.Text || cueStart.Text != "5") throw new Exception("Caption editor");
         cueText.Text = "草稿";
+        SuppressEffectOverlay(refresh: true);
+        if (originalCue?.Id != original.Id || cueText.Text != "草稿" || !cueEditor.Children.Any())
+            throw new Exception("Overlay dismissal discarded the active caption draft");
         Click(undo);
         if (status.Text != Labels.PendingCue || cueText.Text != "草稿") throw new Exception("Lost cue draft");
         try { OpenCaption(original.Id); throw new Exception("Overwrote draft"); }
@@ -3472,7 +3475,15 @@ internal sealed partial class Workspace
             // The closed test fixture can still have committed pages in its WAL.
             if (File.Exists(path + "-wal")) File.Copy(path + "-wal", Path.Combine(config, "library.db-wal"));
             var testPaths = OakPaths.Unix(config, _ => null) with { Config = config };
+            Directory.CreateDirectory(testPaths.State);
+            File.WriteAllText(Path.Combine(testPaths.State, "last-library"), Path.Combine(config, "library.db"));
             if (testPaths.Migrate(new(0, 6)).Count > 0) throw new Exception("Library migration failed");
+            if (File.ReadAllText(Path.Combine(testPaths.State, "last-library")) != testPaths.Library)
+                throw new Exception("Fresh migration did not redirect the source");
+            await RestoreLibrary(explicitPath: Path.Combine(config, "library.db"));
+            if (targetLibrary?.Path != Path.Combine(config, "library.db") || picking || !shellBody.IsEnabled)
+                throw new Exception("Could not reopen legacy database " + status.Text);
+            ReleaseLibrary();
             using (var migrated = await LibrarySnapshot.CreateAsync(testPaths.Library))
                 if (expectedProjects.Length == 0 || !expectedProjects.SequenceEqual(migrated.Projects)) throw new Exception("Missing migrated WAL rows");
             Environment.SetEnvironmentVariable("QUERCUS_CONFIG_DIR", config);
@@ -4643,6 +4654,25 @@ internal sealed partial class Workspace
                 await opening!;
                 if (document.Sequences.Count != count || document.Dirty)
                     throw new Exception($"Replay boundary {key} expected={count} got={document.Sequences.Count} {status.Text}");
+            }
+            var host = document.Sequences.Single().Id;
+            var originalCaptions = document.ReadCaptions(host);
+            var editedCaptions = originalCaptions.AddTrack("S1").Insert(0, 0, 10, "Persist");
+            Change(() => document.ReplaceCaptions(host, originalCaptions, editedCaptions));
+            if (!await SaveLive() || !CanUndo) throw new Exception("Caption autosave failed " + status.Text);
+            using (var check = await LibrarySnapshot.CreateAsync(path))
+            {
+                int i = check.Projects.ToList().FindIndex(p => p.Uuid == liveRevision.Uuid);
+                using var restored = EditorSession.RestoreOve(check.ReadProject(i));
+                if (restored.ReadCaptions(restored.VideoSequences().Single().Id).Tracks.Single().Cues.Single().Text != "Persist")
+                    throw new Exception("Missing saved caption");
+            }
+            foreach (var key in new[] { Key.Z, Key.Y, Key.Z })
+            {
+                SendKey(this, key);
+                await opening!;
+                if (!await SaveLive() || document.ReadCaptions(document.Sequences.Single().Id).Tracks.Count != (key == Key.Y ? 1 : 0))
+                    throw new Exception("Caption journal boundary " + status.Text);
             }
             Console.WriteLine("JOURNAL_UNDO_OK");
         }

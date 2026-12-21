@@ -55,11 +55,17 @@ public sealed record OakPaths(string Home, string Config, string Data, string St
     private static Version Release => typeof(OakPaths).Assembly.GetName().Version!;
     private static bool Transition(Version version) => version.Major == 0 && version.Minor is 6 or 7;
 
+    public string? PriorLibrary => Transition(Release) &&
+        File.Exists(Path.Combine(Config, "library.db")) && Config != Data
+        ? Path.Combine(Config, "library.db") : null;
+
     // Resolve only known former defaults. A user-selected database with the
     // same basename elsewhere must remain independent of the migrated copy.
     public string ResolveRemembered(string path, Version? version = null)
     {
-        if (!Transition(version ?? Release) || path.Contains('\0') || !Path.IsPathFullyQualified(path) || !File.Exists(Library))
+        // Both libraries may have been edited independently since migration.
+        // A picker selection of an existing database always wins on restart.
+        if (File.Exists(path) || !Transition(version ?? Release) || path.Contains('\0') || !Path.IsPathFullyQualified(path) || !File.Exists(Library))
             return path;
         var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
         foreach (var root in new[] { Config, Preview, Path.Combine(Home, ".oak"), Path.Combine(Home, ".config", "oak") })
@@ -98,6 +104,7 @@ public sealed record OakPaths(string Home, string Config, string Data, string St
                 if (Linked(root)) throw new IOException($"Linked migration directory {root}");
         });
         if (complete || errors.Count != 0) return errors;
+        string? copiedLibrary = null;
         void Import(string source, string target)
         {
             Attempt(source, () =>
@@ -129,6 +136,7 @@ public sealed record OakPaths(string Home, string Config, string Data, string St
                         LibrarySnapshot.Backup(source, temp, default, null);
                     else File.Copy(source, temp, false);
                     File.Move(temp, target, false);
+                    if (target == Library) copiedLibrary = Path.GetFullPath(source);
                 }
                 finally { File.Delete(temp); }
             });
@@ -172,7 +180,11 @@ public sealed record OakPaths(string Home, string Config, string Data, string St
         {
             if (Attributes(remembered) == null || Linked(remembered) || Linked(Library)) return;
             string old = File.ReadAllText(remembered);
-            string updated = ResolveRemembered(old, version);
+            // Redirect an existing source only when this migration copied
+            // that exact library into a previously vacant destination.
+            string updated = copiedLibrary != null && Path.IsPathFullyQualified(old) &&
+                !old.Contains('\0') && Path.GetFullPath(old) == copiedLibrary
+                ? Library : ResolveRemembered(old, version);
             if (old == updated) return;
             string temp = remembered + "." + Guid.NewGuid().ToString("N");
             try

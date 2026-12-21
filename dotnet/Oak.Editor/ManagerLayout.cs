@@ -76,6 +76,12 @@ internal sealed partial class Workspace
             ToolTip.SetTip(button, tip ?? text);
             return button;
         }
+        Control PriorLibraryLink()
+        {
+            if (Oak.Application.OakPaths.Current.PriorLibrary is not { } path) return new Border { IsVisible = false };
+            return Link(Local("打开旧版项目库", "Open legacy library"), FolderIcon,
+                () => opening = RestoreLibrary(explicitPath: path), path);
+        }
         var rail = new StackPanel { Spacing = 5, Children =
         {
             identity, Section(Local("项目库", "Project libraries")),
@@ -83,6 +89,7 @@ internal sealed partial class Workspace
                 Background = HubInk("#233954", "#DBEBFE"), Child = activeLibrary },
             Link(Local("打开项目库…", "Open library…"), FolderIcon, () => Pick(Operation.Library), "Ctrl+L"),
             Link(Local("使用默认库", "Use default library"), "M1,10 L10,1 19,10 V19 H12 V12 H8 V19 H1 Z", () => opening = RestoreLibrary(true)),
+            PriorLibraryLink(),
             Link(Local("连接 PostgreSQL…", "Connect PostgreSQL…"), "M0,1 H20 V9 H0 Z M3,4 V6 H6 V4 Z M0,11 H20 V19 H0 Z M3,14 V16 H6 V14 Z", ConnectPostgres),
             managerAccessories,
             Section(Local("文件", "Files")),

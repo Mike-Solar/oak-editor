@@ -78,6 +78,7 @@ public enum EditOperation : uint
     PlaceNestedSequenceClip = 15,
     SetMulticamEnabled = 71,
     SetAudioRouting = 80,
+    AlignMulticamAudio = 81,
 }
 
 [StructLayout(LayoutKind.Sequential)]

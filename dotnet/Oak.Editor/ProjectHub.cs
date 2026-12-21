@@ -116,7 +116,9 @@ internal sealed partial class Workspace
         projectHeader = header;
         string label = Local("当前项目库", "Active library");
         string display = SafeLibraryDisplay(path);
-        activeLibrary.Text = display.Length == 0 ? label : targetLibrary?.Remote == true ? Local("远程项目库", "Remote library") : Path.GetFileName(display);
+        activeLibrary.Text = display.Length == 0 ? label : targetLibrary?.Remote == true ? Local("远程项目库", "Remote library") :
+            path == Oak.Application.OakPaths.Current.PriorLibrary ? Local("旧版项目库", "Legacy library") :
+            path == Oak.Application.OakPaths.Current.Library ? Local("默认项目库", "Default library") : Path.GetFileName(display);
         ToolTip.SetTip(activeLibrary, display);
         activeLibrary.Foreground = HubBlue;
         managerImport.IsEnabled = true;

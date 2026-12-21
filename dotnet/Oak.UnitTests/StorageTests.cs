@@ -71,6 +71,26 @@ public sealed class StorageTests : IDisposable
     }
 
     [Fact]
+    public void IndependentlyEditedLibrariesKeepTheExplicitSelection()
+    {
+        var paths = OakPaths.Unix(root.FullName, _ => null);
+        foreach (var dir in new[] { paths.Config, paths.Data, paths.State }) Directory.CreateDirectory(dir);
+        string old = Path.Combine(paths.Config, "library.db");
+        string last = Path.Combine(paths.State, "last-library");
+        File.WriteAllText(old, "newer subtitles");
+        File.WriteAllText(paths.Library, "different cameras");
+        File.WriteAllText(last, old);
+        foreach (int minor in new[] { 6, 7 })
+        {
+            Assert.Empty(paths.Migrate(new(0, minor)));
+            Assert.Equal(old, paths.ResolveRemembered(File.ReadAllText(last), new(0, minor)));
+            Assert.Equal(paths.Library, paths.ResolveRemembered(paths.Library, new(0, minor)));
+            Assert.Equal("different cameras", File.ReadAllText(paths.Library));
+            Assert.Equal("newer subtitles", File.ReadAllText(old));
+        }
+    }
+
+    [Fact]
     public void PreviewCacheAndRememberedLibrarySurviveTheEndOfMigration()
     {
         var paths = OakPaths.Unix(root.FullName, _ => null);

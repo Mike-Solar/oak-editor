@@ -137,8 +137,14 @@ public sealed partial class ProjectDocument : IDisposable
     public void ConvertTitles(ulong sequence, ulong[] clips, Guid? track, string language) =>
         Change(session.PrepareTitleConversion(sequence, clips, track, language));
 
-    public void ReplaceCaptions(ulong sequence, Captions before, Captions after) =>
-        Change(() => session.ReplaceCaptions(sequence, before, after));
+    public void ReplaceCaptions(ulong sequence, Captions before, Captions after)
+    {
+        // The native compare-and-swap validates even an unchanged proposal.
+        // Stale or identical snapshots must not publish a new undo branch.
+        EnsureChangeAllowed();
+        session.ReplaceCaptions(sequence, before, after);
+        if (!before.ContentEquals(after)) RecordChange();
+    }
 
     public Multicam? CameraAt(ulong sequence, Rational time) => session.CameraAt(sequence, time);
 
@@ -167,6 +173,9 @@ public sealed partial class ProjectDocument : IDisposable
     public IReadOnlyList<ulong> LinkedBlocks(ulong clip) => session.LinkedBlocks(clip);
     public ClipLinkSelection ResolveClipLinks(ulong sequence, IEnumerable<ulong> clips) =>
         session.ResolveClipLinks(sequence, clips);
+
+    public bool CanRestoreCameraAudio(ulong host, ulong[] clips) => session.CanRestoreCameraAudio(host, clips);
+    public void RestoreCameraAudio(ulong host, ulong[] clips) => Change(() => session.RestoreCameraAudio(host, clips));
 
     public void EditClips(ulong sequence, ulong[] clips, ClipAction action) =>
         Change(() => session.EditClips(sequence, clips, action));
@@ -207,12 +216,13 @@ public sealed partial class ProjectDocument : IDisposable
 
     public void SwitchAngle(ulong sequence, Rational time, int index, bool cut)
     {
-        if (CameraAt(sequence, time) is { } camera)
-        {
-            var linked = session.LinkedBlocks(camera.Clip);
-            if (Tracks(sequence).Any(t => t.Locked && t.Blocks.Any(b => b.Id == camera.Clip || linked.Contains(b.Id))))
-                throw new InvalidOperationException("Camera track locked");
-        }
+        EnsureChangeAllowed();
+        var camera = CameraAt(sequence, time) ?? throw new InvalidOperationException("Missing camera clip");
+        if ((uint)index >= camera.Angles.Count) throw new ArgumentOutOfRangeException(nameof(index));
+        if (camera.Current == index) return;
+        var linked = session.LinkedBlocks(camera.Clip);
+        if (Tracks(sequence).Any(t => t.Locked && t.Blocks.Any(b => b.Id == camera.Clip || linked.Contains(b.Id))))
+            throw new InvalidOperationException("Camera track locked");
         Change(() => session.SwitchAngle(sequence, time, index, cut));
     }
 
@@ -246,10 +256,15 @@ public sealed partial class ProjectDocument : IDisposable
         Edited?.Invoke();
     }
 
-    private void BeginChange()
+    private void EnsureChangeAllowed()
     {
         ObjectDisposedException.ThrowIf(disposed, this);
         if (extensionGroup) throw new InvalidOperationException("Extension transaction in progress");
+    }
+
+    private void BeginChange()
+    {
+        EnsureChangeAllowed();
         // A native command can fail after committing. Never retry implicitly.
         Revision++;
         dirty = true;

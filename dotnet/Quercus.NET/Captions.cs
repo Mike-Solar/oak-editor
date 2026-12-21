@@ -22,6 +22,7 @@ public sealed partial class Captions
 {
     private readonly JsonNode root;
     public IReadOnlyList<CaptionTrack> Tracks { get; }
+    public bool ContentEquals(Captions other) => JsonNode.DeepEquals(root, other.root);
     internal byte[] Encode() => System.Text.Encoding.UTF8.GetBytes(root.ToJsonString());
     internal byte[] EncodeWithoutTracks()
     {

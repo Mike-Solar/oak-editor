@@ -53,6 +53,48 @@ internal static partial class CameraChecks
         // A title forces graph rendering instead of the simple montage path.
         session.PlaceTitle(seq, null, 0, 120, ".");
         Check(0, 0, 1); Check(1, 1, 3); Check(2, 0, 3);
+        var source = session.CameraAt(seq, new(1, 1))!.SourceSequence;
+        var host = session.CreateSequence("Drop", 96, 64, new(30, 1));
+        var lane = session.Tracks(host).First(t => t.Media == TrackMedia.Video);
+        var empty = session.ReadCaptions(host);
+        var captions = empty.AddTrack("Captions").Insert(0, 0, 10, "Before camera");
+        session.ReplaceCaptions(host, empty, captions);
+        var history = EditHistory.Position;
+        session.PlaceSequence(host, source, lane.Id, 30, 210);
+        var video = session.CameraAt(host, new(1, 1))!;
+        var sound = session.LinkedBlocks(video.Clip).Single();
+        if (video.Current != 1 || EditHistory.Position != history + 1)
+            throw new Exception("Drop did not use first available camera in one command");
+        EditHistory.Undo();
+        if (session.Tracks(host).SelectMany(t => t.Blocks).Any(b => b.IsClip)
+            || session.ReadCaptions(host).Tracks.Count != 1) throw new Exception("Camera undo crossed captions");
+        EditHistory.Undo();
+        if (session.ReadCaptions(host).Tracks.Count != 0) throw new Exception("Caption undo");
+        EditHistory.Redo(); EditHistory.Redo();
+        session.EditClips(host, [video.Clip, sound], ClipAction.ToggleLinks);
+        session.DeleteClips(host, [sound]);
+        session.RestoreCameraAudio(host, [video.Clip]);
+        EditHistory.Undo();
+        if (!session.CanRestoreCameraAudio(host, [video.Clip])) throw new Exception("Restore undo");
+        EditHistory.Redo();
+        if (session.CanRestoreCameraAudio(host, [video.Clip])) throw new Exception("Duplicate camera sound");
+        float Sample() => session.RenderAsync(host, new(9, 4), 96, 64).GetAwaiter().GetResult().Pixels.Span[501];
+        var baseline = Sample();
+        var grade = session.InsertEffect(session.Graph(host, video.Clip), "org.olivevideoeditor.Olive.ociogradingtransformlinear");
+        if (!(baseline > .001 && Math.Abs(Sample() - baseline) < .002))
+            throw new Exception($"Camera black under grade {baseline} -> {Sample()}");
+        session.SetParameter(session.Graph(host, video.Clip), grade, "ocio_grading_primary_exposure", -1, "1 0 0 0");
+        if (!(Sample() > baseline + .001)) throw new Exception("Camera grade bypassed");
+        session.SwitchAngle(host, new(2, 1), 0, false);
+        if (!session.Tracks(host).SelectMany(t => t.Blocks).Any(b => b.Audio != null && b.FootageId == sources[0]))
+            throw new Exception("Camera sound did not follow through effect");
+        using (var snapshot = EditorSession.RestoreOve(session.CaptureOve()))
+        {
+            var id = snapshot.VideoSequences().Single(s => s.Name == "Drop").Id;
+            if (snapshot.ReadCaptions(id).Tracks.Single().Cues.Single().Text != "Before camera"
+                || snapshot.CameraAt(id, new(2, 1))?.Current != 0)
+                throw new Exception("Lost camera or caption in snapshot");
+        }
         EditHistory.Clear();
         using var restored = EditorSession.RestoreOve(bytes);
         var saved = restored.VideoSequences().Single(s => s.Name == "Cameras").Id;

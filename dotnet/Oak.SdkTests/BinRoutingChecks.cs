@@ -152,6 +152,22 @@ internal static class BinRoutingChecks
             throw new Exception("Missing camera offset");
         doc.SwitchAngle(host, new(1,1), 1, true);
         if (doc.Tracks(host).SelectMany(t => t.Blocks).Count(b => b.IsClip) != 4) throw new Exception("Missing audio cut");
+        long revision = doc.Revision;
+        int edits = 0;
+        doc.Edited += () => edits++;
+        doc.SwitchAngle(host, new(1, 1), 1, true);
+        var beforeCaption = doc.ReadCaptions(host);
+        doc.ReplaceCaptions(host, beforeCaption, doc.ReadCaptions(host));
+        if (doc.Revision != revision || edits != 0) throw new Exception("No-op created an undo branch");
+        var withCaption = beforeCaption.AddTrack("Captions");
+        doc.ReplaceCaptions(host, beforeCaption, withCaption);
+        try { doc.ReplaceCaptions(host, beforeCaption, withCaption); throw new Exception("Stale captions accepted"); }
+        catch (InvalidOperationException) { }
+        if (doc.Revision != revision + 1 || edits != 1) throw new Exception("Stale edit dirtied history");
+        doc.Undo();
+        doc.Undo();
+        if (doc.CameraAt(host, new(1, 1))?.Current != 0 || doc.ReadCaptions(host).Tracks.Count != 0)
+            throw new Exception("Caption/camera undo after rejected change");
         Console.WriteLine("CAMERA_SYNC_OK");
         Console.WriteLine("BIN_ROUTING_OK");
     }

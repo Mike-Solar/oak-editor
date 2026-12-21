@@ -147,12 +147,12 @@ internal sealed partial class Workspace
         return start;
     }
 
-    internal async Task RestoreLibrary(bool useDefault = false)
+    internal async Task RestoreLibrary(bool useDefault = false, string? explicitPath = null)
     {
         if (picking || document != null) return;
         // The explicit default command must always reach the local SQLite
         // database, even when a remote server is unavailable.
-        if (!useDefault && preferences.StartWithPostgres)
+        if (explicitPath == null && !useDefault && preferences.StartWithPostgres)
         {
             ConnectPostgres();
             return;
@@ -161,6 +161,11 @@ internal sealed partial class Workspace
         menu.IsEnabled = shellBody.IsEnabled = false;
         try
         {
+            if (explicitPath != null)
+            {
+                await LoadLibrary(explicitPath);
+                return;
+            }
             if (useDefault)
             {
                 // An explicit reset ignores both the last picker choice and

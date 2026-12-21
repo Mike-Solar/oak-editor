@@ -48,8 +48,9 @@ public sealed unsafe partial class EditorSession
         try
         {
             ClearOverwrites(host, [(target, start, end)]);
-            RunEdit(EditOperation.PlaceNestedSequenceClip, new()
+            var placed = RunEdit(EditOperation.PlaceNestedSequenceClip, new()
                 { a = source, track_index = (nuint)track.Index, in_ts = start, out_ts = end }, "");
+            AttachCameraAudio(host, placed.primary, true);
         }
         catch { FinishEditGroup(false); throw; }
         FinishEditGroup(true);
