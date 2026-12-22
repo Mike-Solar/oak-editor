@@ -23,6 +23,8 @@ internal sealed partial class Workspace
         var scanned = new ComboBox { Tag = "ai-models", ItemsSource = new[] { initial.EffectiveModel },
             SelectedItem = initial.EffectiveModel, MinWidth = 220 };
         var scan = new Button { Tag = "ai-scan-models", Content = T("preferences.ai.scan", "扫描模型", "Scan models") };
+        var generation = new Button { Content = Local("图片和视频生成设置", "Image and video generation") };
+        generation.Click += (_, _) => ShowGenerationPreferences(TopLevel.GetTopLevel(generation) as Window);
         var note = new TextBlock { TextWrapping = Avalonia.Media.TextWrapping.Wrap };
         var explanation = new TextBlock
         {
@@ -43,7 +45,7 @@ internal sealed partial class Workspace
                     Field(T("preferences.ai.api_key", "API 密钥", "API key"), apiKey),
                     Field(T("preferences.ai.manual_model", "手动输入模型", "Manual model"), model),
                     Field(T("preferences.ai.scanned_models", "扫描到的模型", "Scanned models"), scanned),
-                    Row(scan), note, explanation
+                    Row(scan, generation), note, explanation
                 }
             }
         };

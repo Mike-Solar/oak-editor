@@ -8,7 +8,9 @@ internal sealed class SpeechChecks : SynchronizationContext
 {
     private readonly BlockingCollection<Action> queue = new();
     public override void Post(SendOrPostCallback d, object? state) => queue.Add(() => d(state));
-    public static void Run(string model, string recording)
+    public static void Run(string model, string recording) => RunOnEditorThread(root => Check(model, recording, root));
+
+    internal static void RunOnEditorThread(Func<string, Task> check)
     {
         var old = Current;
         var pump = new SpeechChecks();
@@ -16,7 +18,7 @@ internal sealed class SpeechChecks : SynchronizationContext
         try
         {
             SetSynchronizationContext(pump);
-            var task = Check(model, recording, root.FullName);
+            var task = check(root.FullName);
             while (!task.IsCompleted)
                 if (pump.queue.TryTake(out var action, 100)) action();
             task.GetAwaiter().GetResult();

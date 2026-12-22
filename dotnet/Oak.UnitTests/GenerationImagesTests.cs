@@ -1,0 +1,270 @@
+using System.Net;
+using System.Text;
+using System.Text.Json.Nodes;
+using Oak.Application;
+using Xunit;
+
+public sealed class GenerationImagesTests
+{
+    private sealed record Captured(HttpMethod Method, string Url, string? Authorization, string? ContentType,
+        byte[]? Body)
+    {
+        public string Text => Body == null ? "" : Encoding.UTF8.GetString(Body);
+    }
+
+    private sealed class FakeHandler(Func<Captured, HttpResponseMessage> respond) : HttpMessageHandler
+    {
+        public List<Captured> Requests { get; } = [];
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,
+            CancellationToken cancellationToken)
+        {
+            byte[]? body = request.Content == null
+                ? null
+                : await request.Content.ReadAsByteArrayAsync(cancellationToken);
+            string? auth = request.Headers.Authorization?.ToString();
+            if (auth == null && request.Headers.TryGetValues("Authorization", out var values))
+                auth = string.Join(",", values);
+            var captured = new Captured(request.Method, request.RequestUri!.AbsoluteUri, auth,
+                request.Content?.Headers.ContentType?.MediaType, body);
+            lock (Requests) Requests.Add(captured);
+            return respond(captured);
+        }
+    }
+
+    private static HttpResponseMessage JsonResponse(string json) => new(HttpStatusCode.OK)
+    {
+        Content = new StringContent(json, Encoding.UTF8, "application/json")
+    };
+
+    private static HttpResponseMessage BytesResponse(byte[] bytes) => new(HttpStatusCode.OK)
+    {
+        Content = new ByteArrayContent(bytes)
+    };
+
+    private static byte[] PngReference() =>
+        [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x11, 0x22, 0x33, 0x44];
+
+    private static string DataUrl(byte[] bytes, string mime = "image/png") =>
+        $"data:{mime};base64,{Convert.ToBase64String(bytes)}";
+
+    [Fact]
+    public async Task OpenAiGenerationPostsJsonAndDecodesBase64()
+    {
+        byte[] expected = [1, 2, 3, 4];
+        var handler = new FakeHandler(_ => JsonResponse(
+            $$"""{"data":[{"b64_json":"{{Convert.ToBase64String(expected)}}"}]}"""));
+        using var http = new HttpClient(handler);
+        var profile = new GenerationProfile("openai", "https://api.openai.com/v1", "gpt-image-1", "fixture-secret");
+        var request = new GenerationRequest(false, "draw a cat", 1024, 768, 0, null);
+
+        byte[] result = await new GenerationClient(http).GenerateAsync(profile, request, default);
+
+        Assert.Equal(expected, result);
+        var call = Assert.Single(handler.Requests);
+        Assert.Equal(HttpMethod.Post, call.Method);
+        Assert.Equal("https://api.openai.com/v1/images/generations", call.Url);
+        Assert.Equal("Bearer fixture-secret", call.Authorization);
+        Assert.StartsWith("application/json", call.ContentType);
+        var body = JsonNode.Parse(call.Text)!.AsObject();
+        Assert.Equal("gpt-image-1", body["model"]!.GetValue<string>());
+        Assert.Equal("draw a cat", body["prompt"]!.GetValue<string>());
+        Assert.Equal("1024x768", body["size"]!.GetValue<string>());
+        Assert.Equal(1, body["n"]!.GetValue<int>());
+    }
+
+    [Fact]
+    public async Task OpenAiUsesMultipartEditsForReference()
+    {
+        byte[] reference = PngReference();
+        byte[] expected = [9, 8, 7];
+        var handler = new FakeHandler(_ => JsonResponse(
+            $$"""{"data":[{"b64_json":"{{Convert.ToBase64String(expected)}}"}]}"""));
+        using var http = new HttpClient(handler);
+        var profile = new GenerationProfile("openai", "https://api.openai.com/v1", "gpt-image-1", "fixture-secret");
+        var request = new GenerationRequest(false, "edit this image", 512, 512, 0, reference);
+
+        byte[] result = await new GenerationClient(http).GenerateAsync(profile, request, default);
+
+        Assert.Equal(expected, result);
+        var call = Assert.Single(handler.Requests);
+        Assert.Equal(HttpMethod.Post, call.Method);
+        Assert.Equal("https://api.openai.com/v1/images/edits", call.Url);
+        Assert.Equal("Bearer fixture-secret", call.Authorization);
+        Assert.StartsWith("multipart/form-data", call.ContentType);
+        string raw = Encoding.Latin1.GetString(call.Body!);
+        Assert.Contains("edit this image", raw);
+        Assert.Contains("gpt-image-1", raw);
+        Assert.Contains("512x512", raw);
+        Assert.Contains("reference.png", raw);
+        Assert.Contains("image/png", raw);
+        Assert.Contains(Encoding.Latin1.GetString(reference), raw);
+        Assert.True(raw.Contains("name=model") || raw.Contains("name=\"model\""));
+        Assert.True(raw.Contains("name=image") || raw.Contains("name=\"image\""));
+    }
+
+    [Fact]
+    public async Task OpenAiDownloadsReturnedUrlWithoutCredentials()
+    {
+        byte[] expected = [5, 6, 7, 8];
+        var handler = new FakeHandler(call => call.Url == "https://cdn.example/result.png"
+            ? BytesResponse(expected)
+            : JsonResponse("""{"data":[{"url":"https://cdn.example/result.png"}]}"""));
+        using var http = new HttpClient(handler);
+        var profile = new GenerationProfile("openai", "https://api.openai.com/v1", "gpt-image-1", "fixture-secret");
+        var request = new GenerationRequest(false, "draw a cat", 1024, 1024, 0, null);
+
+        byte[] result = await new GenerationClient(http).GenerateAsync(profile, request, default);
+
+        Assert.Equal(expected, result);
+        Assert.Equal(2, handler.Requests.Count);
+        Assert.Equal("Bearer fixture-secret", handler.Requests[0].Authorization);
+        var download = handler.Requests[1];
+        Assert.Equal(HttpMethod.Get, download.Method);
+        Assert.Equal("https://cdn.example/result.png", download.Url);
+        Assert.Null(download.Authorization);
+    }
+
+    [Fact]
+    public async Task AliyunSendsReferenceDataUrlOnGenerations()
+    {
+        byte[] reference = PngReference();
+        byte[] expected = [10, 11, 12];
+        var handler = new FakeHandler(_ => JsonResponse(
+            $$"""{"data":[{"b64_json":"{{Convert.ToBase64String(expected)}}"}]}"""));
+        using var http = new HttpClient(handler);
+        var profile = new GenerationProfile("aliyun", "https://dashscope.example/v1", "qwen-image-edit", "ali-key");
+        var request = new GenerationRequest(false, "change the background", 768, 1024, 0, reference);
+
+        byte[] result = await new GenerationClient(http).GenerateAsync(profile, request, default);
+
+        Assert.Equal(expected, result);
+        var call = Assert.Single(handler.Requests);
+        Assert.Equal(HttpMethod.Post, call.Method);
+        Assert.Equal("https://dashscope.example/v1/images/generations", call.Url);
+        Assert.Equal("Bearer ali-key", call.Authorization);
+        var body = JsonNode.Parse(call.Text)!.AsObject();
+        Assert.Equal("qwen-image-edit", body["model"]!.GetValue<string>());
+        Assert.Equal("change the background", body["prompt"]!.GetValue<string>());
+        Assert.Equal(DataUrl(reference), body["image"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task SiliconFlowSendsImagesArrayAndDownloadsImagesResult()
+    {
+        byte[] reference = PngReference();
+        byte[] expected = [13, 14, 15];
+        var handler = new FakeHandler(call => call.Url == "https://images.example/out.png"
+            ? BytesResponse(expected)
+            : JsonResponse("""{"images":[{"url":"https://images.example/out.png"}]}"""));
+        using var http = new HttpClient(handler);
+        var profile = new GenerationProfile("siliconflow", "https://api.siliconflow.cn/v1",
+            "Qwen/Qwen-Image-Edit", "sf-key");
+        var request = new GenerationRequest(false, "make it blue", 768, 512, 0, reference);
+
+        byte[] result = await new GenerationClient(http).GenerateAsync(profile, request, default);
+
+        Assert.Equal(expected, result);
+        Assert.Equal(2, handler.Requests.Count);
+        var call = handler.Requests[0];
+        Assert.Equal(HttpMethod.Post, call.Method);
+        Assert.Equal("https://api.siliconflow.cn/v1/images/generations", call.Url);
+        Assert.Equal("Bearer sf-key", call.Authorization);
+        var body = JsonNode.Parse(call.Text)!.AsObject();
+        Assert.Equal("Qwen/Qwen-Image-Edit", body["model"]!.GetValue<string>());
+        Assert.Equal("make it blue", body["prompt"]!.GetValue<string>());
+        Assert.Equal("768x512", body["image_size"]!.GetValue<string>());
+        var images = body["images"]!.AsArray();
+        Assert.Single(images);
+        Assert.Equal(DataUrl(reference), images[0]!["url"]!.GetValue<string>());
+        var download = handler.Requests[1];
+        Assert.Equal(HttpMethod.Get, download.Method);
+        Assert.Equal("https://images.example/out.png", download.Url);
+        Assert.Null(download.Authorization);
+    }
+
+    [Fact]
+    public async Task GeminiWithoutReferenceUsesOpenAiCompatibleGenerations()
+    {
+        byte[] expected = [16, 17, 18];
+        var handler = new FakeHandler(_ => JsonResponse(
+            $$"""{"data":[{"b64_json":"{{Convert.ToBase64String(expected)}}"}]}"""));
+        using var http = new HttpClient(handler);
+        var profile = new GenerationProfile("gemini", "https://generativelanguage.googleapis.com/v1beta/openai",
+            "gemini-2.5-flash-image", "gem-key");
+        var request = new GenerationRequest(false, "a mountain", 1024, 1024, 0, null);
+
+        byte[] result = await new GenerationClient(http).GenerateAsync(profile, request, default);
+
+        Assert.Equal(expected, result);
+        var call = Assert.Single(handler.Requests);
+        Assert.Equal(HttpMethod.Post, call.Method);
+        Assert.Equal("https://generativelanguage.googleapis.com/v1beta/openai/images/generations", call.Url);
+        Assert.Equal("Bearer gem-key", call.Authorization);
+        var body = JsonNode.Parse(call.Text)!.AsObject();
+        Assert.Equal("gemini-2.5-flash-image", body["model"]!.GetValue<string>());
+        Assert.Equal("a mountain", body["prompt"]!.GetValue<string>());
+        Assert.Equal("1024x1024", body["size"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task GeminiReferenceUsesNativeGenerateContent()
+    {
+        byte[] reference = PngReference();
+        byte[] expected = [19, 20, 21];
+        string encoded = Convert.ToBase64String(expected);
+        var handler = new FakeHandler(_ => JsonResponse(
+            $$$"""{"candidates":[{"content":{"parts":[{"text":"done"},{"inlineData":{"mimeType":"image/png","data":"{{{encoded}}}"}}]}}]}"""));
+        using var http = new HttpClient(handler);
+        var profile = new GenerationProfile("gemini", "https://generativelanguage.googleapis.com/v1beta/openai",
+            "gemini-2.5-flash-image", "gem-key");
+        var request = new GenerationRequest(false, "add a hat", 1024, 1024, 0, reference);
+
+        byte[] result = await new GenerationClient(http).GenerateAsync(profile, request, default);
+
+        Assert.Equal(expected, result);
+        var call = Assert.Single(handler.Requests);
+        Assert.Equal(HttpMethod.Post, call.Method);
+        Assert.Equal(
+            "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-image:generateContent",
+            call.Url);
+        Assert.DoesNotContain("gem-key", call.Url);
+        var body = JsonNode.Parse(call.Text)!.AsObject();
+        var parts = body["contents"]![0]!["parts"]!.AsArray();
+        Assert.Contains(parts, part => (string?)part!["text"] == "add a hat");
+        var inline = parts.Select(part => part?["inlineData"]).OfType<JsonObject>().Single();
+        Assert.Equal("image/png", inline["mimeType"]!.GetValue<string>());
+        Assert.Equal(Convert.ToBase64String(reference), inline["data"]!.GetValue<string>());
+        var modalities = body["generationConfig"]!["responseModalities"]!.AsArray();
+        Assert.Contains("IMAGE", modalities.Select(value => value!.GetValue<string>()));
+    }
+
+    [Fact]
+    public async Task MissingImageDataFailsWithoutLeakingSecrets()
+    {
+        var handler = new FakeHandler(_ => JsonResponse("""{"data":[{}]}"""));
+        using var http = new HttpClient(handler);
+        var profile = new GenerationProfile("openai", "https://api.openai.com/v1", "gpt-image-1", "fixture-secret");
+        var request = new GenerationRequest(false, "a private prompt", 1024, 1024, 0, null);
+
+        var error = await Assert.ThrowsAsync<InvalidDataException>(() =>
+            new GenerationClient(http).GenerateAsync(profile, request, default));
+
+        Assert.DoesNotContain("fixture-secret", error.Message);
+        Assert.DoesNotContain("a private prompt", error.Message);
+    }
+
+    [Fact]
+    public async Task MalformedBase64FailsWithoutLeakingSecrets()
+    {
+        var handler = new FakeHandler(_ => JsonResponse("""{"data":[{"b64_json":"not-base64!"}]}"""));
+        using var http = new HttpClient(handler);
+        var profile = new GenerationProfile("openai", "https://api.openai.com/v1", "gpt-image-1", "fixture-secret");
+        var request = new GenerationRequest(false, "a cat", 1024, 1024, 0, null);
+
+        var error = await Assert.ThrowsAsync<InvalidDataException>(() =>
+            new GenerationClient(http).GenerateAsync(profile, request, default));
+
+        Assert.DoesNotContain("fixture-secret", error.Message);
+    }
+}

@@ -28,3 +28,33 @@ dialog (Linux default `~/.local/share/oak/models/`) and choose **Use model**,
 or select a trusted GGML file elsewhere. Linux users can optionally install
 a matching ggml Vulkan backend for GPU acceleration. CPU transcription
 remains available without it.
+
+### Agent-generated media
+
+Open **Generation** in the AI assistant, or **Image and video generation**
+in AI preferences. Configure images and video independently. For example,
+use a local ComfyUI server for images and a cloud account for video.
+Provider controls which request format Oak uses. A chat-only endpoint
+cannot generate media. Select a model that supports the requested inputs,
+dimensions and duration. The OpenAI video option targets compatible third-party
+servers. For Gemini Omni video choose the Gemini provider and an Omni model.
+
+For ComfyUI, use a trusted API workflow JSON file on this computer and a
+server root such as `http://127.0.0.1:8188`. Replace the entire positive text
+input value with `"{{prompt}}"`. An optional LoadImage filename of
+`"{{image}}"` requires a reference frame. Numeric inputs can use
+`"{{width}}"`, `"{{height}}"` and `"{{seconds}}"`. Provide a SaveImage or
+video output node. The workflow controls model selection.
+
+Enable project overview and autonomous editing for the request. Ask the
+assistant for an image or video and optionally specify a source and frame.
+Review the destination, prompt and any reference image before approving
+each generation. Stopping Oak's wait does not guarantee that a remote job
+or its billing stops. API keys are stored in the local configuration file
+`generation-settings.json`, not in the project. Keep that file private.
+
+Oak imports the resulting PNG, JPEG, WebP, MP4 or WebM into the project.
+The agent can inspect it using `preview_frame` and place it on the timeline.
+Generated files live in the `generated` subdirectory of Oak's data directory
+(default on Linux `~/.local/share/oak/generated`). Undoing an import retains
+the file for redo. Include generated media when moving a project.

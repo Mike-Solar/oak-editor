@@ -68,12 +68,17 @@ public sealed partial class AutonomousTools
         if (!tools.TryGetValue(name, out var tool)) throw new InvalidDataException("Tool unavailable");
         Validate(tool.Schema, args);
         if (!tool.Writes) return tool.Run(args);
+        return Write(name, () => tool.Run(args));
+    }
+
+    private JsonObject Write(string name, Func<JsonObject> edit)
+    {
         JsonObject? result = null;
         apply(() =>
         {
             CheckCurrent();
             long before = EditHistory.Position;
-            result = tool.Run(args);
+            result = edit();
             if (document.Revision != revision)
             {
                 if (name != "undo")

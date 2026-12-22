@@ -4119,6 +4119,19 @@ internal sealed partial class Workspace
         assistantSessionSettings = null;
         RefreshAssistantConfiguration();
         aiDraft.Cancel();
+        ShowGenerationPreferences();
+        await Task.Delay(60);
+        var options = OwnedWindows.Single(w => Equals(w.Tag, "generation-options"));
+        options.UpdateLayout();
+        T GenerationField<T>(string name) where T : Control => options.GetVisualDescendants()
+            .OfType<T>().Single(c => Equals(c.Tag, "generation-image-" + name));
+        GenerationField<CheckBox>("enabled").IsChecked = true;
+        GenerationField<TextBox>("api-key").Text = "dummy";
+        GenerationField<ComboBox>("provider").SelectedItem = "comfyui";
+        if (GenerationField<TextBox>("api-key").Text != "" ||
+            GenerationField<TextBox>("base-url").Text != "http://127.0.0.1:8188")
+            throw new Exception("Generation credentials crossed services");
+        options.Close();
         ShowAssistantSetup();
         await Task.Delay(40);
         var setup = OwnedWindows.Single(w => Equals(w.Tag, "assistant-setup"));

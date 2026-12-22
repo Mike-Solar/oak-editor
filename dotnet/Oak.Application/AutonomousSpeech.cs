@@ -39,6 +39,8 @@ public sealed partial class AutonomousTools
     public async Task<JsonObject> CallAsync(string name, JsonObject args, CancellationToken cancel = default)
     {
         cancel.ThrowIfCancellationRequested();
+        if (name is "generate_image" or "generate_video")
+            return await GenerateMedia(name, args, cancel);
         if (!speechTools.TryGetValue(name, out var call)) return Call(name, args);
         CheckCurrent();
         if (!SpeechEnabled || !tools.TryGetValue(name, out var tool)) throw new InvalidDataException("Tool unavailable");

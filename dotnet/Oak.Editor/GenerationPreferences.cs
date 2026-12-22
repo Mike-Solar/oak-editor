@@ -1,0 +1,216 @@
+using Avalonia;
+using Avalonia.Automation;
+using Avalonia.Controls;
+using Avalonia.Layout;
+using Avalonia.Platform.Storage;
+using Oak.Application;
+
+internal sealed partial class Workspace
+{
+    private static readonly string[] GenerationProviders = ["openai", "aliyun", "siliconflow", "gemini", "comfyui"];
+
+    private sealed class GenerationProfileForm
+    {
+        private readonly CheckBox enabled;
+        private readonly ComboBox provider;
+        private readonly TextBox baseUrl;
+        private readonly TextBox model;
+        private readonly TextBox apiKey;
+        private readonly TextBox workflow;
+        private readonly StackPanel workflowField;
+        private readonly StackPanel fields;
+
+        public Button Browse { get; }
+        public TextBox Workflow => workflow;
+
+        public GenerationProfileForm(GenerationProfile? initial, bool video,
+            Func<string, string, string, string> text, string prefix, string title)
+        {
+            enabled = new CheckBox
+            {
+                Tag = prefix + "-enabled",
+                Content = text("preferences.generation.enable", "启用", "Enabled"),
+                IsChecked = initial != null
+            };
+            provider = new ComboBox
+            {
+                Tag = prefix + "-provider",
+                ItemsSource = GenerationProviders,
+                SelectedItem = initial?.Provider is { Length: > 0 } selected && GenerationProviders.Contains(selected)
+                    ? selected : "openai",
+                MinWidth = 180
+            };
+            baseUrl = new TextBox { Tag = prefix + "-base-url", Text = initial?.BaseUrl ?? "" };
+            model = new TextBox { Tag = prefix + "-model", Text = initial?.Model ?? "" };
+            apiKey = new TextBox
+            {
+                Tag = prefix + "-api-key", Text = initial?.ApiKey ?? "", PasswordChar = '●',
+                PlaceholderText = text("preferences.generation.key_hint",
+                    "留空表示未配置；更改服务或地址后需重新输入",
+                    "Leave blank for none; re-enter after changing provider or address")
+            };
+            workflow = new TextBox
+            {
+                Tag = prefix + "-workflow", Text = initial?.Workflow ?? "",
+                PlaceholderText = text("preferences.generation.workflow_hint",
+                    "ComfyUI API JSON 文件路径", "Path to a ComfyUI API JSON file")
+            };
+            Browse = new Button
+            {
+                Tag = prefix + "-workflow-browse",
+                Content = text("preferences.generation.browse", "浏览…", "Browse…")
+            };
+            workflowField = Field(text("preferences.generation.workflow", "工作流文件", "Workflow file"),
+                Row(workflow, Browse));
+            fields = new StackPanel
+            {
+                Spacing = 10,
+                Children =
+                {
+                    Field(text("preferences.generation.provider", "服务商", "Provider"), provider),
+                    Field(text("preferences.generation.base_url", "API 根地址", "API root"), baseUrl),
+                    Field(text("preferences.generation.model", "模型", "Model"), model),
+                    Field(text("preferences.generation.api_key", "API 密钥", "API key"), apiKey),
+                    workflowField
+                }
+            };
+            var root = new StackPanel
+            {
+                Spacing = 10, Margin = new Thickness(12),
+                Children =
+                {
+                    enabled, fields,
+                    new TextBlock
+                    {
+                        TextWrapping = Avalonia.Media.TextWrapping.Wrap,
+                        Text = text("preferences.generation.endpoint_help",
+                            "API 根地址需包含版本路径；ComfyUI 填服务器根地址，阿里云视频到 /api/v1，Gemini 视频到 /v1beta。仅允许 HTTPS 或本机 HTTP，地址不能包含凭据、查询或片段。更改服务或地址会清除密钥。工作流支持字符串占位符 {{prompt}}、{{image}} 和数字占位符 {{width}}、{{height}}、{{seconds}}。",
+                            "The API root includes the version path; ComfyUI uses its server root, Aliyun video ends with /api/v1 and Gemini video ends with /v1beta. Only HTTPS or loopback HTTP is allowed; URLs cannot contain credentials, queries or fragments. Changing the provider or address clears the key. Workflows support string placeholders {{prompt}}, {{image}} and numeric placeholders {{width}}, {{height}}, {{seconds}}.")
+                    }
+                }
+            };
+            Content = root;
+            enabled.IsCheckedChanged += (_, _) => fields.IsEnabled = enabled.IsChecked == true;
+            fields.IsEnabled = enabled.IsChecked == true;
+            void UpdateProvider()
+            {
+                string selected = provider.SelectedItem as string ?? "openai";
+                baseUrl.PlaceholderText = DefaultGenerationBaseUrl(selected, video);
+                if (string.IsNullOrWhiteSpace(baseUrl.Text)) baseUrl.Text = baseUrl.PlaceholderText;
+                workflowField.IsVisible = selected == "comfyui";
+                model.PlaceholderText = selected == "comfyui"
+                    ? text("preferences.generation.model_optional", "可选", "Optional")
+                    : text("preferences.generation.model_hint", "模型名称", "Model name");
+                apiKey.PlaceholderText = selected == "comfyui"
+                    ? text("preferences.generation.key_optional", "本机服务通常留空", "Usually blank for local servers")
+                    : text("preferences.generation.key_hint",
+                        "留空表示未配置；更改服务或地址后需重新输入",
+                        "Leave blank for none; re-enter after changing provider or address");
+            }
+            UpdateProvider();
+            provider.SelectionChanged += (_, _) =>
+            {
+                apiKey.Text = ""; baseUrl.Text = ""; model.Text = "";
+                UpdateProvider();
+            };
+            baseUrl.TextChanging += (_, _) => apiKey.Text = "";
+            AutomationProperties.SetName(root, title);
+        }
+
+        public Control Content { get; }
+
+        public GenerationProfile? Draft()
+        {
+            if (enabled.IsChecked != true) return null;
+            string selected = provider.SelectedItem as string ?? "openai";
+            return new(selected, baseUrl.Text ?? "", model.Text ?? "", apiKey.Text ?? "",
+                selected == "comfyui" ? workflow.Text ?? "" : "");
+        }
+
+        private static string DefaultGenerationBaseUrl(string provider, bool video) => provider switch
+        {
+            "openai" => "https://api.openai.com/v1",
+            "siliconflow" => "https://api.siliconflow.cn/v1",
+            "aliyun" => video ? "https://dashscope.aliyuncs.com/api/v1" : "https://dashscope.aliyuncs.com/compatible-mode/v1",
+            "gemini" => "https://generativelanguage.googleapis.com/v1beta" + (video ? "" : "/openai"),
+            "comfyui" => "http://127.0.0.1:8188",
+            _ => ""
+        };
+    }
+
+    private void ShowGenerationPreferences(Window? owner = null)
+    {
+        string T(string key, string zh, string en) => Labels.Translate(key, Local(zh, en));
+        string Text(string key, string zh, string en) => T(key, zh, en);
+        var initial = App.Smoke ? new GenerationSettings(null, null) : GenerationStore.Load(OakPaths.Current);
+        var image = new GenerationProfileForm(initial.Image, false, Text,
+            "generation-image", T("preferences.generation.image", "图像生成", "Image generation"));
+        var video = new GenerationProfileForm(initial.Video, true, Text,
+            "generation-video", T("preferences.generation.video", "视频生成", "Video generation"));
+        var tabs = new TabControl
+        {
+            Items =
+            {
+                new TabItem
+                {
+                    Header = T("preferences.generation.image", "图像生成", "Image generation"),
+                    Content = image.Content
+                },
+                new TabItem
+                {
+                    Header = T("preferences.generation.video", "视频生成", "Video generation"),
+                    Content = video.Content
+                }
+            }
+        };
+        var save = new Button { Content = Labels.Apply, IsDefault = true };
+        var cancel = new Button { Content = Local("取消", "Cancel"), IsCancel = true };
+        var error = new TextBlock { TextWrapping = Avalonia.Media.TextWrapping.Wrap };
+        var footer = new StackPanel { Spacing = 8, Children = { error, Row(save, cancel) } };
+        DockPanel.SetDock(footer, Dock.Bottom);
+        var dialog = new Window
+        {
+            Tag = "generation-options", Background = Panels.Surface, Width = 600, Height = 560,
+            Title = T("preferences.generation.title", "生成设置", "Generation settings"),
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Content = new DockPanel
+            {
+                Margin = new Thickness(12),
+                Children = { footer, new ScrollViewer { Content = tabs } }
+            }
+        };
+        void Pick(GenerationProfileForm form)
+        {
+            form.Browse.Click += async (_, _) =>
+            {
+                try
+                {
+                    using var file = (await dialog.StorageProvider.OpenFilePickerAsync(new()
+                    {
+                        Title = T("preferences.generation.choose_workflow", "选择 ComfyUI API JSON", "Choose ComfyUI API JSON"),
+                        AllowMultiple = false,
+                        FileTypeFilter = [new FilePickerFileType("ComfyUI API JSON") { Patterns = ["*.json", "*.JSON"] }]
+                    })).FirstOrDefault();
+                    if (file != null)
+                        form.Workflow.Text = file.TryGetLocalPath() ?? throw new IOException(Labels.LocalOnly);
+                }
+                catch (Exception ex) { error.Text = ex.Message; }
+            };
+        }
+        Pick(image);
+        Pick(video);
+        cancel.Click += (_, _) => dialog.Close();
+        save.Click += (_, _) =>
+        {
+            try
+            {
+                var next = new GenerationSettings(image.Draft(), video.Draft());
+                if (App.Smoke) GenerationStore.Validate(next);
+                else GenerationStore.Save(OakPaths.Current, next);
+                dialog.Close();
+            }
+            catch (Exception ex) { error.Text = ex.Message; }
+        };
+        _ = dialog.ShowDialog(owner ?? this);
+    }
+}

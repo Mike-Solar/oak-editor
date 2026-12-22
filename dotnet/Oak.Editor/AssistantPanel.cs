@@ -200,7 +200,7 @@ internal sealed partial class Workspace
         configureAi.Padding = new Thickness(9, 4);
         var modelBar = new Grid
         {
-            ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"), Margin = new Thickness(12, 0, 12, 4)
+            ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto,Auto"), Margin = new Thickness(12, 0, 12, 4)
         };
         modelBar.Children.Add(new TextBlock
         {
@@ -211,6 +211,10 @@ internal sealed partial class Workspace
         modelBar.Children.Add(assistantModelChoices);
         Grid.SetColumn(configureAi, 2);
         modelBar.Children.Add(configureAi);
+        var generationOptions = ActionButton(Local("生成设置", "Generation"), () => ShowGenerationPreferences());
+        generationOptions.FontSize = 11;
+        Grid.SetColumn(generationOptions, 3);
+        modelBar.Children.Add(generationOptions);
 
         conversationScroll.Content = conversation;
         AutomationProperties.SetName(conversationScroll, Local("对话历史", "Conversation history"));
@@ -839,12 +843,29 @@ internal sealed partial class Workspace
                         selectionRevision == selectionAtSend && selected?.Id == active.Id &&
                         assistantDisplayedEndpoint == settings.Endpoint.AbsoluteUri,
                     edit => Change(edit)) { SpeechEnabled = speech };
+                autonomous.EnableGeneration(GenerationStore.Load(OakPaths.Current),
+                    Path.Combine(OakPaths.Current.Data, "generated"), async (profile, request, token) =>
+                    {
+                        byte[]? result = await ConfirmGeneration(profile, request, token);
+                        if (result == null) stop.Cancel();
+                        return result;
+                    }, (target, token) => CaptureAssistantFrame(target, token, 1536));
+                autonomous.ShowGenerated = async (target, token) =>
+                {
+                    var frame = await CaptureAssistantFrame(target, token, 512);
+                    if (!Current() || token.IsCancellationRequested) return;
+                    var thumbnail = new Avalonia.Media.Imaging.Bitmap(new MemoryStream(frame.Png));
+                    var picture = new Image { Source = thumbnail, MaxHeight = 220, Stretch = Stretch.Uniform };
+                    picture.DetachedFromVisualTree += (_, _) => { picture.Source = null; thumbnail.Dispose(); };
+                    conversation.Children.Insert(conversation.Children.Count - 1, AssistantBubble(false, picture));
+                    ScrollAssistantToEnd();
+                };
                 var audit = AssistantMessageText(Local("自主剪辑 · 尚未执行修改", "Autonomous edit · no changes yet"));
                 var steps = new List<string>();
                 conversation.Children.Insert(conversation.Children.Count - 1, AssistantBubble(false, audit));
                 autonomous.Edited += name =>
                 {
-                    steps.Add(EditLabel(name));
+                    steps.Add(CallLabel(name));
                     audit.Text = Local($"已执行 {steps.Count} 步 · 可逐步撤销", $"{steps.Count} edits · undo one step at a time") +
                         "\n" + string.Join(" → ", steps);
                     ScrollAssistantToEnd();

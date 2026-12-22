@@ -25,6 +25,8 @@ internal sealed partial class Workspace
 
     private static string CallLabel(string name) => name switch
     {
+        "generate_image" => Local("生成图片", "Generate image"),
+        "generate_video" => Local("生成视频", "Generate video"),
         "timeline_get" => Local("查看时间线", "Read timeline"),
         "media_list" => Local("查看素材", "List media"),
         "transcribe_media" => Local("转录素材", "Transcribe media"),

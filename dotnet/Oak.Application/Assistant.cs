@@ -345,6 +345,8 @@ public sealed partial class Assistant : IDisposable
                         // A failed native command can already have committed. Stop
                         // on a revision change rather than retrying an uncertain write.
                         autonomous.CheckCurrent();
+                        if (name is "generate_image" or "generate_video")
+                            throw new InvalidOperationException("Media generation failed. Check the configured service and model.");
                         failed = true;
                         output = """{"isError":true,"error":"Rejected. Check tool, argument types, active IDs, locks, overlaps and time ranges. Read timeline_get again before correcting."}""";
                     }
