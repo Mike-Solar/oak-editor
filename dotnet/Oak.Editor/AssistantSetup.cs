@@ -11,7 +11,7 @@ internal sealed partial class Workspace
 
     private Control AssistantSetupPrompt()
     {
-        var start = ActionButton(Local("设置 AI 和语音转写", "Set up AI and speech"), ShowAssistantSetup);
+        var start = ActionButton(Local("设置 AI、生成模型和语音转写", "Set up AI, generation models and speech"), ShowAssistantSetup);
         var later = ActionButton(Local("跳过", "Skip"), DismissAssistantSetup);
         setupPrompt = Row(start, later);
         setupPrompt.HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Center;
@@ -32,7 +32,7 @@ internal sealed partial class Workspace
         { status.Text = ex.Message; }
     }
 
-    /// <summary>Optional two-step first-run setup: AI preferences, then local speech.</summary>
+    /// <summary>Optional first-run setup: AI, image and video generation, then local speech.</summary>
     private void ShowAssistantSetup()
     {
         if (assistantCancel != null) return;
@@ -43,7 +43,7 @@ internal sealed partial class Workspace
             return;
         }
         ai.Tab.Content = null;
-        string title = Local("AI 与语音转写设置", "AI and speech setup");
+        string title = Local("AI、生成模型与语音转写设置", "AI, generation model and speech setup");
         var dialog = new Window
         {
             Tag = "assistant-setup", Title = title, Width = 600,
@@ -62,7 +62,7 @@ internal sealed partial class Workspace
             {
                 new TextBlock
                 {
-                    Text = Local("步骤 1 / 2 · AI 助手（可选）", "Step 1 of 2 · AI assistant (optional)"),
+                    Text = Local("步骤 1 / 3 · AI 助手（可选）", "Step 1 of 3 · AI assistant (optional)"),
                     FontSize = 16, FontWeight = FontWeight.SemiBold
                 },
                 new TextBlock
@@ -76,16 +76,38 @@ internal sealed partial class Workspace
         };
         dialog.Content = new ScrollViewer { Margin = new Thickness(16), Content = step1 };
 
-        bool speechBusy = false;
-        var finish = new Button { Tag = "setup-finish", Content = Local("完成", "Finish"), IsDefault = true };
-        var skipSpeech = new Button { Tag = "setup-skip", Content = Local("跳过", "Skip") };
-        void SyncSpeech() => finish.IsEnabled = skipSpeech.IsEnabled = !speechBusy;
+        var generation = CreateGenerationForms();
+        var generationSettings = generation.Initial;
+        var imageError = new TextBlock { TextWrapping = TextWrapping.Wrap, Foreground = Brushes.Orange };
+        var videoError = new TextBlock { TextWrapping = TextWrapping.Wrap, Foreground = Brushes.Orange };
+        GenerationWorkflowPicker(dialog, generation.Image, imageError);
+        GenerationWorkflowPicker(dialog, generation.Video, videoError);
+        var nextGeneration = new Button { Tag = "setup-next-generation", Content = Local("保存并继续", "Save and continue"), IsDefault = true };
+        var skipGeneration = new Button { Tag = "setup-skip-generation", Content = Local("跳过生成模型", "Skip generation models") };
         StackPanel? step2 = null;
-        void ShowSpeech()
+
+        void ShowGeneration()
         {
             ai.Cancel();
             if (step2 == null)
             {
+                var tabs = new TabControl
+                {
+                    Tag = "setup-generation-tabs",
+                    Items =
+                    {
+                        new TabItem
+                        {
+                            Header = Local("图片", "Image"),
+                            Content = new StackPanel { Spacing = 10, Children = { generation.Image.Content, imageError } }
+                        },
+                        new TabItem
+                        {
+                            Header = Local("视频", "Video"),
+                            Content = new StackPanel { Spacing = 10, Children = { generation.Video.Content, videoError } }
+                        }
+                    }
+                };
                 step2 = new StackPanel
                 {
                     Spacing = 10,
@@ -93,8 +115,41 @@ internal sealed partial class Workspace
                     {
                         new TextBlock
                         {
-                            Text = Local("步骤 2 / 2 · Whisper 语音转写（可选）",
-                                "Step 2 of 2 · Whisper transcription (optional)"),
+                            Text = Local("步骤 2 / 3 · 生成模型（可选）", "Step 2 of 3 · Generation models (optional)"),
+                            FontSize = 16, FontWeight = FontWeight.SemiBold
+                        },
+                        new TextBlock
+                        {
+                            TextWrapping = TextWrapping.Wrap,
+                            Text = Local("可在此分别配置图片和视频生成模型，也可稍后在偏好设置中更改。",
+                                "Configure image and video generation models separately now or change them later in Preferences.")
+                        },
+                        tabs, Row(nextGeneration, skipGeneration)
+                    }
+                };
+            }
+            dialog.Content = new ScrollViewer { Margin = new Thickness(16), Content = step2 };
+        }
+
+        bool speechBusy = false;
+        var finish = new Button { Tag = "setup-finish", Content = Local("完成", "Finish"), IsDefault = true };
+        var skipSpeech = new Button { Tag = "setup-skip", Content = Local("跳过", "Skip") };
+        void SyncSpeech() => finish.IsEnabled = skipSpeech.IsEnabled = !speechBusy;
+        StackPanel? step3 = null;
+        void ShowSpeech()
+        {
+            ai.Cancel();
+            if (step3 == null)
+            {
+                step3 = new StackPanel
+                {
+                    Spacing = 10,
+                    Children =
+                    {
+                        new TextBlock
+                        {
+                            Text = Local("步骤 3 / 3 · Whisper 语音转写（可选）",
+                                "Step 3 of 3 · Whisper transcription (optional)"),
                             FontSize = 16, FontWeight = FontWeight.SemiBold
                         },
                         new TextBlock
@@ -109,7 +164,7 @@ internal sealed partial class Workspace
                 };
                 SyncSpeech();
             }
-            dialog.Content = new ScrollViewer { Margin = new Thickness(16), Content = step2 };
+            dialog.Content = new ScrollViewer { Margin = new Thickness(16), Content = step3 };
         }
         next.Click += (_, _) =>
         {
@@ -117,11 +172,31 @@ internal sealed partial class Workspace
             {
                 var settings = ai.Draft();
                 ai.Save(settings);
-                ShowSpeech();
+                ShowGeneration();
             }
             catch (Exception ex) { error.Text = ex.Message; }
         };
-        skipAi.Click += (_, _) => ShowSpeech();
+        skipAi.Click += (_, _) => ShowGeneration();
+        nextGeneration.Click += (_, _) =>
+        {
+            try
+            {
+                var settings = generationSettings with
+                {
+                    Image = generation.Image.Draft(),
+                    Video = generation.Video.Draft()
+                };
+                if (settings != generationSettings)
+                {
+                    GenerationStore.Validate(settings);
+                    if (!App.Smoke) GenerationStore.Save(OakPaths.Current, settings);
+                    generationSettings = settings;
+                }
+                ShowSpeech();
+            }
+            catch (Exception ex) { imageError.Text = videoError.Text = ex.Message; }
+        };
+        skipGeneration.Click += (_, _) => ShowSpeech();
         void Complete()
         {
             if (speechBusy) return;

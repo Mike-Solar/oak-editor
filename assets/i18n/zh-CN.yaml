@@ -1396,7 +1396,9 @@
 "captions.defaultStream": "默认"
 
 "captions.muxHint": "内嵌需 Matroska (.mkv)、H.264 和 FFmpeg。播放器可能只显示一种语言并忽略位置。固定位置请烧录。"
-"avalonia.AiNodes": "本次允许发送内置节点和 OpenFX 插件清单"
+"avalonia.AiProject": "允许发送工程名、轨道、剪辑、标记和撤销历史统计"
+"avalonia.AiMedia": "允许发送素材清单和完整路径"
+"avalonia.AiNodes": "允许发送内置节点和 OpenFX 插件清单"
 "avalonia.KeyMediaSeconds": "素材时间（秒）"
 "avalonia.KeySequenceSeconds": "序列时间（秒）"
 "avalonia.KeyInterpolation": "插值方式"

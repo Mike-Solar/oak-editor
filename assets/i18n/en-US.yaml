@@ -1396,7 +1396,9 @@
 "captions.defaultStream": "Default"
 
 "captions.muxHint": "Embed with Matroska (.mkv), H.264 and FFmpeg. Players may show one language without positioning. Burn for fixed placement."
-"avalonia.AiNodes": "Share built-in node and OpenFX plugin lists for this question"
+"avalonia.AiProject": "Allow sharing the project name, tracks, clips, markers and undo statistics"
+"avalonia.AiMedia": "Allow sharing the media list and full paths"
+"avalonia.AiNodes": "Allow sharing the built-in node and OpenFX plugin lists"
 "avalonia.KeyMediaSeconds": "Media time (s)"
 "avalonia.KeySequenceSeconds": "Sequence time (s)"
 "avalonia.KeyInterpolation": "Interpolation"

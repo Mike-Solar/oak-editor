@@ -4066,6 +4066,13 @@ internal sealed partial class Workspace
         internal bool HoldNoTools;
         internal bool FailNext;
         internal bool SimpleReply;
+        private static string[] ToolNames(System.Text.Json.Nodes.JsonNode json, out bool requestAccess)
+        {
+            var names = json["tools"]?.AsArray()
+                .Select(t => t!["function"]!["name"]!.GetValue<string>()).ToArray() ?? [];
+            requestAccess = names.Contains("request_access");
+            return names.Where(name => name != "request_access").ToArray();
+        }
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancel)
         {
             var json = System.Text.Json.Nodes.JsonNode.Parse(await request.Content!.ReadAsStringAsync(cancel))!;
@@ -4089,6 +4096,10 @@ internal sealed partial class Workspace
                 await Task.Yield();
                 if (json["messages"]![0]!["role"]!.GetValue<string>() != "system")
                     throw new Exception("Missing autonomous mode");
+                if (AutoRound == 1 && !json["messages"]!.AsArray().Any(m =>
+                    m?["role"]?.GetValue<string>() == "assistant" &&
+                    m["content"]?.GetValue<string>()?.Contains("重试成功") == true))
+                    throw new Exception("Autonomous request missing previous chat reply");
                 if (!json["tools"]!.AsArray().Any(t => t!["function"]!["name"]!.GetValue<string>() == "transcribe_media"))
                     throw new Exception("Speech tools missing after explicit consent");
                 if (AutoRound == 6 && json["messages"]!.AsArray().Last()!.ToJsonString().Split("data:image/png;base64,").Length != 3)
@@ -4115,11 +4126,12 @@ internal sealed partial class Workspace
             }
             if (Count == 1)
             {
-                var content = json["messages"]![0]!["content"]!.AsArray();
+                var content = json["messages"]![1]!["content"]!.AsArray();
                 if (json["stream"]?.GetValue<bool>() != true ||
                     !content.Any(p => p!["image_url"]?["url"]?.GetValue<string>().StartsWith("data:image/png;base64,iVBOR") == true))
                     throw new Exception("Missing vision context");
-                if (json["tools"]!.AsArray().Count != 6) throw new Exception("Missing tools");
+                var names = ToolNames(json, out bool requestAccess);
+                if (!requestAccess || names.Length != 6) throw new Exception("Missing tools");
                 return new HttpResponseMessage { Content = new StringContent("""
                     {"choices":[{"message":{"tool_calls":[
                       {"id":"1","type":"function","function":{"name":"timeline_get","arguments":"{}"}},
@@ -4131,7 +4143,7 @@ internal sealed partial class Workspace
             }
             if (Count == 2)
             {
-                var messages = json["messages"]!.AsArray();
+                var messages = json["messages"]!.AsArray().Skip(1).ToArray();
                 var types = System.Text.Json.Nodes.JsonNode.Parse(messages[4]!["content"]!.GetValue<string>())!["effects"]!.AsArray();
                 if (!types.Any(t => t!["category"]!.GetValue<string>() == "Color") ||
                     types.Any(t => t!.AsObject().Count != 3 || t["type_id"] == null || t["name"] == null))
@@ -4157,18 +4169,14 @@ internal sealed partial class Workspace
             }
             if (Count > 3)
             {
+                var names = ToolNames(json, out bool requestAccess);
+                if (!requestAccess) throw new Exception("Missing request_access");
                 if (HoldNoTools)
                 {
-                    if (json["tools"]?.AsArray().Any(t => t!["function"]!["name"]!.GetValue<string>() == "media_list") == true)
-                        throw new Exception("Queued request inherited a later grant");
+                    if (names.Contains("media_list")) throw new Exception("Queued request inherited a later grant");
                     await Task.Delay(Timeout.Infinite, cancel);
                 }
-                if (json["tools"] is not { } tools)
-                {
-                    if (HoldNoTools) { await Task.Delay(Timeout.Infinite, cancel); throw new Exception(); }
-                    throw new Exception("Edit tools");
-                }
-                if (tools.AsArray().Count != 7) throw new Exception("Edit tools");
+                if (names.Length != 7) throw new Exception("Edit tools");
                 if (Count % 2 == 0)
                 {
                     var call = Mark
@@ -4184,9 +4192,58 @@ internal sealed partial class Workspace
                     throw new Exception("Premature application");
                 return new HttpResponseMessage { Content = new StringContent("""{"choices":[{"message":{"content":"建议"}}]}""") };
             }
-            if (json["tools"] != null) throw new Exception("Leaked grants");
+            var ungranted = ToolNames(json, out bool access);
+            if (!access) throw new Exception("Missing request_access");
+            if (ungranted.Length != 0) throw new Exception("Leaked grants");
             await Task.Delay(Timeout.Infinite, cancel);
             throw new Exception();
+        }
+    }
+
+    private sealed class AccessFixture : HttpMessageHandler
+    {
+        protected override void Dispose(bool disposing) { }
+        internal int Count;
+        private static string[] ToolNames(System.Text.Json.Nodes.JsonNode json) =>
+            json["tools"]?.AsArray().Select(t => t!["function"]!["name"]!.GetValue<string>()).ToArray() ?? [];
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancel)
+        {
+            var json = System.Text.Json.Nodes.JsonNode.Parse(await request.Content!.ReadAsStringAsync(cancel))!;
+            Count++;
+            var tools = ToolNames(json);
+            if (Count == 1)
+            {
+                if (!tools.SequenceEqual(["request_access"])) throw new Exception("Normal chat leaked tools before frame access");
+                return new HttpResponseMessage { Content = new StringContent("""
+                    {"choices":[{"message":{"tool_calls":[{"id":"frames-request","type":"function","function":{"name":"request_access","arguments":"{\"access\":\"frames\"}"}}]}}]}
+                    """) };
+            }
+            if (!tools.SequenceEqual(["preview_frame", "request_access"]))
+                throw new Exception("Frame access did not resume with read-only preview tools");
+            var messages = json["messages"]!.AsArray();
+            if (Count == 2)
+            {
+                string? prompt = messages.Single(m => m?["role"]?.GetValue<string>() == "user")?["content"]?.GetValue<string>();
+                if (prompt?.Contains("[Oak UI permission update:", StringComparison.Ordinal) != true ||
+                    !prompt.Contains("arbitrary frames", StringComparison.Ordinal))
+                    throw new Exception("Frame grant missing from same-turn resume");
+                return new HttpResponseMessage { Content = new StringContent("""
+                    {"choices":[{"message":{"tool_calls":[{"id":"access-preview","type":"function","function":{"name":"preview_frame","arguments":"{\"time\":0}"}}]}}]}
+                    """) };
+            }
+            if (Count == 3)
+            {
+                var receipt = messages.SingleOrDefault(m => m?["tool_call_id"]?.GetValue<string>() == "access-preview");
+                var preview = receipt?["content"]?.GetValue<string>() is string result
+                    ? System.Text.Json.Nodes.JsonNode.Parse(result) : null;
+                var images = messages.LastOrDefault(m => m?["role"]?.GetValue<string>() == "user")?["content"]
+                    as System.Text.Json.Nodes.JsonArray;
+                if (preview?["frame"]?.GetValue<int>() != 0 || images?.Any(p =>
+                    p?["image_url"]?["url"]?.GetValue<string>().StartsWith("data:image/png;base64,", StringComparison.Ordinal) == true) != true)
+                    throw new Exception("Preview frame was not returned to the resumed chat");
+                return new HttpResponseMessage { Content = new StringContent("""{"choices":[{"message":{"content":"Frame access ok"}}]}""") };
+            }
+            throw new Exception("Unexpected frame access round");
         }
     }
 
@@ -4275,6 +4332,17 @@ internal sealed partial class Workspace
         }
         SetupControl<Button>("setup-skip-ai").RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
         await Task.Delay(40);
+        var generationTabs = SetupControl<TabControl>("setup-generation-tabs");
+        if (generationTabs.Items.Count != 2 || SetupControl<CheckBox>("generation-image-enabled").IsChecked == true ||
+            SetupControl<ComboBox>("generation-image-provider").SelectedItem as string != "openai")
+            throw new Exception("Image generation setup controls");
+        generationTabs.SelectedIndex = 1;
+        await Task.Delay(40);
+        if (SetupControl<CheckBox>("generation-video-enabled").IsChecked == true ||
+            SetupControl<ComboBox>("generation-video-provider").SelectedItem as string != "openai")
+            throw new Exception("Video generation setup controls");
+        SetupControl<Button>("setup-skip-generation").RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        await Task.Delay(40);
         SetupControl<ComboBox>("speech-weights").SelectedIndex = 1;
         SetupControl<Expander>("speech-manual").IsExpanded = true;
         await Task.Delay(80);
@@ -4298,6 +4366,8 @@ internal sealed partial class Workspace
             document.Sources.Count != 1 || document.Length(ActiveSequence.Id).Numerator != 0 || assistantFailure != null)
             throw new Exception($"Empty sequence assistant {answer.Text} round={fixture.EmptyRound} notice={noticeShown}");
         Console.WriteLine("ASSISTANT_EMPTY_SEQUENCE_OK");
+        if (autoEdit.IsChecked != true) throw new Exception("Autonomous grant reset after send");
+        autoEdit.IsChecked = false;
         ClearAssistantChat();
         fixture.EmptyRound = 0;
         fixture.Count = 0;
@@ -4321,7 +4391,7 @@ internal sealed partial class Workspace
         Console.WriteLine("ASSISTANT_VISION_STREAM_OK");
         var saved = ChatStore(ChatScope()).List().Single(t => t.Id == activeChat?.Id);
         if (!saved.Turns.Single().Tools.SequenceEqual(new[] { "timeline_get", "media_list", "effect_types", "project_info" }) ||
-            AllowedHistory(saved, 0).Any() || AllowedHistory(saved, (int)Grants).Count() != 1)
+            saved.Turns.Length != 1 || saved.Turns[0].Grants != (int)Grants)
             throw new Exception("Tool log or history permissions");
         ClearAssistantChat();
         ResumeLastChat();
@@ -4467,7 +4537,11 @@ internal sealed partial class Workspace
             assistantFailure != null || assistantStrip.IsVisible || retryAssistant.IsVisible)
             throw new Exception($"Assistant retry {answer.Text} {assistantStrip.Text}");
         int original = AudioTracks();
+        shareProject.IsChecked = shareNodes.IsChecked = shareMedia.IsChecked = false;
         autoEdit.IsChecked = true;
+        if (shareProject.IsChecked == true || shareNodes.IsChecked == true || shareMedia.IsChecked == true ||
+            autoEdit.IsChecked != true)
+            throw new Exception("Autonomous grant depends on other grants");
         if (!shareSpeech.IsVisible || shareSpeech.IsChecked == true) throw new Exception("Speech requires opt-in");
         shareSpeech.IsChecked = true;
         fixture.AutoSource = document.Sources.First(s => s.Width > 0).Id;
@@ -4475,13 +4549,35 @@ internal sealed partial class Workspace
         question.Text = "Add two audio tracks";
         Click();
         for (int i = 0; i < 160 && assistantCancel != null; i++) await Task.Delay(25);
-        if (answer.Text != "Done" || fixture.AutoRound != 7 || autoEdit.IsChecked == true || shareSpeech.IsChecked == true ||
+        if (answer.Text != "Done" || fixture.AutoRound != 7 || autoEdit.IsChecked != true || shareSpeech.IsChecked != true ||
             AudioTracks() != original + 2 || suggestion.Children.Count != 0)
             throw new Exception($"Autonomous edits {answer.Text} {fixture.AutoRound} {AudioTracks()}");
         Change(document.Undo);
         Change(document.Undo);
         if (AudioTracks() != original) throw new Exception("Autonomous undo");
         Console.WriteLine("AUTONOMOUS_UI_OK");
+        ClearAssistantChat();
+        autoEdit.IsChecked = false;
+        shareProject.IsChecked = shareMedia.IsChecked = shareNodes.IsChecked = allowEdit.IsChecked = false;
+        shareFrame.IsChecked = shareAnyFrame.IsChecked = shareShots.IsChecked = shareSpeech.IsChecked = false;
+        var accessFixture = new AccessFixture();
+        assistantTransport = () => accessFixture;
+        long accessPosition = EditHistory.Position, accessRevision = document.Revision;
+        question.Text = "Inspect one frame";
+        Click();
+        for (int i = 0; i < 100 && !OwnedWindows.Any(w => Equals(w.Tag, "assistant-access")); i++)
+            await Task.Delay(25);
+        var accessDialog = OwnedWindows.SingleOrDefault(w => Equals(w.Tag, "assistant-access"))
+            ?? throw new Exception($"Missing frame access prompt {answer.Text}");
+        accessDialog.UpdateLayout();
+        accessDialog.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Tag, "access-always"))
+            .RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        for (int i = 0; i < 160 && assistantCancel != null; i++) await Task.Delay(25);
+        if (answer.Text != "Frame access ok" || accessFixture.Count != 3 || assistantFailure != null ||
+            shareAnyFrame.IsChecked != true || Grants != AssistantGrants.AnyFrame || conversation.Children.Count != 2 ||
+            EditHistory.Position != accessPosition || document.Revision != accessRevision || suggestion.Children.Count != 0)
+            throw new Exception($"Frame access resume {answer.Text} rounds={accessFixture.Count} grants={Grants}");
+        Console.WriteLine("ASSISTANT_FRAME_ACCESS_OK");
         Console.WriteLine("ASSISTANT_OK");
         Close();
     }

@@ -22,11 +22,13 @@ internal sealed partial class Workspace
         (shareNodes.IsChecked == true ? AssistantGrants.Nodes : 0) |
         (allowEdit.IsChecked == true ? AssistantGrants.Suggest : 0) |
         (shareFrame.IsChecked == true ? AssistantGrants.Frame : 0) |
-        (shareShots.IsChecked == true ? AssistantGrants.Shots : 0);
+        (shareAnyFrame.IsChecked == true ? AssistantGrants.AnyFrame : 0) |
+        (shareShots.IsChecked == true ? AssistantGrants.Shots : 0) |
+        (autoEdit.IsChecked == true ? AssistantGrants.Autonomous : 0) |
+        (shareSpeech.IsChecked == true ? AssistantGrants.Speech : 0);
 
     private void LoadGrants(string? endpoint)
     {
-        autoEdit.IsChecked = false;
         loadingGrants = true;
         var value = AssistantGrants.None;
         try
@@ -36,12 +38,15 @@ internal sealed partial class Workspace
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { status.Text = ex.Message; }
         finally
         {
+            autoEdit.IsChecked = value.HasFlag(AssistantGrants.Autonomous);
             shareProject.IsChecked = value.HasFlag(AssistantGrants.Project);
             shareMedia.IsChecked = value.HasFlag(AssistantGrants.Media);
             shareNodes.IsChecked = value.HasFlag(AssistantGrants.Nodes);
             allowEdit.IsChecked = value.HasFlag(AssistantGrants.Suggest) && shareProject.IsChecked == true;
             shareFrame.IsChecked = value.HasFlag(AssistantGrants.Frame);
+            shareAnyFrame.IsChecked = value.HasFlag(AssistantGrants.AnyFrame);
             shareShots.IsChecked = value.HasFlag(AssistantGrants.Shots);
+            shareSpeech.IsChecked = value.HasFlag(AssistantGrants.Speech);
             loadingGrants = false;
             UpdateAssistantContextSummary();
         }
@@ -58,7 +63,7 @@ internal sealed partial class Workspace
     // Render from the same sequence graph as the viewer, without seeking it,
     // taking a screen capture, or persisting frames to the user's filesystem.
     private async Task<(List<AssistantFrame> Frames, List<string> Notices)> AssistantFrames(
-        AssistantGrants grants, long playhead, CancellationToken token)
+        AssistantGrants grants, long playhead, CancellationToken token, bool autonomous)
     {
         var frames = new List<AssistantFrame>();
         var notices = new List<string>();
@@ -96,7 +101,19 @@ internal sealed partial class Workspace
         {
             token.ThrowIfCancellationRequested();
             int limit = index == playhead && grants.HasFlag(AssistantGrants.Frame) ? 768 : 448;
-            frames.Add(await CaptureAssistantFrame(new(seq.Id, index, seq.FrameRate, seq.Width, seq.Height), token, limit));
+            try
+            {
+                frames.Add(await CaptureAssistantFrame(new(seq.Id, index, seq.FrameRate, seq.Width, seq.Height), token, limit));
+            }
+            catch (InvalidOperationException) when (autonomous && document == project &&
+                selectionStamp == selectionRevision && project.Revision != revision)
+            {
+                // The first model request will include the change notification.
+                // Never mix pre-edit samples with the current sequence.
+                frames.Clear();
+                notices.Add(Local("时间线已更新，已跳过旧画面。", "Timeline updated. Outdated frames skipped."));
+                break;
+            }
             if (document != project || project.Revision != revision || selectionStamp != selectionRevision)
                 throw new InvalidOperationException(Labels.AiStale);
         }

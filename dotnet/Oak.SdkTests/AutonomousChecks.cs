@@ -175,8 +175,81 @@ internal static class AutonomousChecks
             document.Undo();
             CheckCut();
         }
+        var observer = new AutonomousTools(document, sequence, false, false);
+        var halves = Clips();
+        ulong transition = document.AddTransition(id, halves[0].Id, halves[1].Id, new(3, 30), TransitionStyle.Wipe);
+        void AssertChange(string kind)
+        {
+            string value = observer.UserChanges() ?? throw new Exception("No transition notice");
+            if (!value.Contains(kind, StringComparison.Ordinal) || value.Contains("Intro", StringComparison.Ordinal))
+                throw new Exception($"Invalid change notice: {value}");
+        }
+        AssertChange("transition_added");
+        var info = document.Tracks(id).SelectMany(t => t.Blocks).Single(b => b.Id == transition).Transition!;
+        document.EditTransition(id, transition, info with { Style = TransitionStyle.Iris });
+        AssertChange("transition_changed");
+        document.EditTransition(id, transition, null);
+        AssertChange("transition_removed");
         CheckChat(document, sequence);
+        CheckUserEdit(document, sequence, false);
+        CheckUserEdit(document, sequence, true);
+        // Replacing an AI edit at exactly the same history index must not
+        // transfer the AI's undo permission to the user's replacement.
+        bool active = true;
+        var guarded = new AutonomousTools(document, sequence, false, false, () => active);
+        guarded.Call("track_add", new() { ["kind"] = "video" });
+        long position = EditHistory.Position;
+        document.Undo();
+        document.AddTrack(sequence.Id, TrackMedia.Audio);
+        if (position != EditHistory.Position || guarded.UserChanges() == null || guarded.UserChanges() != null)
+            throw new Exception("Same-index external replacement not acknowledged exactly once");
+        try
+        {
+            guarded.Call("undo", new());
+            throw new Exception("AI undid user work");
+        }
+        catch (InvalidOperationException) { }
+        if (EditHistory.Position != position) throw new Exception("Manual history changed");
+        active = false;
+        try
+        {
+            guarded.UserChanges();
+            throw new Exception("Rebound to another sequence");
+        }
+        catch (InvalidOperationException) { }
         Console.WriteLine("AUTONOMOUS_EDIT_OK");
+    }
+
+    private static void CheckUserEdit(ProjectDocument document, Sequence sequence, bool preview)
+    {
+        int tracks = document.Tracks(sequence.Id).Count;
+        int markers = document.Markers(sequence.Id).Count;
+        var tools = new AutonomousTools(document, sequence, false, false);
+        var direct = new AutonomousTools(document, sequence, false, false);
+        void ManualEdit()
+        {
+            document.AddTrack(sequence.Id, TrackMedia.Audio);
+            try
+            {
+                direct.Call("marker_add", new() { ["time"] = .25, ["name"] = "Direct stale" });
+                throw new Exception("Direct call accepted a stale write");
+            }
+            catch (InvalidOperationException) { }
+        }
+        Task<AssistantFrame> Capture(AssistantPreview frame, CancellationToken cancel)
+        {
+            ManualEdit();
+            return Task.FromResult(new AssistantFrame("obsolete", [1]));
+        }
+        var mock = new UserEditConversation(preview, ManualEdit);
+        using var service = new Assistant(k => k == "OAK_AI_BASE_URL" ? "https://example.invalid/v1" : "fixture", mock);
+        var answer = service.AskAsync("Add markers", true, false, document.AssistantRead, default,
+            extended: true, autonomous: tools, preview: Capture).GetAwaiter().GetResult();
+        var labels = document.Markers(sequence.Id).Select(m => m.Label).ToArray();
+        if (answer != "Done" || mock.Rounds != 3 || tools.Applied != 1 || direct.Applied != 0 ||
+            document.Tracks(sequence.Id).Count != tracks + 1 || labels.Length != markers + 1 ||
+            labels.Contains("Stale") || labels.Contains("Direct stale") || !labels.Contains(preview ? "Fresh preview" : "Fresh"))
+            throw new Exception("User edit during autonomous HTTP wait was lost or accepted a stale write");
     }
 
     private static void CheckChat(ProjectDocument document, Sequence sequence)
@@ -193,6 +266,58 @@ internal static class AutonomousChecks
         if (document.Title(document.Graph(sequence.Id, title.Id))?.Text != "Opening" ||
             !document.Markers(sequence.Id).Any(m => m.Label == "Start" && m.Time.Numerator == 0))
             throw new Exception("Conversation did not edit the live sequence");
+    }
+
+    private sealed class UserEditConversation(bool preview, Action manualEdit) : HttpMessageHandler
+    {
+        public int Rounds { get; private set; }
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            var payload = JsonNode.Parse(request.Content!.ReadAsStringAsync(token).GetAwaiter().GetResult())!;
+            var messages = payload["messages"]!.AsArray();
+            int round = ++Rounds;
+            if (round == 1)
+            {
+                if (!preview) manualEdit();
+            }
+            else if (round == 2)
+            {
+                if (preview && (messages.Count(m => (string?)m!["role"] == "tool") != 2 ||
+                    messages.ToJsonString().Contains("obsolete"))) throw new Exception("Stale frame or missing receipts");
+                string notice = messages[^1]!["content"]!.GetValue<string>();
+                if (!notice.Contains("user_edit", StringComparison.Ordinal) ||
+                    !notice.Contains("track_added", StringComparison.Ordinal))
+                    throw new Exception("Model was not notified about the user track");
+            }
+            else if (round == 3 && JsonNode.Parse(messages[^1]!["content"]!.GetValue<string>())!["frame"]?.GetValue<int>() != (preview ? 45 : 30))
+                throw new Exception("Assistant could not write after the user edit");
+
+            JsonObject Call(string name, JsonObject args) => new()
+            {
+                ["tool_calls"] = new JsonArray(new JsonObject
+                {
+                    ["id"] = $"userEdit{round}", ["type"] = "function",
+                    ["function"] = new JsonObject { ["name"] = name, ["arguments"] = args.ToJsonString() }
+                })
+            };
+            JsonObject message = round switch
+            {
+                1 when preview => Call("preview_frame", new() { ["frame"] = 0 }),
+                1 => Call("marker_add", new JsonObject { ["time"] = .25, ["name"] = "Stale" }),
+                2 => Call("marker_add", new JsonObject { ["time"] = preview ? 1.5 : 1, ["name"] = preview ? "Fresh preview" : "Fresh" }),
+                3 => new JsonObject { ["content"] = "Done" },
+                _ => throw new Exception("Unexpected user edit conversation round")
+            };
+            if (round == 1 && preview)
+                message["tool_calls"]!.AsArray().Add((JsonNode)new JsonObject
+                {
+                    ["id"] = "stale", ["type"] = "function",
+                    ["function"] = new JsonObject { ["name"] = "marker_add", ["arguments"] = """{"time":0.25,"name":"Stale"}""" }
+                });
+            var body = new JsonObject { ["choices"] = new JsonArray(new JsonObject { ["message"] = message }) };
+            return new HttpResponseMessage { Content = new StringContent(body.ToJsonString()) };
+        }
     }
 
     // Keep the simulated replies synchronous on the native editor thread.

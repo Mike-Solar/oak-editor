@@ -18,13 +18,9 @@ internal sealed partial class Workspace
     private static AssistantHistory ChatStore((string Project, string Endpoint) scope) =>
         new(Path.Combine(WorkspaceState, "assistant-history"), scope.Project, scope.Endpoint);
 
-    // A later message can revoke access, including access to earlier answers
-    // derived from images or autonomous reads. Never replay tool instructions.
-    private static IEnumerable<AssistantTurn> AllowedHistory(AssistantThread? thread, int grants) =>
-        (thread?.Turns ?? []).Reverse().TakeWhile(t => t.Pending == null && (t.Grants & ~grants) == 0).Reverse();
-
     private static string CallLabel(string name) => name switch
     {
+        "history" => Local("工程撤销记录", "Project undo history"),
         "generate_image" => Local("生成图片", "Generate image"),
         "generate_video" => Local("生成视频", "Generate video"),
         "timeline_get" => Local("查看时间线", "Read timeline"),
@@ -58,13 +54,18 @@ internal sealed partial class Workspace
             TextWrapping = TextWrapping.Wrap, FontSize = 11, Foreground = assistantMutedBrush }
     };
 
-    private async void ResumeLastChat()
+    private Task restoringChat = Task.CompletedTask;
+    private (string Project, string Endpoint)? newChatScope;
+
+    private void ResumeLastChat() => restoringChat = RestoreLatestAsync();
+
+    private async Task RestoreLatestAsync()
     {
         if (assistantPanel == null || assistantDisplayedEndpoint == null || document == null ||
             assistantCancel != null || windowClosed) return;
         var scope = ChatScope();
         if (activeChat != null && chatScope != scope) ClearAssistantChat();
-        if (activeChat != null || conversation.Children.Count != 0) return;
+        if (activeChat != null || conversation.Children.Count != 0 || newChatScope == scope) return;
         long generation = assistantRunGeneration;
         var latest = await Task.Run(() => ChatStore(scope).List().FirstOrDefault());
         if (latest != null && !windowClosed && assistantRunGeneration == generation &&

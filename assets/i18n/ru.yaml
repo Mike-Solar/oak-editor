@@ -1392,7 +1392,9 @@
 "captions.defaultStream": "По умолчанию"
 
 "captions.muxHint": "Matroska (.mkv), H.264 и FFmpeg. Плеер может показать один язык. Для точной позиции используйте прожиг."
-"avalonia.AiNodes": "Отправить список встроенных узлов и плагинов OpenFX для этого вопроса"
+"avalonia.AiProject": "Разрешить отправку названия проекта, дорожек, клипов, маркеров и статистики истории отмены"
+"avalonia.AiMedia": "Разрешить отправку списка медиафайлов и полных путей"
+"avalonia.AiNodes": "Разрешить отправку списка встроенных узлов и плагинов OpenFX"
 "avalonia.KeyMediaSeconds": "Время медиа (с)"
 "avalonia.KeySequenceSeconds": "Время последовательности (с)"
 "avalonia.KeyInterpolation": "Интерполяция"

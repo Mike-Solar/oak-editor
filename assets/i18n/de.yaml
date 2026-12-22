@@ -1392,7 +1392,9 @@
 "captions.defaultStream": "Standard"
 
 "captions.muxHint": "Matroska (.mkv), H.264 und FFmpeg. Player zeigen evtl. nur eine Sprache. Für feste Position einbrennen."
-"avalonia.AiNodes": "Liste der integrierten Knoten und OpenFX-Plug-ins für diese Frage freigeben"
+"avalonia.AiProject": "Projektname, Spuren, Clips, Marker und Statistiken zum Rückgängigmachen freigeben"
+"avalonia.AiMedia": "Medienliste und vollständige Pfade freigeben"
+"avalonia.AiNodes": "Liste der integrierten Knoten und OpenFX-Plug-ins freigeben"
 "avalonia.KeyMediaSeconds": "Medienzeit (s)"
 "avalonia.KeySequenceSeconds": "Sequenzzeit (s)"
 "avalonia.KeyInterpolation": "Interpolation"

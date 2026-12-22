@@ -118,6 +118,29 @@ public sealed class GenerationSettingsTests : IDisposable
     }
 
     [Fact]
+    public void SequentialSetupSavesKeepUnchangedProfilesAndKeys()
+    {
+        var original = new GenerationSettings(
+            Profile(key: "image-secret"),
+            Profile(key: "video-secret"));
+        GenerationStore.Save(paths, original);
+
+        var image = original.Image! with { Model = "updated-image-model" };
+        GenerationStore.Save(paths, original with { Image = image });
+        var afterImage = GenerationStore.Load(paths);
+        Assert.Equal(image, afterImage.Image);
+        Assert.Equal(original.Video, afterImage.Video);
+
+        var video = afterImage.Video! with { Model = "updated-video-model" };
+        GenerationStore.Save(paths, afterImage with { Video = video });
+        var afterVideo = GenerationStore.Load(paths);
+        Assert.Equal(image, afterVideo.Image);
+        Assert.Equal(video, afterVideo.Video);
+        Assert.Equal("image-secret", afterVideo.Image!.ApiKey);
+        Assert.Equal("video-secret", afterVideo.Video!.ApiKey);
+    }
+
+    [Fact]
     public void TamperedKeyBindingIsIgnoredOnLoad()
     {
         GenerationStore.Save(paths, new GenerationSettings(Profile(key: "bound-secret"), null));

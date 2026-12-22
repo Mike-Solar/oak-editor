@@ -1,5 +1,6 @@
 using Oak.Application;
 using System.Net;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Xunit;
@@ -77,21 +78,100 @@ public sealed class AssistantTests
     }
 
     [Fact]
-    public async Task ImageEscapingDoesNotConsumeTextBudgetAndHistoryIsBounded()
+    public async Task ImageEscapingDoesNotConsumeTextBudgetAndHistoryIsComplete()
     {
         var image = Enumerable.Repeat((byte)251, 800000).ToArray();
         using var service = Open(new Stub(data =>
         {
             var messages = data["messages"]!.AsArray();
-            Assert.Equal(25, messages.Count);
-            Assert.Equal("8", messages[0]!["content"]!.GetValue<string>());
-            Assert.Equal("assistant", messages[1]!["role"]!.GetValue<string>());
+            Assert.Equal(41, messages.Count);
+            for (int i = 0; i < 20; i++)
+            {
+                Assert.Equal("user", messages[i * 2]!["role"]!.GetValue<string>());
+                Assert.Equal(i.ToString(), messages[i * 2]!["content"]!.GetValue<string>());
+                Assert.Equal("assistant", messages[i * 2 + 1]!["role"]!.GetValue<string>());
+                Assert.Equal($"reply-{i}-{new string('r', 4096)}", messages[i * 2 + 1]!["content"]!.GetValue<string>());
+            }
             Assert.Contains(Convert.ToBase64String(image), messages.Last()!["content"]!.AsArray().Last()!["image_url"]!["url"]!.GetValue<string>());
             return Text;
         }));
-        var prior = Enumerable.Range(0, 20).Select(i => new AssistantTurn(i.ToString(), "reply", [], 0)).ToArray();
+        var prior = Enumerable.Range(0, 20).Select(i =>
+            new AssistantTurn(i.ToString(), $"reply-{i}-{new string('r', 4096)}", [], 0)).ToArray();
         Assert.Equal("回复", await service.AskAsync("next", false, false, _ => "", default,
             history: prior, frames: [new("00:00:00:00", image)]));
+    }
+
+    [Fact]
+    public async Task HistoryIncludesIncompleteTurnsAndSafeToolSummaries()
+    {
+        using var service = Open(new Stub(data =>
+        {
+            var messages = data["messages"]!.AsArray();
+            Assert.Equal(3, messages.Count);
+            Assert.Equal("unfinished question", messages[0]!["content"]!.GetValue<string>());
+            Assert.Equal("user", messages[0]!["role"]!.GetValue<string>());
+            Assert.Equal("assistant", messages[1]!["role"]!.GetValue<string>());
+            string answer = messages[1]!["content"]!.GetValue<string>();
+            Assert.Contains("partial answer", answer);
+            Assert.Contains("incomplete", answer);
+            Assert.Contains("timeline_get (unfinished)", answer);
+            Assert.Contains("timeline_split_clip (failed)", answer);
+            Assert.Contains("media_list_footage (completed)", answer);
+            Assert.Contains("arguments and results omitted", answer);
+            Assert.All(messages, message =>
+            {
+                Assert.NotEqual("tool", message!["role"]!.GetValue<string>());
+                Assert.Null(message!["tool_calls"]);
+            });
+            Assert.Equal("latest question", messages[2]!["content"]!.GetValue<string>());
+            return Text;
+        }));
+        var prior = new[]
+        {
+            new AssistantTurn("unfinished question", "partial answer",
+                ["?timeline_get", "!timeline_split_clip", "media_list_footage"], 0, "pending")
+        };
+        Assert.Equal("回复", await service.AskAsync("latest question", false, false,
+            _ => throw new InvalidOperationException("Historical tools must not run"), default, history: prior));
+    }
+
+    [Fact]
+    public async Task HistoryBudgetOmitsOldestTurnsAndKeepsLatestQuestion()
+    {
+        using var service = Open(new Stub(data =>
+        {
+            var messages = data["messages"]!.AsArray();
+            Assert.True(messages.Count is > 3 and < 61);
+            Assert.Equal("system", messages[0]!["role"]!.GetValue<string>());
+            Assert.Contains("omitted", messages[0]!["content"]!.GetValue<string>());
+            Assert.DoesNotContain(messages, message =>
+                message!["content"]?.GetValue<string>().StartsWith("prompt-0-") == true);
+            Assert.StartsWith("prompt-29-", messages[^3]!["content"]!.GetValue<string>());
+            Assert.StartsWith("answer-29-", messages[^2]!["content"]!.GetValue<string>());
+            Assert.Equal("latest question", messages[^1]!["content"]!.GetValue<string>());
+            Assert.True(Encoding.UTF8.GetByteCount(data.ToJsonString()) <= 512 * 1024);
+            return Text;
+        }));
+        var prior = Enumerable.Range(0, 30).Select(i => new AssistantTurn(
+            $"prompt-{i}-{new string('p', 12000)}", $"answer-{i}-{new string('a', 12000)}", [], 0)).ToArray();
+        Assert.Equal("回复", await service.AskAsync("latest question", false, false, _ => "", default, history: prior));
+    }
+
+    [Fact]
+    public async Task HistoryBudgetNeverDropsLatestQuestion()
+    {
+        using var service = Open(new Stub(data =>
+        {
+            var messages = data["messages"]!.AsArray();
+            Assert.Equal(2, messages.Count);
+            Assert.Equal("system", messages[0]!["role"]!.GetValue<string>());
+            Assert.Contains("omitted", messages[0]!["content"]!.GetValue<string>());
+            Assert.Equal("latest question", messages[1]!["content"]!.GetValue<string>());
+            Assert.Equal("user", messages[1]!["role"]!.GetValue<string>());
+            return Text;
+        }));
+        var prior = new[] { new AssistantTurn("old question", new string('a', 600 * 1024), [], 0) };
+        Assert.Equal("回复", await service.AskAsync("latest question", false, false, _ => "", default, history: prior));
     }
 
     [Fact]

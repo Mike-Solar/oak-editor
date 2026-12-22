@@ -194,9 +194,11 @@ public sealed class ExampleMcpTests
             }
             if (round == 2) return ProviderCall(ExampleMcpTools.TrackAdd, """{"kind":"video"}""", "proposal");
             var messages = data["messages"]!.AsArray();
-            var read = JsonNode.Parse(messages[2]!["content"]!.GetValue<string>())!;
+            var read = JsonNode.Parse(messages.Single(message => message?["tool_call_id"]?.GetValue<string>() == "read")!
+                ["content"]!.GetValue<string>())!;
             Assert.Equal(ExampleMcpTools.ProjectInfo, read["tool"]!.GetValue<string>());
-            var proposed = JsonNode.Parse(messages[4]!["content"]!.GetValue<string>())!;
+            var proposed = JsonNode.Parse(messages.Single(message => message?["tool_call_id"]?.GetValue<string>() == "proposal")!
+                ["content"]!.GetValue<string>())!;
             Assert.True(proposed["proposed"]!.GetValue<bool>());
             Assert.Equal("not applied; awaiting confirmation", proposed["note"]!.GetValue<string>());
             return """{"choices":[{"message":{"content":"done"}}]}""";
@@ -270,7 +272,9 @@ public sealed class ExampleMcpTests
                     snapshot = """{"sequences":[]}""";
                     return ProviderCall("timeline_get", """{"sequence":"4"}""", "timeline");
                 }
-                var json = body["messages"]![2]!["content"]!.GetValue<string>();
+                var receipt = body["messages"]!.AsArray().Single(message =>
+                    message?["tool_call_id"]?.GetValue<string>() == "timeline");
+                var json = receipt!["content"]!.GetValue<string>();
                 var item = Assert.Single(JsonNode.Parse(json)!["sequences"]!.AsArray());
                 Assert.Equal("4", item!["id"]!.GetValue<string>());
                 return """{"choices":[{"message":{"content":"ok"}}]}""";

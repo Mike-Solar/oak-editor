@@ -11,10 +11,14 @@ public sealed class AssistantContextTests
         try
         {
             const string server = "https://example.invalid/first";
-            var flags = AssistantGrants.Project | AssistantGrants.Frame | AssistantGrants.Shots;
+            var flags = AssistantGrants.Project | AssistantGrants.Frame | AssistantGrants.Shots |
+                AssistantGrants.AnyFrame | AssistantGrants.Speech | AssistantGrants.Autonomous |
+                AssistantGrants.Media | AssistantGrants.Nodes | AssistantGrants.Suggest;
             AssistantContext.Write(dir.FullName, server, flags);
             Assert.Equal(flags, AssistantContext.Read(dir.FullName, server));
             Assert.Equal(AssistantGrants.None, AssistantContext.Read(dir.FullName, "https://example.invalid/other"));
+            File.WriteAllText(dir.GetFiles().Single().FullName, "512");
+            Assert.Equal(AssistantGrants.None, AssistantContext.Read(dir.FullName, server));
             File.WriteAllText(dir.GetFiles().Single().FullName, "-1");
             Assert.Equal(AssistantGrants.None, AssistantContext.Read(dir.FullName, server));
         }

@@ -13,7 +13,7 @@ public readonly record struct AssistantPreview(ulong Viewer, long Index, Rationa
 public sealed partial class AutonomousTools
 {
     private readonly ProjectDocument document;
-    private readonly Sequence sequence;
+    private Sequence sequence;
     private readonly bool media, nodes;
     private readonly Func<bool> current;
     private readonly Action<Action> apply;
@@ -36,6 +36,7 @@ public sealed partial class AutonomousTools
         this.current = current ?? (() => true);
         this.apply = apply ?? (action => action());
         revision = document.Revision;
+        previous = Snapshot();
         RegisterTimeline();
         RegisterClips();
         RegisterEffects();
@@ -58,7 +59,7 @@ public sealed partial class AutonomousTools
 
     public void CheckCurrent()
     {
-        if (!current() || revision != document.Revision || !document.Sequences.Contains(sequence))
+        if (!LiveSequence().Equals(sequence) || revision != document.Revision || uncertainWrite)
             throw new InvalidOperationException("Sequence changed during editing");
     }
 
@@ -78,7 +79,12 @@ public sealed partial class AutonomousTools
         {
             CheckCurrent();
             long before = EditHistory.Position;
-            result = edit();
+            try { result = edit(); }
+            catch
+            {
+                uncertainWrite = document.Revision != revision || EditHistory.Position != before;
+                throw;
+            }
             if (document.Revision != revision)
             {
                 if (name != "undo")
@@ -86,6 +92,7 @@ public sealed partial class AutonomousTools
                     if (EditHistory.Position == before + 1) undoable.Push(EditHistory.Position);
                     else undoable.Clear();
                 }
+                previous = Snapshot();
                 revision = document.Revision;
                 Applied++;
                 Edited?.Invoke(name);

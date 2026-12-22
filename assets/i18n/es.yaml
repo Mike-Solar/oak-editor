@@ -1392,7 +1392,9 @@
 "captions.defaultStream": "Predeterminada"
 
 "captions.muxHint": "Matroska (.mkv), H.264 y FFmpeg. Puede verse un solo idioma. Queme para fijar posición."
-"avalonia.AiNodes": "Compartir la lista de nodos integrados y complementos OpenFX para esta pregunta"
+"avalonia.AiProject": "Permitir compartir el nombre del proyecto, las pistas, los clips, los marcadores y las estadísticas de deshacer"
+"avalonia.AiMedia": "Permitir compartir la lista de medios y las rutas completas"
+"avalonia.AiNodes": "Permitir compartir la lista de nodos integrados y complementos OpenFX"
 "avalonia.KeyMediaSeconds": "Tiempo del medio (s)"
 "avalonia.KeySequenceSeconds": "Tiempo de la secuencia (s)"
 "avalonia.KeyInterpolation": "Interpolación"

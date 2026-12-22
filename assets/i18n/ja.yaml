@@ -1392,7 +1392,9 @@
 "captions.defaultStream": "既定"
 
 "captions.muxHint": "Matroska (.mkv)、H.264、FFmpeg が必要。表示は一言語のみの場合があります。位置固定は焼き込み。"
-"avalonia.AiNodes": "この質問に限り、組み込みノードと OpenFX プラグインの一覧を共有"
+"avalonia.AiProject": "プロジェクト名、トラック、クリップ、マーカー、元に戻す履歴の統計の共有を許可"
+"avalonia.AiMedia": "メディア一覧とフルパスの共有を許可"
+"avalonia.AiNodes": "組み込みノードと OpenFX プラグインの一覧の共有を許可"
 "avalonia.KeyMediaSeconds": "メディア時間（秒）"
 "avalonia.KeySequenceSeconds": "シーケンス時間（秒）"
 "avalonia.KeyInterpolation": "補間方式"

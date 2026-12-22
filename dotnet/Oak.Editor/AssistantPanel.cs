@@ -61,25 +61,33 @@ internal sealed partial class Workspace
         Content = new TextBlock
         {
             Text = Labels.Translate("avalonia.AiNodes",
-                Local("本次允许发送内置节点和 OpenFX 插件清单", "Share built-in node and OpenFX plugin lists for this question")),
+                Local("允许发送内置节点和 OpenFX 插件清单", "Share built-in node and OpenFX plugin lists")),
             TextWrapping = TextWrapping.Wrap
         },
         IsChecked = false
     };
-    // Direct writes are granted to one submitted prompt only. Do not include
-    // this control in saved service preferences, retries or queued messages.
+    private readonly CheckBox shareAnyFrame = new()
+    {
+        Content = new TextBlock
+        {
+            Text = Local("始终允许 AI 请求素材和序列的任意帧",
+                "Always allow AI requests for any media or sequence frame"),
+            TextWrapping = TextWrapping.Wrap
+        },
+        IsChecked = false
+    };
+    // These preferences belong to the configured endpoint.
     private readonly CheckBox shareSpeech = new()
     {
-        Content = new TextBlock { Text = Local("本次允许 AI 检索所有素材和序列的台词及静音区间（仅发送文本和时间）",
-            "Allow transcript and silence searches across all media and sequences for this request (text and timing only)"),
-            TextWrapping = TextWrapping.Wrap },
-        IsVisible = false
+        Content = new TextBlock { Text = Local("允许 AI 检索所有素材和序列的台词及静音区间（仅发送文本和时间）",
+            "Allow transcript and silence searches across all media and sequences (text and timing only)"),
+            TextWrapping = TextWrapping.Wrap }
     };
     private readonly CheckBox autoEdit = new()
     {
         Content = new TextBlock { Text = Local("自主剪辑 · 允许查看全部已导入素材和任意帧，直接修改当前序列",
             "Autonomous edit · inspect all imported media and any frame, edit the current sequence"), TextWrapping = TextWrapping.Wrap },
-        IsChecked = false, IsEnabled = false
+        IsChecked = false
     };
     private readonly CheckBox allowEdit = new()
     {
@@ -141,7 +149,11 @@ internal sealed partial class Workspace
         chatHistory.FontSize = 11;
         chatHistory.Padding = new Thickness(9, 4);
         ToolTip.SetTip(chatHistory, Local("历史会话（保存在本机）", "Chat history (saved locally)"));
-        clearChat = ActionButton(Local("新会话", "New chat"), ClearAssistantChat);
+        clearChat = ActionButton(Local("新会话", "New chat"), () =>
+        {
+            ClearAssistantChat();
+            newChatScope = ChatScope();
+        });
         clearChat.FontSize = 11;
         clearChat.Padding = new Thickness(9, 4);
         clearChat.MinHeight = 28;
@@ -271,7 +283,7 @@ internal sealed partial class Workspace
         contextOptions = new StackPanel
         {
             Spacing = 7, Margin = new Thickness(8, 2, 0, 2), IsVisible = false,
-            Children = { shareFrame, shareShots, shareProject, shareMedia, shareNodes, allowEdit,
+            Children = { shareFrame, shareAnyFrame, shareShots, shareProject, shareMedia, shareNodes, shareSpeech, allowEdit,
                 new TextBlock { Text = Local("按服务地址记住选项。发送画面需要支持图片的模型。",
                     "Selections are saved per endpoint. Frames require a vision model."), TextWrapping = TextWrapping.Wrap,
                     Foreground = assistantMutedBrush, FontSize = 11 } }
@@ -290,30 +302,31 @@ internal sealed partial class Workspace
         };
         shareProject.IsCheckedChanged += (_, _) =>
         {
-            autoEdit.IsEnabled = shareProject.IsChecked == true && assistantCancel == null;
-            if (!autoEdit.IsEnabled) autoEdit.IsChecked = false;
-            allowEdit.IsEnabled = shareProject.IsChecked == true;
-            if (!allowEdit.IsEnabled) allowEdit.IsChecked = false;
+            allowEdit.IsEnabled = shareProject.IsChecked == true && autoEdit.IsChecked != true && assistantCancel == null;
             SaveGrants();
         };
         shareFrame.IsCheckedChanged += (_, _) => SaveGrants();
+        shareAnyFrame.IsCheckedChanged += (_, _) => SaveGrants();
         shareShots.IsCheckedChanged += (_, _) => SaveGrants();
         shareMedia.IsCheckedChanged += (_, _) => SaveGrants();
         shareNodes.IsCheckedChanged += (_, _) => SaveGrants();
         autoEdit.IsCheckedChanged += (_, _) =>
         {
-            shareSpeech.IsVisible = autoEdit.IsChecked == true;
-            if (!shareSpeech.IsVisible) shareSpeech.IsChecked = false;
-            allowEdit.IsEnabled = assistantCancel == null && shareProject.IsChecked == true && autoEdit.IsChecked != true;
-            UpdateAssistantContextSummary();
+            bool direct = autoEdit.IsChecked == true;
+            shareAnyFrame.IsVisible = !direct;
+            shareProject.IsVisible = shareMedia.IsVisible = shareNodes.IsVisible = allowEdit.IsVisible = !direct;
+
+            allowEdit.IsEnabled = assistantCancel == null && shareProject.IsChecked == true && !direct;
+            SaveGrants();
         };
-        ToolTip.SetTip(autoEdit, Local("请先在本次请求上下文中共享工程概览。", "Share the project overview in context first."));
+        shareSpeech.IsCheckedChanged += (_, _) => SaveGrants();
+        ToolTip.SetTip(autoEdit, Local("自动访问当前工程、素材、任意帧和效果。修改可撤销。", "Access this project, media, frames and effects. Edits are undoable."));
         allowEdit.IsCheckedChanged += (_, _) => SaveGrants();
         UpdateAssistantContextSummary();
         var context = new StackPanel
         {
             Spacing = 5, Margin = new Thickness(12, 7, 12, 0),
-            Children = { autoEdit, shareSpeech, contextToggle, new ScrollViewer { MaxHeight = 185, Content = contextOptions } }
+            Children = { autoEdit, contextToggle, new ScrollViewer { MaxHeight = 185, Content = contextOptions } }
         };
 
         question.AddHandler(InputElement.KeyDownEvent, OnAssistantQuestionKeyDown, RoutingStrategies.Tunnel);
@@ -503,19 +516,21 @@ internal sealed partial class Workspace
     {
         var selected = new List<string>();
         if (shareFrame.IsChecked == true) selected.Add(Local("当前帧", "Frame"));
+        if (shareAnyFrame.IsVisible && shareAnyFrame.IsChecked == true) selected.Add(Local("任意帧", "Any frame"));
         if (shareShots.IsChecked == true) selected.Add(Local("镜头采样", "Shots"));
-        if (shareProject.IsChecked == true) selected.Add(Local("工程", "Project"));
-        if (shareMedia.IsChecked == true) selected.Add(Local("素材", "Media"));
-        if (shareNodes.IsChecked == true) selected.Add(Local("节点", "Nodes"));
+        if (shareProject.IsVisible && shareProject.IsChecked == true) selected.Add(Local("工程", "Project"));
+        if (shareMedia.IsVisible && shareMedia.IsChecked == true) selected.Add(Local("素材", "Media"));
+        if (shareNodes.IsVisible && shareNodes.IsChecked == true) selected.Add(Local("节点", "Nodes"));
         if (autoEdit.IsChecked == true) selected.Add(Local("自主剪辑", "Autonomous edit"));
         else if (allowEdit.IsChecked == true) selected.Add(Local("剪辑建议", "Edit suggestion"));
+        if (shareSpeech.IsChecked == true) selected.Add(Local("台词与静音", "Speech and silence"));
         return selected.Count == 0 ? Local("关闭", "Off") : string.Join(" · ", selected);
     }
 
     private void UpdateAssistantContextSummary()
     {
         if (contextToggle is null || contextOptions is null) return;
-        string label = Local("本次请求上下文", "Context for this request");
+        string label = Local("上下文", "Context");
         string summary = AssistantContextSummary();
         contextToggle.Content = new TextBlock { Text = $"{(contextOptions.IsVisible ? "▾" : "▸")} {label} · {summary}",
             TextWrapping = TextWrapping.Wrap };
@@ -596,6 +611,7 @@ internal sealed partial class Workspace
     {
         if (assistantCancel != null) return;
         activeChat = null;
+        newChatScope = null;
         conversation.Children.Clear();
         suggestion.Children.Clear();
         assistantQueuedPrompt = null;
@@ -636,7 +652,6 @@ internal sealed partial class Workspace
     {
         assistantQueuedPrompt = null;
         assistantQueuedReplaced = false;
-        autoEdit.IsChecked = false;
         assistantCancel?.Cancel();
     }
 
@@ -723,6 +738,11 @@ internal sealed partial class Workspace
     private async Task RunAssistantQueueAsync(string prompt, bool alreadyShown)
     {
         if (windowClosed) return;
+        var scope = ChatScope();
+        long generation = assistantRunGeneration;
+        await restoringChat;
+        if (windowClosed || scope != ChatScope() || assistantCancel != null ||
+            generation != assistantRunGeneration && activeChat == null) return;
         await RunAssistantOnceAsync(prompt, alreadyShown);
         ResumeAssistantQueue();
     }
@@ -764,28 +784,27 @@ internal sealed partial class Workspace
     private async Task RunAssistantOnceAsync(string prompt, bool alreadyShown)
     {
         var scope = ChatScope();
-        if (activeChat != null && chatScope != scope) ClearAssistantChat();
+        if (activeChat != null && chatScope != scope)
+        {
+            status.Text = Local("工程或服务已切换，请选择历史会话或新建会话。", "Project or service changed. Select a conversation or start a new one.");
+            return;
+        }
         var grants = Grants;
         if (alreadyShown)
         {
             if (queuedContext.Endpoint != assistantDisplayedEndpoint) { status.Text = Labels.AiConfig; return; }
             grants &= queuedContext.Grants;
-            if (queuedContext.Selection != selectionRevision) grants &= ~(AssistantGrants.Frame | AssistantGrants.Shots);
+            if (queuedContext.Selection != selectionRevision) grants &= ~(AssistantGrants.Frame | AssistantGrants.Shots | AssistantGrants.Autonomous | AssistantGrants.Speech | AssistantGrants.Suggest);
         }
-        bool overview = grants.HasFlag(AssistantGrants.Project);
-        bool media = grants.HasFlag(AssistantGrants.Media);
-        bool nodes = grants.HasFlag(AssistantGrants.Nodes);
-        bool direct = !alreadyShown && overview && autoEdit.IsChecked == true;
-        bool speech = direct && shareSpeech.IsChecked == true;
-        autoEdit.IsChecked = false;
+        if (grants.HasFlag(AssistantGrants.Autonomous))
+            grants |= AssistantGrants.Project | AssistantGrants.Media | AssistantGrants.Nodes | AssistantGrants.AnyFrame;
         autoEdit.IsEnabled = false;
-        bool propose = !direct && overview && grants.HasFlag(AssistantGrants.Suggest);
         using var stop = new CancellationTokenSource();
         long generation = ++assistantRunGeneration;
         bool Current() => !windowClosed && assistantRunGeneration == generation;
         assistantCancel = stop;
         assistantFailure = null;
-        assistantLastPrompt = direct ? null : prompt;
+        assistantLastPrompt = grants.HasFlag(AssistantGrants.Autonomous) ? null : prompt;
         if (!alreadyShown)
         {
             conversation.Children.Add(AssistantBubble(true, AssistantMessageText(prompt)));
@@ -795,8 +814,8 @@ internal sealed partial class Workspace
         answer = answerBlock;
         var calls = new List<string>();
         var log = ToolLog(calls);
-        int access = (int)grants | (direct ? 64 : 0) | (speech ? 128 : 0);
-        var prior = AllowedHistory(activeChat, access).ToArray();
+        int access = (int)grants;
+        var prior = activeChat?.Turns ?? [];
         string pending = Guid.NewGuid().ToString("N");
         string? id = activeChat?.Id;
         bool completed = false;
@@ -832,7 +851,7 @@ internal sealed partial class Workspace
         UpdateAssistantActions();
         ScrollAssistantToEnd();
         question.Focus();
-        shareFrame.IsEnabled = shareShots.IsEnabled = allowEdit.IsEnabled =
+        shareSpeech.IsEnabled = shareFrame.IsEnabled = shareAnyFrame.IsEnabled = shareShots.IsEnabled = allowEdit.IsEnabled =
             shareProject.IsEnabled = shareMedia.IsEnabled = shareNodes.IsEnabled = false;
         try
         {
@@ -847,80 +866,131 @@ internal sealed partial class Workspace
             if (!string.IsNullOrWhiteSpace(assistantSessionModel)) settings = settings with { Model = assistantSessionModel };
             using var service = new Assistant(settings, assistantTransport());
             saving = Task.Run(() => ChatStore(scope).Append(id, new AssistantTurn(prompt, "", [], access, pending)));
-            if (direct || propose) EnsureApplied();
             long revision = document.Revision, selectionAtSend = selectionRevision;
+            var project = document;
+            var active = selected;
             AutonomousTools? autonomous = null;
-            if (direct)
-            {
-                if (selected is not Sequence active) { answerBlock.Text = Labels.Select; return; }
-                var project = document;
-                autonomous = new AutonomousTools(project, active, media, nodes,
-                    () => Current() && !stop.IsCancellationRequested && document == project &&
-                        selectionRevision == selectionAtSend && selected?.Id == active.Id &&
-                        assistantDisplayedEndpoint == settings.Endpoint.AbsoluteUri,
-                    edit => Change(edit)) { SpeechEnabled = speech };
-                autonomous.EnableGeneration(GenerationStore.Load(OakPaths.Current),
-                    Path.Combine(OakPaths.Current.Data, "generated"), async (profile, request, token) =>
-                    {
-                        byte[]? result = await ConfirmGeneration(profile, request, token);
-                        if (result == null) stop.Cancel();
-                        return result;
-                    }, (target, token) => CaptureAssistantFrame(target, token, 1536));
-                autonomous.ShowGenerated = async (target, token) =>
-                {
-                    var frame = await CaptureAssistantFrame(target, token, 512);
-                    if (!Current() || token.IsCancellationRequested) return;
-                    var thumbnail = new Avalonia.Media.Imaging.Bitmap(new MemoryStream(frame.Png));
-                    var picture = new Image { Source = thumbnail, MaxHeight = 220, Stretch = Stretch.Uniform };
-                    picture.DetachedFromVisualTree += (_, _) => { picture.Source = null; thumbnail.Dispose(); };
-                    conversation.Children.Insert(conversation.Children.Count - 1, AssistantBubble(false, picture));
-                    ScrollAssistantToEnd();
-                };
-                var audit = AssistantMessageText(Local("自主剪辑 · 尚未执行修改", "Autonomous edit · no changes yet"));
-                var steps = new List<string>();
-                conversation.Children.Insert(conversation.Children.Count - 1, AssistantBubble(false, audit));
-                autonomous.Edited += name =>
-                {
-                    steps.Add(CallLabel(name));
-                    audit.Text = Local($"已执行 {steps.Count} 步 · 可逐步撤销", $"{steps.Count} edits · undo one step at a time") +
-                        "\n" + string.Join(" → ", steps);
-                    ScrollAssistantToEnd();
-                };
-            }
+            AutonomousTools? reader = null;
             EditProposal? plan = null;
-            Action<string, System.Text.Json.Nodes.JsonObject>? resolve = null;
-            if (propose)
+            var steps = new List<string>();
+            bool renewed = false;
+            while (true)
             {
-                if (selected is not Sequence seq) { answerBlock.Text = Labels.Select; return; }
-                var tracks = document.Tracks(seq.Id);
-                resolve = (name, args) => plan = EditProposal.Resolve(seq, tracks, name, args);
-            }
-            var (frames, frameNotices) = await AssistantFrames(grants,
-                alreadyShown ? queuedContext.Position : sequenceViewer.Position, stop.Token);
-            if (!Current()) return;
-            if (frameNotices.Count != 0)
-            {
-                var notice = AssistantMessageText(string.Join("\n", frameNotices));
-                notice.Foreground = assistantMutedBrush;
-                conversation.Children.Insert(conversation.Children.Count - 1, AssistantBubble(false, notice));
-                ScrollAssistantToEnd();
-            }
-            if (assistantDisplayedEndpoint != settings.Endpoint.AbsoluteUri) { answerBlock.Text = Labels.AiConfig; return; }
-            Task<AssistantFrame> Inspect(AssistantPreview target, CancellationToken token) => CaptureAssistantFrame(target, token);
-            var text = await TypeAnswer(delta => service.AskAsync(prompt, overview, media, document.AssistantRead,
-                stop.Token, resolve, nodes, extended: true, delta: delta, frames: frames, autonomous: autonomous, preview: direct ? Inspect : null,
-                history: prior, toolStatus: ReportTool), answerBlock, Current, stop.Token, Checkpoint);
-            if (!Current()) return;
-            if (!stop.IsCancellationRequested)
-            {
-                if (plan != null) ShowSuggestion(plan, revision, selectionAtSend);
-                answerBlock.Text = text;
-                completed = true;
-            }
-            else
-            {
-                answerBlock.Text = WithPartial(Labels.AiStopped);
-                answerBlock.Foreground = assistantMutedBrush;
+                bool direct = grants.HasFlag(AssistantGrants.Autonomous);
+                if (direct) grants |= AssistantGrants.Project | AssistantGrants.Media | AssistantGrants.Nodes | AssistantGrants.AnyFrame;
+                bool overview = grants.HasFlag(AssistantGrants.Project);
+                bool media = grants.HasFlag(AssistantGrants.Media);
+                bool nodes = grants.HasFlag(AssistantGrants.Nodes);
+                bool speech = grants.HasFlag(AssistantGrants.Speech);
+                bool propose = !direct && overview && grants.HasFlag(AssistantGrants.Suggest);
+                assistantLastPrompt = direct ? null : prompt;
+                access = (int)grants;
+                if (direct || propose) EnsureApplied();
+                if (direct && autonomous == null)
+                {
+                    if (active == null) { answerBlock.Text = Labels.Select; return; }
+                    var sequence = active.Value;
+                    autonomous = new AutonomousTools(project, sequence, true, true,
+                        () => Current() && !stop.IsCancellationRequested && document == project &&
+                            selectionRevision == selectionAtSend && selected?.Id == sequence.Id &&
+                            assistantDisplayedEndpoint == settings.Endpoint.AbsoluteUri,
+                        edit => Change(edit)) { SpeechEnabled = speech };
+                    autonomous.EnableGeneration(GenerationStore.Load(OakPaths.Current),
+                        Path.Combine(OakPaths.Current.Data, "generated"), async (profile, request, token) =>
+                        {
+                            byte[]? result = await ConfirmGeneration(profile, request, token);
+                            if (result == null) stop.Cancel();
+                            return result;
+                        }, (target, token) => CaptureAssistantFrame(target, token, 1536));
+                    autonomous.ShowGenerated = async (target, token) =>
+                    {
+                        var frame = await CaptureAssistantFrame(target, token, 512);
+                        if (!Current() || token.IsCancellationRequested) return;
+                        var thumbnail = new Avalonia.Media.Imaging.Bitmap(new MemoryStream(frame.Png));
+                        var picture = new Image { Source = thumbnail, MaxHeight = 220, Stretch = Stretch.Uniform };
+                        picture.DetachedFromVisualTree += (_, _) => { picture.Source = null; thumbnail.Dispose(); };
+                        conversation.Children.Insert(conversation.Children.Count - 1, AssistantBubble(false, picture));
+                        ScrollAssistantToEnd();
+                    };
+                    var audit = AssistantMessageText(Local("自主剪辑 · 尚未执行修改", "Autonomous edit · no changes yet"));
+                    conversation.Children.Insert(conversation.Children.Count - 1, AssistantBubble(false, audit));
+                    autonomous.Edited += name =>
+                    {
+                        steps.Add(CallLabel(name));
+                        audit.Text = Local($"已执行 {steps.Count} 步 · 可逐步撤销", $"{steps.Count} edits · undo one step at a time") +
+                            "\n" + string.Join(" → ", steps);
+                        ScrollAssistantToEnd();
+                    };
+                }
+                if (autonomous != null) autonomous.SpeechEnabled = speech;
+                if (!direct && active != null && (grants.HasFlag(AssistantGrants.AnyFrame) || speech))
+                {
+                    var sequence = active.Value;
+                    reader ??= new AutonomousTools(project, sequence, true, true,
+                        () => Current() && !stop.IsCancellationRequested && document == project &&
+                            selectionRevision == selectionAtSend && selected?.Id == sequence.Id &&
+                            assistantDisplayedEndpoint == settings.Endpoint.AbsoluteUri);
+                    reader.SpeechEnabled = speech;
+                }
+                Action<string, System.Text.Json.Nodes.JsonObject>? resolve = null;
+                if (propose)
+                {
+                    if (active == null) { answerBlock.Text = Labels.Select; return; }
+                    var sequence = active.Value;
+                    var tracks = project.Tracks(sequence.Id);
+                    resolve = (name, args) => plan = EditProposal.Resolve(sequence, tracks, name, args);
+                }
+                bool accessGranted = false;
+                async Task<bool> RequestAccess(AssistantGrants requested, CancellationToken token)
+                {
+                    requested = AssistantAccessScope(requested);
+                    if (requested == AssistantGrants.None || !Current() || token.IsCancellationRequested) return false;
+                    var choice = await ConfirmAssistantAccess(requested, token);
+                    if (choice == AssistantAccessChoice.Denied || !Current() || token.IsCancellationRequested) return false;
+                    if (choice == AssistantAccessChoice.Always) RememberAssistantAccess(requested);
+                    grants |= requested;
+                    access = (int)grants;
+                    accessGranted = true;
+                    Checkpoint();
+                    return true;
+                }
+                var (frames, frameNotices) = await AssistantFrames(grants,
+                    alreadyShown ? queuedContext.Position : sequenceViewer.Position, stop.Token, direct);
+                if (!Current()) return;
+                if (frameNotices.Count != 0)
+                {
+                    var notice = AssistantMessageText(string.Join("\n", frameNotices));
+                    notice.Foreground = assistantMutedBrush;
+                    conversation.Children.Insert(conversation.Children.Count - 1, AssistantBubble(false, notice));
+                    ScrollAssistantToEnd();
+                }
+                if (assistantDisplayedEndpoint != settings.Endpoint.AbsoluteUri) { answerBlock.Text = Labels.AiConfig; return; }
+                Task<AssistantFrame> Inspect(AssistantPreview target, CancellationToken token) => CaptureAssistantFrame(target, token);
+                var permissions = new AssistantPermissions(grants, RequestAccess, direct ? null : reader);
+                string requestPrompt = renewed ? AssistantAccessPrompt(prompt, grants, steps) : prompt;
+                var text = await TypeAnswer(delta => service.AskAsync(requestPrompt, overview, media, project.AssistantRead,
+                    stop.Token, resolve, nodes, extended: true, delta: delta, frames: frames,
+                    autonomous: direct ? autonomous : null, preview: active != null ? Inspect : null,
+                    history: prior, toolStatus: ReportTool, permissions: permissions), answerBlock, Current, stop.Token, Checkpoint);
+                if (!Current()) return;
+                if (accessGranted && !stop.IsCancellationRequested)
+                {
+                    if (text.Length != 0) answerBlock.Text = text;
+                    renewed = true;
+                    continue;
+                }
+                if (!stop.IsCancellationRequested)
+                {
+                    if (plan != null) ShowSuggestion(plan, revision, selectionAtSend);
+                    answerBlock.Text = text;
+                    completed = true;
+                }
+                else
+                {
+                    answerBlock.Text = WithPartial(Labels.AiStopped);
+                    answerBlock.Foreground = assistantMutedBrush;
+                }
+                break;
             }
         }
         catch (Exception ex)
@@ -936,7 +1006,7 @@ internal sealed partial class Workspace
             {
                 assistantFailure = failure;
                 answerBlock.Text = WithPartial(AssistantFailureMessage(failure));
-                if ((grants & (AssistantGrants.Frame | AssistantGrants.Shots)) != 0 &&
+                if ((grants & (AssistantGrants.Frame | AssistantGrants.AnyFrame | AssistantGrants.Shots)) != 0 &&
                     failure.Kind == AssistantFailureKind.Api)
                     answerBlock.Text += Local(" 请检查模型是否支持图片输入。", " Check whether the model accepts images.");
                 answerBlock.Foreground = assistantErrorBrush;
@@ -970,8 +1040,9 @@ internal sealed partial class Workspace
                 assistantCancel = null;
                 if (!windowClosed)
                 {
-                    autoEdit.IsEnabled = allowEdit.IsEnabled = shareProject.IsChecked == true;
-                    shareFrame.IsEnabled = shareShots.IsEnabled = shareProject.IsEnabled = shareMedia.IsEnabled = shareNodes.IsEnabled = question.IsEnabled = true;
+                    autoEdit.IsEnabled = true;
+                    allowEdit.IsEnabled = shareProject.IsChecked == true && autoEdit.IsChecked != true;
+                    shareSpeech.IsEnabled = shareFrame.IsEnabled = shareAnyFrame.IsEnabled = shareShots.IsEnabled = shareProject.IsEnabled = shareMedia.IsEnabled = shareNodes.IsEnabled = question.IsEnabled = true;
                     UpdateAssistantEmptyState();
                     UpdateAssistantSendButton(false);
                     UpdateAssistantStatus();

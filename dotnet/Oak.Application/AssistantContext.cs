@@ -5,7 +5,14 @@ namespace Oak.Application;
 public sealed record AssistantFrame(string Timecode, byte[] Png);
 
 [Flags]
-public enum AssistantGrants { None = 0, Project = 1, Media = 2, Nodes = 4, Suggest = 8, Frame = 16, Shots = 32 }
+public enum AssistantGrants
+{
+    None = 0, Project = 1, Media = 2, Nodes = 4, Suggest = 8, Frame = 16, Shots = 32,
+    Autonomous = 64, Speech = 128, AnyFrame = 256
+}
+
+public sealed record AssistantPermissions(AssistantGrants Granted,
+    Func<AssistantGrants, CancellationToken, Task<bool>> Request, AutonomousTools? Reader);
 
 public static class AssistantContext
 {
@@ -14,7 +21,7 @@ public static class AssistantContext
     public static AssistantGrants Read(string directory, string endpoint)
     {
         string file = FileFor(directory, endpoint);
-        return File.Exists(file) && int.TryParse(File.ReadAllText(file), out int bits) && bits is >= 0 and < 64
+        return File.Exists(file) && int.TryParse(File.ReadAllText(file), out int bits) && bits is >= 0 and < 512
             ? (AssistantGrants)bits : AssistantGrants.None;
     }
 

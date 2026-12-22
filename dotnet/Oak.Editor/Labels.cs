@@ -23,8 +23,8 @@ internal static class Labels
     public static string AiCancel => Translate("avalonia.AiCancel", Chinese ? "取消" : "Cancel");
     public static string AiPrompt => Translate("avalonia.AiPrompt", Chinese ? "询问剪辑建议…" : "Ask for editing advice…");
     public static string AiBusy => Translate("avalonia.AiBusy", Chinese ? "等待回复…" : "Waiting for response…");
-    public static string AiProject => Translate("avalonia.AiProject", Chinese ? "本次允许发送工程名、轨道、剪辑、标记和撤销历史统计" : "Share project name, tracks, clips, markers and undo statistics for this question");
-    public static string AiMedia => Translate("avalonia.AiMedia", Chinese ? "本次允许发送素材清单和完整路径" : "Share media list and full paths for this question");
+    public static string AiProject => Translate("avalonia.AiProject", Chinese ? "允许发送工程名、轨道、剪辑、标记和撤销历史统计" : "Allow sharing the project name, tracks, clips, markers and undo statistics");
+    public static string AiMedia => Translate("avalonia.AiMedia", Chinese ? "允许发送素材清单和完整路径" : "Allow sharing the media list and full paths");
     public static string AiConfig => Translate("avalonia.AiConfig", Chinese ? "请配置 OAK_AI_API_KEY，并检查 OAK_AI_BASE_URL。" : "Configure OAK_AI_API_KEY and check OAK_AI_BASE_URL.");
     public static string AiFailed => Translate("avalonia.AiFailed", Chinese ? "请求失败，请检查网络、模型和服务配置。" : "Request failed. Check the network, model and service settings.");
     public static string AiStop => Translate("ai.stop", Chinese ? "停止" : "Stop");
