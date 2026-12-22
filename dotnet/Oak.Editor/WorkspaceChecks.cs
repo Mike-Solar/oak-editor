@@ -4684,6 +4684,87 @@ internal sealed partial class Workspace
         if (conversation.Children.Count != 0 || conversationScroll.IsVisible || !assistantEmpty.IsVisible)
             throw new Exception("Assistant scroll cleanup");
         Console.WriteLine("ASSISTANT_SCROLL_OK");
+        // YOLO warns before arming, auto-confirms once access without persisting it,
+        // and auto-applies edit suggestions as undoable changes.
+        if (assistantYolo.IsChecked == true || YoloEnabled) throw new Exception("YOLO enabled by default");
+        async Task<Window> YoloWarning()
+        {
+            for (int i = 0; i < 100; i++)
+            {
+                UpdateLayout();
+                if (OwnedWindows.SingleOrDefault(w => Equals(w.Tag, "assistant-yolo-warning")) is { } warning)
+                {
+                    warning.UpdateLayout();
+                    return warning;
+                }
+                await Task.Delay(20);
+            }
+            throw new Exception("Missing YOLO warning");
+        }
+        void PressYolo(Window warning, string tag) => warning.GetVisualDescendants().OfType<Button>()
+            .Single(b => Equals(b.Tag, tag)).RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        async Task WaitYolo(bool enabled, string label)
+        {
+            for (int i = 0; i < 100; i++)
+            {
+                UpdateLayout();
+                if (!OwnedWindows.Any(w => Equals(w.Tag, "assistant-yolo-warning")) &&
+                    (assistantYolo.IsChecked == true) == enabled && YoloEnabled == enabled) return;
+                await Task.Delay(20);
+            }
+            throw new Exception($"YOLO {label} state={assistantYolo.IsChecked}/{YoloEnabled}");
+        }
+        assistantYolo.IsChecked = true;
+        var yoloWarning = await YoloWarning();
+        if (yoloWarning.Title?.Contains("You Only Live Once!", StringComparison.Ordinal) != true &&
+            !yoloWarning.GetVisualDescendants().OfType<TextBlock>()
+                .Any(t => t.Text?.Contains("You Only Live Once!", StringComparison.Ordinal) == true))
+            throw new Exception("YOLO warning text");
+        PressYolo(yoloWarning, "yolo-cancel");
+        await WaitYolo(false, "cancel");
+        assistantYolo.IsChecked = true;
+        (await YoloWarning()).Close();
+        await WaitYolo(false, "close");
+        assistantYolo.IsChecked = true;
+        PressYolo(await YoloWarning(), "yolo-enable");
+        await WaitYolo(true, "enable");
+        // Exercise only the approval boundary. Never submit a paid job from smoke tests.
+        var profile = new GenerationProfile("openai", "https://example.invalid/v1", "fixture", "");
+        var generation = new GenerationRequest(false, "fixture", 512, 512, 0, null);
+        using var approvalTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+        if (!await ApproveGeneration(profile, generation, generation, approvalTimeout.Token))
+            throw new Exception("YOLO generation did not auto-confirm");
+        var yoloGrants = Grants;
+        var consent = ConfirmAssistantAccess(AssistantGrants.Media, default);
+        if (await Task.WhenAny(consent, Task.Delay(500)) != consent)
+        {
+            foreach (var dialog in OwnedWindows.Where(w => Equals(w.Tag, "assistant-access")).ToArray()) dialog.Close();
+            throw new Exception("YOLO access opened a dialog");
+        }
+        if (await consent != AssistantAccessChoice.Once || Grants != yoloGrants ||
+            shareMedia.IsChecked == true || OwnedWindows.Any(w => Equals(w.Tag, "assistant-access")))
+            throw new Exception("YOLO access choice or persisted grant");
+        var yoloSeq = selected ?? throw new Exception("Missing YOLO sequence");
+        int yoloAudio = document.Tracks(yoloSeq.Id).Count(t => t.Media == TrackMedia.Audio);
+        ShowSuggestion(new EditProposal(yoloSeq, TrackMedia.Audio, yoloAudio, null, null, 0),
+            document.Revision, selectionRevision);
+        if (document.Tracks(yoloSeq.Id).Count(t => t.Media == TrackMedia.Audio) != yoloAudio + 1)
+            throw new Exception("YOLO suggestion did not apply");
+        Change(document.Undo);
+        if (document.Tracks(yoloSeq.Id).Count(t => t.Media == TrackMedia.Audio) != yoloAudio)
+            throw new Exception("YOLO suggestion undo");
+        int yoloOwned = OwnedWindows.Count;
+        assistantYolo.IsChecked = false;
+        await Task.Delay(60);
+        if (YoloEnabled || assistantYolo.IsChecked == true || OwnedWindows.Count != yoloOwned)
+            throw new Exception("YOLO uncheck");
+        using var declineGeneration = new CancellationTokenSource();
+        var approval = ApproveGeneration(profile, generation, generation, declineGeneration.Token);
+        if (approval.IsCompleted || OwnedWindows.Count <= yoloOwned)
+            throw new Exception("Generation confirmation not restored");
+        declineGeneration.Cancel();
+        if (await approval) throw new Exception("Cancelled generation approved");
+        Console.WriteLine("ASSISTANT_YOLO_OK");
         Console.WriteLine("ASSISTANT_OK");
         Close();
     }

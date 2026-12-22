@@ -27,12 +27,26 @@ internal sealed partial class Workspace
         CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
+        var adjusted = GenerationClient.OutputSize(profile, request);
+        if (!await ApproveGeneration(profile, request, adjusted, token)) return null;
+        token.ThrowIfCancellationRequested();
+        using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false })
+            { Timeout = TimeSpan.FromMinutes(10) };
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+        timeout.CancelAfter(TimeSpan.FromMinutes(30));
+        return await new GenerationClient(http).GenerateAsync(profile, adjusted, timeout.Token);
+    }
+
+    private async Task<bool> ApproveGeneration(GenerationProfile profile, GenerationRequest request,
+        GenerationRequest adjusted, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        if (YoloEnabled) return true;
         var submit = new Button { Content = Local("生成并导入", "Generate and import"), Tag = "generate-confirm" };
         var decline = new Button { Content = Labels.Discard, IsCancel = true };
         var body = new StackPanel { Margin = new Thickness(16), Spacing = 10 };
         void Line(string value) => body.Children.Add(new TextBlock { Text = value, TextWrapping = TextWrapping.Wrap });
         Line(new Uri(profile.BaseUrl).Authority + " · " + profile.Model);
-        var adjusted = GenerationClient.OutputSize(profile, request);
         if (adjusted != request)
             Line(Local($"请求的 {request.Width} × {request.Height} 超出模型范围，将按以下尺寸生成。",
                 $"Requested {request.Width} × {request.Height} exceeds model limits. Output size follows."));
@@ -60,12 +74,6 @@ internal sealed partial class Workspace
         {
             if (dialog.IsVisible) dialog.Close(false);
         }));
-        if (!await dialog.ShowDialog<bool>(this)) return null;
-        token.ThrowIfCancellationRequested();
-        using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false })
-            { Timeout = TimeSpan.FromMinutes(10) };
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
-        timeout.CancelAfter(TimeSpan.FromMinutes(30));
-        return await new GenerationClient(http).GenerateAsync(profile, request, timeout.Token);
+        return await dialog.ShowDialog<bool>(this);
     }
 }

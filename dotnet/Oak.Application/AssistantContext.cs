@@ -12,7 +12,7 @@ public enum AssistantGrants
 }
 
 public sealed record AssistantPermissions(AssistantGrants Granted,
-    Func<AssistantGrants, CancellationToken, Task<bool>> Request, AutonomousTools? Reader);
+    Func<AssistantGrants, CancellationToken, Task<bool>> Request, AutonomousTools? Reader, bool AutoConfirm = false);
 
 public static class AssistantContext
 {

@@ -96,6 +96,7 @@ internal sealed partial class Workspace
     private async Task<AssistantAccessChoice> ConfirmAssistantAccess(AssistantGrants requested, CancellationToken token)
     {
         if (windowClosed || token.IsCancellationRequested) return AssistantAccessChoice.Denied;
+        if (YoloEnabled) return AssistantAccessChoice.Once;
         var once = new Button
         {
             Content = Local("本次允许", "Allow once"), Tag = "access-once", IsDefault = true

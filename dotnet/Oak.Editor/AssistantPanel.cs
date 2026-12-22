@@ -328,10 +328,11 @@ internal sealed partial class Workspace
         ToolTip.SetTip(autoEdit, Local("自动访问当前工程、素材、任意帧和效果。修改可撤销。", "Access this project, media, frames and effects. Edits are undoable."));
         allowEdit.IsCheckedChanged += (_, _) => SaveGrants();
         UpdateAssistantContextSummary();
+        ConfigureAssistantYolo();
         var context = new StackPanel
         {
             Spacing = 5, Margin = new Thickness(12, 7, 12, 0),
-            Children = { autoEdit, contextToggle, new ScrollViewer { MaxHeight = 185, Content = contextOptions } }
+            Children = { autoEdit, assistantYolo, contextToggle, new ScrollViewer { MaxHeight = 185, Content = contextOptions } }
         };
 
         question.AddHandler(InputElement.KeyDownEvent, OnAssistantQuestionKeyDown, RoutingStrategies.Tunnel);
@@ -689,6 +690,11 @@ internal sealed partial class Workspace
     {
         bool Current() => selectionAtSend == selectionRevision && selected?.Id == plan.Sequence.Id && document.Revision == revision;
         if (!Current()) { status.Text = Labels.AiStale; return; }
+        if (YoloEnabled)
+        {
+            Change(() => document.ApplyProposal(plan, revision));
+            return;
+        }
         string track = (plan.Media == TrackMedia.Video ? "V" : "A") + (plan.Index + 1);
         string action = plan.Clip == null ? Labels.AiAppend : $"#{plan.Clip} · {Labels.AiCut} {plan.Frame}";
         if (plan.MarkerName is string name)
@@ -1021,7 +1027,7 @@ internal sealed partial class Workspace
                 }
                 if (assistantDisplayedEndpoint != settings.Endpoint.AbsoluteUri) { answerBlock.Text = Labels.AiConfig; return; }
                 Task<AssistantFrame> Inspect(AssistantPreview target, CancellationToken token) => CaptureAssistantFrame(target, token);
-                var permissions = new AssistantPermissions(grants, RequestAccess, direct ? null : host);
+                var permissions = new AssistantPermissions(grants, RequestAccess, direct ? null : host, YoloEnabled);
                 var environment = AssistantEnvironment.Describe(project, active,
                     alreadyShown ? queuedContext.Position : sequenceViewer.Position, grants);
                 string requestPrompt = renewed ? AssistantAccessPrompt(prompt, grants, steps) : prompt;
