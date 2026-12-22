@@ -598,6 +598,19 @@ internal static class TrackChecks
         if (extend.Latest != 14) throw new Exception($"Cannot extend {extend.Latest}");
         extend.Apply(session, 14);
         Validate(0);
+        var pair = session.PlanTrim(seq, ids[0], true);
+        session.CommitTrim([pair.Moving[0]], true, 3, []);
+        var independent = session.PlanTrim(seq, pair.Moving[1].Id, true);
+        if (independent.Moving.Count != 1) throw new Exception("Independent linked edges");
+        independent.Apply(session, 2);
+        EditHistory.Undo();
+        EditHistory.Undo();
+        Validate(0);
+        session.ClipCommand(seq, [ids[0]], EditOperation.SetClipsSpeed, speed: 2);
+        session.PlanTrim(seq, ids[0], true).Apply(session, 2);
+        EditHistory.Undo();
+        EditHistory.Undo();
+        Validate(0);
         EditHistory.Clear();
         Console.WriteLine("PASS: track switches, mute output, exact targeted split, bidirectional links and redo");
     }

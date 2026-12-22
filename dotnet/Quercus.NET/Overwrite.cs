@@ -33,8 +33,6 @@ public sealed partial class EditorSession
             if (!block.IsClip) throw new InvalidOperationException("Cannot overwrite a transition");
             void Cut(long frame)
             {
-                if (Native.block_speed(project, block.Id) != 1 || Native.block_reversed(project, block.Id) != 0)
-                    throw new InvalidOperationException("Cannot partially overwrite retimed media");
                 if (!cuts.TryGetValue(frame, out var targets)) cuts[frame] = targets = [];
                 targets.Add(track);
             }

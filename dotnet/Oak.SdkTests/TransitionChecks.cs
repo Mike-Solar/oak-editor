@@ -115,6 +115,13 @@ internal static class TransitionChecks
         var clips = Lane().Blocks.Where(b => b.IsClip).Select(b => b.Id).ToArray();
         long initial = EditHistory.Position;
         var id = session.AddTransition(sequence, clips[0], clips[1], new(3, 30), TransitionStyle.Wipe);
+        session.PlanMove(sequence, clips).Apply(session, 6);
+        if (Lane().Blocks.Single(b => b.Transition != null).Transition?.Style != TransitionStyle.Wipe)
+            throw new Exception("Moving a pair lost its transition");
+        EditHistory.Undo();
+        session.PlanMove(sequence, [clips[1]]).Apply(session, 6);
+        if (Lane().Blocks.Any(b => b.Transition != null)) throw new Exception("Dangling transition after move");
+        EditHistory.Undo();
         TransitionInfo Info() => Lane().Blocks.Single(b => b.Id == id).Transition!;
         if (EditHistory.Position != initial + 1 || Info().Style != TransitionStyle.Wipe ||
             Info().Previous != clips[0] || Info().Next != clips[1]) throw new Exception("Transition insertion");

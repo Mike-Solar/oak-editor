@@ -48,16 +48,27 @@ public sealed unsafe partial class EditorSession
         ulong id;
         try
         {
-            id = previous != 0 && next != 0
-                ? RunEdit(EditOperation.AddTransitionAtSeam, new() { a = previous, b = next, rate = width }, "").primary
-                : RunEdit(EditOperation.AddTransitionAtEdge, new() {
-                    a = previous != 0 ? previous : next, start_edge = previous == 0 ? (byte)1 : (byte)0, rate = width }, "").primary;
-            if (ReadTransition(id) == null ||
-                Native.block_edit_transition(project, id, left, right, (int)style) == 0)
-                throw new InvalidOperationException("Cannot create transition");
+            id = RestoreTransition(new(previous, next, left, right, style));
         }
         catch { FinishEditGroup(false); throw; }
         FinishEditGroup(true);
+        return id;
+    }
+
+    // Caller owns the undo transaction, including any relocation of the inputs.
+    internal ulong RestoreTransition(TransitionInfo info)
+    {
+        var (previous, next, left, right, style) = info;
+        var width = previous == 0 || (next != 0 &&
+            (Int128)left.Numerator * right.Denominator > (Int128)right.Numerator * left.Denominator)
+            ? right : left;
+        var id = previous != 0 && next != 0
+            ? RunEdit(EditOperation.AddTransitionAtSeam, new() { a = previous, b = next, rate = width }, "").primary
+            : RunEdit(EditOperation.AddTransitionAtEdge, new() {
+                a = previous != 0 ? previous : next, start_edge = previous == 0 ? (byte)1 : (byte)0, rate = width }, "").primary;
+        if (ReadTransition(id) == null ||
+            Native.block_edit_transition(project, id, left, right, (int)style) == 0)
+            throw new InvalidOperationException("Cannot create transition");
         return id;
     }
 

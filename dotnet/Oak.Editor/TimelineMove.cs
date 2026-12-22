@@ -225,7 +225,7 @@ internal sealed partial class TimelineView
                 try
                 {
                     trim = tool == null && edge is bool head ? project.PlanTrim(seq, id, head) : null;
-                    plan = project.PlanMove(seq, selectedClips);
+                    plan = trim?.Group ?? project.PlanMove(seq, selectedClips);
                 }
                 catch (Exception error) when (error is InvalidOperationException or OverflowException)
                 {
@@ -236,7 +236,7 @@ internal sealed partial class TimelineView
                 previewDelta = null;
                 e.Pointer.Capture(lanes);
                 drag = new(e.Pointer, e.GetPosition(lanes), id, plan, frame,
-                    magnet.IsChecked == true ? (long)(7d * rate.Numerator / (pixelsPerSecond * rate.Denominator)) : 0, trim, errorHint, tool, nearerHead, CaptureCues(null));
+                    magnet.IsChecked == true ? (long)(7d * rate.Numerator / (pixelsPerSecond * rate.Denominator)) : 0, trim, errorHint, tool, nearerHead, edge.HasValue ? null : CaptureCues(null));
             }
             catch (Exception error) when (error is InvalidOperationException or OverflowException)
             {
@@ -259,12 +259,15 @@ internal sealed partial class TimelineView
         int source = trackRows.IndexOf(leader.Track);
         int row = d.Tool != null || d.Trim != null ? source : (int)Math.Floor((point.Y - RulerHeight) / RowHeight);
         transfer = row != source && row >= 0 && row < trackRows.Count ? new(d.Clip, trackRows[row]) : null;
+        // A vertical excursion outside compatible lanes should not cancel a horizontal drag.
+        if (transfer is { } candidate && snapshot.FirstOrDefault(t => t.Id == candidate.Track)?.Media !=
+            snapshot.First(t => t.Id == leader.Track).Media) transfer = null;
         double unit = pixelsPerSecond * rate.Denominator / rate.Numerator;
         long requested = (long)Math.Round(dx / unit, MidpointRounding.AwayFromZero);
         long? delta = d.Tool != null ? requested : d.Trim is { } trim
             ? trim.Preview((long)Int128.Clamp((Int128)trim.Original + requested, 0, long.MaxValue),
                 d.Anchor, d.Tolerance) - trim.Original
-            : row < 0 || row >= trackRows.Count ? null : d.Plan.Preview(requested, d.Anchor, d.Tolerance, transfer);
+            : d.Plan.Preview(requested, d.Anchor, d.Tolerance, transfer);
         if (preview.Children.Count == 0)
             foreach (var block in d.Plan.Moving)
             {

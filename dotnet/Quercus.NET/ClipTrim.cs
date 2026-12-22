@@ -5,6 +5,7 @@ namespace Quercus;
 /// <summary>Trim a common edge of a linked group, keeping the opposite edge fixed.</summary>
 public sealed class ClipTrim
 {
+    public ClipMove Group => group;
     private readonly ClipMove group;
     private readonly long[] targets;
     private readonly List<(ulong Id, TransitionInfo Info)> movingEdges = [];
@@ -49,8 +50,16 @@ public sealed class ClipTrim
                     else fixedLimit = head ? Math.Min(fixedLimit, other.Start) : Math.Max(fixedLimit, other.End);
                     continue;
                 }
+                // Rounding a stationary neighbour outwards can overlap the
+                // selected edge by one frame. Only constrain extension there.
                 if (other.Start < block.End && other.End > block.Start)
-                    throw new InvalidOperationException("Overlapping clip");
+                {
+                    if (other.Exact == null && block.Exact == null)
+                        throw new InvalidOperationException("Overlapping clip");
+                    if (head && other.Start <= block.Start) Earliest = Original;
+                    if (!head && other.End >= block.End) Latest = Original;
+                    continue;
+                }
                 if (head && other.End <= Original) Earliest = Math.Max(Earliest, other.End);
                 if (!head && other.Start >= Original) Latest = Math.Min(Latest, other.Start);
             }
@@ -85,8 +94,17 @@ public sealed class ClipTrim
 
 public sealed unsafe partial class EditorSession
 {
-    public ClipTrim PlanTrim(ulong sequence, ulong clip, bool head) =>
-        PlanTrim(PlanMove(sequence, [clip]), head);
+    public ClipTrim PlanTrim(ulong sequence, ulong clip, bool head)
+    {
+        var group = PlanMove(sequence, [clip]);
+        // A J/L cut already has independent edges. Follow only partners
+        // sharing the dragged edge, leaving the other offsets and links intact.
+        long Edge(ClipMove.Span b) => head ? b.Start : b.End;
+        long anchor = Edge(group.Moving.Single(b => b.Id == clip));
+        var aligned = group.Moving.Where(b => Edge(b) == anchor).Select(b => b.Id).ToArray();
+        if (aligned.Length != group.Moving.Count) group = PlanMove(sequence, aligned, false);
+        return PlanTrim(group, head);
+    }
 
     internal ClipTrim PlanTrim(ClipMove group, bool head)
     {
@@ -101,8 +119,6 @@ public sealed unsafe partial class EditorSession
                 available = Math.Min(available, head ? block.Start : int.MaxValue - block.End);
                 continue;
             }
-            if (Native.block_speed(project, block.Id) != 1 || Native.block_reversed(project, block.Id) != 0)
-                throw new InvalidOperationException("Retimed clip");
             // The linked audio may start with silence or run past the end
             // of this angle. Both edges are bounded by the nested sequence.
             ulong host = block.Id;
@@ -129,10 +145,6 @@ public sealed unsafe partial class EditorSession
             ulong footage = Native.block_footage(project, block.Id);
             if (Native.node_id_is_valid(footage) == 0)
             {
-                var graph = Graph(seq.Id, block.Id);
-                if (Title(graph) == null && !graph.Nodes.Any(n => graph.Chain.Contains(n.Id) &&
-                    Enum.GetValues<VideoGenerator>().Any(g => GeneratorType(g) == n.Type)))
-                    throw new InvalidOperationException("No source file");
                 // A generated clip has no file duration or source preroll.
                 available = Math.Min(available, head ? block.Start : int.MaxValue - block.End);
                 continue;
@@ -143,20 +155,39 @@ public sealed unsafe partial class EditorSession
                 continue;
             }
             var offset = Native.block_media_in(project, block.Id);
-            if (offset.Numerator < 0 || offset.Denominator <= 0)
-                throw new InvalidOperationException("Invalid source offset");
-            if (head) available = Math.Min(available, SourceFrames(offset, seq.FrameRate));
-            else
-            {
-                bool video = tracks.Single(t => t.Id == block.Track).Media == TrackMedia.Video;
-                var duration = video ? Native.footage_video_stream_length(project, footage, 0) :
-                    Native.footage_duration(project, footage);
-                long room = SourceFrames(duration, seq.FrameRate, offset);
-                available = Math.Min(available, Math.Max(0, room - (block.End - block.Start)));
-                available = Math.Min(available, long.MaxValue / seq.FrameRate.Denominator - block.End);
-            }
+            bool video = tracks.Single(t => t.Id == block.Track).Media == TrackMedia.Video;
+            var duration = video ? Native.footage_video_stream_length(project, footage, 0) :
+                Native.footage_duration(project, footage);
+            double speed = Native.block_speed(project, block.Id);
+            bool reversed = Native.block_reversed(project, block.Id) != 0;
+            available = Math.Min(available, TrimRoom(block, seq.FrameRate, offset, duration, speed, reversed, head));
         }
-        return new(group, ClipMove.Spans(tracks, seq.FrameRate, group.Moving.Select(b => b.Id).ToHashSet()), head, available);
+        var spans = ClipMove.MoveSpans(tracks, seq.FrameRate, group.Moving.Select(b => b.Id).ToHashSet());
+        return new(group, spans, head, available);
+    }
+
+    internal static long TrimRoom(ClipMove.Span block, Rational rate, Rational offset, Rational duration,
+        double speed, bool reversed, bool head)
+    {
+        long cap = head ? block.Start : Math.Max(0, int.MaxValue - block.End);
+        if (speed == 0 || !double.IsFinite(speed) || offset.Denominator <= 0) return cap;
+        if (speed == 1 && !reversed && block.Exact == null && offset.Numerator >= 0)
+        {
+            if (head) return Math.Min(cap, SourceFrames(offset, rate));
+            if (duration.Numerator <= 0 || duration.Denominator <= 0) return cap;
+            return Math.Clamp(SourceFrames(duration, rate, offset) - (block.End - block.Start), 0, cap);
+        }
+        // Match BlockCore.media_time, including the reverse playback origin.
+        static double Seconds(Rational t) => (double)t.Numerator / t.Denominator;
+        double fps = Seconds(rate);
+        double length = block.Exact is { } range ? Seconds(range.End) - Seconds(range.Start)
+            : (block.End - block.Start) / fps;
+        double slope = reversed ? -speed : speed;
+        double position = Seconds(offset) + (reversed ? length : 0) + (head ? 0 : length * slope);
+        bool towardEnd = head ? slope < 0 : slope > 0;
+        if (towardEnd && (duration.Numerator <= 0 || duration.Denominator <= 0)) return cap;
+        double frames = (towardEnd ? Seconds(duration) - position : position) * fps / Math.Abs(speed);
+        return (long)Math.Clamp(head ? Math.Floor(frames + 1e-8) : Math.Ceiling(frames - 1e-8), 0, cap);
     }
 
     // Floor the preroll for head extension. For a tail, subtract the exact

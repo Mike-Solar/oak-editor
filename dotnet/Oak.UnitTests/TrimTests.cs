@@ -65,4 +65,15 @@ public class TrimTests
         Assert.Throws<InvalidOperationException>(() => new ClipTrim(group, blocks, true, 2));
         Assert.Equal(20, new ClipTrim(group, blocks, false, 2).Original);
     }
+
+    [Theory]
+    [InlineData(2, false, true, 5)]
+    [InlineData(2, false, false, 15)]
+    [InlineData(0.5, false, true, 10)]
+    [InlineData(1, true, false, 10)]
+    [InlineData(1, true, true, 10)]
+    public void RetimedHandlesFollowThePlaybackDirection(double speed, bool reverse, bool head, long frames)
+    {
+        Assert.Equal(frames, EditorSession.TrimRoom(Pair[0], new(10, 1), new(1, 1), new(6, 1), speed, reverse, head));
+    }
 }

@@ -137,7 +137,7 @@ public sealed class ClipMove
                 foreach (var other in blocks)
                 {
                     if (other.Start >= b.End + shift) break;
-                    if (other.End > b.Start + shift && (other.Locked || !other.IsClip)) return false;
+                    if (other.End > b.Start + shift && (other.Locked || (!other.IsClip && other.Transition == null))) return false;
                 }
             }
             return true;
@@ -172,7 +172,12 @@ public sealed class ClipMove
             EditorSession.CheckTitleRange(rate, start, end);
             var neighbours = all.Where(b => b.Track == block.Track && b.Id != block.Id &&
                 b.Transition?.Previous != block.Id && b.Transition?.Next != block.Id);
-            EditorSession.CheckTitleGaps(neighbours, rate, start, end);
+            // Keep fractional neighbours on the correct side of an unchanged
+            // edge. Their outward-rounded preview can touch the same frame.
+            EditorSession.CheckTitleGaps(neighbours.Select(b =>
+                b.Exact == null && block.Exact == null ? b :
+                b.Start < block.Start ? b with { End = Math.Min(b.End, block.Start) } :
+                b with { Start = Math.Max(b.Start, block.End) }), rate, start, end);
         }
     }
 
@@ -205,7 +210,7 @@ public sealed class ClipMove
         Validate(session);
         if (Preview(delta, 0, 0, transfer) != delta) throw new InvalidOperationException("Destination occupied");
         var lanes = transfer is { } target ? Destinations(target)! : [];
-        var destinations = moving.Select(b => (lanes.GetValueOrDefault(b.Track, b.Track), b.Start + delta, b.End + delta));
+        var destinations = moving.Select(b => (Track: lanes.GetValueOrDefault(b.Track, b.Track), Start: b.Start + delta, End: b.End + delta)).ToArray();
         session.SelectSequence(sequence);
         session.BeginEditGroup("Move clips");
         try
@@ -213,9 +218,22 @@ public sealed class ClipMove
             if (captions is { } edit) session.ReplaceCaptions(sequence, edit.Before, edit.After);
             if (delta != 0 || transfer != null)
             {
+                // Transitions overlay their inputs. A fade or an intact pair travels
+                // with its clips. Opening or overwriting a seam removes it atomically.
+                bool Touched(Span b) => destinations.Any(d => d.Track == b.Track &&
+                    d.Start < b.End && d.End > b.Start);
+                var restore = new List<TransitionInfo>();
+                foreach (var block in all)
+                {
+                    if (block.Transition is not { } t) continue;
+                    bool left = ids.Contains(t.Previous), right = ids.Contains(t.Next);
+                    if (!left && !right && !Touched(block)) continue;
+                    session.EditTransition(sequence, block.Id, null);
+                    if ((left || t.Previous == 0) && (right || t.Next == 0)) restore.Add(t);
+                }
                 // Splitting at a rounded boundary would erase part of a neighbour.
                 // Quercus places fractional ranges with its rational overwrite command.
-                if (moving.All(b => b.Exact == null))
+                if (!all.Any(b => b.Exact != null && (ids.Contains(b.Id) || Touched(b))))
                     session.ClearOverwrites(sequence, destinations, ids);
                 // The ABI rehomes only the leader. Vacate outer lanes first so
                 // an inner clip never overwrites a selected neighbour.
@@ -226,6 +244,7 @@ public sealed class ClipMove
                 var followers = moving.Where(b => !lanes.ContainsKey(b.Track)).ToArray();
                 if (delta != 0 && followers.Length > 0)
                     session.CommitMove(followers[0], followers.Skip(1).Select(b => b.Id).ToArray(), delta);
+                foreach (var t in restore) session.RestoreTransition(t);
             }
         }
         catch { session.FinishEditGroup(false); throw; }
