@@ -6,9 +6,12 @@ namespace Oak.Application;
 
 public sealed partial class Assistant
 {
+    public event Action<string>? ReasoningReceived;
+
     // Bound a single JSON document or event, not the cumulative wire
     // traffic of a stream. Many services repeat metadata on every token.
     private const int CompletionResponseLimit = 16 * 1024 * 1024;
+    private static readonly string[] ReasoningFields = ["thinking", "reasoning_content", "reasoning"];
 
     private sealed class StreamedToolCall
     {
@@ -78,6 +81,19 @@ public sealed partial class Assistant
             bool sawEventData = false;
             bool done = false;
 
+            void EmitReasoning(JsonObject source)
+            {
+                foreach (string field in ReasoningFields)
+                {
+                    if (source[field] is not JsonValue value || !value.TryGetValue<string>(out var reasoning) ||
+                        string.IsNullOrEmpty(reasoning)) continue;
+                    Charge(reasoning.Length);
+                    ReasoningReceived?.Invoke(reasoning);
+                    token.ThrowIfCancellationRequested();
+                    break;
+                }
+            }
+
             JsonObject Message()
             {
                 var message = new JsonObject { ["role"] = "assistant" };
@@ -100,6 +116,7 @@ public sealed partial class Assistant
                     throw new JsonException("Missing assistant delta");
                 if (choices[0]?["delta"] is not JsonObject change)
                     throw new JsonException("Missing assistant delta");
+                EmitReasoning(change);
                 string? text = StreamString(change["content"], "Invalid assistant delta");
                 if (text is { Length: > 0 })
                 {
@@ -219,7 +236,10 @@ public sealed partial class Assistant
             }
             if (done) return Message();
             if (sawEventData) throw new JsonException("Incomplete assistant stream");
-            return CompletionMessage(JsonNode.Parse(body.GetBuffer().AsSpan(0, (int)body.Length)));
+            var message = CompletionMessage(JsonNode.Parse(body.GetBuffer().AsSpan(0, (int)body.Length)));
+            EmitReasoning(message);
+            foreach (string field in ReasoningFields) message.Remove(field);
+            return message;
         }
         catch (OperationCanceledException error) when (timeout.IsCancellationRequested && !cancel.IsCancellationRequested)
         {

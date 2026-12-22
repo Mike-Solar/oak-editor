@@ -8,6 +8,7 @@ internal static class GenerationChecks
     // lookup, placement and undo paths intact, with no network or paid calls.
     public static void Run(string png, string mp4) => SpeechChecks.RunOnEditorThread(async root =>
     {
+        AssistantEnvironmentChecks.Run(Directory.CreateDirectory(Path.Combine(root, "environment")).FullName, mp4);
         using var doc = new ProjectDocument(EditorSession.Create(), root);
         doc.Create(new Sequence(0, "AI tools", 64, 32, new Rational(30, 1)));
         var tools = new AutonomousTools(doc, doc.Sequences.Single(), false, false);
@@ -38,9 +39,29 @@ internal static class GenerationChecks
         tools.Call("undo", new());
         if (doc.Sources.Count != 1) throw new Exception("Generation undo");
         Console.WriteLine("GENERATION_IMPORT_OK");
+
+        var normalChat = new GenerationChat(root, true);
+        using var normalAssistant = new Assistant(k => k == "OAK_AI_BASE_URL" ? "https://example.invalid/v1" : "fixture", normalChat);
+        int accessRequests = 0;
+        var permissions = new AssistantPermissions(AssistantGrants.None, (grants, _) =>
+        {
+            accessRequests++;
+            return Task.FromResult(false);
+        }, tools);
+        var history = new[]
+        {
+            new AssistantTurn("Earlier generation request", "No generation tools are available.", [], 0)
+        };
+        int submittedBefore = submitted;
+        var normalAnswer = await normalAssistant.AskAsync("Create and animate a still", false, false, doc.AssistantRead,
+            default, extended: true, history: history, permissions: permissions);
+        if (normalAnswer != "Done" || submitted != submittedBefore + 2 || doc.Sources.Count != 3 ||
+            normalChat.Video == null || accessRequests != 0)
+            throw new Exception("Normal generation failed or bypassed host approval");
+        Console.WriteLine("GENERATION_NORMAL_OK");
     });
 
-    private sealed class GenerationChat(string root) : HttpMessageHandler
+    private sealed class GenerationChat(string root, bool normal = false) : HttpMessageHandler
     {
         private int round;
         public string? Video { get; private set; }
@@ -53,6 +74,18 @@ internal static class GenerationChecks
             var names = payload["tools"]!.AsArray().Select(t => (string?)t!["function"]!["name"]).ToArray();
             if (!names.Contains("generate_image") || !names.Contains("generate_video")) throw new Exception("Missing tools");
             var messages = payload["messages"]!.AsArray();
+            if (normal)
+            {
+                if (names.Any(n => n is "clip_place" or "clip_place_linked" or "clip_move" or "clip_trim" or
+                    "clip_split" or "clip_delete" or "clip_set" or "clip_slide" or "clip_slip" or "clip_speed"))
+                    throw new Exception("Normal generation exposed clip writes");
+                if (messages[0]?["role"]?.GetValue<string>() != "system" ||
+                    messages[0]!["content"]?.GetValue<string>().Contains("generate_image", StringComparison.Ordinal) != true)
+                    throw new Exception("Normal generation guidance missing");
+                if (messages[1]?["content"]?.GetValue<string>() != "Earlier generation request" ||
+                    messages[2]?["content"]?.GetValue<string>() != "No generation tools are available.")
+                    throw new Exception("Normal generation history missing");
+            }
             string? previous = round == 0 ? null :
                 (string?)JsonNode.Parse((string)messages[^1]!["content"]!)!["footage"];
             var reply = new JsonObject();

@@ -54,6 +54,15 @@ internal sealed partial class Workspace
             TextWrapping = TextWrapping.Wrap, FontSize = 11, Foreground = assistantMutedBrush }
     };
 
+    private static Expander ReasoningLog(string? reasoning) => new()
+    {
+        Tag = "assistant-reasoning", IsVisible = !string.IsNullOrEmpty(reasoning), IsExpanded = false,
+        HorizontalAlignment = HorizontalAlignment.Stretch,
+        Header = Local("思考内容", "Reasoning"),
+        Content = new SelectableTextBlock { Text = reasoning, TextWrapping = TextWrapping.Wrap,
+            FontSize = 11, LineHeight = 17, Foreground = assistantMutedBrush }
+    };
+
     private Task restoringChat = Task.CompletedTask;
     private (string Project, string Endpoint)? newChatScope;
 
@@ -84,7 +93,7 @@ internal sealed partial class Workspace
             answer = AssistantMessageText(turn.Pending == null ? turn.Answer :
                 (turn.Answer + "\n" + Local("此轮未完成", "Incomplete turn")).Trim());
             conversation.Children.Add(AssistantBubble(false, new StackPanel
-                { Spacing = 5, Children = { ToolLog(turn.Tools), answer } }));
+                { Spacing = 5, Children = { ReasoningLog(turn.Reasoning), ToolLog(turn.Tools), answer } }));
         }
         UpdateAssistantEmptyState();
         UpdateAssistantActions();

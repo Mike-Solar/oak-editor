@@ -4054,10 +4054,33 @@ internal sealed partial class Workspace
 
 internal sealed partial class Workspace
 {
+    private const string EnvironmentMarker = "Oak environment at request start (JSON): ";
+
+    private static string RequestEnvironmentText(System.Text.Json.Nodes.JsonNode json)
+    {
+        var system = json["messages"]![0]!;
+        if (system["role"]!.GetValue<string>() != "system" ||
+            system["content"]!.GetValue<string>() is not string content)
+            throw new Exception("Missing system environment");
+        int at = content.IndexOf(EnvironmentMarker, StringComparison.Ordinal);
+        if (at < 0) throw new Exception("Missing assistant environment");
+        return content[(at + EnvironmentMarker.Length)..];
+    }
+
+    private static void RequireNoEnvironmentMetadata(System.Text.Json.Nodes.JsonNode json)
+    {
+        var metadata = System.Text.Json.Nodes.JsonNode.Parse(RequestEnvironmentText(json));
+        if (metadata is not System.Text.Json.Nodes.JsonObject entries || entries.Count != 0)
+            throw new Exception("Ungranted environment metadata");
+    }
+
     private sealed class ChatFixture : HttpMessageHandler
     {
         protected override void Dispose(bool disposing) { }
         internal int Count;
+        internal string ProjectName = "";
+        internal string[] TrackKinds = [];
+        internal string FootagePath = "";
         internal ulong? Cut;
         internal bool Mark;
         internal int AutoRound;
@@ -4130,6 +4153,21 @@ internal sealed partial class Workspace
                 if (json["stream"]?.GetValue<bool>() != true ||
                     !content.Any(p => p!["image_url"]?["url"]?.GetValue<string>().StartsWith("data:image/png;base64,iVBOR") == true))
                     throw new Exception("Missing vision context");
+                string environmentText = RequestEnvironmentText(json);
+                var environment = System.Text.Json.Nodes.JsonNode.Parse(environmentText)!;
+                var project = environment["project"]!;
+                var tracks = project["active_sequence"]!["tracks"]!.AsArray();
+                var effects = environment["effects"]!;
+                var footage = environment["media"]!["items"]!.AsArray().Single();
+                string folder = Path.GetDirectoryName(FootagePath) ?? "";
+                if (project["name"]!.GetValue<string>() != ProjectName ||
+                    !tracks.Select(t => t!["kind"]!.GetValue<string>()).SequenceEqual(TrackKinds) ||
+                    effects["count"]!.GetValue<int>() != Quercus.EditorSession.NodeTypes().Count ||
+                    !effects["categories"]!.AsArray().Any(c => c!["name"]!.GetValue<string>() == "Color") ||
+                    footage!["name"]!.GetValue<string>() != Path.GetFileName(FootagePath) ||
+                    environmentText.Contains(FootagePath, StringComparison.Ordinal) ||
+                    folder.Length != 0 && environmentText.Contains(folder, StringComparison.Ordinal))
+                    throw new Exception("Assistant environment metadata");
                 var names = ToolNames(json, out bool requestAccess);
                 if (!requestAccess || names.Length != 6) throw new Exception("Missing tools");
                 return new HttpResponseMessage { Content = new StringContent("""
@@ -4158,6 +4196,8 @@ internal sealed partial class Workspace
                     overview["sequences"]![0]!["tracks"]![0]!["clips"]!.AsArray().Count != 1)
                     throw new Exception("Assistant context");
                 return new HttpResponseMessage { Content = new StringContent("""
+                    data: {"choices":[{"delta":{"reasoning_content":"检查轨道"}}]}
+
                     data: {"choices":[{"delta":{"content":"测试"}}]}
 
                     data: {"choices":[{"delta":{"content":"回复"}}]}
@@ -4194,6 +4234,7 @@ internal sealed partial class Workspace
             }
             var ungranted = ToolNames(json, out bool access);
             if (!access) throw new Exception("Missing request_access");
+            RequireNoEnvironmentMetadata(json);
             if (ungranted.Length != 0) throw new Exception("Leaked grants");
             await Task.Delay(Timeout.Infinite, cancel);
             throw new Exception();
@@ -4210,6 +4251,7 @@ internal sealed partial class Workspace
         {
             var json = System.Text.Json.Nodes.JsonNode.Parse(await request.Content!.ReadAsStringAsync(cancel))!;
             Count++;
+            RequireNoEnvironmentMetadata(json);
             var tools = ToolNames(json);
             if (Count == 1)
             {
@@ -4372,6 +4414,10 @@ internal sealed partial class Workspace
         fixture.EmptyRound = 0;
         fixture.Count = 0;
         AppendMedia(document.Sources.Single());
+        fixture.ProjectName = document.ProjectName;
+        fixture.TrackKinds = document.Tracks(ActiveSequence.Id)
+            .Select(t => t.Media.ToString().ToLowerInvariant()).ToArray();
+        fixture.FootagePath = document.Sources.Single().Path;
         Click();
         if (fixture.Count != 0) throw new Exception("Empty prompt");
         question.Text = "剪辑";
@@ -4391,7 +4437,7 @@ internal sealed partial class Workspace
         Console.WriteLine("ASSISTANT_VISION_STREAM_OK");
         var saved = ChatStore(ChatScope()).List().Single(t => t.Id == activeChat?.Id);
         if (!saved.Turns.Single().Tools.SequenceEqual(new[] { "timeline_get", "media_list", "effect_types", "project_info" }) ||
-            saved.Turns.Length != 1 || saved.Turns[0].Grants != (int)Grants)
+            saved.Turns.Length != 1 || saved.Turns[0].Reasoning != "检查轨道" || saved.Turns[0].Grants != (int)Grants)
             throw new Exception("Tool log or history permissions");
         ClearAssistantChat();
         ResumeLastChat();

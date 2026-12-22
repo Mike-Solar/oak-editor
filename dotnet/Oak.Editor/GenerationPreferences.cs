@@ -139,8 +139,8 @@ internal sealed partial class Workspace
                     {
                         TextWrapping = Avalonia.Media.TextWrapping.Wrap,
                         Text = text("preferences.generation.endpoint_help",
-                            "API 根地址需包含版本路径；ComfyUI 填服务器根地址，阿里云视频到 /api/v1，Gemini 视频到 /v1beta，自定义可填任意 HTTPS 或本机 HTTP 根地址。地址不能包含凭据、查询或片段。更改服务或地址会清除密钥。ComfyUI 工作流支持字符串占位符 {{prompt}}、{{image}} 和数字占位符 {{width}}、{{height}}、{{seconds}}。",
-                            "The API root includes the version path; ComfyUI uses its server root, Aliyun video ends with /api/v1, Gemini video ends with /v1beta, and custom accepts any HTTPS or loopback HTTP root. URLs cannot contain credentials, queries or fragments. Changing the provider or address clears the key. ComfyUI workflows support string placeholders {{prompt}}, {{image}} and numeric placeholders {{width}}, {{height}}, {{seconds}}.")
+                            "API 根地址需包含版本路径；ComfyUI 填服务器根地址，阿里云到 /api/v1，Gemini 到 /v1beta，自定义可填任意 HTTPS 或本机 HTTP 根地址。地址不能包含凭据、查询或片段。更改服务或地址会清除密钥。ComfyUI 工作流支持字符串占位符 {{prompt}}、{{image}} 和数字占位符 {{width}}、{{height}}、{{seconds}}。",
+                            "The API root includes the version path; ComfyUI uses its server root, Aliyun ends with /api/v1, Gemini ends with /v1beta, and custom accepts any HTTPS or loopback HTTP root. URLs cannot contain credentials, queries or fragments. Changing the provider or address clears the key. ComfyUI workflows support string placeholders {{prompt}}, {{image}} and numeric placeholders {{width}}, {{height}}, {{seconds}}.")
                     }
                 }
             };
@@ -197,12 +197,14 @@ internal sealed partial class Workspace
                 });
         }
 
+        // Defaults use native roots for both media types; saved profiles keep their stored URLs,
+        // including legacy OpenAI-compatible roots.
         private static string DefaultGenerationBaseUrl(string provider, bool video) => provider switch
         {
             "openai" => "https://api.openai.com/v1",
             "siliconflow" => "https://api.siliconflow.cn/v1",
-            "aliyun" => video ? "https://dashscope.aliyuncs.com/api/v1" : "https://dashscope.aliyuncs.com/compatible-mode/v1",
-            "gemini" => "https://generativelanguage.googleapis.com/v1beta" + (video ? "" : "/openai"),
+            "aliyun" => "https://dashscope.aliyuncs.com/api/v1",
+            "gemini" => "https://generativelanguage.googleapis.com/v1beta",
             "comfyui" => "http://127.0.0.1:8188",
             "runway" => "https://api.dev.runwayml.com/v1",
             "replicate" => "https://api.replicate.com/v1",

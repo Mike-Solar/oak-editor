@@ -814,11 +814,19 @@ internal sealed partial class Workspace
         answer = answerBlock;
         var calls = new List<string>();
         var log = ToolLog(calls);
+        var reasoning = new System.Text.StringBuilder();
+        var reasoningLog = ReasoningLog(null);
+        var reasoningBlock = (SelectableTextBlock)reasoningLog.Content!;
+        string? ReasoningText()
+        {
+            lock (reasoning) return reasoning.Length == 0 ? null : reasoning.ToString();
+        }
         int access = (int)grants;
         var prior = activeChat?.Turns ?? [];
         string pending = Guid.NewGuid().ToString("N");
         string? id = activeChat?.Id;
         bool completed = false;
+        bool ended = false;
         Task<AssistantThread>? saving = null;
         long nextSave = Environment.TickCount64 + 1500;
         void Checkpoint()
@@ -827,7 +835,7 @@ internal sealed partial class Workspace
             nextSave = Environment.TickCount64 + 1500;
             string savedId = saving.Result.Id;
             var update = new AssistantTurn(prompt, answerBlock.Text == Labels.AiBusy ? "" : answerBlock.Text ?? "",
-                calls.ToArray(), access, pending);
+                calls.ToArray(), access, pending, ReasoningText());
             saving = Task.Run(() => ChatStore(scope).Checkpoint(savedId, pending, update));
         }
         string WithPartial(string notice) => answerBlock.Text is { Length: > 0 } partial && partial != Labels.AiBusy
@@ -844,7 +852,7 @@ internal sealed partial class Workspace
             ScrollAssistantToEnd();
         }
         conversation.Children.Add(AssistantBubble(false, new StackPanel
-            { Spacing = 5, Children = { log, answerBlock } }));
+            { Spacing = 5, Children = { reasoningLog, log, answerBlock } }));
         UpdateAssistantEmptyState();
         UpdateAssistantSendButton(true);
         UpdateAssistantStatus();
@@ -865,12 +873,35 @@ internal sealed partial class Workspace
             }
             if (!string.IsNullOrWhiteSpace(assistantSessionModel)) settings = settings with { Model = assistantSessionModel };
             using var service = new Assistant(settings, assistantTransport());
+            reasoningLog.Expanded += (_, _) => reasoningBlock.Text = ReasoningText();
+            bool reasoningUpdatePending = false;
+            service.ReasoningReceived += part =>
+            {
+                if (string.IsNullOrEmpty(part)) return;
+                lock (reasoning)
+                {
+                    reasoning.Append(part);
+                    if (reasoningUpdatePending) return;
+                    reasoningUpdatePending = true;
+                }
+                Dispatcher.UIThread.Post(() =>
+                {
+                    if (!Current()) return;
+                    lock (reasoning) reasoningUpdatePending = false;
+                    reasoningLog.IsVisible = true;
+                    if (reasoningLog.IsExpanded) reasoningBlock.Text = ReasoningText();
+                    if (!ended && assistantCancel == stop) Checkpoint();
+                    ScrollAssistantToEnd();
+                });
+            };
             saving = Task.Run(() => ChatStore(scope).Append(id, new AssistantTurn(prompt, "", [], access, pending)));
             long revision = document.Revision, selectionAtSend = selectionRevision;
             var project = document;
             var active = selected;
-            AutonomousTools? autonomous = null;
-            AutonomousTools? reader = null;
+            var generationProfiles = App.Smoke ? new GenerationSettings(null, null) : GenerationStore.Load(OakPaths.Current);
+            bool canGenerate = generationProfiles.Image != null || generationProfiles.Video != null;
+            AutonomousTools? host = null;
+            bool auditing = false;
             EditProposal? plan = null;
             var steps = new List<string>();
             bool renewed = false;
@@ -886,23 +917,23 @@ internal sealed partial class Workspace
                 assistantLastPrompt = direct ? null : prompt;
                 access = (int)grants;
                 if (direct || propose) EnsureApplied();
-                if (direct && autonomous == null)
+                if (direct && active == null) { answerBlock.Text = Labels.Select; return; }
+                if (host == null && active is Sequence sequence &&
+                    (direct || canGenerate || grants.HasFlag(AssistantGrants.AnyFrame) || speech))
                 {
-                    if (active == null) { answerBlock.Text = Labels.Select; return; }
-                    var sequence = active.Value;
-                    autonomous = new AutonomousTools(project, sequence, true, true,
+                    host = new AutonomousTools(project, sequence, true, true,
                         () => Current() && !stop.IsCancellationRequested && document == project &&
                             selectionRevision == selectionAtSend && selected?.Id == sequence.Id &&
                             assistantDisplayedEndpoint == settings.Endpoint.AbsoluteUri,
                         edit => Change(edit)) { SpeechEnabled = speech };
-                    autonomous.EnableGeneration(GenerationStore.Load(OakPaths.Current),
+                    host.EnableGeneration(generationProfiles,
                         Path.Combine(OakPaths.Current.Data, "generated"), async (profile, request, token) =>
                         {
                             byte[]? result = await ConfirmGeneration(profile, request, token);
                             if (result == null) stop.Cancel();
                             return result;
                         }, (target, token) => CaptureAssistantFrame(target, token, 1536));
-                    autonomous.ShowGenerated = async (target, token) =>
+                    host.ShowGenerated = async (target, token) =>
                     {
                         var frame = await CaptureAssistantFrame(target, token, 512);
                         if (!Current() || token.IsCancellationRequested) return;
@@ -912,9 +943,14 @@ internal sealed partial class Workspace
                         conversation.Children.Insert(conversation.Children.Count - 1, AssistantBubble(false, picture));
                         ScrollAssistantToEnd();
                     };
+                }
+                if (host != null) host.SpeechEnabled = speech;
+                if (direct && host != null && !auditing)
+                {
+                    auditing = true;
                     var audit = AssistantMessageText(Local("自主剪辑 · 尚未执行修改", "Autonomous edit · no changes yet"));
                     conversation.Children.Insert(conversation.Children.Count - 1, AssistantBubble(false, audit));
-                    autonomous.Edited += name =>
+                    host.Edited += name =>
                     {
                         steps.Add(CallLabel(name));
                         audit.Text = Local($"已执行 {steps.Count} 步 · 可逐步撤销", $"{steps.Count} edits · undo one step at a time") +
@@ -922,23 +958,12 @@ internal sealed partial class Workspace
                         ScrollAssistantToEnd();
                     };
                 }
-                if (autonomous != null) autonomous.SpeechEnabled = speech;
-                if (!direct && active != null && (grants.HasFlag(AssistantGrants.AnyFrame) || speech))
-                {
-                    var sequence = active.Value;
-                    reader ??= new AutonomousTools(project, sequence, true, true,
-                        () => Current() && !stop.IsCancellationRequested && document == project &&
-                            selectionRevision == selectionAtSend && selected?.Id == sequence.Id &&
-                            assistantDisplayedEndpoint == settings.Endpoint.AbsoluteUri);
-                    reader.SpeechEnabled = speech;
-                }
                 Action<string, System.Text.Json.Nodes.JsonObject>? resolve = null;
                 if (propose)
                 {
                     if (active == null) { answerBlock.Text = Labels.Select; return; }
-                    var sequence = active.Value;
-                    var tracks = project.Tracks(sequence.Id);
-                    resolve = (name, args) => plan = EditProposal.Resolve(sequence, tracks, name, args);
+                    var tracks = project.Tracks(active.Value.Id);
+                    resolve = (name, args) => plan = EditProposal.Resolve(active.Value, tracks, name, args);
                 }
                 bool accessGranted = false;
                 async Task<bool> RequestAccess(AssistantGrants requested, CancellationToken token)
@@ -966,12 +991,14 @@ internal sealed partial class Workspace
                 }
                 if (assistantDisplayedEndpoint != settings.Endpoint.AbsoluteUri) { answerBlock.Text = Labels.AiConfig; return; }
                 Task<AssistantFrame> Inspect(AssistantPreview target, CancellationToken token) => CaptureAssistantFrame(target, token);
-                var permissions = new AssistantPermissions(grants, RequestAccess, direct ? null : reader);
+                var permissions = new AssistantPermissions(grants, RequestAccess, direct ? null : host);
+                var environment = AssistantEnvironment.Describe(project, active,
+                    alreadyShown ? queuedContext.Position : sequenceViewer.Position, grants);
                 string requestPrompt = renewed ? AssistantAccessPrompt(prompt, grants, steps) : prompt;
                 var text = await TypeAnswer(delta => service.AskAsync(requestPrompt, overview, media, project.AssistantRead,
                     stop.Token, resolve, nodes, extended: true, delta: delta, frames: frames,
-                    autonomous: direct ? autonomous : null, preview: active != null ? Inspect : null,
-                    history: prior, toolStatus: ReportTool, permissions: permissions), answerBlock, Current, stop.Token, Checkpoint);
+                    autonomous: direct ? host : null, preview: active != null ? Inspect : null,
+                    history: prior, toolStatus: ReportTool, permissions: permissions, environment: environment), answerBlock, Current, stop.Token, Checkpoint);
                 if (!Current()) return;
                 if (accessGranted && !stop.IsCancellationRequested)
                 {
@@ -1014,6 +1041,7 @@ internal sealed partial class Workspace
         }
         finally
         {
+            ended = true;
             if (assistantRunGeneration == generation)
             {
                 if (calls.LastOrDefault() is { } last && last.StartsWith('?')) ReportTool(last[1..], false);
@@ -1023,7 +1051,7 @@ internal sealed partial class Workspace
                     {
                         var draft = await saving;
                         var turn = new AssistantTurn(prompt, answerBlock.Text ?? "", calls.ToArray(), access,
-                            completed ? null : pending);
+                            completed ? null : pending, ReasoningText());
                         var saved = await Task.Run(() => ChatStore(scope).Checkpoint(draft.Id, pending, turn));
                         if (Current() && ChatScope() == scope)
                         {

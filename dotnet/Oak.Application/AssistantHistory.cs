@@ -5,7 +5,8 @@ using System.Text.Json.Serialization;
 
 namespace Oak.Application;
 
-public sealed record AssistantTurn(string Prompt, string Answer, string[] Tools, int Grants, string? Pending = null);
+public sealed record AssistantTurn(string Prompt, string Answer, string[] Tools, int Grants, string? Pending = null,
+    string? Reasoning = null);
 
 public sealed record AssistantThread(string Id, string Title, DateTimeOffset Updated, AssistantTurn[] Turns);
 
@@ -154,6 +155,7 @@ public sealed class AssistantHistory(string root, string projectKey, string endp
         if (turn is null) throw new InvalidDataException("Missing assistant turn.");
         ValidateText(turn.Prompt, MaxTextBytes, nameof(turn.Prompt));
         ValidateText(turn.Answer, MaxFileBytes, nameof(turn.Answer));
+        if (turn.Reasoning is { } reasoning) ValidateText(reasoning, MaxFileBytes, nameof(turn.Reasoning));
         if (turn.Tools is null)
             throw new ArgumentException("Invalid tool list.", nameof(turn.Tools));
         foreach (string? tool in turn.Tools) ValidateText(tool, MaxToolBytes, nameof(turn.Tools));

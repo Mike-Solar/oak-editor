@@ -6,8 +6,8 @@ using Xunit;
 
 public sealed class GenerationImagesTests
 {
-    private sealed record Captured(HttpMethod Method, string Url, string? Authorization, string? ContentType,
-        byte[]? Body)
+    private sealed record Captured(HttpMethod Method, string Url, string? Authorization, string? GoogleKey,
+        string? ContentType, byte[]? Body)
     {
         public string Text => Body == null ? "" : Encoding.UTF8.GetString(Body);
     }
@@ -25,7 +25,9 @@ public sealed class GenerationImagesTests
             string? auth = request.Headers.Authorization?.ToString();
             if (auth == null && request.Headers.TryGetValues("Authorization", out var values))
                 auth = string.Join(",", values);
-            var captured = new Captured(request.Method, request.RequestUri!.AbsoluteUri, auth,
+            string? google = request.Headers.TryGetValues("x-goog-api-key", out var googleValues)
+                ? string.Join(",", googleValues) : null;
+            var captured = new Captured(request.Method, request.RequestUri!.AbsoluteUri, auth, google,
                 request.Content?.Headers.ContentType?.MediaType, body);
             lock (Requests) Requests.Add(captured);
             return respond(captured);
@@ -183,28 +185,41 @@ public sealed class GenerationImagesTests
         Assert.Null(download.Authorization);
     }
 
-    [Fact]
-    public async Task GeminiWithoutReferenceUsesOpenAiCompatibleGenerations()
+    [Theory]
+    [InlineData(1024, 1024, "1:1")]
+    [InlineData(1920, 1080, "16:9")]
+    [InlineData(1080, 1920, "9:16")]
+    [InlineData(1200, 800, "3:2")]
+    [InlineData(1300, 1000, "4:3")]
+    public async Task GeminiWithoutReferenceUsesNativeGenerateContent(int width, int height, string ratio)
     {
         byte[] expected = [16, 17, 18];
+        string encoded = Convert.ToBase64String(expected);
         var handler = new FakeHandler(_ => JsonResponse(
-            $$"""{"data":[{"b64_json":"{{Convert.ToBase64String(expected)}}"}]}"""));
+            $$$"""{"candidates":[{"content":{"parts":[{"inlineData":{"mimeType":"image/png","data":"{{{encoded}}}"}}]}}]}"""));
         using var http = new HttpClient(handler);
         var profile = new GenerationProfile("gemini", "https://generativelanguage.googleapis.com/v1beta/openai",
             "gemini-2.5-flash-image", "gem-key");
-        var request = new GenerationRequest(false, "a mountain", 1024, 1024, 0, null);
+        var request = new GenerationRequest(false, "a mountain", width, height, 0, null);
 
         byte[] result = await new GenerationClient(http).GenerateAsync(profile, request, default);
 
         Assert.Equal(expected, result);
         var call = Assert.Single(handler.Requests);
         Assert.Equal(HttpMethod.Post, call.Method);
-        Assert.Equal("https://generativelanguage.googleapis.com/v1beta/openai/images/generations", call.Url);
-        Assert.Equal("Bearer gem-key", call.Authorization);
+        Assert.Equal(
+            "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-image:generateContent",
+            call.Url);
+        Assert.Null(call.Authorization);
+        Assert.Equal("gem-key", call.GoogleKey);
+        Assert.DoesNotContain("gem-key", call.Url);
         var body = JsonNode.Parse(call.Text)!.AsObject();
-        Assert.Equal("gemini-2.5-flash-image", body["model"]!.GetValue<string>());
-        Assert.Equal("a mountain", body["prompt"]!.GetValue<string>());
-        Assert.Equal("1024x1024", body["size"]!.GetValue<string>());
+        var part = Assert.Single(body["contents"]![0]!["parts"]!.AsArray());
+        Assert.Equal("a mountain", part!["text"]!.GetValue<string>());
+        Assert.Null(part!["inlineData"]);
+        Assert.Equal(ratio, body["generationConfig"]!["imageConfig"]!["aspectRatio"]!.GetValue<string>());
+        var modalities = body["generationConfig"]!["responseModalities"]!.AsArray();
+        Assert.Contains("IMAGE", modalities.Select(value => value!.GetValue<string>()));
     }
 
     [Fact]
@@ -216,9 +231,9 @@ public sealed class GenerationImagesTests
         var handler = new FakeHandler(_ => JsonResponse(
             $$$"""{"candidates":[{"content":{"parts":[{"text":"done"},{"inlineData":{"mimeType":"image/png","data":"{{{encoded}}}"}}]}}]}"""));
         using var http = new HttpClient(handler);
-        var profile = new GenerationProfile("gemini", "https://generativelanguage.googleapis.com/v1beta/openai",
+        var profile = new GenerationProfile("gemini", "https://generativelanguage.googleapis.com/v1beta",
             "gemini-2.5-flash-image", "gem-key");
-        var request = new GenerationRequest(false, "add a hat", 1024, 1024, 0, reference);
+        var request = new GenerationRequest(false, "add a hat", 768, 1024, 0, reference);
 
         byte[] result = await new GenerationClient(http).GenerateAsync(profile, request, default);
 
@@ -228,6 +243,8 @@ public sealed class GenerationImagesTests
         Assert.Equal(
             "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-image:generateContent",
             call.Url);
+        Assert.Null(call.Authorization);
+        Assert.Equal("gem-key", call.GoogleKey);
         Assert.DoesNotContain("gem-key", call.Url);
         var body = JsonNode.Parse(call.Text)!.AsObject();
         var parts = body["contents"]![0]!["parts"]!.AsArray();
@@ -235,8 +252,53 @@ public sealed class GenerationImagesTests
         var inline = parts.Select(part => part?["inlineData"]).OfType<JsonObject>().Single();
         Assert.Equal("image/png", inline["mimeType"]!.GetValue<string>());
         Assert.Equal(Convert.ToBase64String(reference), inline["data"]!.GetValue<string>());
+        Assert.Equal("3:4", body["generationConfig"]!["imageConfig"]!["aspectRatio"]!.GetValue<string>());
         var modalities = body["generationConfig"]!["responseModalities"]!.AsArray();
         Assert.Contains("IMAGE", modalities.Select(value => value!.GetValue<string>()));
+    }
+
+    [Fact]
+    public async Task GeminiImagenUsesNativePredictAndDecodesPrediction()
+    {
+        byte[] expected = [20, 21, 22];
+        string encoded = Convert.ToBase64String(expected);
+        var handler = new FakeHandler(_ => JsonResponse(
+            $$"""{"predictions":[{"bytesBase64Encoded":"{{encoded}}","mimeType":"image/png"}]}"""));
+        using var http = new HttpClient(handler);
+        var profile = new GenerationProfile("gemini", "https://generativelanguage.googleapis.com/v1beta/openai",
+            "models/imagen-4.0-generate-001", "gem-key");
+        var request = new GenerationRequest(false, "a mountain", 1024, 768, 0, null);
+
+        byte[] result = await new GenerationClient(http).GenerateAsync(profile, request, default);
+
+        Assert.Equal(expected, result);
+        var call = Assert.Single(handler.Requests);
+        Assert.Equal(HttpMethod.Post, call.Method);
+        Assert.Equal(
+            "https://generativelanguage.googleapis.com/v1beta/models/imagen-4.0-generate-001:predict",
+            call.Url);
+        Assert.Null(call.Authorization);
+        Assert.Equal("gem-key", call.GoogleKey);
+        var body = JsonNode.Parse(call.Text)!.AsObject();
+        var instance = Assert.Single(body["instances"]!.AsArray());
+        Assert.Equal("a mountain", instance!["prompt"]!.GetValue<string>());
+        Assert.Equal(1, body["parameters"]!["sampleCount"]!.GetValue<int>());
+        Assert.Equal("4:3", body["parameters"]!["aspectRatio"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task GeminiImagenRejectsReferenceInsteadOfDroppingIt()
+    {
+        var handler = new FakeHandler(_ => throw new InvalidDataException("Unexpected request"));
+        using var http = new HttpClient(handler);
+        var profile = new GenerationProfile("gemini", "https://generativelanguage.googleapis.com/v1beta",
+            "imagen-4.0-generate-001", "gem-key");
+        var request = new GenerationRequest(false, "add a hat", 1024, 1024, 0, PngReference());
+
+        await Assert.ThrowsAsync<NotSupportedException>(() =>
+            new GenerationClient(http).GenerateAsync(profile, request, default));
+
+        Assert.Empty(handler.Requests);
     }
 
     [Fact]
@@ -288,6 +350,88 @@ public sealed class GenerationImagesTests
         Assert.Equal("b64_json", body["response_format"]!.GetValue<string>());
         Assert.Equal($"{approved.Width}x{approved.Height}", body["size"]!.GetValue<string>());
         Assert.Equal(DataUrl(PngReference()), body["image"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task AliyunQwenNativeImageEditPostsImageBeforeTextAndDownloadsResult()
+    {
+        byte[] reference = PngReference();
+        byte[] expected = [22, 23, 24];
+        const string response =
+            """{"output":{"choices":[{"message":{"content":[{"image":"https://cdn.example/result.png"}]}}]}}""";
+        var handler = new FakeHandler(call => call.Url == "https://cdn.example/result.png"
+            ? BytesResponse(expected)
+            : JsonResponse(response));
+        using var http = new HttpClient(handler);
+        var profile = new GenerationProfile("aliyun", "https://dashscope.aliyuncs.com/compatible-mode/v1",
+            "qwen-image-3.0", "ali-key");
+        var request = new GenerationRequest(false, "replace the sky", 768, 1024, 0, reference);
+
+        byte[] result = await new GenerationClient(http).GenerateAsync(profile, request, default);
+
+        Assert.Equal(expected, result);
+        Assert.Equal(2, handler.Requests.Count);
+        var call = handler.Requests[0];
+        Assert.Equal(HttpMethod.Post, call.Method);
+        Assert.Equal("https://dashscope.aliyuncs.com/api/v1/services/aigc/multimodal-generation/generation",
+            call.Url);
+        Assert.Equal("Bearer ali-key", call.Authorization);
+        Assert.StartsWith("application/json", call.ContentType);
+        var body = JsonNode.Parse(call.Text)!.AsObject();
+        Assert.Equal("qwen-image-3.0", body["model"]!.GetValue<string>());
+        var message = body["input"]!["messages"]![0]!.AsObject();
+        Assert.Equal("user", message["role"]!.GetValue<string>());
+        var content = message["content"]!.AsArray();
+        Assert.Equal(2, content.Count);
+        Assert.Equal(DataUrl(reference), content[0]!["image"]!.GetValue<string>());
+        Assert.Equal("replace the sky", content[1]!["text"]!.GetValue<string>());
+        var parameters = body["parameters"]!.AsObject();
+        Assert.Equal("768*1024", parameters["size"]!.GetValue<string>());
+        Assert.Equal(1, parameters["n"]!.GetValue<int>());
+        var download = handler.Requests[1];
+        Assert.Equal(HttpMethod.Get, download.Method);
+        Assert.Equal("https://cdn.example/result.png", download.Url);
+        Assert.Null(download.Authorization);
+    }
+
+    [Fact]
+    public async Task AliyunQwenNativeTextOnlyPostsTextAndDownloadsResult()
+    {
+        byte[] expected = [25, 26, 27];
+        const string response =
+            """{"output":{"choices":[{"message":{"content":[{"image":"https://cdn.example/result.png"}]}}]}}""";
+        var handler = new FakeHandler(call => call.Url == "https://cdn.example/result.png"
+            ? BytesResponse(expected)
+            : JsonResponse(response));
+        using var http = new HttpClient(handler);
+        var profile = new GenerationProfile("aliyun", "https://dashscope.aliyuncs.com/compatible-mode/v1",
+            "qwen-image-3.0", "ali-key");
+        var request = new GenerationRequest(false, "a lighthouse", 1024, 768, 0, null);
+
+        byte[] result = await new GenerationClient(http).GenerateAsync(profile, request, default);
+
+        Assert.Equal(expected, result);
+        Assert.Equal(2, handler.Requests.Count);
+        var call = handler.Requests[0];
+        Assert.Equal(HttpMethod.Post, call.Method);
+        Assert.Equal("https://dashscope.aliyuncs.com/api/v1/services/aigc/multimodal-generation/generation",
+            call.Url);
+        Assert.Equal("Bearer ali-key", call.Authorization);
+        Assert.StartsWith("application/json", call.ContentType);
+        var body = JsonNode.Parse(call.Text)!.AsObject();
+        Assert.Equal("qwen-image-3.0", body["model"]!.GetValue<string>());
+        var message = body["input"]!["messages"]![0]!.AsObject();
+        Assert.Equal("user", message["role"]!.GetValue<string>());
+        var content = message["content"]!.AsArray();
+        Assert.Single(content);
+        Assert.Equal("a lighthouse", content[0]!["text"]!.GetValue<string>());
+        var parameters = body["parameters"]!.AsObject();
+        Assert.Equal("1024*768", parameters["size"]!.GetValue<string>());
+        Assert.Equal(1, parameters["n"]!.GetValue<int>());
+        var download = handler.Requests[1];
+        Assert.Equal(HttpMethod.Get, download.Method);
+        Assert.Equal("https://cdn.example/result.png", download.Url);
+        Assert.Null(download.Authorization);
     }
 
     [Fact]

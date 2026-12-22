@@ -51,7 +51,18 @@ public sealed partial class GenerationClient
 
     private async Task<byte[]> AliyunImageAsync(GenerationProfile p, GenerationRequest r, CancellationToken cancel)
     {
-        var body = ImageBody(p, OutputSize(p, r));
+        r = OutputSize(p, r);
+        // Select one route before submitting. Keep third-party gateways on their
+        // configured protocol and never retry a potentially billable request.
+        var endpoint = new Uri(p.BaseUrl);
+        string root = p.BaseUrl.TrimEnd('/');
+        bool official = endpoint.Host is "dashscope.aliyuncs.com" or "dashscope-intl.aliyuncs.com" or "dashscope-us.aliyuncs.com" ||
+            endpoint.Host.EndsWith(".maas.aliyuncs.com", StringComparison.OrdinalIgnoreCase);
+        if (official && endpoint.AbsolutePath.TrimEnd('/') == "/compatible-mode/v1")
+            root = endpoint.GetLeftPart(UriPartial.Authority) + "/api/v1";
+        if (root.EndsWith("/api/v1", StringComparison.Ordinal))
+            return await AliyunNativeImageAsync(p with { BaseUrl = root }, r, cancel);
+        var body = ImageBody(p, r);
         // Inline results avoid a second connection to a temporary signed CDN URL.
         if (p.Model.StartsWith("qwen-image-3.0", StringComparison.OrdinalIgnoreCase))
             body["response_format"] = "b64_json";
@@ -59,6 +70,33 @@ public sealed partial class GenerationClient
             body["image"] = DataUrl(reference);
         var response = await SendAsync(p, HttpMethod.Post, "images/generations", Json(body), cancel).ConfigureAwait(false);
         return await ImageFromResponseAsync(response, cancel).ConfigureAwait(false);
+    }
+
+    private async Task<byte[]> AliyunNativeImageAsync(GenerationProfile profile, GenerationRequest request, CancellationToken cancel)
+    {
+        var content = new JsonArray();
+        if (request.Reference is { Length: > 0 } reference)
+            content.Add((JsonNode)new JsonObject { ["image"] = DataUrl(reference) });
+        content.Add((JsonNode)new JsonObject { ["text"] = request.Prompt });
+        var body = new JsonObject
+        {
+            ["model"] = profile.Model,
+            ["input"] = new JsonObject
+            {
+                ["messages"] = new JsonArray(new JsonObject { ["role"] = "user", ["content"] = content })
+            },
+            ["parameters"] = new JsonObject { ["size"] = $"{request.Width}*{request.Height}", ["n"] = 1 }
+        };
+        bool wan = profile.Model.StartsWith("wan2.6-", StringComparison.OrdinalIgnoreCase);
+        string route = wan ? "services/aigc/image-generation/generation" : "services/aigc/multimodal-generation/generation";
+        var result = await SendAsync(profile, HttpMethod.Post, route,
+            Json(body), cancel).ConfigureAwait(false);
+        if (result["output"]?["choices"] is JsonArray { Count: > 0 } choices &&
+            choices[0]?["message"]?["content"] is JsonArray parts)
+            foreach (var part in parts)
+                if (part is JsonObject obj && Text(obj, "image") is { } url)
+                    return await DownloadImageAsync(url, cancel).ConfigureAwait(false);
+        throw new InvalidDataException("DashScope returned no image");
     }
 
     private async Task<byte[]> SiliconFlowImageAsync(GenerationProfile p, GenerationRequest r, CancellationToken cancel)
@@ -80,18 +118,10 @@ public sealed partial class GenerationClient
         return await ImageFromResponseAsync(response, cancel).ConfigureAwait(false);
     }
 
-    private async Task<byte[]> GeminiImageAsync(GenerationProfile p, GenerationRequest r, CancellationToken cancel)
-    {
-        if (r.Reference is { Length: > 0 } reference)
-            return await GeminiNativeImageAsync(p, r, reference, cancel).ConfigureAwait(false);
-        var body = ImageBody(p, r);
-        if (!p.BaseUrl.TrimEnd('/').EndsWith("/openai", StringComparison.Ordinal))
-            p = p with { BaseUrl = p.BaseUrl.TrimEnd('/') + "/openai" };
-        var response = await SendAsync(p, HttpMethod.Post, "images/generations", Json(body), cancel).ConfigureAwait(false);
-        return await ImageFromResponseAsync(response, cancel).ConfigureAwait(false);
-    }
+    private async Task<byte[]> GeminiImageAsync(GenerationProfile p, GenerationRequest r, CancellationToken cancel) =>
+        await GeminiNativeImageAsync(p, r, r.Reference, cancel).ConfigureAwait(false);
 
-    private async Task<byte[]> GeminiNativeImageAsync(GenerationProfile p, GenerationRequest r, byte[] reference,
+    private async Task<byte[]> GeminiNativeImageAsync(GenerationProfile p, GenerationRequest r, byte[]? reference,
         CancellationToken cancel)
     {
         string root = (p.BaseUrl ?? "").Trim().TrimEnd('/');
@@ -101,32 +131,85 @@ public sealed partial class GenerationClient
         string model = (p.Model ?? "").Trim();
         if (model.StartsWith("models/", StringComparison.OrdinalIgnoreCase))
             model = model["models/".Length..];
-        var body = new JsonObject
+        string route = $"models/{Uri.EscapeDataString(model)}";
+
+        static string AspectRatio(int width, int height, bool imagen)
+        {
+            var candidates = imagen
+                ? new (double Value, string Name)[]
+                    { (1, "1:1"), (4d / 3, "4:3"), (3d / 4, "3:4"), (16d / 9, "16:9"), (9d / 16, "9:16") }
+                : new (double Value, string Name)[]
+                {
+                    (1, "1:1"), (4d / 3, "4:3"), (3d / 4, "3:4"), (16d / 9, "16:9"), (9d / 16, "9:16"),
+                    (3d / 2, "3:2"), (2d / 3, "2:3"), (5d / 4, "5:4"), (4d / 5, "4:5"), (21d / 9, "21:9")
+                };
+            double target = (double)width / height;
+            string best = candidates[0].Name;
+            double difference = double.MaxValue;
+            foreach (var candidate in candidates)
+            {
+                double current = Math.Abs(candidate.Value - target);
+                if (current >= difference) continue;
+                difference = current;
+                best = candidate.Name;
+            }
+            return best;
+        }
+
+        if (model.StartsWith("imagen", StringComparison.OrdinalIgnoreCase))
+        {
+            if (reference is { Length: > 0 })
+                throw new NotSupportedException("Imagen does not support reference images");
+            var body = new JsonObject
+            {
+                ["instances"] = new JsonArray(new JsonObject { ["prompt"] = r.Prompt }),
+                ["parameters"] = new JsonObject
+                {
+                    ["sampleCount"] = 1,
+                    ["aspectRatio"] = AspectRatio(r.Width, r.Height, true)
+                }
+            };
+            var response = await SendAsync(native, HttpMethod.Post, route + ":predict", Json(body), cancel)
+                .ConfigureAwait(false);
+            if (response["predictions"] is JsonArray predictions)
+                foreach (var prediction in predictions)
+                    if (prediction is JsonObject item && Text(item, "bytesBase64Encoded") is { } encoded &&
+                        TryDecodeBase64(encoded, out var bytes))
+                        return bytes;
+            throw new InvalidDataException("Image response contained no image data");
+        }
+
+        var parts = new JsonArray(new JsonObject { ["text"] = r.Prompt });
+        if (reference is { Length: > 0 })
+            parts.Add((JsonNode)new JsonObject
+            {
+                ["inlineData"] = new JsonObject
+                {
+                    ["mimeType"] = ImageMime(reference),
+                    ["data"] = Convert.ToBase64String(reference)
+                }
+            });
+        var nativeBody = new JsonObject
         {
             ["contents"] = new JsonArray(new JsonObject
             {
                 ["role"] = "user",
-                ["parts"] = new JsonArray(
-                    new JsonObject { ["text"] = r.Prompt },
-                    new JsonObject
-                    {
-                        ["inlineData"] = new JsonObject
-                        {
-                            ["mimeType"] = ImageMime(reference),
-                            ["data"] = Convert.ToBase64String(reference)
-                        }
-                    })
+                ["parts"] = parts
             }),
             ["generationConfig"] = new JsonObject
             {
                 ["responseModalities"] = new JsonArray(
                     JsonValue.Create("TEXT"),
-                    JsonValue.Create("IMAGE"))
+                    JsonValue.Create("IMAGE")),
+                ["imageConfig"] = new JsonObject
+                {
+                    ["aspectRatio"] = AspectRatio(r.Width, r.Height, false)
+                }
             }
         };
-        var response = await SendAsync(native, HttpMethod.Post,
-            $"models/{Uri.EscapeDataString(model)}:generateContent", Json(body), cancel).ConfigureAwait(false);
-        return await ImageFromResponseAsync(response, cancel).ConfigureAwait(false);
+        var generated = await SendAsync(native, HttpMethod.Post, route + ":generateContent", Json(nativeBody), cancel)
+            .ConfigureAwait(false);
+        return await ImageFromResponseAsync(generated, cancel).ConfigureAwait(false);
     }
 
     private static JsonObject ImageBody(GenerationProfile p, GenerationRequest r) => new()
