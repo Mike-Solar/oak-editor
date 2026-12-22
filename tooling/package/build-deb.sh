@@ -115,7 +115,7 @@ Priority: optional
 Architecture: $ARCH
 Maintainer: Oak Team
 Depends: $DEPS
-Recommends: libggml-vulkan | ggml-vulkan
+Recommends: libggml-vulkan | ggml-vulkan, mesa-vulkan-drivers | vulkan-icd
 Description: Oak Video Editor — a free, open-source non-linear video editor
  Oak is a non-linear video editor written in Rust (OpenFX plug-in host,
  proxy editing, multicam, hardware decoding).
