@@ -12,7 +12,7 @@ suffix = ".exe" if windows else ""
 library = "quercus_engine.dll" if windows else "libquercus_engine.dylib"
 for name in [library, "quercus-worker" + suffix]:
     shutil.copy2(sdk / name, publish / name)
-program = publish / ("Oak.Desktop" + suffix)
+program = publish / ("oak-editor" + suffix)
 if windows:
     import struct
 
@@ -27,7 +27,7 @@ if windows:
         size, offset = struct.unpack_from("<II", icon, 6 + 16 * index + 8)
         if icon[offset:offset + size] not in binary:
             raise RuntimeError(f"Missing Oak executable icon image {index}")
-if (publish / "Oak.Desktop.dll").exists() or (publish / "coreclr.dll").exists():
+if (publish / "oak-editor.dll").exists() or (publish / "coreclr.dll").exists():
     raise RuntimeError("Expected NativeAOT output")
 # Create the database in a short-lived process so the SQLite connection
 # cache has been closed before testing the editor, including on Windows.

@@ -3,8 +3,8 @@
 # umask and cannot establish which owner pacman would install.
 set -euo pipefail
 export LC_ALL=C
-package=${1:?Arch preview package}
-app=oak-editor-nativeaot
+package=${1:?Arch package}
+app=oak-editor
 if ! bsdtar -tvf "$package" | awk -v app="$app" '
     $9 ~ /^usr(\/|$)/ {
         if ($3 != "root" || $4 != "root") bad=1
@@ -15,7 +15,7 @@ if ! bsdtar -tvf "$package" | awk -v app="$app" '
         if ($9 == "usr/bin/" && $1 == "drwxr-xr-x") bins++
         if ($1 == "lrwxrwxrwx" && $9 == "usr/bin/" app) {
             links++
-            if ($10 != "->" || $11 != "../lib/" app "/Oak.Editor") bad=1
+            if ($10 != "->" || $11 != "../lib/" app "/oak-editor") bad=1
         }
     }
     END { if (bins != 1 || links != 1) bad=1; exit bad }

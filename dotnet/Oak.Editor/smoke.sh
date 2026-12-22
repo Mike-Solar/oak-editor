@@ -2,7 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 media=$(realpath "${1:?provide a test video}")
-export editor="${2:-artifacts/aot/Oak.Editor}"
+export editor="${2:-artifacts/aot/oak-editor}"
 if [[ $# -gt 1 ]]; then
     export test_lib="${QUERCUS_LIB:?Missing managed test library}/libquercus_engine.so"
 else

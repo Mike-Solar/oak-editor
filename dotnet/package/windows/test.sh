@@ -3,6 +3,8 @@ set -euo pipefail
 base=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 nsi=$(<"$base/oak.nsi")
 make=$(<"$base/make.sh")
+[[ $nsi == *'$INSTDIR\oak-editor.exe'* ]]
+[[ $nsi != *'Oak.Desktop.exe'* ]]
 init=${nsi#*Function .onInit}
 init=${init%%FunctionEnd*}
 for dll in vcruntime140.dll vcruntime140_1.dll msvcp140.dll; do
@@ -29,4 +31,5 @@ properties = {child.tag: child.text for group in root.findall("PropertyGroup") f
 assert properties["VersionPrefix"] == "0.6.0"
 assert properties["VersionSuffix"] == "beta-rc1"
 assert properties["Product"] == "Oak Editor"
+assert properties["AssemblyName"] == "oak-editor"
 PY

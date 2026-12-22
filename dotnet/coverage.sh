@@ -17,7 +17,7 @@ for stage in unit sdk display export openfx cameras afv audio windows alternate 
 done
 bin=bin/Release/net10.0/linux-x64
 sdk="Oak.SdkTests/$bin/Oak.SdkTests"
-editor="Oak.Editor/$bin/Oak.Editor"
+editor="Oak.Editor/$bin/oak-editor"
 fixture="Oak.SdkTests/artifacts/解码 🎬.mkv"
 for media in "$fixture" Oak.SdkTests/artifacts/{multivideo,other,tone,blue}.mkv; do
     test -s "$media" || { echo 'Run Oak.SdkTests/verify.sh first'; exit 1; }
@@ -33,7 +33,7 @@ measure() {
     shift 4
     dotnet tool run coverlet "$assembly.dll" --target "$target" --targetargs "$args" \
         --include-test-assembly --include '[Oak.Application]*' --include '[Quercus.NET]*' \
-        --include '[Oak.Editor]*' --exclude-by-file '**/WorkspaceChecks.cs' \
+        --include '[oak-editor]*' --exclude-by-file '**/WorkspaceChecks.cs' \
         --format json --format cobertura --output "$out/$name" "${previous[@]}" "$@"
     test -s "$out/$name.json" && test -s "$out/$name.cobertura.xml" || exit 1
     previous=(--merge-with "$out/$name.json")
@@ -52,8 +52,8 @@ measure cameras "$sdk" "$sdk" "--angles \"$fixture\" Oak.SdkTests/artifacts/othe
 measure afv "$sdk" "$sdk" "--afv Oak.SdkTests/artifacts/tone.mkv Oak.SdkTests/artifacts/blue.mkv"
 measure export "$sdk" bash "Oak.SdkTests/export-test.sh $bin/Oak.SdkTests"
 measure audio "$sdk" bash "Oak.SdkTests/audio-test.sh $bin/Oak.SdkTests"
-measure windows "$editor" bash "Oak.Editor/smoke.sh \"../$fixture\" $bin/Oak.Editor"
-OAK_TEST_ALTERNATE_LOCALE=1 measure alternate "$editor" bash "Oak.Editor/smoke.sh \"../$fixture\" $bin/Oak.Editor"
-measure input "$editor" bash "Oak.Editor/input-test.sh $bin/Oak.Editor"
+measure windows "$editor" bash "Oak.Editor/smoke.sh \"../$fixture\" $bin/oak-editor"
+OAK_TEST_ALTERNATE_LOCALE=1 measure alternate "$editor" bash "Oak.Editor/smoke.sh \"../$fixture\" $bin/oak-editor"
+measure input "$editor" bash "Oak.Editor/input-test.sh $bin/oak-editor"
 measure playback "$editor" bash "Oak.SdkTests/audio-test.sh --editor ../$editor"
 measure total "$editor" bash "Oak.SdkTests/audio-test.sh --cameras ../$editor" --threshold 80 --threshold-type branch --threshold-stat Total

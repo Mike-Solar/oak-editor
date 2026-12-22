@@ -1,8 +1,10 @@
-# Local side-by-side NativeAOT preview, assembled by arch.sh.
-pkgname=oak-editor-nativeaot
+# NativeAOT desktop editor, assembled by arch.sh.
+pkgname=oak-editor
+conflicts=('oak-editor-nativeaot')
+replaces=('oak-editor-nativeaot')
 pkgver=@VERSION@
 pkgrel=1
-pkgdesc='Oak Video Editor (experimental NativeAOT Wayland build)'
+pkgdesc='Oak Video Editor'
 arch=('x86_64')
 url='https://github.com/OakVideoEditorCommunity/oak-editor'
 license=('GPL-3.0-or-later')
@@ -12,7 +14,7 @@ depends=('glibc' 'libgcc' 'libstdc++' 'alsa-lib' 'libpipewire' 'libx11'
          'libxkbcommon' 'libglvnd' 'vulkan-icd-loader' 'wayland' 'icu'
          'fontconfig' 'freetype2' 'xz' 'zlib' 'dbus')
 optdepends=('ffmpeg: proxy creation' 'xdg-desktop-portal: file selection')
-if [[ -f payload/usr/lib/oak-editor-nativeaot/libquercus_speech.so ]]; then
+if [[ -f payload/usr/lib/oak-editor/libquercus_speech.so ]]; then
     depends+=(ggml)
     optdepends+=("ggml-vulkan: recommended Vulkan acceleration for Whisper transcription" "ggml-cuda: CUDA speech recognition")
 fi

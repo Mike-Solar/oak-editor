@@ -86,7 +86,7 @@ if [[ ${1:-} == --editor || ${1:-} == --cameras || ${1:-} == --multitrack || ${1
     test -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY"
     if [[ $1 == --dual-av ]]; then
         TRACKS=2 OAK_TEST_DUAL_AV=1 OAK_TEST_OUTPUT=private LC_ALL=en_US.UTF-8 \
-            timeout 75 "${2:-../Oak.Editor/artifacts/aot/Oak.Editor}" --smoke multitrack | tee artifacts/dual-av.log
+            timeout 75 "${2:-../Oak.Editor/artifacts/aot/oak-editor}" --smoke multitrack | tee artifacts/dual-av.log
         grep -qx DUAL_AV_OK artifacts/dual-av.log
         grep -qx OAK_EDITOR_OK artifacts/dual-av.log
         exit 0
@@ -94,19 +94,19 @@ if [[ ${1:-} == --editor || ${1:-} == --cameras || ${1:-} == --multitrack || ${1
     if [[ $1 == --multitrack ]]; then
         for TRACKS in 2 4; do
             export TRACKS
-            OAK_TEST_OUTPUT=private LC_ALL=en_US.UTF-8 timeout 75 "${2:-../Oak.Editor/artifacts/aot/Oak.Editor}" --smoke multitrack
+            OAK_TEST_OUTPUT=private LC_ALL=en_US.UTF-8 timeout 75 "${2:-../Oak.Editor/artifacts/aot/oak-editor}" --smoke multitrack
         done
         exit 0
     fi
     if [[ $1 == --cameras ]]; then
         ffmpeg -v error -nostdin -f lavfi -i color=blue:s=64x32:r=30:d=1 -i artifacts/tone.wav -c:v ffv1 -c:a copy -y artifacts/blue.mkv
         export OAK_CAMERA_LEFT="$PWD/artifacts/tone.mkv" OAK_CAMERA_RIGHT="$PWD/artifacts/blue.mkv"
-        OAK_TEST_OUTPUT=private LC_ALL=en_US.UTF-8 timeout 30 "${2:-../Oak.Editor/artifacts/aot/Oak.Editor}" --smoke cameras >artifacts/camera.log 2>&1 || { tail -20 artifacts/camera.log; exit 1; }
+        OAK_TEST_OUTPUT=private LC_ALL=en_US.UTF-8 timeout 30 "${2:-../Oak.Editor/artifacts/aot/oak-editor}" --smoke cameras >artifacts/camera.log 2>&1 || { tail -20 artifacts/camera.log; exit 1; }
         grep '^CAMERA_PLAYBACK_OK' artifacts/camera.log
         grep '^OAK_EDITOR_OK' artifacts/camera.log
         threshold=39000
     else
-        OAK_TEST_OUTPUT=private LC_ALL=en_US.UTF-8 timeout 30 "${2:-../Oak.Editor/artifacts/aot/Oak.Editor}" --smoke "$PWD/artifacts/tone.mkv" >artifacts/av.log 2>&1 || { tail -20 artifacts/av.log; exit 1; }
+        OAK_TEST_OUTPUT=private LC_ALL=en_US.UTF-8 timeout 30 "${2:-../Oak.Editor/artifacts/aot/oak-editor}" --smoke "$PWD/artifacts/tone.mkv" >artifacts/av.log 2>&1 || { tail -20 artifacts/av.log; exit 1; }
         grep '^AV_FEEDBACK' artifacts/av.log
         grep '^PLAYBACK_OK' artifacts/av.log
         grep '^OAK_EDITOR_OK' artifacts/av.log
@@ -196,7 +196,7 @@ if [[ $threshold == 87500 && ${OAK_TEST_UHD:-0} == 1 ]]; then
     ffmpeg -v error -nostdin -f lavfi -i testsrc2=s=3840x2160:r=30:d=1 -i artifacts/tone.wav \
         -c:v libx264 -preset ultrafast -threads 4 -crf 15 -c:a copy -y "$XDG_RUNTIME_DIR/uhd.mkv"
     OAK_TEST_OUTPUT=private OAK_UHD="$XDG_RUNTIME_DIR/uhd.mkv" timeout 90 \
-        "${2:-../Oak.Editor/artifacts/aot/Oak.Editor}" --smoke uhd >artifacts/uhd.log 2>&1 || { tail -25 artifacts/uhd.log; exit 1; }
+        "${2:-../Oak.Editor/artifacts/aot/oak-editor}" --smoke uhd >artifacts/uhd.log 2>&1 || { tail -25 artifacts/uhd.log; exit 1; }
     grep '^UHD_RECOVERY_OK' artifacts/uhd.log
 fi
 SESSION

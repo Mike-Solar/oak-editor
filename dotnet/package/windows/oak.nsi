@@ -21,25 +21,25 @@ SetCompressor /SOLID zlib
 !endif
 !define VCREDIST_X64 "https://aka.ms/vs/17/release/vc_redist.x64.exe"
 VIProductVersion "${VERSION}"
-VIAddVersionKey "ProductName" "Oak Editor Test"
+VIAddVersionKey "ProductName" "Oak Editor"
 VIAddVersionKey "ProductVersion" "${DISPLAY_VERSION} (${REV})"
 VIAddVersionKey "FileVersion" "${DISPLAY_VERSION} (${REV})"
-VIAddVersionKey "FileDescription" "Oak Editor Test Installer"
-Name "Oak Editor Test ${REV}"
+VIAddVersionKey "FileDescription" "Oak Editor Installer"
+Name "Oak Editor"
 OutFile "${OUTPUT}"
-InstallDir "$LOCALAPPDATA\Programs\Oak Test\${REV}"
+InstallDir "$LOCALAPPDATA\Programs\Oak Editor"
 !define MUI_ICON "${ICON}"
 !define MUI_UNICON "${ICON}"
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_LICENSE "${STAGE}\LICENSE-Oak.txt"
 !insertmacro MUI_PAGE_INSTFILES
-!define MUI_FINISHPAGE_RUN "$INSTDIR\Oak.Desktop.exe"
+!define MUI_FINISHPAGE_RUN "$INSTDIR\oak-editor.exe"
 !insertmacro MUI_PAGE_FINISH
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "English"
 !insertmacro MUI_LANGUAGE "SimpChinese"
-!define KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\OakTest-${REV}"
+!define KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\OakEditor"
 Function .onInit
  ${IfNot} ${RunningX64}
   MessageBox MB_OK "Oak requires 64-bit Windows"
@@ -78,13 +78,13 @@ Section
  Quit
  install:
  WriteUninstaller "$INSTDIR\Uninstall.exe"
- CreateShortCut "$SMPROGRAMS\Oak Test ${REV}.lnk" "$INSTDIR\Oak.Desktop.exe" "" "$INSTDIR\oak.ico"
- WriteRegStr HKCU "${KEY}" "DisplayName" "Oak Editor Test ${REV}"
+ CreateShortCut "$SMPROGRAMS\Oak Editor.lnk" "$INSTDIR\oak-editor.exe" "" "$INSTDIR\oak.ico"
+ WriteRegStr HKCU "${KEY}" "DisplayName" "Oak Editor"
  WriteRegStr HKCU "${KEY}" "DisplayIcon" "$INSTDIR\oak.ico"
  WriteRegStr HKCU "${KEY}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
 SectionEnd
 Section "Uninstall"
- Delete "$SMPROGRAMS\Oak Test ${REV}.lnk"
+ Delete "$SMPROGRAMS\Oak Editor.lnk"
  DeleteRegKey HKCU "${KEY}"
  !include "${DELETE_LIST}"
  Delete "$INSTDIR\Uninstall.exe"

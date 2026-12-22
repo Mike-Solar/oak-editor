@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Verify our own local build without installing it or exposing the .NET SDK.
 set -euo pipefail
-package=$(realpath "${1:?Arch preview package}")
+package=$(realpath "${1:?Arch package}")
 media=$(realpath "${2:?test video from Oak.SdkTests/verify.sh}")
 cd "$(dirname "$0")"
 # Extract on the user data volume. Only expose the disposable directory
@@ -17,9 +17,14 @@ root="$work/root"
 mkdir -p "$root" "$work/editor/artifacts" "$work/home"
 bash ./check-arch.sh "$package"
 bsdtar -xf "$package" -C "$root"
-app=oak-editor-nativeaot
+app=oak-editor
 bin="$root/usr/lib/$app"
-test "$(realpath "$root/usr/bin/$app")" = "$bin/Oak.Editor"
+test -f "$root/usr/share/icons/hicolor/512x512/apps/oak.png"
+desktop="$root/usr/share/applications/oak.desktop"
+grep -qx "Exec=$app" "$desktop"
+grep -qx "Icon=oak" "$desktop"
+test ! -e "$root/usr/share/applications/oak-editor-nativeaot.desktop"
+test "$(realpath "$root/usr/bin/$app")" = "$bin/oak-editor"
 test -z "$(find "$root/usr" -type f \( -iname '*.dll' -o -iname '*.pdb' -o -iname '*.dbg' -o -iname '*.runtimeconfig.json' \) -print -quit)"
 test -z "$(find "$root/usr/bin" -mindepth 1 ! -name "$app" -print -quit)"
 cp "$media" "$(dirname "$media")/other.mkv" "$(dirname "$media")/tone.mkv" "$work/"
@@ -42,4 +47,4 @@ bwrap --die-with-parent --unshare-net --ro-bind / / --dev-bind /dev /dev \
         if command -v dotnet; then exit 1; fi
         bash smoke.sh "$1" "$2"
     ' _ "$sandbox/$(basename "$media")" "$sandbox/root/usr/bin/$app"
-echo ARCH_PREVIEW_OK
+echo ARCH_PACKAGE_OK

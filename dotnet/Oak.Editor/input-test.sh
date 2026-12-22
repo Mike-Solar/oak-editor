@@ -14,7 +14,7 @@ xml=/usr/share/plasma-wayland-protocols/fake-input.xml
 wayland-scanner client-header "$xml" "$runtime/fake-input.h"
 wayland-scanner private-code "$xml" "$runtime/fake-input.c"
 cc -Wall -Werror -I"$runtime" input-test.c "$runtime/fake-input.c" -lwayland-client -o "$runtime/input"
-dbus-run-session --config-file="$PWD/../test-bus.conf" -- bash -euo pipefail -s -- "${1:-artifacts/aot/Oak.Editor}" <<'SESSION'
+dbus-run-session --config-file="$PWD/../test-bus.conf" -- bash -euo pipefail -s -- "${1:-artifacts/aot/oak-editor}" <<'SESSION'
 kwin_wayland --virtual --width 1600 --height 1000 --output-count 1 --socket "$WAYLAND_DISPLAY" \
     --no-lockscreen --no-global-shortcuts --no-kactivities >"$XDG_RUNTIME_DIR/input-kwin.log" 2>&1 &
 kwin=$!

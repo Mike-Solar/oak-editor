@@ -21,6 +21,8 @@ export TMPDIR="$work"
 export NSISDIR="${NSISDIR:-$work/nsis/usr/share/nsis}"
 makensis=${MAKENSIS:-$work/nsis/usr/bin/makensis}
 mkdir -p stage
+test -f "$src/dotnet/artifacts/desktop/oak-editor.exe"
+rm -f stage/Oak.Desktop.exe
 magick "$src/assets/app-icon.png" -define icon:auto-resize=256,128,64,48,32,16 oak.ico
 cp oak.ico stage/
 sha256sum -c "$src/ffmpeg.sha256"
@@ -37,7 +39,7 @@ elif [[ ! -f stage/oak-opp-reader.exe ]]; then
 fi
 printf 'Oak %s\r\nhttps://github.com/OakVideoEditorCommunity/oak-editor\r\nhttps://github.com/OakVideoEditorCommunity/quercus-engine\r\nhttps://github.com/BtbN/FFmpeg-Builds\r\n' "$rev" >stage/Build.txt
 (for f in stage/*; do printf 'Delete "$INSTDIR\\%s"\n' "${f##*/}"; done) >delete.nsh
-name="Oak-$version-$rev-win-x64-Setup.exe"
+name="oak-editor-$version-$rev-win-x64-Setup.exe"
 out="$work/$name"
 "$makensis" -V2 "-DREV=$rev" "-DVERSION=$pe_version" "-DDISPLAY_VERSION=$version" "-DOUTPUT=$out" \
     "-DSTAGE=$work/stage" "-DICON=$work/oak.ico" "-DDELETE_LIST=$work/delete.nsh" "$base/oak.nsi"

@@ -5,7 +5,7 @@ import subprocess
 import sys
 import tempfile
 
-program = Path(sys.argv[1]).resolve(strict=True) / "Oak.Desktop.exe"
+program = Path(sys.argv[1]).resolve(strict=True) / "oak-editor.exe"
 with tempfile.TemporaryDirectory() as directory:
     root = Path(directory)
     tone = root / "tone.mkv"
