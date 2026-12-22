@@ -4624,6 +4624,66 @@ internal sealed partial class Workspace
             EditHistory.Position != accessPosition || document.Revision != accessRevision || suggestion.Children.Count != 0)
             throw new Exception($"Frame access resume {answer.Text} rounds={accessFixture.Count} grants={Grants}");
         Console.WriteLine("ASSISTANT_FRAME_ACCESS_OK");
+        // Scroll follow regression: queued auto-scroll must leave a manually scrolled-up transcript alone,
+        // then resume once the transcript returns to the bottom and grows.
+        ClearAssistantChat();
+        right.Select(3);
+        UpdateLayout();
+        if (right.SelectedIndex != 3 || assistantPanel == null ||
+            !conversationScroll.GetVisualAncestors().Contains(assistantPanel))
+            throw new Exception("Assistant scroll panel is not selected");
+        void AddScrollRow() => conversation.Children.Add(
+            new Border { Height = 120, Child = new TextBlock { Text = "scroll fixture" } });
+        for (int i = 0; i < 8; i++) AddScrollRow();
+        UpdateAssistantEmptyState();
+        double MaxAssistantScroll() =>
+            Math.Max(0, conversationScroll.Extent.Height - conversationScroll.Viewport.Height);
+        async Task WaitAssistantScroll(Func<bool> ready, string label)
+        {
+            for (int i = 0; i < 100; i++)
+            {
+                UpdateLayout();
+                if (ready()) return;
+                await Task.Delay(20);
+            }
+            UpdateLayout();
+            if (!ready())
+                throw new Exception($"Assistant scroll {label}: offset={conversationScroll.Offset} extent={conversationScroll.Extent} viewport={conversationScroll.Viewport}");
+        }
+        await WaitAssistantScroll(() => conversationScroll.IsEffectivelyVisible &&
+            conversationScroll.Viewport.Height > 0 &&
+            conversationScroll.Extent.Height > conversationScroll.Viewport.Height + 200, "overflow layout");
+        ScrollAssistantToEnd();
+        await WaitAssistantScroll(() => conversationScroll.Offset.Y >= MaxAssistantScroll() - 1, "initial scroll");
+        double raised = MaxAssistantScroll() / 2;
+        ScrollAssistantToEnd(); // Already queued when the user scrolls up.
+        conversationScroll.Offset = new Vector(conversationScroll.Offset.X, raised);
+        await WaitAssistantScroll(() => Math.Abs(conversationScroll.Offset.Y - raised) <= 1, "manual scroll up");
+        AddScrollRow();
+        UpdateAssistantEmptyState();
+        UpdateLayout();
+        double held = conversationScroll.Offset.Y;
+        ScrollAssistantToEnd();
+        await Task.Delay(80);
+        await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+        UpdateLayout();
+        if (Math.Abs(conversationScroll.Offset.Y - held) > 1 || conversationScroll.Offset.Y >= MaxAssistantScroll() - 1)
+            throw new Exception($"Assistant scroll left user offset {held} → {conversationScroll.Offset.Y} (max {MaxAssistantScroll()})");
+        double bottom = MaxAssistantScroll();
+        conversationScroll.Offset = new Vector(conversationScroll.Offset.X, bottom);
+        await WaitAssistantScroll(() => Math.Abs(conversationScroll.Offset.Y - bottom) <= 1, "return to bottom");
+        double extentBefore = conversationScroll.Extent.Height;
+        AddScrollRow();
+        UpdateAssistantEmptyState();
+        UpdateLayout();
+        ScrollAssistantToEnd();
+        await WaitAssistantScroll(() => conversationScroll.Extent.Height > extentBefore + 20 &&
+            conversationScroll.Offset.Y >= MaxAssistantScroll() - 1, "auto follow resume");
+        ClearAssistantChat();
+        UpdateLayout();
+        if (conversation.Children.Count != 0 || conversationScroll.IsVisible || !assistantEmpty.IsVisible)
+            throw new Exception("Assistant scroll cleanup");
+        Console.WriteLine("ASSISTANT_SCROLL_OK");
         Console.WriteLine("ASSISTANT_OK");
         Close();
     }

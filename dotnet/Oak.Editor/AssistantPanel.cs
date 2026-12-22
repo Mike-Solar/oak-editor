@@ -101,6 +101,9 @@ internal sealed partial class Workspace
         HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
         VerticalScrollBarVisibility = ScrollBarVisibility.Auto
     };
+    // Sticky bottom: follows streamed growth only while the user has not scrolled away.
+    private bool assistantFollow = true;
+    private bool assistantScrollPending;
     private Button sendQuestion = null!;
     private Button clearChat = null!;
     private Button retryAssistant = null!;
@@ -241,6 +244,8 @@ internal sealed partial class Workspace
         modelBar.Children.Add(configureAi);
 
         conversationScroll.Content = conversation;
+        conversationScroll.ScrollChanged += OnConversationScrollChanged;
+        conversationScroll.PropertyChanged += OnConversationScrollPropertyChanged;
         AutomationProperties.SetName(conversationScroll, Local("对话历史", "Conversation history"));
         var emptyPanel = new StackPanel
         {
@@ -504,11 +509,35 @@ internal sealed partial class Workspace
         clearChat.IsEnabled = !empty && assistantCancel == null;
     }
 
+    private double AssistantScrollGap() =>
+        Math.Max(0, conversationScroll.Extent.Height - conversationScroll.Viewport.Height - conversationScroll.Offset.Y);
+
+    private void OnConversationScrollPropertyChanged(object? sender, AvaloniaPropertyChangedEventArgs e)
+    {
+        // Offset changes are synchronous and atomic with user gestures, unlike ScrollChanged
+        // batching, so a scroll away cancels follow even when extent grows in the same frame.
+        // Content growth leaves Offset untouched and therefore keeps follow armed.
+        if (!ReferenceEquals(sender, conversationScroll) || e.Property != ScrollViewer.OffsetProperty) return;
+        if (e.OldValue is Vector oldOffset && e.NewValue is Vector newOffset && oldOffset.Y == newOffset.Y) return;
+        assistantFollow = AssistantScrollGap() <= 1;
+    }
+
+    private void OnConversationScrollChanged(object? sender, ScrollChangedEventArgs e)
+    {
+        if (!ReferenceEquals(sender, conversationScroll) ||
+            e.Source is ScrollViewer inner && !ReferenceEquals(inner, conversationScroll)) return;
+        if (assistantFollow) ScrollAssistantToEnd();
+    }
+
     private void ScrollAssistantToEnd()
     {
+        if (!assistantFollow || assistantScrollPending) return;
+        assistantScrollPending = true;
         Dispatcher.UIThread.Post(() =>
         {
-            if (!windowClosed && conversation.Children.Count != 0) conversationScroll.ScrollToEnd();
+            assistantScrollPending = false;
+            if (!windowClosed && assistantFollow && conversation.Children.Count != 0 &&
+                AssistantScrollGap() > 0.5) conversationScroll.ScrollToEnd();
         }, DispatcherPriority.Background);
     }
 
@@ -613,6 +642,7 @@ internal sealed partial class Workspace
         activeChat = null;
         newChatScope = null;
         conversation.Children.Clear();
+        assistantFollow = true;
         suggestion.Children.Clear();
         assistantQueuedPrompt = null;
         assistantQueuedReplaced = false;

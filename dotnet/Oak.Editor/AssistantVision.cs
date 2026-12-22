@@ -179,8 +179,7 @@ internal sealed partial class Workspace
             {
                 block.Text = text;
                 checkpoint?.Invoke();
-                if (conversationScroll.Extent.Height - conversationScroll.Viewport.Height - conversationScroll.Offset.Y < 60)
-                    ScrollAssistantToEnd();
+                ScrollAssistantToEnd();
             }
             if (final != null && shown == final.Length) return final;
             await Task.Delay(18);
