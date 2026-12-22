@@ -540,7 +540,7 @@
 "node.chromakey.input.shadows_in": "阴影"
 "node.chromakey.input.invert_in": "反转遮罩"
 "node.chromakey.input.mask_only_in": "仅显示遮罩"
-"node.mask.name": "遮罩"
+"node.mask.name": "蒙版"
 "node.mask.input.base_in": "纹理"
 "node.mask.input.points_in": "顶点"
 "node.mask.input.color_in": "颜色"

@@ -127,8 +127,8 @@ internal sealed partial class Viewer
         var points = shape.Points.Select(p => new Point(p.X * (width - 1) / sequence.Width,
             p.Y * (height - 1) / sequence.Height)).ToArray();
         // Bound work even for imported projects with extreme scales.
-        int perimeter = Math.Min(8, points.Length);
-        int segments = perimeter == 4 ? 4 : perimeter < 8 ? perimeter - 1 : 8;
+        int perimeter = shape.Closed ? points.Length : Math.Min(8, points.Length);
+        int segments = shape.Closed ? perimeter : perimeter == 4 ? 4 : perimeter < 8 ? perimeter - 1 : 8;
         for (int i = 0; i < segments; i++)
         {
             var a = points[i];

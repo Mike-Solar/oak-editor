@@ -17,10 +17,10 @@ public sealed partial class ProjectDocument
             var current = view;
             foreach (var (id, value) in changes)
             {
-                var field = fields.Single(f => f.Id == id);
+                var field = fields.Single(f => f.Element < 0 ? f.Id == id : $"{f.Id}[{f.Element}]" == id);
                 if (field.Keys.Count != 0) throw new InvalidOperationException("Animated parameter");
                 if (field.Value == value) continue;
-                session.SetParameter(current, node, id, field.Element, value);
+                session.SetParameter(current, node, field.Id, field.Element, value);
                 extensionChanged = true;
                 current = session.Graph(view.Sequence, view.Clip);
             }

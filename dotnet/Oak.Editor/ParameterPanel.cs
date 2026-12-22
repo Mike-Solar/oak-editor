@@ -38,6 +38,7 @@ internal sealed partial class Workspace
     {
         group ??= effectStack;
         var fields = document.Parameters(view, node.Id)
+            .Where(field => node.Type != BuiltIn + "mask" || field.Id != "points_in" || field.Element >= 0)
             .Where(field => field.Id != "plain_text_in" || node.Type != "org.olivevideoeditor.Olive.text3")
             .ToArray();
         if (node.Type == "org.olivevideoeditor.Olive.text3" && view.Chain.Contains(node.Id))

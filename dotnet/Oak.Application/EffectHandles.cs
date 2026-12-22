@@ -11,7 +11,7 @@ public sealed class EffectHandles
         [(-1, -1), (0, -1), (1, -1), (1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0), (0, 0)];
 
     private readonly int width, height;
-    private readonly bool crop, uniform, box, checker;
+    private readonly bool crop, uniform, box, checker, mask;
     private readonly (double X, double Y) extent;
     private readonly string[]? pointFields;
     private readonly (int Width, int Height)? source;
@@ -20,6 +20,9 @@ public sealed class EffectHandles
     private readonly (double X, double Y) position, scale, anchor;
 
     public IReadOnlyList<(double X, double Y)> Points { get; }
+
+    /// <summary>True for polygons whose last vertex connects back to the first.</summary>
+    public bool Closed { get; }
 
     public EffectHandles(bool crop, int width, int height, IReadOnlyDictionary<string, string> values)
         : this(crop ? "crop" : "transform", width, height, values) { }
@@ -33,10 +36,13 @@ public sealed class EffectHandles
         this.kind = kind;
         this.source = source;
         crop = kind == "crop";
+        mask = kind == "mask";
+        Closed = mask;
         checker = kind == "checkerboard";
         box = checker || kind is "text3" or "text2" or "shape";
         pointFields = kind switch
         {
+            "mask" => MaskFields(values),
             "position" => ["offset_in"],
             "cornerpin" => ["top_left_in", "top_right_in", "bottom_right_in", "bottom_left_in"],
             "blur" => ["radial_center_in"],
@@ -62,6 +68,8 @@ public sealed class EffectHandles
             Points = Array.AsReadOnly(pointFields.Select(field =>
             {
                 var (x, y) = Pair(field, 0);
+                // Mask vertices are sequence pixels about the centre with Y up.
+                if (mask) return (width / 2d + x, height / 2d - y);
                 var center = CenterOffset(field, width, height);
                 return (width / 2d - center.X + x, height / 2d - center.Y + y);
             }).ToArray());
@@ -123,6 +131,14 @@ public sealed class EffectHandles
         _ => (0, 0)
     };
 
+    // Mask stores a contiguous vertex list points_in[0] .. points_in[N-1].
+    private static string[] MaskFields(IReadOnlyDictionary<string, string> values)
+    {
+        int count = 0;
+        while (count < 64 && values.ContainsKey($"points_in[{count}]")) count++;
+        return count < 3 ? [] : Enumerable.Range(0, count).Select(i => $"points_in[{i}]").ToArray();
+    }
+
     private static double Number(string? text, double fallback) =>
         double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out double n) && double.IsFinite(n)
             ? n : fallback;
@@ -137,6 +153,13 @@ public sealed class EffectHandles
         if (pointFields != null)
         {
             var p = Points[index];
+            if (mask)
+            {
+                // Screen Y grows downward; sequence Y grows upward.
+                result[pointFields[index]] = FormattableString.Invariant(
+                    $"{p.X - width / 2d + dx:R} {height / 2d - p.Y - dy:R}");
+                return result;
+            }
             var center = CenterOffset(pointFields[index], width, height);
             result[pointFields[index]] = FormattableString.Invariant($"{p.X - width / 2d + center.X + dx:R} {p.Y - height / 2d + center.Y + dy:R}");
             return result;

@@ -4,6 +4,7 @@ using System.Runtime.InteropServices;
 
 if (args is ["--generation", var pngFile, var mp4File]) { GenerationChecks.Run(pngFile, mp4File); return; }
 if (args is ["--speech", var speechModel, var recording]) { SpeechChecks.Run(speechModel, recording); return; }
+if (args is ["--mask", var blue512]) { MaskChecks.Run(blue512); return; }
 if (args is ["--still", var imageFile]) { StillChecks.Run(imageFile); return; }
 if (args is ["--check-preview-fd", var vkFile]) { SharedPreviewChecks.Run(vkFile); return; }
 if (args is ["--bench-preview", .. var clipPaths]) { PreviewBenchmark.Run(clipPaths); return; }

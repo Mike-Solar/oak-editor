@@ -51,7 +51,7 @@ internal sealed partial class Workspace
     private static bool HasHandles(string type) =>
         type.StartsWith(BuiltIn, StringComparison.Ordinal) &&
         type[BuiltIn.Length..] is "transform" or "ortho" or "crop" or "text2" or "text3" or "shape"
-            or "tile" or "ripple" or "swirl" or "blur" or "ramp" or "checkerboard" or "position" or "cornerpin";
+            or "tile" or "ripple" or "swirl" or "blur" or "ramp" or "checkerboard" or "position" or "cornerpin" or "mask";
 
     // Source generators are deliberately absent from the reorderable effect
     // stack. They can own viewer controls without becoming removable effects.
@@ -144,13 +144,14 @@ internal sealed partial class Workspace
             if (!block.Enabled || (Int128)time.Numerator * block.Start.Denominator < (Int128)block.Start.Numerator * time.Denominator ||
                 (Int128)time.Numerator * block.End.Denominator >= (Int128)block.End.Numerator * time.Denominator) return;
             var fields = document.Parameters(view, node.Id)
-                .Where(f => f.Element == -1 && GeometryField(f.Id)).ToArray();
+                .Where(f => node.Type == BuiltIn + "mask" ? f.Id == "points_in" && f.Element >= 0
+                    : f.Element == -1 && GeometryField(f.Id)).ToArray();
             if (fields.Any(f => f.Keys.Count != 0 || node.Inputs.Any(i => i.Id == f.Id && i.Connected)))
             {
                 if (manual) status.Text = Labels.Translate("ui.OverlaySelection.edit_animated_or_connected_parameters_in", "Edit animated or connected parameters in the inspector");
                 return;
             }
-            var values = fields.ToDictionary(f => f.Id, f => f.Value);
+            var values = fields.ToDictionary(f => f.Element < 0 ? f.Id : $"points_in[{f.Element}]", f => f.Value);
             string kind = node.Type[BuiltIn.Length..];
             if (kind == "text3")
             {
