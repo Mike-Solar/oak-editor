@@ -1,3 +1,5 @@
+using System.Net;
+using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -11,6 +13,8 @@ public sealed partial class Assistant
     // Bound a single JSON document or event, not the cumulative wire
     // traffic of a stream. Many services repeat metadata on every token.
     private const int CompletionResponseLimit = 16 * 1024 * 1024;
+    private const int RateLimitRetries = 2;
+    private static readonly TimeSpan MaxRetryDelay = TimeSpan.FromSeconds(30);
     private static readonly string[] ReasoningFields = ["thinking", "reasoning_content", "reasoning"];
 
     private sealed class StreamedToolCall
@@ -47,6 +51,44 @@ public sealed partial class Assistant
         return message;
     }
 
+    /// <summary>Retry-After for a 429, bounded so a server cannot stall the request indefinitely.</summary>
+    private static TimeSpan RetryDelay(RetryConditionHeaderValue? header, int attempt)
+    {
+        TimeSpan delay = header?.Delta ?? (header?.Date is { } date
+            ? date - DateTimeOffset.UtcNow
+            : TimeSpan.FromSeconds(1 << attempt));
+        if (delay < TimeSpan.Zero) return TimeSpan.Zero;
+        return delay > MaxRetryDelay ? MaxRetryDelay : delay;
+    }
+
+    /// <summary>Retries a 429 only before any response body or tool call is consumed.</summary>
+    private async Task<HttpResponseMessage> SendWithRetryAsync(string payload, CancellationToken token)
+    {
+        for (int attempt = 0; ; attempt++)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, Endpoint)
+            {
+                Content = new StringContent(payload, Encoding.UTF8, "application/json")
+            };
+            var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token)
+                .ConfigureAwait(false);
+            if (response.StatusCode == HttpStatusCode.TooManyRequests && attempt < RateLimitRetries)
+            {
+                TimeSpan delay = RetryDelay(response.Headers.RetryAfter, attempt);
+                response.Dispose();
+                await Task.Delay(delay, token).ConfigureAwait(false);
+                continue;
+            }
+            if (!response.IsSuccessStatusCode)
+            {
+                int status = (int)response.StatusCode;
+                response.Dispose();
+                throw new HttpRequestException($"HTTP {status}");
+            }
+            return response;
+        }
+    }
+
     private async Task<JsonObject> CompleteAsync(string payload, Action<string>? delta, CancellationToken cancel)
     {
         cancel.ThrowIfCancellationRequested();
@@ -55,13 +97,7 @@ public sealed partial class Assistant
         var token = timeout.Token;
         try
         {
-            using var request = new HttpRequestMessage(HttpMethod.Post, Endpoint)
-            {
-                Content = new StringContent(payload, Encoding.UTF8, "application/json")
-            };
-            using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token)
-                .ConfigureAwait(false);
-            if (!response.IsSuccessStatusCode) throw new HttpRequestException($"HTTP {(int)response.StatusCode}");
+            using var response = await SendWithRetryAsync(payload, token).ConfigureAwait(false);
             await using var stream = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
 
             var encoding = new UTF8Encoding(false, true);
@@ -111,11 +147,32 @@ public sealed partial class Assistant
 
             void ParseDelta(string data)
             {
-                if (JsonNode.Parse(data) is not JsonObject chunk ||
-                    chunk["choices"] is not JsonArray { Count: > 0 } choices)
+                if (JsonNode.Parse(data) is not JsonObject chunk)
                     throw new JsonException("Missing assistant delta");
-                if (choices[0]?["delta"] is not JsonObject change)
+                JsonObject? change = null;
+                if (chunk["choices"] is { } choicesNode)
+                {
+                    if (choicesNode is not JsonArray choices)
+                        throw new JsonException("Missing assistant delta");
+                    if (choices.Count > 0)
+                    {
+                        if (choices[0] is not JsonObject choice)
+                            throw new JsonException("Missing assistant delta");
+                        // A finish chunk may omit delta; any other shape is malformed.
+                        change = choice["delta"] switch
+                        {
+                            JsonObject delta => delta,
+                            null when choice["finish_reason"] is not null => null,
+                            _ => throw new JsonException("Missing assistant delta")
+                        };
+                    }
+                    else if (chunk["usage"] is not JsonObject)
+                        throw new JsonException("Missing assistant delta");
+                }
+                else if (chunk["usage"] is not JsonObject)
                     throw new JsonException("Missing assistant delta");
+                // Usage-only chunks and empty deltas are valid and carry nothing.
+                if (change is null) return;
                 EmitReasoning(change);
                 string? text = StreamString(change["content"], "Invalid assistant delta");
                 if (text is { Length: > 0 })

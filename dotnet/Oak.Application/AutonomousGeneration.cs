@@ -10,15 +10,20 @@ public sealed partial class AutonomousTools
     private Func<AssistantPreview, CancellationToken, Task<AssistantFrame>>? capture;
     public Func<AssistantPreview, CancellationToken, Task>? ShowGenerated { get; set; }
     private string outputDirectory = "";
+    private Func<CancellationToken, Task<string?>>? resolveDestination;
+    private Action<string>? generationSaved;
 
     /// <summary>The agent supplies text and project identifiers only. The host owns
     /// endpoints, credentials, approval, and the destination of every new asset.</summary>
     public void EnableGeneration(GenerationSettings profiles, string directory,
         Func<GenerationProfile, GenerationRequest, CancellationToken, Task<byte[]?>> submit,
-        Func<AssistantPreview, CancellationToken, Task<AssistantFrame>> render)
+        Func<AssistantPreview, CancellationToken, Task<AssistantFrame>> render,
+        Func<CancellationToken, Task<string?>>? destination = null, Action<string>? saved = null)
     {
         generation = profiles;
         outputDirectory = directory;
+        resolveDestination = destination;
+        generationSaved = saved;
         generate = submit;
         capture = render;
         const string inputs = """
@@ -62,6 +67,14 @@ public sealed partial class AutonomousTools
         if (generate == null || capture == null || profile == null || !tools.TryGetValue(name, out var tool))
             throw new InvalidDataException("Generation disabled");
         Validate(tool.Schema, args);
+        string directory = outputDirectory;
+        if (resolveDestination != null)
+        {
+            directory = await resolveDestination(cancel) ??
+                throw new OperationCanceledException("Generation destination selection canceled", cancel);
+            cancel.ThrowIfCancellationRequested();
+            CheckCurrent();
+        }
         AssistantFrame? reference = null;
         if (args.ContainsKey("footage") || args.ContainsKey("frame"))
         {
@@ -86,7 +99,7 @@ public sealed partial class AutonomousTools
         if (data == null) throw new OperationCanceledException("Generation declined", cancel);
         try
         {
-            return await ImportGenerated(name, video, data, cancel);
+            return await ImportGenerated(name, video, data, directory, cancel);
         }
         catch (Exception ex) when (ex is not (OperationCanceledException or OutOfMemoryException))
         {
@@ -94,10 +107,10 @@ public sealed partial class AutonomousTools
         }
     }
 
-    private async Task<JsonObject> ImportGenerated(string name, bool video, byte[] data, CancellationToken cancel)
+    private async Task<JsonObject> ImportGenerated(string name, bool video, byte[] data, string directory, CancellationToken cancel)
     {
-        string path = Path.Combine(outputDirectory, Guid.NewGuid().ToString("N") + Extension(data, video));
-        Directory.CreateDirectory(outputDirectory);
+        string path = Path.Combine(directory, Guid.NewGuid().ToString("N") + Extension(data, video));
+        Directory.CreateDirectory(directory);
         try
         {
             await File.WriteAllBytesAsync(path, data, cancel);
@@ -114,6 +127,7 @@ public sealed partial class AutonomousTools
             return new JsonObject { ["footage"] = item.Id.ToString(CultureInfo.InvariantCulture),
                 ["width"] = item.Width, ["height"] = item.Height, ["video"] = video };
         });
+        generationSaved?.Invoke(path);
         if (ShowGenerated != null)
         {
             try

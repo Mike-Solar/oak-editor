@@ -4653,6 +4653,14 @@ internal sealed partial class Workspace
         await WaitAssistantScroll(() => conversationScroll.IsEffectivelyVisible &&
             conversationScroll.Viewport.Height > 0 &&
             conversationScroll.Extent.Height > conversationScroll.Viewport.Height + 200, "overflow layout");
+        double foldedHeight = conversationScroll.Viewport.Height;
+        contextToggle.IsChecked = true;
+        await WaitAssistantScroll(() => contextOptions.IsEffectivelyVisible &&
+            conversationScroll.Viewport.Height > 0 && conversationScroll.Viewport.Height <= foldedHeight, "context expansion");
+        contextToggle.IsChecked = false;
+        await WaitAssistantScroll(() => !contextOptions.IsEffectivelyVisible &&
+            conversationScroll.Viewport.Height >= foldedHeight - 1, "context collapse");
+        Console.WriteLine("ASSISTANT_LAYOUT_OK");
         ScrollAssistantToEnd();
         await WaitAssistantScroll(() => conversationScroll.Offset.Y >= MaxAssistantScroll() - 1, "initial scroll");
         double raised = MaxAssistantScroll() / 2;

@@ -1,8 +1,72 @@
 using Oak.Application;
 using Xunit;
+using YamlDotNet.Core;
+using YamlDotNet.Core.Events;
 
 public sealed class LanguagePackTests
 {
+    private static readonly (string Code, string Name)[] RepoPacks =
+    [
+        ("de", "Deutsch"),
+        ("en-US", "English"),
+        ("es", "Español"),
+        ("fr", "Français"),
+        ("ja", "日本語"),
+        ("pt", "Português"),
+        ("ru", "Русский"),
+        ("zh-CN", "简体中文"),
+    ];
+
+    [Fact]
+    public void RepoYamlPacksAllLoadWithoutDuplicateKeysOrSystemPacks()
+    {
+        var source = RepoI18nDirectory();
+        var files = Directory.GetFiles(source, "*.yaml").Select(Path.GetFileNameWithoutExtension)
+            .Order(StringComparer.OrdinalIgnoreCase).ToArray();
+        Assert.Equal(RepoPacks.Select(pack => pack.Code), files);
+        foreach (string file in Directory.GetFiles(source, "*.yaml")) AssertNoDuplicateKeys(file);
+
+        // Pass only the checked-out repository directory: system-installed packs must not affect the result.
+        var catalog = new LanguagePacks([source], "en-US");
+        Assert.Equal(RepoPacks.Select(pack => pack.Code), catalog.Codes);
+        foreach (var (code, name) in RepoPacks)
+        {
+            catalog.Select(code);
+            Assert.Equal(code, catalog.Active);
+            Assert.Equal(name, catalog.Name(code));
+            Assert.Equal(name, catalog.Get("language.name", "missing"));
+        }
+    }
+
+    private static string RepoI18nDirectory()
+    {
+        for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir != null; dir = dir.Parent)
+        {
+            string candidate = Path.Combine(dir.FullName, "assets", "i18n");
+            if (Directory.Exists(candidate) && File.Exists(Path.Combine(dir.FullName, "Oak.sln")))
+                return candidate;
+        }
+        throw new InvalidOperationException("Repository assets/i18n directory not found");
+    }
+
+    private static void AssertNoDuplicateKeys(string file)
+    {
+        using var reader = File.OpenText(file);
+        var parser = new Parser(reader);
+        parser.Consume<StreamStart>();
+        parser.Consume<DocumentStart>();
+        parser.Consume<MappingStart>();
+        var keys = new HashSet<string>(StringComparer.Ordinal);
+        while (!parser.TryConsume<MappingEnd>(out _))
+        {
+            string key = parser.Consume<Scalar>().Value;
+            parser.Consume<Scalar>();
+            Assert.True(keys.Add(key), $"{Path.GetFileName(file)} has duplicate key {key}");
+        }
+        parser.Consume<DocumentEnd>();
+        parser.Consume<StreamEnd>();
+    }
+
     [Theory]
     [InlineData("de", "Über Oak")]
     [InlineData("en-US", "About Oak")]

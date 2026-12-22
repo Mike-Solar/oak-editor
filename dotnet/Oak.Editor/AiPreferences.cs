@@ -204,7 +204,9 @@ internal sealed partial class Workspace
             if (assistantDisplayedEndpoint != next.Endpoint.AbsoluteUri)
             {
                 assistantDisplayedEndpoint = next.Endpoint.AbsoluteUri;
-                if (assistantPanel != null) LoadGrants(assistantDisplayedEndpoint);
+                // Load even before the assistant panel exists so construction
+                // later starts from the new service's consent state.
+                LoadGrants(assistantDisplayedEndpoint);
             }
             assistantSessionModel = null;
             if (assistantPanel != null) RefreshAssistantConfiguration();

@@ -15,15 +15,23 @@ internal static class GenerationChecks
         if (tools.OpenAITools().ToJsonString().Contains("generate_image")) throw new Exception("Unexpected generation");
         var p = new GenerationProfile("openai", "https://example.invalid/v1", "demo", "fake-key");
         int submitted = 0;
+        string folder = Path.Combine(root, "生成素材");
+        var saved = new List<string>();
+        bool cancelFolder = true;
         tools.EnableGeneration(new(p, p), root, (profile, request, token) =>
         {
             if (request.Video != (request.Reference != null)) throw new Exception("Wrong reference");
             submitted++;
             return Task.FromResult<byte[]?>(File.ReadAllBytes(request.Video ? mp4 : png));
-        }, (frame, token) => Task.FromResult(new AssistantFrame("0", File.ReadAllBytes(png))));
+        }, (frame, token) => Task.FromResult(new AssistantFrame("0", File.ReadAllBytes(png))),
+            destination: _ => Task.FromResult<string?>(cancelFolder ? null : folder), saved: saved.Add);
         Task<JsonObject> Call(string name, JsonObject args) => tools.CallAsync(name, args);
         try { await Call("generate_image", new() { ["prompt"] = "shot", ["url"] = "file:///test" }); throw new Exception("URL accepted"); }
         catch (System.Text.Json.JsonException) { }
+        try { await Call("generate_image", new() { ["prompt"] = "shot" }); throw new Exception("Folder cancellation ignored"); }
+        catch (OperationCanceledException) { }
+        if (submitted != 0 || Directory.Exists(folder)) throw new Exception("Submitted before selecting a folder");
+        cancelFolder = false;
         var chat = new GenerationChat(root);
         using var assistant = new Assistant(k => k == "OAK_AI_BASE_URL" ? "https://example.invalid/v1" : "fixture", chat);
         var answer = await assistant.AskAsync("Create and animate a still", true, false, doc.AssistantRead,
@@ -58,6 +66,8 @@ internal static class GenerationChecks
         if (normalAnswer != "Done" || submitted != submittedBefore + 2 || doc.Sources.Count != 3 ||
             normalChat.Video == null || accessRequests != 0)
             throw new Exception("Normal generation failed or bypassed host approval");
+        if (saved.Count != 4 || saved.Any(file => Path.GetDirectoryName(file) != folder || !File.Exists(file)))
+            throw new Exception("Wrong generated file or missing save notification");
         Console.WriteLine("GENERATION_NORMAL_OK");
     });
 

@@ -135,6 +135,13 @@ public sealed class AssistantStreamTests
         return SseResponse(stream);
     }
 
+    private static HttpResponseMessage TooManyRequests(TimeSpan? retryAfter = null)
+    {
+        var response = new HttpResponseMessage(HttpStatusCode.TooManyRequests);
+        if (retryAfter != null) response.Headers.RetryAfter = new RetryConditionHeaderValue(retryAfter.Value);
+        return response;
+    }
+
     private const string Done = "data: [DONE]\n\n";
 
     private static string DeltaContent(string content) =>
@@ -383,10 +390,97 @@ public sealed class AssistantStreamTests
         Assert.Equal(2, handler.Requests.Count);
     }
 
+    [Fact]
+    public async Task AcceptsMiMoUsageOnlyAndEmptyDeltaChunks()
+    {
+        var wire = DeltaContent("好") +
+            "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":3,\"completion_tokens\":1}}\n\n" +
+            "data: {\"usage\":{\"total_tokens\":4}}\n\n" +
+            "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n" +
+            "data: {\"choices\":[{\"finish_reason\":\"stop\"}]}\n\n" +
+            Done;
+        using var client = Open(new SseHandler((_, _) => SseResponse(wire)));
+        var chunks = new List<string>();
+        var answer = await client.AskAsync("test", false, false, _ => "", default, delta: chunks.Add);
+        Assert.Equal("好", answer);
+        Assert.Equal(["好"], chunks);
+    }
+
+    [Fact]
+    public async Task Retries429BeforeStreamStartsWhenRetryAfterAllows()
+    {
+        var handler = new SseHandler((round, _) => round == 0
+            ? TooManyRequests(TimeSpan.Zero)
+            : SseResponse(DeltaContent("好") + Done));
+        using var client = Open(handler);
+        Assert.Equal("好", await client.AskAsync("test", false, false, _ => "", default));
+        Assert.Equal(2, handler.Requests.Count);
+    }
+
+    [Fact]
+    public async Task GivesUpAfterLimited429Retries()
+    {
+        var handler = new SseHandler((_, _) => TooManyRequests(TimeSpan.Zero));
+        using var client = Open(handler);
+        var error = await Assert.ThrowsAsync<HttpRequestException>(() =>
+            client.AskAsync("test", false, false, _ => "", default));
+        Assert.Equal("HTTP 429", error.Message);
+        Assert.Equal(3, handler.Requests.Count);
+    }
+
+    [Fact]
+    public async Task Cancels429BackoffWithoutRetrying()
+    {
+        using var cancel = new CancellationTokenSource();
+        var handler = new SseHandler((_, _) =>
+        {
+            cancel.Cancel();
+            return TooManyRequests(TimeSpan.FromSeconds(60));
+        });
+        using var client = Open(handler);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            client.AskAsync("test", false, false, _ => "", cancel.Token));
+        Assert.Single(handler.Requests);
+    }
+
+    [Fact]
+    public async Task Retrying429DoesNotReplayTools()
+    {
+        var handler = new SseHandler((round, _) => round switch
+        {
+            0 => SseResponse(DeltaEvent(new JsonObject
+            {
+                ["tool_calls"] = new JsonArray(new JsonObject
+                {
+                    ["index"] = 0,
+                    ["id"] = "call_1",
+                    ["type"] = "function",
+                    ["function"] = new JsonObject
+                    {
+                        ["name"] = "project_get_overview",
+                        ["arguments"] = "{}"
+                    }
+                })
+            }, "tool_calls") + Done),
+            1 => TooManyRequests(TimeSpan.Zero),
+            _ => SseResponse(DeltaContent("完成") + Done)
+        });
+        using var client = Open(handler);
+        int calls = 0;
+        string answer = await client.AskAsync("总结", true, false,
+            _ => { calls++; return """{"ok":true}"""; }, default);
+        Assert.Equal("完成", answer);
+        Assert.Equal(1, calls);
+        Assert.Equal(3, handler.Requests.Count);
+    }
+
     [Theory]
     [InlineData("data: not-json\n\n")]
     [InlineData("data: {\"choices\":[{\"delta\":\n\n")]
     [InlineData("data: {\"choices\":[]}\n\ndata: [DONE]\n\n")]
+    [InlineData("data: {\"choices\":[{\"delta\":\"bad\"}]}\n\ndata: [DONE]\n\n")]
+    [InlineData("data: {\"choices\":[{\"finish_reason\":null}]}\n\ndata: [DONE]\n\n")]
+    [InlineData("data: {\"usage\":1}\n\ndata: [DONE]\n\n")]
     public async Task MalformedStreamEventsThrowJsonException(string wire)
     {
         using var client = Open(new SseHandler((_, _) => SseResponse(wire)));

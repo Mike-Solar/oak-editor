@@ -66,7 +66,11 @@ internal sealed partial class Workspace
     private Task restoringChat = Task.CompletedTask;
     private (string Project, string Endpoint)? newChatScope;
 
-    private void ResumeLastChat() => restoringChat = RestoreLatestAsync();
+    private void ResumeLastChat()
+    {
+        RefreshGenerationDestination();
+        restoringChat = RestoreLatestAsync();
+    }
 
     private async Task RestoreLatestAsync()
     {

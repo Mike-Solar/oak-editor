@@ -53,6 +53,8 @@ internal sealed partial class Workspace
 
     private void RememberAssistantAccess(AssistantGrants requested)
     {
+        // A cancelled run must not persist grants, especially after an endpoint change.
+        if (assistantCancel is { IsCancellationRequested: true }) return;
         requested = AssistantAccessScope(requested);
         bool wasLoading = loadingGrants;
         loadingGrants = true;
@@ -152,5 +154,21 @@ internal sealed partial class Workspace
             if (dialog.IsVisible) dialog.Close(AssistantAccessChoice.Denied);
         }));
         return await dialog.ShowDialog<AssistantAccessChoice>(this);
+    }
+
+    /// <summary>
+    /// Cancels active or queued runs, turns off YOLO and closes pending consent
+    /// prompts when the AI endpoint changes, so stale work cannot persist grants
+    /// for the new service.
+    /// </summary>
+    private void ResetAssistantEndpointState()
+    {
+        CancelAssistantForReset();
+        yoloEnabled = false;
+        SetAssistantYoloChecked(false);
+        foreach (var dialog in OwnedWindows
+            .Where(window => Equals(window.Tag, "assistant-yolo-warning") || Equals(window.Tag, "assistant-access"))
+            .ToArray())
+            dialog.Close();
     }
 }

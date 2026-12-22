@@ -74,8 +74,11 @@ public static class AiSettingsStore
                 (string?)json["apiKey"] ?? "", (string?)json["apiKeyEndpoint"] ?? "");
             return WithoutMismatchedCredential(settings);
         }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException
-            or InvalidOperationException or ArgumentException or FormatException or OverflowException or NullReferenceException)
+        // Oversized, foreign-version or malformed files fall back to defaults so
+        // the preferences dialog opens instead of surfacing InvalidDataException.
+        catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException
+            or JsonException or InvalidOperationException or ArgumentException or FormatException
+            or OverflowException or NullReferenceException)
         { return new AiSettings(); }
     }
 

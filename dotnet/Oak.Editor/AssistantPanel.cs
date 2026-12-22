@@ -110,6 +110,7 @@ internal sealed partial class Workspace
     private ToggleButton contextToggle = null!;
     private StackPanel contextOptions = null!;
     private Control assistantEmpty = null!;
+    private ScrollViewer assistantEmptyScroll = null!;
     private TextBlock assistantStrip = null!;
     private Control? assistantPanel;
     private TextBlock assistantTarget = null!;
@@ -243,6 +244,28 @@ internal sealed partial class Workspace
         Grid.SetColumn(configureAi, 2);
         modelBar.Children.Add(configureAi);
 
+        var chooseGenerationDestination = ActionButton(Labels.Translate("ai.generation.destination.choose",
+            Local("选择生成素材目录", "Choose generated media folder")), () => _ = ChooseGenerationDestination());
+        chooseGenerationDestination.FontSize = 11;
+        chooseGenerationDestination.Padding = new Thickness(9, 4);
+        chooseGenerationDestination.HorizontalAlignment = HorizontalAlignment.Left;
+        chooseGenerationDestination.VerticalAlignment = VerticalAlignment.Center;
+        AutomationProperties.SetName(chooseGenerationDestination, chooseGenerationDestination.Content as string ?? "");
+        ToolTip.SetTip(chooseGenerationDestination, Labels.Translate("ai.generation.destination.tooltip",
+            Local("图片和视频共用此目录，并按项目保存。", "Images and videos share this folder, saved separately for each project.")));
+        generationDestinationPath = new TextBlock
+        {
+            FontSize = 11, Foreground = assistantMutedBrush, TextTrimming = TextTrimming.CharacterEllipsis,
+            VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 0, 0)
+        };
+        // Single compact row: button keeps its width, the long path is ellipsized.
+        var generationDestination = new Grid
+        {
+            ColumnDefinitions = new ColumnDefinitions("Auto,*"),
+            Children = { chooseGenerationDestination, generationDestinationPath }
+        };
+        Grid.SetColumn(generationDestinationPath, 1);
+
         conversationScroll.Content = conversation;
         conversationScroll.ScrollChanged += OnConversationScrollChanged;
         conversationScroll.PropertyChanged += OnConversationScrollPropertyChanged;
@@ -272,9 +295,19 @@ internal sealed partial class Workspace
             }
         };
         assistantEmpty = emptyPanel;
-        var history = new Grid { Margin = new Thickness(12, 0) };
+        // Scroll the empty state so a short window keeps it out of the controls below.
+        var emptyViewport = new Grid { Children = { emptyPanel } };
+        assistantEmptyScroll = new ScrollViewer
+        {
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            Content = emptyViewport,
+            ClipToBounds = true
+        };
+        assistantEmptyScroll.SizeChanged += (_, _) => emptyViewport.MinHeight = assistantEmptyScroll.Bounds.Height;
+        var history = new Grid { Margin = new Thickness(12, 0), ClipToBounds = true };
         history.Children.Add(conversationScroll);
-        history.Children.Add(assistantEmpty);
+        history.Children.Add(assistantEmptyScroll);
 
         var suggestionCard = new Border
         {
@@ -300,9 +333,10 @@ internal sealed partial class Workspace
             Padding = new Thickness(0, 3), HorizontalContentAlignment = HorizontalAlignment.Left,
             HorizontalAlignment = HorizontalAlignment.Stretch
         };
-        contextToggle.Click += (_, _) =>
+        contextToggle.IsCheckedChanged += (_, _) =>
         {
-            contextOptions.IsVisible = contextToggle.IsChecked == true;
+            bool open = contextToggle.IsChecked == true;
+            contextOptions.IsVisible = open;
             UpdateAssistantContextSummary();
         };
         shareProject.IsCheckedChanged += (_, _) =>
@@ -329,10 +363,28 @@ internal sealed partial class Workspace
         allowEdit.IsCheckedChanged += (_, _) => SaveGrants();
         UpdateAssistantContextSummary();
         ConfigureAssistantYolo();
-        var context = new StackPanel
+        RefreshGenerationDestination();
+        assistantYolo.Margin = new Thickness(14, 0, 0, 0);
+        assistantYolo.VerticalAlignment = VerticalAlignment.Center;
+        // Wrap on narrow panels so both modes share one compact row when width allows.
+        var modeToggles = new WrapPanel { Children = { autoEdit, assistantYolo } };
+        var contextBody = new StackPanel
         {
             Spacing = 5, Margin = new Thickness(12, 7, 12, 0),
-            Children = { autoEdit, assistantYolo, contextToggle, new ScrollViewer { MaxHeight = 185, Content = contextOptions } }
+            Children = { modeToggles, generationDestination, contextToggle, contextOptions }
+        };
+
+        // Bound the entire settings area, including wrapping labels on narrow docks.
+        var context = new ScrollViewer
+        {
+            Content = contextBody, MaxHeight = 180,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto
+        };
+        contextToggle.IsCheckedChanged += (_, _) =>
+        {
+            if (contextToggle.IsChecked != true) context.Offset = default;
+            else Dispatcher.UIThread.Post(() => shareFrame.BringIntoView(), DispatcherPriority.Loaded);
         };
 
         question.AddHandler(InputElement.KeyDownEvent, OnAssistantQuestionKeyDown, RoutingStrategies.Tunnel);
@@ -372,6 +424,8 @@ internal sealed partial class Workspace
             Background = assistantPanelBrush,
             RowDefinitions = new RowDefinitions("Auto,Auto,Auto,*,Auto,Auto,Auto")
         };
+        layout.SizeChanged += (_, e) =>
+            context.MaxHeight = Math.Clamp(e.NewSize.Height * 0.30, 50, 260);
         layout.Children.Add(header);
         Grid.SetRow(assistantStrip, 1);
         layout.Children.Add(assistantStrip);
@@ -503,9 +557,10 @@ internal sealed partial class Workspace
 
     private void UpdateAssistantEmptyState()
     {
-        if (assistantEmpty is null || clearChat is null || conversationScroll is null) return;
+        if (assistantEmpty is null || assistantEmptyScroll is null || clearChat is null || conversationScroll is null) return;
         bool empty = conversation.Children.Count == 0;
         assistantEmpty.IsVisible = empty;
+        assistantEmptyScroll.IsVisible = empty;
         conversationScroll.IsVisible = !empty;
         clearChat.IsEnabled = !empty && assistantCancel == null;
     }
@@ -595,12 +650,13 @@ internal sealed partial class Workspace
         string? queuedText = assistantQueuedPrompt != null
             ? (assistantQueuedReplaced ? Labels.AiQueuedReplaced : Labels.AiQueued)
             : null;
+        bool busy = assistantCancel is { IsCancellationRequested: false };
         string? body = AssistantChat.ComposeStatus(errorText, null,
-            queuedText, assistantCancel != null, Labels.AiBusy, null);
+            queuedText, busy, Labels.AiBusy, null);
         assistantStrip.Text = body ?? "";
         assistantStrip.IsVisible = body != null;
         assistantStrip.Foreground = errorText != null ? assistantErrorBrush
-            : assistantCancel != null ? assistantTextBrush : assistantMutedBrush;
+            : busy ? assistantTextBrush : assistantMutedBrush;
     }
 
     private void UpdateAssistantActions()
@@ -614,6 +670,7 @@ internal sealed partial class Workspace
     private void UpdateAssistantSendButton(bool busy)
     {
         if (sendQuestion is null) return;
+        busy = busy && assistantCancel is { IsCancellationRequested: false };
         bool stopping = busy && string.IsNullOrWhiteSpace(question.Text);
         string label = stopping ? Labels.AiStop : Labels.Ask;
         sendQuestion.Content = label;
@@ -665,11 +722,15 @@ internal sealed partial class Workspace
 
     private void StopAssistant()
     {
-        if (assistantCancel is { } stop)
+        if (assistantCancel is not { } stop || stop.IsCancellationRequested) return;
+        stop.Cancel();
+        // Clear the waiting text at once; the cancelled run still finishes saving in the background.
+        if (answer.Text == Labels.AiBusy)
         {
-            stop.Cancel();
-            UpdateAssistantStatus();
+            answer.Text = Labels.AiStopped;
+            answer.Foreground = assistantMutedBrush;
         }
+        UpdateAssistantSendButton(busy: true);
     }
 
     private void RetryAssistantLast()
@@ -874,7 +935,8 @@ internal sealed partial class Workspace
                 calls.ToArray(), access, pending, ReasoningText());
             saving = Task.Run(() => ChatStore(scope).Checkpoint(savedId, pending, update));
         }
-        string WithPartial(string notice) => answerBlock.Text is { Length: > 0 } partial && partial != Labels.AiBusy
+        string WithPartial(string notice) => answerBlock.Text is { Length: > 0 } partial &&
+            partial != Labels.AiBusy && partial != Labels.AiStopped
             ? partial + "\n\n" + notice : notice;
         void ReportTool(string name, bool? ok)
         {
@@ -962,13 +1024,24 @@ internal sealed partial class Workspace
                             selectionRevision == selectionAtSend && selected?.Id == sequence.Id &&
                             assistantDisplayedEndpoint == settings.Endpoint.AbsoluteUri,
                         edit => Change(edit)) { SpeechEnabled = speech };
+                    var generationDestination = CurrentGenerationDestination();
                     host.EnableGeneration(generationProfiles,
                         Path.Combine(OakPaths.Current.Data, "generated"), async (profile, request, token) =>
                         {
                             byte[]? result = await ConfirmGeneration(profile, request, token);
                             if (result == null) stop.Cancel();
                             return result;
-                        }, (target, token) => CaptureAssistantFrame(target, token, 1536));
+                        }, (target, token) => CaptureAssistantFrame(target, token, 1536), destination: async token =>
+                        {
+                            string? selected = await generationDestination.ResolveAsync(
+                                !YoloEnabled, PickGenerationDestination, token);
+                            if (selected == null) stop.Cancel();
+                            if (Current()) RefreshGenerationDestination();
+                            return selected;
+                        }, saved: path =>
+                        {
+                            if (Current()) ShowGeneratedDestination(path);
+                        });
                     host.ShowGenerated = async (target, token) =>
                     {
                         var frame = await CaptureAssistantFrame(target, token, 512);

@@ -15,6 +15,7 @@ internal sealed partial class Workspace
         Content = new TextBlock { Text = Local("发送序列镜头采样（最多 8 帧）", "Send sequence shot samples (up to 8 frames)"), TextWrapping = TextWrapping.Wrap }
     };
     private bool loadingGrants;
+    private string? loadedGrantsEndpoint;
     private static string GrantDirectory => Path.Combine(OakPaths.Current.Config, "assistant-context");
     private AssistantGrants Grants =>
         (shareProject.IsChecked == true ? AssistantGrants.Project : 0) |
@@ -33,6 +34,13 @@ internal sealed partial class Workspace
         var value = AssistantGrants.None;
         try
         {
+            // A new service must drop YOLO, pending prompts and stale requests
+            // before its own grants are loaded.
+            if (loadedGrantsEndpoint != endpoint)
+            {
+                loadedGrantsEndpoint = endpoint;
+                ResetAssistantEndpointState();
+            }
             if (!App.Smoke && endpoint != null) value = AssistantContext.Read(GrantDirectory, endpoint);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { status.Text = ex.Message; }
