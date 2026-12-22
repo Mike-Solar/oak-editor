@@ -195,7 +195,7 @@ internal sealed partial class Workspace
             if (!assistantModelsRefreshing && assistantModelChoices.SelectedItem is string selected)
                 assistantSessionModel = selected;
         };
-        var configureAi = ActionButton(Local("AI 设置", "AI settings"), () => Preferences(false, aiTab: true));
+        var configureAi = ActionButton(Local("AI 设置", "AI settings"), ShowAssistantSetup);
         configureAi.FontSize = 11;
         configureAi.Padding = new Thickness(9, 4);
         var modelBar = new Grid
@@ -232,6 +232,7 @@ internal sealed partial class Workspace
                     FontSize = 12, Foreground = assistantMutedBrush, TextWrapping = TextWrapping.Wrap,
                     TextAlignment = TextAlignment.Center, MaxWidth = 300
                 },
+                AssistantSetupPrompt(),
                 AssistantExampleButton(Labels.AiExample1),
                 AssistantExampleButton(Labels.AiExample2),
                 AssistantExampleButton(Labels.AiExample3)

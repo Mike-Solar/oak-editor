@@ -3,7 +3,6 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
-using Avalonia.Platform.Storage;
 using Oak.Application;
 using Quercus;
 
@@ -41,16 +40,12 @@ internal sealed partial class Workspace
             SelectedIndex = Math.Max(0, Array.FindIndex(sources, item => item.Sequence == seq.Id)),
             HorizontalAlignment = HorizontalAlignment.Stretch
         };
-        var modelPath = new TextBox { Tag = "speech-model", Text = speech.ModelPath, IsReadOnly = true };
         string[] codes = ["auto", "zh", "en", "ja", "ko", "fr", "de", "es", "ru", "pt", "it"];
         string[] names = [Local("自动检测", "Automatic"), "中文", "English", "日本語", "한국어", "Français",
             "Deutsch", "Español", "Русский", "Português", "Italiano"];
         if (!codes.Contains(speech.Language)) { codes = [.. codes, speech.Language]; names = [.. names, speech.Language]; }
         var language = new ComboBox { ItemsSource = names, SelectedIndex = Array.IndexOf(codes, speech.Language),
             HorizontalAlignment = HorizontalAlignment.Stretch, Tag = "speech-language" };
-        var modelState = new TextBlock { TextWrapping = TextWrapping.Wrap };
-        var browse = new Button { Tag = "speech-browse", Content = Local("选择模型…", "Choose model…") };
-        var download = new Button { Tag = "speech-download", Content = Local("下载多语言 base 模型", "Download multilingual base") };
         var transcribe = new Button { Tag = "speech-transcribe", Content = Local("转写", "Transcribe"), IsDefault = true };
         var generate = new Button { Tag = "speech-generate", Content = Local("生成新字幕轨", "Generate caption track") };
         var cancelWork = new Button { Tag = "speech-cancel", Content = Labels.Discard, IsEnabled = false };
@@ -110,19 +105,19 @@ internal sealed partial class Workspace
                     Content = new TextBlock { Text = Label(segment), TextWrapping = TextWrapping.Wrap }
                 }).ToArray();
         }
+        bool configuring = false;
+        Control setup = null!;
+        setup = SpeechSetup(dialog, downloading => { configuring = downloading; Sync(); }, Sync);
         void Sync()
         {
             bool ready = speech.Ready;
-            modelPath.Text = speech.ModelPath;
-            modelState.Text = ready ? Local("模型已就绪。", "Model ready.") : Local(
-                "请选择本地 GGML 模型或下载多语言 base 模型。",
-                "Choose a local GGML model or download multilingual base.");
-            language.IsEnabled = ready && !busy;
-            browse.IsEnabled = download.IsEnabled = source.IsEnabled = !busy;
-            transcribe.IsEnabled = !busy && ready && source.SelectedItem is SpeechSource choice &&
+            setup.IsEnabled = !busy;
+            language.IsEnabled = ready && !busy && !configuring;
+            source.IsEnabled = !busy && !configuring;
+            transcribe.IsEnabled = !busy && !configuring && ready && source.SelectedItem is SpeechSource choice &&
                 double.IsFinite(choice.Duration) && choice.Duration > 0;
             cancelWork.IsEnabled = busy;
-            generate.IsEnabled = !busy && transcript.Length > 0 && ActiveTranscript() && Current(transcriptRevision);
+            generate.IsEnabled = !busy && !configuring && transcript.Length > 0 && ActiveTranscript() && Current(transcriptRevision);
         }
 
         // Start transcription on the UI thread: ProjectDocument mixing belongs to it.
@@ -173,29 +168,6 @@ internal sealed partial class Workspace
             try { speech.Configure(speech.ModelPath, code); }
             catch (Exception ex) { error.Text = ex.Message; language.SelectedIndex = Array.IndexOf(codes, speech.Language); }
         };
-        browse.Click += async (_, _) =>
-        {
-            try
-            {
-                using var file = (await dialog.StorageProvider.OpenFilePickerAsync(new()
-                {
-                    Title = Local("选择 Whisper GGML 模型", "Choose a Whisper GGML model"), AllowMultiple = false,
-                    FileTypeFilter = [new FilePickerFileType("GGML") { Patterns = ["*.bin", "*.BIN"] }]
-                })).FirstOrDefault();
-                if (closed || file == null) return;
-                string path = file.TryGetLocalPath() ?? throw new IOException(Labels.LocalOnly);
-                speech.Configure(path, speech.Language);
-                note.Text = Local("模型已配置。", "Model configured.");
-                error.Text = "";
-                Sync();
-            }
-            catch (Exception ex) { if (!closed) error.Text = ex.Message; }
-        };
-        download.Click += async (_, _) => await Run(Local("正在下载模型…", "Downloading model…"), async (cancel, progress) =>
-        {
-            await speech.DownloadAsync(progress, cancel);
-            if (!closed) note.Text = Local("多语言 base 模型已就绪。", "Multilingual base model is ready.");
-        });
         transcribe.Click += async (_, _) =>
         {
             if (source.SelectedItem is not SpeechSource choice) return;
@@ -280,8 +252,7 @@ internal sealed partial class Workspace
                 Spacing = 10,
                 Children =
                 {
-                    Field(Local("Whisper 模型", "Whisper model"), modelPath),
-                    Row(browse, download), modelState,
+                    setup,
                     Field(Local("语言", "Language"), language),
                     Field(Local("音频来源", "Audio source"), source),
                     Row(transcribe, generate, cancelWork, close), bar, note, error, search, rows

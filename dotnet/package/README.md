@@ -17,3 +17,14 @@ out=$(mktemp -d "${TMPDIR:-$HOME}/oak-preview.XXXXXXXX")
 打包和解包测试都会检查归档内的目录权限、所有者和启动链接。也可以单独运行 `bash package/check-arch.sh "$out"/*.pkg.tar.zst`。即使构建环境使用 `umask 077`，包里的 `usr/bin/` 等共享目录也必须是 `root:root 0755`。
 
 仅对自己刚构建的可信包运行测试。测试将包解压到临时目录，在无网络、隐藏 /home 和系统 .NET 目录的环境中用独立 KWin 运行窗口回归。主机仍提供系统库和图形驱动。此流程不调用安装或卸载命令。发布前仍需验证干净系统安装、升级、回退、依赖许可证清单和发行签名。
+
+### Local speech recognition
+
+Open AI settings or the caption transcription dialog to select a local whisper.cpp
+model or download multilingual Base (148 MB) or Large v3 Turbo Q5 (574 MB).
+Downloads only start on request. Oak verifies their length and SHA-256 before
+replacing a file. For offline setup, copy the file to the path shown in the
+dialog (Linux default `~/.local/share/oak/models/`) and choose **Use model**,
+or select a trusted GGML file elsewhere. Linux users can optionally install
+a matching ggml Vulkan backend for GPU acceleration. CPU transcription
+remains available without it.

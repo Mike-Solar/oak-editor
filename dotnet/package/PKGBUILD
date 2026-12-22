@@ -14,7 +14,7 @@ depends=('glibc' 'libgcc' 'libstdc++' 'alsa-lib' 'libpipewire' 'libx11'
 optdepends=('ffmpeg: proxy creation' 'xdg-desktop-portal: file selection')
 if [[ -f payload/usr/lib/oak-editor-nativeaot/libquercus_speech.so ]]; then
     depends+=(ggml)
-    optdepends+=("ggml-vulkan: Vulkan speech recognition" "ggml-cuda: CUDA speech recognition")
+    optdepends+=("ggml-vulkan: recommended Vulkan acceleration for Whisper transcription" "ggml-cuda: CUDA speech recognition")
 fi
 package() {
     cp -a "$startdir/payload/usr" "$pkgdir/"

@@ -4112,7 +4112,32 @@ internal sealed partial class Workspace
         if (aiDraft.Draft().ApiKey != "explicit") throw new Exception("AI key edit");
         url.Text = "https://other.invalid/v1";
         if (aiDraft.Draft().ApiKey != "") throw new Exception("AI credential crossed services");
+        shareProject.IsChecked = autoEdit.IsChecked = true;
+        aiDraft.Save(aiDraft.Draft());
+        if (shareProject.IsChecked == true || autoEdit.IsChecked == true)
+            throw new Exception("AI permissions crossed services");
+        assistantSessionSettings = null;
+        RefreshAssistantConfiguration();
         aiDraft.Cancel();
+        ShowAssistantSetup();
+        await Task.Delay(40);
+        var setup = OwnedWindows.Single(w => Equals(w.Tag, "assistant-setup"));
+        T SetupControl<T>(string tag) where T : Control
+        {
+            setup.UpdateLayout();
+            return setup.GetVisualDescendants().OfType<T>().SingleOrDefault(c => Equals(c.Tag, tag))
+                ?? throw new Exception("Missing setup control " + tag);
+        }
+        SetupControl<Button>("setup-skip-ai").RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        await Task.Delay(40);
+        SetupControl<ComboBox>("speech-weights").SelectedIndex = 1;
+        SetupControl<Expander>("speech-manual").IsExpanded = true;
+        await Task.Delay(80);
+        if (SetupControl<TextBox>("speech-url").Text != SpeechDownload.Turbo.Url ||
+            SetupControl<TextBox>("speech-path").Text != SpeechDownload.Turbo.Destination(OakPaths.Current))
+            throw new Exception("Whisper setup destination");
+        SetupControl<Button>("setup-finish").RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        if (setup.IsVisible) throw new Exception("Assistant setup did not close");
         void Click() => sendQuestion.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
         fixture.EmptyRound = 1;
         question.Text = "Empty timeline";

@@ -24,7 +24,7 @@ public sealed class SpeechService
     internal SpeechService(OakPaths paths)
     {
         this.paths = paths;
-        ModelPath = Path.Combine(paths.Data, "models", "ggml-base.bin");
+        ModelPath = SpeechDownload.Base.Destination(paths);
         try
         {
             if (File.Exists(Config) && File.ReadAllLines(Config) is [var path, var language] &&
@@ -61,38 +61,15 @@ public sealed class SpeechService
         finally { File.Delete(temp); }
     }
 
-    public async Task DownloadAsync(IProgress<double> progress, CancellationToken cancel)
+    public async Task DownloadAsync(SpeechDownload model, IProgress<double> progress, CancellationToken cancel)
     {
-        const int size = 147951465;
-        const string digest = "60ED5BC3DD14EEA856493D334349B405782DDCAF0028D4B5DF4088345FBA2EFE";
-        string path = Path.Combine(paths.Data, "models", "ggml-base.bin");
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        string temp = path + "." + Guid.NewGuid().ToString("N");
-        try
-        {
-            using var client = new HttpClient();
-            await using var input = await client.GetStreamAsync(
-                "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.bin", cancel);
-            using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-            await using (var output = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None, 65536, true))
-            {
-                byte[] buf = new byte[65536];
-                int n;
-                while ((n = await input.ReadAsync(buf, cancel)) != 0)
-                {
-                    if (output.Position + n > size) throw new InvalidDataException("Unexpected model size");
-                    hash.AppendData(buf, 0, n);
-                    await output.WriteAsync(buf.AsMemory(0, n), cancel);
-                    progress.Report((double)output.Position / size);
-                }
-            }
-            if (Convert.ToHexString(hash.GetHashAndReset()) != digest)
-                throw new InvalidDataException("Whisper model checksum mismatch");
-            cancel.ThrowIfCancellationRequested();
-            File.Move(temp, path, true);
-            Configure(path, Language);
-        }
-        finally { File.Delete(temp); }
+        if (model != SpeechDownload.Base && model != SpeechDownload.Turbo)
+            throw new ArgumentException("Unknown speech model", nameof(model));
+        string path = model.Destination(paths);
+        using var client = new HttpClient();
+        await using var input = await client.GetStreamAsync(model.Url, cancel);
+        await model.StoreAsync(input, path, progress, cancel);
+        Configure(path, Language);
     }
 
     // Hash the actual mix so edits, proxy changes and external media replacements

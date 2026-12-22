@@ -148,7 +148,12 @@ internal sealed partial class Workspace
             }
             assistantScannedModels.Clear();
             assistantScannedModels.AddRange(draftModels);
-            assistantDisplayedEndpoint = next.Endpoint.AbsoluteUri;
+            // Never carry project access or autonomous editing to a new service.
+            if (assistantDisplayedEndpoint != next.Endpoint.AbsoluteUri)
+            {
+                assistantDisplayedEndpoint = next.Endpoint.AbsoluteUri;
+                if (assistantPanel != null) LoadGrants(assistantDisplayedEndpoint);
+            }
             assistantSessionModel = null;
             if (assistantPanel != null) RefreshAssistantConfiguration();
         }

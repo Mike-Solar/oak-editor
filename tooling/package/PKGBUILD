@@ -27,6 +27,7 @@ pkgdesc="Oak Video Editor — a free, open-source non-linear video editor"
 arch=('x86_64')
 url="https://github.com/OakVideoEditorCommunity/oak-editor"
 license=('GPL-3.0-or-later')
+optdepends=("ggml-vulkan: Vulkan acceleration for Whisper transcription")
 depends=('glibc' 'gcc-libs' 'alsa-lib' 'libpipewire' 'libx11' 'libxcb'
          'sndio' 'bzip2' 'numactl' 'libva' 'libvdpau' 'libdrm'
          'libxkbcommon' 'libxkbcommon-x11' 'libglvnd' 'vulkan-icd-loader'
