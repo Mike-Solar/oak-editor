@@ -219,11 +219,19 @@ public sealed partial class AutonomousTools
             if (name == ExampleMcpTools.EffectTypes && !nodes) continue;
             if (name == ExampleMcpTools.EffectTypes)
             {
-                Register(name, "List built-in video effects available for effect_add.", function["parameters"]!.ToJsonString(), false, _ =>
+                Register(name, "List stackable built-in and OpenFX video effects for effect_add. Search installed plugins by query and use the returned exact type_id.",
+                    """{"type":"object","properties":{"query":{"type":"string","maxLength":256}},"additionalProperties":false}""", false, args =>
                 {
                     var items = new JsonArray();
-                    foreach (var fx in EditorSession.VideoEffects().Where(f => !f.OpenFx))
-                        items.Add((JsonNode)new JsonObject { ["name"] = fx.Name, ["type_id"] = fx.Id, ["category"] = fx.Category.ToString() });
+                    string query = args["query"]?.GetValue<string>().Trim() ?? "";
+                    foreach (var fx in EditorSession.VideoEffects())
+                    {
+                        if (!fx.Name.Contains(query, StringComparison.OrdinalIgnoreCase) &&
+                            !fx.Id.Contains(query, StringComparison.OrdinalIgnoreCase) &&
+                            !fx.OpenFxGroup.Contains(query, StringComparison.OrdinalIgnoreCase)) continue;
+                        items.Add((JsonNode)new JsonObject { ["name"] = fx.Name, ["type_id"] = fx.Id, ["category"] = fx.OpenFx ? "OpenFX" : fx.Category.ToString(),
+                            ["openfx"] = fx.OpenFx, ["group"] = fx.OpenFxGroup });
+                    }
                     return new JsonObject { ["effects"] = items, ["count"] = items.Count };
                 });
                 continue;

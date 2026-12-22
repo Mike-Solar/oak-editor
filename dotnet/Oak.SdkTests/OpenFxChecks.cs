@@ -2,6 +2,39 @@ using Quercus;
 
 internal static class OpenFxChecks
 {
+    private static void CheckAssistant(string plugin)
+    {
+        var root = Directory.CreateTempSubdirectory("oak-agent-ofx-");
+        try
+        {
+            using var doc = new Oak.Application.ProjectDocument(EditorSession.Create(), root.FullName);
+            ulong id = doc.Create(new Sequence(0, "Assistant", 64, 32, new Rational(30, 1)));
+            doc.PlaceTitle(id, null, 0, 60, "Test");
+            var tools = new Oak.Application.AutonomousTools(doc, doc.Sequences.Single(), false, true);
+            var list = tools.Call("effect_types", new() { ["query"] = "TEST-PLUGIN" })["effects"]!.AsArray();
+            if (!list.Any(f => f!["type_id"]!.GetValue<string>() == plugin && f["openfx"]!.GetValue<bool>()))
+                throw new Exception("Assistant omitted OFX filter");
+            string clip = doc.Tracks(id).SelectMany(t => t.Blocks).Single(b => b.IsClip).Id.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            string fx = tools.Call("effect_add", new() { ["clip"] = clip, ["type_id"] = plugin })["effect"]!.GetValue<string>();
+            bool Listed() => tools.Call("effect_chain", new() { ["clip"] = clip })["effects"]!.AsArray()
+                .Any(f => f!["effect"]!.GetValue<string>() == fx && f["enabled"]!.GetValue<bool>());
+            if (!Listed()) throw new Exception("OFX missing from assistant stack");
+            tools.Call("effect_set_param", new() { ["clip"] = clip, ["effect"] = fx, ["input"] = "gain", ["value"] = "0.25" });
+            tools.Call("effect_keyframe", new() { ["clip"] = clip, ["effect"] = fx, ["input"] = "animatedGain", ["value"] = "0.5", ["time"] = .5 });
+            var fields = tools.Call("effect_params", new() { ["clip"] = clip, ["effect"] = fx })["params"]!.AsArray();
+            if (fields.Single(p => p!["input"]!.GetValue<string>() == "gain")!["value"]!.GetValue<string>() != "0.25" ||
+                fields.Single(p => p!["input"]!.GetValue<string>() == "animatedGain")!["key_count"]!.GetValue<int>() != 1)
+                throw new Exception("Assistant OFX parameters");
+            tools.Call("effect_enable", new() { ["clip"] = clip, ["effect"] = fx, ["enabled"] = false });
+            if (Listed()) throw new Exception("OFX bypass");
+            tools.Call("effect_remove", new() { ["clip"] = clip, ["effect"] = fx });
+            if (tools.Call("effect_chain", new() { ["clip"] = clip })["effects"]!.AsArray().Any(f => f!["effect"]!.GetValue<string>() == fx))
+                throw new Exception("OFX removal");
+            Console.WriteLine("ASSISTANT_OFX_OK");
+        }
+        finally { root.Delete(true); }
+    }
+
     public static void Run(string worker)
     {
         try
@@ -18,6 +51,7 @@ internal static class OpenFxChecks
                 throw new Exception("Node catalog omitted registered OFX contexts");
             if (items.Any(t => t.Id == plugin + ".metadata.generator" || t.Id == plugin + ".metadata.transition"))
                 throw new Exception("Non-filter OFX contexts in video stack");
+            CheckAssistant(plugin);
             try { EditorSession.EnableOpenFx(worker); throw new Exception("Second host"); }
             catch (InvalidOperationException) { }
             using var session = EditorSession.Create();

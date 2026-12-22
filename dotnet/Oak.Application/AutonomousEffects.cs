@@ -32,35 +32,35 @@ public sealed partial class AutonomousTools
         const string effectKey = ",\"effect\"";
         const string param = effect + ",\"input\":{\"type\":\"string\"},\"value\":{\"type\":\"string\",\"maxLength\":160}";
         const string paramKeys = effectKey + ",\"input\",\"value\"";
-        ToolForClip("effect_chain", "List editable built-in video effects in stack order.", "", "", false, (graph, _) =>
+        ToolForClip("effect_chain", "List editable built-in and OpenFX video effects in stack order.", "", "", false, (graph, _) =>
         {
             var items = new JsonArray();
             foreach (ulong id in graph.Effects)
             {
                 var node = graph.Nodes.Single(n => n.Id == id);
-                if (FxBuiltIn(node.Type))
+                if (FxAvailable(node.Type))
                     items.Add((JsonNode)new JsonObject { ["effect"] = id.ToString(CultureInfo.InvariantCulture),
                         ["type_id"] = node.Type, ["enabled"] = node.Enabled });
             }
             return new JsonObject { ["effects"] = items };
         });
-        ToolForClip("effect_add", "Append a built-in video effect by exact type_id from effect_types.",
+        ToolForClip("effect_add", "Append a built-in or OpenFX video effect by exact type_id from effect_types.",
             ",\"type_id\":{\"type\":\"string\"}", ",\"type_id\"", true, (graph, args) =>
         {
             string type = args["type_id"]!.GetValue<string>();
-            if (!FxBuiltIn(type)) throw new ArgumentException("Not a built-in stackable video effect");
+            if (!FxAvailable(type)) throw new ArgumentException("Effect unavailable. Use effect_types to find a stackable effect");
             document.InsertEffect(graph, type);
             var updated = document.Graph(sequence.Id, graph.Clip);
             ulong added = updated.Effects.Except(graph.Effects).Single();
             return FxResult(added);
         });
-        ToolForClip("effect_remove", "Remove one built-in effect from this clip.", effect, effectKey, true, (graph, args) =>
+        ToolForClip("effect_remove", "Remove one built-in or OpenFX effect from this clip.", effect, effectKey, true, (graph, args) =>
         {
             var node = FxNode(graph, args);
             document.ChangeEffect(graph, node.Id, EditOperation.EffectRemove);
             return FxResult(node.Id);
         });
-        ToolForClip("effect_enable", "Enable or bypass a built-in effect.",
+        ToolForClip("effect_enable", "Enable or bypass a built-in or OpenFX effect.",
             effect + ",\"enabled\":{\"type\":\"boolean\"}", effectKey + ",\"enabled\"", true, (graph, args) =>
         {
             var node = FxNode(graph, args);
@@ -68,14 +68,20 @@ public sealed partial class AutonomousTools
             if (node.Enabled != enabled) document.ChangeEffect(graph, node.Id, EditOperation.EffectSetEnabled, enabled: enabled);
             return FxResult(node.Id);
         });
-        ToolForClip("effect_params", "Read editable numeric parameters, their base values and key counts.",
+        ToolForClip("effect_params", "Read editable numeric parameters of built-in and OpenFX effects, bounds, zero-based choices, base values and key counts.",
             effect, effectKey, false, (graph, args) =>
         {
             var node = FxNode(graph, args);
             var items = new JsonArray();
             foreach (var p in FxFields(graph, node))
-                items.Add((JsonNode)new JsonObject { ["input"] = p.Id, ["kind"] = p.Kind.ToString(),
-                    ["value"] = p.Value, ["animatable"] = p.Animatable, ["key_count"] = p.Keys.Count });
+            {
+                var field = new JsonObject { ["input"] = p.Id, ["label"] = p.Label, ["kind"] = p.Kind.ToString(),
+                    ["value"] = p.Value, ["animatable"] = p.Animatable, ["key_count"] = p.Keys.Count };
+                if (p.Options.Count > 0) field["options"] = new JsonArray(p.Options.Select(o => (JsonNode?)o).ToArray());
+                if (p.Minimum is { } min && min.All(double.IsFinite)) field["min"] = new JsonArray(min.Select(n => (JsonNode?)n).ToArray());
+                if (p.Maximum is { } max && max.All(double.IsFinite)) field["max"] = new JsonArray(max.Select(n => (JsonNode?)n).ToArray());
+                items.Add((JsonNode)field);
+            }
             return new JsonObject { ["params"] = items };
         });
         ToolForClip("effect_set_param", "Set an unanimated numeric input. Use strings, e.g. '0.5', '0'/'1', '20 30' for vectors.",
@@ -84,14 +90,14 @@ public sealed partial class AutonomousTools
             param + ",\"time\":{\"type\":\"number\",\"minimum\":0}", paramKeys + ",\"time\"", true, FxSet);
     }
 
-    private static bool FxBuiltIn(string type) => EditorSession.VideoEffects().Any(t => !t.OpenFx && t.Id == type);
+    private static bool FxAvailable(string type) => EditorSession.VideoEffects().Any(t => t.Id == type);
 
     private static GraphNode FxNode(EffectGraph graph, JsonObject args)
     {
         ulong id = Id(args, "effect");
         if (!graph.Effects.Contains(id)) throw new ArgumentException("Not in this clip's stack");
         var node = graph.Nodes.Single(n => n.Id == id);
-        if (!FxBuiltIn(node.Type)) throw new ArgumentException("Only built-in effects supported");
+        if (!FxAvailable(node.Type)) throw new ArgumentException("Effect unavailable in this session");
         return node;
     }
 
