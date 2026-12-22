@@ -551,18 +551,18 @@ internal sealed partial class Workspace : Window
         {
             file.Items.Add(new Separator());
             file.Items.Add(Item(Labels.Import, () => Pick(Operation.Import), "Ctrl+I"));
-            exportMenu = new MenuItem { Header = Local("导出", "Export") };
-            exportSubtitleMenu.Header = Local("字幕…", "Subtitles…");
-            exportMenu.Items.Add(Item(Local("序列…", "Sequence…"), SequenceExportDialog, "Ctrl+M"));
-            exportMenu.Items.Add(Item(Local("时间线…", "Timeline…"), TimelineExportDialog));
+            exportMenu = new MenuItem { Header = Labels.Translate("ui.ExportDialogs.export", "Export") };
+            exportSubtitleMenu.Header = Labels.Translate("ui.Program.subtitles", "Subtitles…");
+            exportMenu.Items.Add(Item(Labels.Translate("ui.Program.sequence", "Sequence…"), SequenceExportDialog, "Ctrl+M"));
+            exportMenu.Items.Add(Item(Labels.Translate("ui.Program.timeline", "Timeline…"), TimelineExportDialog));
             exportMenu.Items.Add(BindCommand("exportsubtitles", exportSubtitleMenu));
             file.Items.Add(exportMenu);
-            file.Items.Add(Item(Local("导出队列…", "Export queue…"), () => ShowExportQueue()));
-            file.Items.Add(Item(Local("保存", "Save"), () => Pick(Operation.Save, current: true), "Ctrl+S"));
+            file.Items.Add(Item(Labels.Translate("ui.Program.export_queue", "Export queue…"), () => ShowExportQueue()));
+            file.Items.Add(Item(Labels.Translate("ui.Program.save", "Save"), () => Pick(Operation.Save, current: true), "Ctrl+S"));
             revertItem.IsEnabled = RevertPath != null;
             file.Items.Add(revertItem);
             if (targetLibrary != null)
-                file.Items.Add(Item(Local("另存为库中新项目", "Save as new library project"), CopyToLibrary));
+                file.Items.Add(Item(Labels.Translate("ui.LibraryCommands.save_as_new_library_project", "Save as new library project"), CopyToLibrary));
             file.Items.Add(Item(Labels.SaveCopy, () => Pick(Operation.Save), "Ctrl+Shift+S"));
         }
         file.Items.Add(new Separator());
@@ -606,7 +606,7 @@ internal sealed partial class Workspace : Window
             sequence.Items.Add(BindCommand("seqsettings", Item(Labels.Properties, () => right.Select(4))));
 
             sequence.Items.Add(Item(Labels.Create, NewSequenceDialog));
-            sequence.Items.Add(Item(Local("关闭序列", "Close sequence"), CloseSequence));
+            sequence.Items.Add(Item(Labels.Translate("ui.Program.close_sequence", "Close sequence"), CloseSequence));
             foreach (var button in new[] { addVideo, addAudio, addCaptionTrack, addTitle, split })
             {
                 var linked = Linked(button.Content!.ToString()!, button);
@@ -616,7 +616,7 @@ internal sealed partial class Workspace : Window
             }
             file.Items.Insert(file.Items.IndexOf(exportMenu!), BindCommand("importsubtitles", Linked(Labels.ImportCaptions, importCaptions)));
             file.Items.Insert(1, BindCommand("newseq", Item(Labels.Create, NewSequenceDialog)));
-            file.Items.Insert(2, BindCommand("projectmanager", Item(Local("项目管理器", "Project manager"), () => ProjectCommand("--project-manager"))));
+            file.Items.Insert(2, BindCommand("projectmanager", Item(Labels.Translate("ui.Program.project_manager", "Project manager"), () => ProjectCommand("--project-manager"))));
             var viewMenu = Group(Labels.ViewMenu, (Labels.ZoomIn, () => timeline.Zoom(2)), (Labels.ZoomOut, () => timeline.Zoom(.5)),
                 (Labels.ListView, () => { left.Select(1); SetBrowser(false); }),
                 (Labels.GridView, () => { left.Select(1); SetBrowser(true); }),
@@ -774,7 +774,7 @@ internal sealed partial class Workspace : Window
         sequenceInformation.IsVisible = value.HasValue;
         if (value.HasValue)
         {
-            sequenceInformation.Section(PropertyDetails.Text("序列概览", "Sequence overview"));
+            sequenceInformation.Section(Labels.Translate("ui.Program.sequence_overview", "Sequence overview"));
             sequenceInformation.AddSequence(seq, FrameTime.Count(length, seq.FrameRate), tracks, captions!, document.Settings);
         }
         timeline.Load(value, tracks, length, captions);
@@ -1005,7 +1005,7 @@ internal sealed partial class Workspace : Window
         {
             using var tone = await StorageProvider.SaveFilePickerAsync(new()
             {
-                Title = Local("新建测试音文件（1 kHz，−20 dBFS）", "New test tone file (1 kHz, −20 dBFS)"),
+                Title = Labels.Translate("ui.Program.new_test_tone_file_1_khz", "New test tone file (1 kHz, −20 dBFS)"),
                 SuggestedFileName = "tone-1kHz.wav", DefaultExtension = "wav",
                 FileTypeChoices = [new FilePickerFileType("WAV") { Patterns = ["*.wav"] }]
             });
@@ -1071,7 +1071,7 @@ internal sealed partial class Workspace : Window
                 if (selected is not { } seq) { status.Text = Labels.Select; return; }
                 if (!EditorSession.SupportsTestTone(seq.FrameRate))
                 {
-                    status.Text = Local("测试音要求序列帧率至少为 0.1 fps。", "A test tone requires at least 0.1 fps.");
+                    status.Text = Labels.Translate("ui.Program.a_test_tone_requires_at_least", "A test tone requires at least 0.1 fps.");
                     return;
                 }
                 EnsureApplied();
@@ -1191,7 +1191,7 @@ internal sealed partial class Workspace : Window
                 revertItem.IsEnabled = true;
                 RememberProject(path);
                 status.Text = document.RetainedBackup is { } backup
-                    ? $"{Labels.Saved}   {path}   ·   {Local("保留备份", "Backup retained")}   {backup}"
+                    ? $"{Labels.Saved}   {path}   ·   {Labels.Translate("ui.Program.backup_retained", "Backup retained")}   {backup}"
                     : $"{Labels.Saved}   {path}";
                 break;
         }

@@ -19,15 +19,15 @@ internal sealed partial class Workspace
             Title = Labels.NewProject, Width = 460, MinWidth = 430, SizeToContent = SizeToContent.Height,
             Background = Panels.Surface, WindowStartupLocation = WindowStartupLocation.CenterOwner
         };
-        var name = new TextBox { Name = "project-name", Text = Local("未命名项目", "Untitled project") };
+        var name = new TextBox { Name = "project-name", Text = Labels.Translate("ui.NewProjectDialog.untitled_project", "Untitled project") };
         // The library row is a sanitized, read-only display: remote locations
         // and credential-bearing strings never reveal secrets.
         string display = SafeLibraryDisplay(target.Path);
         var libraryName = new TextBox
         {
             Name = "library", IsReadOnly = true,
-            Text = target.Remote ? Local("远程项目库", "Remote library")
-                : display.Length == 0 ? Local("当前项目库", "Active library") : Path.GetFileName(display)
+            Text = target.Remote ? Labels.Translate("ui.NewProjectDialog.remote_library", "Remote library")
+                : display.Length == 0 ? Labels.Translate("ui.NewProjectDialog.active_library", "Active library") : Path.GetFileName(display)
         };
         ToolTip.SetTip(libraryName, display);
         var sequenceName = new TextBox { Name = "sequence-name", Text = Labels.SequenceName };
@@ -115,19 +115,19 @@ internal sealed partial class Workspace
             Margin = new Thickness(18), Spacing = 10, Children =
             {
                 Field(Labels.Translate("manager.new.project_name", Local("工程名称", "Project name")), name),
-                Field(Local("项目库", "Library"), libraryName),
-                Section(Local("初始序列", "Initial sequence")),
+                Field(Labels.Translate("ui.NewProjectDialog.library", "Library"), libraryName),
+                Section(Labels.Translate("ui.NewProjectDialog.initial_sequence", "Initial sequence")),
                 Field(Labels.Translate("manager.new.sequence_name", Local("序列名称", "Sequence name")), sequenceName),
-                Field(PropertyDetails.Text("分辨率预设", "Resolution preset"), resolutionPreset),
+                Field(Labels.Translate("ui.NewProjectDialog.resolution_preset", "Resolution preset"), resolutionPreset),
                 Row(Field(Labels.Width, width), Field(Labels.Height, height)),
-                Field(PropertyDetails.Text("帧率预设", "Frame rate preset"), frameRatePreset),
+                Field(Labels.Translate("ui.NewProjectDialog.frame_rate_preset", "Frame rate preset"), frameRatePreset),
                 Row(Field(Labels.Numerator, numerator), Field(Labels.Denominator, denominator)),
                 interlaced
             }
         };
         content.Children.Add(new TextBlock
             {
-                Text = $"{Local("工作色彩空间", "Working space")} · ACEScg", Opacity = .75
+                Text = $"{Labels.Translate("ui.NewProjectDialog.working_space", "Working space")} · ACEScg", Opacity = .75
             });
         content.Children.Add(error);
         content.Children.Add(buttons);
@@ -139,14 +139,14 @@ internal sealed partial class Workspace
             try
             {
                 var label = name.Text?.Trim();
-                if (string.IsNullOrWhiteSpace(label)) throw new ArgumentException(Local("请输入项目名称。", "Enter a project name."));
+                if (string.IsNullOrWhiteSpace(label)) throw new ArgumentException(Labels.Translate("ui.NewProjectDialog.enter_a_project_name", "Enter a project name."));
                 if (label.Contains('\0')) throw new ArgumentException(
-                    Local("名称包含无效字符。", "The name contains invalid characters."));
+                    Labels.Translate("ui.NewProjectDialog.the_name_contains_invalid_characters", "The name contains invalid characters."));
                 var sequenceLabel = sequenceName.Text?.Trim();
-                if (string.IsNullOrWhiteSpace(sequenceLabel)) throw new ArgumentException(Local("请输入序列名称。", "Enter a sequence name."));
+                if (string.IsNullOrWhiteSpace(sequenceLabel)) throw new ArgumentException(Labels.Translate("ui.NewProjectDialog.enter_a_sequence_name", "Enter a sequence name."));
                 if (!int.TryParse(width.Text, out int w) || !int.TryParse(height.Text, out int h) || w <= 0 || h <= 0 ||
                     !long.TryParse(numerator.Text, out long n) || !long.TryParse(denominator.Text, out long d) || n <= 0 || d <= 0)
-                    throw new ArgumentException(Local("请输入有效的宽度、高度和帧率。", "Enter a valid width, height and frame rate."));
+                    throw new ArgumentException(Labels.Translate("ui.NewProjectDialog.enter_a_valid_width_height_and", "Enter a valid width, height and frame rate."));
                 dialog.Close(new NewProjectSetup(label, sequenceLabel, w, h, new Rational(n, d),
                     interlaced.IsChecked == true));
             }

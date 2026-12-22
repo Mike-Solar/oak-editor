@@ -74,7 +74,7 @@ internal sealed partial class Workspace
                 {
                     if (!long.TryParse(first.Text, out long start) || !long.TryParse(duration.Text, out long count) ||
                         start < 0 || count < 1 || start > int.MaxValue - count || lane.SelectedIndex < 0)
-                        throw new ArgumentException(Local("请填写有效的起始帧、时长并选择轨道。", "Enter a valid start frame and duration and select a track."));
+                        throw new ArgumentException(Labels.Translate("ui.TextDialog.enter_a_valid_start_frame_and", "Enter a valid start frame and duration and select a track."));
                     ulong? track = lane.SelectedIndex == 0 ? null : lanes[lane.SelectedIndex - 1].Id;
                     if (generator is { } source)
                         Change(() => document.PlaceGenerator(seq.Id, track, start, start + count, source));
@@ -130,9 +130,7 @@ internal sealed partial class Workspace
         };
         dialog.Content = new ScrollViewer { Content = new StackPanel { Margin = new Thickness(16), Spacing = 10,
             Children = {
-                new TextBlock { TextWrapping = TextWrapping.Wrap, Text = Local(
-                    $"已选 {ids.Length} 个片段。仅支持可见且未锁定轨道上的无特效静态文字。原片段会停用，字幕保留文字和时间，不保留原样式。",
-                    $"{ids.Length} selected. Use static text without effects on visible unlocked tracks. Originals will be disabled. Captions keep text and timing but lose styling.") },
+                new TextBlock { TextWrapping = TextWrapping.Wrap, Text = Labels.Format("ui.TextDialog.0_selected_use_static_text_without", "{0} selected. Use static text without effects on visible unlocked tracks. Originals will be disabled. Captions keep text and timing but lose styling.", ids.Length) },
                 target, Field(Labels.CaptionLanguage, language), error, Row(apply, cancel)
             } } };
         _ = dialog.ShowDialog(this);

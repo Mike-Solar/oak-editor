@@ -11,7 +11,7 @@ internal sealed partial class Workspace
     private void NewBinFolder()
     {
         var parent = (bins.SelectedItem as Folder)?.Id;
-        AskValue(Local("新建文件夹", "New folder"), "", name => Change(() => document.NewFolder(name.Trim(), parent)));
+        AskValue(Labels.Translate("ui.MediaBrowser.new_folder", "New folder"), "", name => Change(() => document.NewFolder(name.Trim(), parent)));
     }
 
     private Control BuildBinNavigation()
@@ -123,7 +123,7 @@ internal sealed partial class Workspace
         {
             void OpenFolder() => SelectBinFolder(item.Id);
             var symbol = FolderSymbol();
-            var button = MediaEntry(item.Folder!, symbol, Local("文件夹", "Folder"), () =>
+            var button = MediaEntry(item.Folder!, symbol, Labels.Translate("ui.ProjectBin.folder", "Folder"), () =>
             {
                 mediaSelection.Clear();
                 chosenSequence = null;
@@ -133,7 +133,7 @@ internal sealed partial class Workspace
             WireMediaActivation(button, OpenFolder);
             button.ContextMenu = new ContextMenu { Items = {
                 MoveEntryMenu(() => [item.Id]),
-                Item(Local("从项目中移除", "Remove from project"), () => RequestRemoveEntries([item.Id]))
+                Item(Labels.Translate("ui.MediaBrowser.remove_from_project", "Remove from project"), () => RequestRemoveEntries([item.Id]))
             } };
             folderButtons[item.Id] = button;
             folderSymbols[item.Id] = symbol;
@@ -143,7 +143,7 @@ internal sealed partial class Workspace
 
     private MenuItem MoveEntryMenu(Func<ulong[]> targets)
     {
-        var menu = new MenuItem { Header = Local("移动到文件夹", "Move to folder") };
+        var menu = new MenuItem { Header = Labels.Translate("ui.ProjectBin.move_to_folder", "Move to folder") };
         menu.SubmenuOpened += (_, _) =>
         {
             menu.Items.Clear();
@@ -154,7 +154,7 @@ internal sealed partial class Workspace
             foreach (var folder in bins.Items.OfType<Folder>())
             {
                 if (folder.Id is ulong id && excluded.Contains(id)) continue;
-                var move = Item(folder.Id == null ? Local("项目根目录", "Project root") : folder.Name,
+                var move = Item(folder.Id == null ? Labels.Translate("ui.ProjectBin.project_root", "Project root") : folder.Name,
                     () => Change(() => document.EditBin(ids, folder.Id)));
                 move.IsEnabled = entries.Any(e => ids.Contains(e.Id) && e.Parent != folder.Id);
                 menu.Items.Add(move);
@@ -168,7 +168,7 @@ internal sealed partial class Workspace
     {
         if (ids.Length == 0) return;
         var plan = document.BinRemoval(ids);
-        var title = Local("从项目中移除", "Remove from project");
+        var title = Labels.Translate("ui.MediaBrowser.remove_from_project", "Remove from project");
         var body = new StackPanel { Margin = new Thickness(16), Spacing = 12 };
         var dialog = new Window
         {
@@ -205,7 +205,7 @@ internal sealed partial class Workspace
         {
             body.Children.Clear();
             if (message.Length > 0) body.Children.Add(Paragraph(message));
-            var close = new Button { Content = Local("关闭", "Close"), IsDefault = true, IsCancel = true };
+            var close = new Button { Content = Labels.Translate("ui.ProjectBin.close", "Close"), IsDefault = true, IsCancel = true };
             close.Click += (_, _) => dialog.Close();
             body.Children.Add(Row(close));
             close.Focus();
@@ -215,15 +215,13 @@ internal sealed partial class Workspace
         {
             var reasons = new List<string>();
             if (plan.Locked)
-                reasons.Add(Local("请先解锁引用所选素材的轨道，再移除素材。",
-                    "Unlock the tracks using these items before removing them."));
+                reasons.Add(Labels.Translate("ui.ProjectBin.unlock_the_tracks_using_these_items", "Unlock the tracks using these items before removing them."));
             if (plan.NonEmptyFolder)
-                reasons.Add(Local("所选文件夹不为空，无法移除。请先移出文件夹中的项目。",
-                    "The selected folder is not empty and cannot be removed. Move its contents out first."));
+                reasons.Add(Labels.Translate("ui.ProjectBin.the_selected_folder_is_not_empty", "The selected folder is not empty and cannot be removed. Move its contents out first."));
             body.Children.Add(Paragraph(string.Join("\n\n", reasons)));
-            AddNames(Local("受影响的序列：", "Affected sequences:"), plan.SequenceNames);
-            AddNames(Local("所选项目：", "Selected items:"), plan.ItemNames);
-            var close = new Button { Content = Local("关闭", "Close"), IsDefault = true, IsCancel = true };
+            AddNames(Labels.Translate("ui.ProjectBin.affected_sequences", "Affected sequences:"), plan.SequenceNames);
+            AddNames(Labels.Translate("ui.ProjectBin.selected_items", "Selected items:"), plan.ItemNames);
+            var close = new Button { Content = Labels.Translate("ui.ProjectBin.close", "Close"), IsDefault = true, IsCancel = true };
             close.Click += (_, _) => dialog.Close();
             body.Children.Add(Row(close));
             _ = dialog.ShowDialog(this);
@@ -237,24 +235,20 @@ internal sealed partial class Workspace
         if (plan.ClipCount > 0)
         {
             string clips = plan.ClipCount == 1
-                ? Local("1 个时间线片段", "1 timeline clip")
-                : Local($"{plan.ClipCount} 个时间线片段", $"{plan.ClipCount} timeline clips");
-            body.Children.Add(Paragraph(Local(
-                $"移除所选项目将同时移除 {clips}，并在时间线上留下空隙。磁盘文件将保留。",
-                $"Removing the selection from the project will also remove {clips}, leaving gaps on the timeline. Files on disk will be kept.")));
-            AddNames(Local("受影响的序列：", "Affected sequences:"), plan.SequenceNames);
-            confirmLabel = Local("同时移除片段", "Remove with clips");
+                ? Labels.Translate("ui.ProjectBin.1_timeline_clip", "1 timeline clip")
+                : Labels.Format("ui.ProjectBin.0_timeline_clips", "{0} timeline clips", plan.ClipCount);
+            body.Children.Add(Paragraph(Labels.Format("ui.ProjectBin.removing_the_selection_from_the_project", "Removing the selection from the project will also remove {0}, leaving gaps on the timeline. Files on disk will be kept.", clips)));
+            AddNames(Labels.Translate("ui.ProjectBin.affected_sequences", "Affected sequences:"), plan.SequenceNames);
+            confirmLabel = Labels.Translate("ui.ProjectBin.remove_with_clips", "Remove with clips");
         }
         else
         {
-            body.Children.Add(Paragraph(Local(
-                $"从项目中移除 {count} 项？磁盘文件将保留。",
-                $"Remove {count} item(s) from the project? Files on disk will be kept.")));
+            body.Children.Add(Paragraph(Labels.Format("ui.ProjectBin.remove_0_item_s_from_the", "Remove {0} item(s) from the project? Files on disk will be kept.", count)));
             confirmLabel = title;
         }
-        AddNames(Local("所选项目：", "Selected items:"), plan.ItemNames);
+        AddNames(Labels.Translate("ui.ProjectBin.selected_items", "Selected items:"), plan.ItemNames);
 
-        var cancel = new Button { Content = Local("取消", "Cancel"), IsCancel = true, IsDefault = true };
+        var cancel = new Button { Content = Labels.Translate("ui.CameraWizard.cancel", "Cancel"), IsCancel = true, IsDefault = true };
         var confirm = new Button { Content = confirmLabel };
         cancel.Click += (_, _) => dialog.Close();
         confirm.Click += (_, _) =>
@@ -268,16 +262,13 @@ internal sealed partial class Workspace
             {
                 var message = ex.Message;
                 if (message.Contains("locked", StringComparison.OrdinalIgnoreCase))
-                    message = Local("请先解锁引用所选素材的轨道，再移除素材。",
-                        "Unlock the tracks using these items before removing them.");
+                    message = Labels.Translate("ui.ProjectBin.unlock_the_tracks_using_these_items", "Unlock the tracks using these items before removing them.");
                 else if (message.Contains("not empty", StringComparison.OrdinalIgnoreCase))
-                    message = Local("所选文件夹不为空，无法移除。请先移出文件夹中的项目。",
-                        "The selected folder is not empty and cannot be removed. Move its contents out first.");
+                    message = Labels.Translate("ui.ProjectBin.the_selected_folder_is_not_empty", "The selected folder is not empty and cannot be removed. Move its contents out first.");
                 else if (message.Contains("in use", StringComparison.OrdinalIgnoreCase) ||
                     message.Contains("timeline", StringComparison.OrdinalIgnoreCase))
-                    message = Local("仍有时间线引用所选项目，无法移除。",
-                        "A timeline still uses the selection, so it cannot be removed.");
-                if (message == "Project selection changed") message = Local("项目已更改，请重新选择要移除的项目。", "The project changed. Select the items again.");
+                    message = Labels.Translate("ui.ProjectBin.a_timeline_still_uses_the_selection", "A timeline still uses the selection, so it cannot be removed.");
+                if (message == "Project selection changed") message = Labels.Translate("ui.ProjectBin.the_project_changed_select_the_items", "The project changed. Select the items again.");
                 ShowCloseOnly(message);
             }
         };

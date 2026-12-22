@@ -11,8 +11,8 @@ internal sealed partial class Workspace
 
     private Control AssistantSetupPrompt()
     {
-        var start = ActionButton(Local("设置 AI、生成模型和语音转写", "Set up AI, generation models and speech"), ShowAssistantSetup);
-        var later = ActionButton(Local("跳过", "Skip"), DismissAssistantSetup);
+        var start = ActionButton(Labels.Translate("ui.AssistantSetup.set_up_ai_generation_models_and", "Set up AI, generation models and speech"), ShowAssistantSetup);
+        var later = ActionButton(Labels.Translate("ui.AssistantSetup.skip", "Skip"), DismissAssistantSetup);
         setupPrompt = Row(start, later);
         setupPrompt.HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Center;
         setupPrompt.IsVisible = !File.Exists(SetupMarker) && !File.Exists(AiSettingsFile);
@@ -43,7 +43,7 @@ internal sealed partial class Workspace
             return;
         }
         ai.Tab.Content = null;
-        string title = Local("AI、生成模型与语音转写设置", "AI, generation model and speech setup");
+        string title = Labels.Translate("ui.AssistantSetup.ai_generation_model_and_speech_setup", "AI, generation model and speech setup");
         var dialog = new Window
         {
             Tag = "assistant-setup", Title = title, Width = 600,
@@ -53,8 +53,8 @@ internal sealed partial class Workspace
         AutomationProperties.SetName(dialog, title);
 
         var error = new TextBlock { TextWrapping = TextWrapping.Wrap, Foreground = Brushes.Orange };
-        var next = new Button { Tag = "setup-next", Content = Local("保存并继续", "Save and continue"), IsDefault = true };
-        var skipAi = new Button { Tag = "setup-skip-ai", Content = Local("跳过 AI", "Skip AI") };
+        var next = new Button { Tag = "setup-next", Content = Labels.Translate("ui.AssistantSetup.save_and_continue", "Save and continue"), IsDefault = true };
+        var skipAi = new Button { Tag = "setup-skip-ai", Content = Labels.Translate("ui.AssistantSetup.skip_ai", "Skip AI") };
         var step1 = new StackPanel
         {
             Spacing = 10,
@@ -62,14 +62,13 @@ internal sealed partial class Workspace
             {
                 new TextBlock
                 {
-                    Text = Local("步骤 1 / 3 · AI 助手（可选）", "Step 1 of 3 · AI assistant (optional)"),
+                    Text = Labels.Translate("ui.AssistantSetup.step_1_of_3_ai_assistant", "Step 1 of 3 · AI assistant (optional)"),
                     FontSize = 16, FontWeight = FontWeight.SemiBold
                 },
                 new TextBlock
                 {
                     TextWrapping = TextWrapping.Wrap,
-                    Text = Local("可在此配置 AI 助手，也可稍后在偏好设置中更改。",
-                        "Configure the AI assistant now or change it later in Preferences.")
+                    Text = Labels.Translate("ui.AssistantSetup.configure_the_ai_assistant_now_or", "Configure the AI assistant now or change it later in Preferences.")
                 },
                 aiContent, error, Row(next, skipAi)
             }
@@ -82,8 +81,8 @@ internal sealed partial class Workspace
         var videoError = new TextBlock { TextWrapping = TextWrapping.Wrap, Foreground = Brushes.Orange };
         GenerationWorkflowPicker(dialog, generation.Image, imageError);
         GenerationWorkflowPicker(dialog, generation.Video, videoError);
-        var nextGeneration = new Button { Tag = "setup-next-generation", Content = Local("保存并继续", "Save and continue"), IsDefault = true };
-        var skipGeneration = new Button { Tag = "setup-skip-generation", Content = Local("跳过生成模型", "Skip generation models") };
+        var nextGeneration = new Button { Tag = "setup-next-generation", Content = Labels.Translate("ui.AssistantSetup.save_and_continue", "Save and continue"), IsDefault = true };
+        var skipGeneration = new Button { Tag = "setup-skip-generation", Content = Labels.Translate("ui.AssistantSetup.skip_generation_models", "Skip generation models") };
         StackPanel? step2 = null;
 
         void ShowGeneration()
@@ -98,12 +97,12 @@ internal sealed partial class Workspace
                     {
                         new TabItem
                         {
-                            Header = Local("图片", "Image"),
+                            Header = Labels.Translate("ui.AssistantSetup.image", "Image"),
                             Content = new StackPanel { Spacing = 10, Children = { generation.Image.Content, imageError } }
                         },
                         new TabItem
                         {
-                            Header = Local("视频", "Video"),
+                            Header = Labels.Translate("ui.AssistantSetup.video", "Video"),
                             Content = new StackPanel { Spacing = 10, Children = { generation.Video.Content, videoError } }
                         }
                     }
@@ -115,14 +114,13 @@ internal sealed partial class Workspace
                     {
                         new TextBlock
                         {
-                            Text = Local("步骤 2 / 3 · 生成模型（可选）", "Step 2 of 3 · Generation models (optional)"),
+                            Text = Labels.Translate("ui.AssistantSetup.step_2_of_3_generation_models", "Step 2 of 3 · Generation models (optional)"),
                             FontSize = 16, FontWeight = FontWeight.SemiBold
                         },
                         new TextBlock
                         {
                             TextWrapping = TextWrapping.Wrap,
-                            Text = Local("可在此分别配置图片和视频生成模型，也可稍后在偏好设置中更改。",
-                                "Configure image and video generation models separately now or change them later in Preferences.")
+                            Text = Labels.Translate("ui.AssistantSetup.configure_image_and_video_generation_models", "Configure image and video generation models separately now or change them later in Preferences.")
                         },
                         tabs, Row(nextGeneration, skipGeneration)
                     }
@@ -132,8 +130,8 @@ internal sealed partial class Workspace
         }
 
         bool speechBusy = false;
-        var finish = new Button { Tag = "setup-finish", Content = Local("完成", "Finish"), IsDefault = true };
-        var skipSpeech = new Button { Tag = "setup-skip", Content = Local("跳过", "Skip") };
+        var finish = new Button { Tag = "setup-finish", Content = Labels.Translate("ui.AssistantSetup.finish", "Finish"), IsDefault = true };
+        var skipSpeech = new Button { Tag = "setup-skip", Content = Labels.Translate("ui.AssistantSetup.skip", "Skip") };
         void SyncSpeech() => finish.IsEnabled = skipSpeech.IsEnabled = !speechBusy;
         StackPanel? step3 = null;
         void ShowSpeech()
@@ -148,15 +146,13 @@ internal sealed partial class Workspace
                     {
                         new TextBlock
                         {
-                            Text = Local("步骤 3 / 3 · Whisper 语音转写（可选）",
-                                "Step 3 of 3 · Whisper transcription (optional)"),
+                            Text = Labels.Translate("ui.AssistantSetup.step_3_of_3_whisper_transcription", "Step 3 of 3 · Whisper transcription (optional)"),
                             FontSize = 16, FontWeight = FontWeight.SemiBold
                         },
                         new TextBlock
                         {
                             TextWrapping = TextWrapping.Wrap,
-                            Text = Local("仅在点击下载后联网。语音在本机转写，AI 读取台词需另行授权。",
-                                "Downloads start only on request. Transcription runs locally. Sharing transcripts with AI requires separate permission.")
+                            Text = Labels.Translate("ui.AssistantSetup.downloads_start_only_on_request_transcription", "Downloads start only on request. Transcription runs locally. Sharing transcripts with AI requires separate permission.")
                         },
                         SpeechSetup(dialog, busy => { speechBusy = busy; SyncSpeech(); }, SyncSpeech),
                         Row(finish, skipSpeech)

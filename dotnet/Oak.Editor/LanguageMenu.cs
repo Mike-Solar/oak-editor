@@ -7,8 +7,7 @@ internal sealed partial class Workspace
 
     private static string LanguageRestartNotice => Labels.Translate(
         "preferences.language.restart",
-        Local("语言已更改。请重新启动 Oak 以应用新语言。",
-            "Language changed. Restart Oak to apply the new language."));
+        "Language changed. Restart Oak to apply the new language.");
 
     private MenuItem BuildLanguageMenu()
     {
@@ -26,7 +25,7 @@ internal sealed partial class Workspace
         {
             string code = value;
             string label = code.Length == 0
-                ? Local("跟随系统", "System default")
+                ? Labels.Translate("ui.LanguageMenu.system_default", "System default")
                 : packs.Name(code);
             var item = Item(label, () =>
             {
@@ -66,7 +65,7 @@ internal sealed partial class Workspace
             {
                 string code = expected[i];
                 string label = code.Length == 0
-                    ? Local("跟随系统", "System default")
+                    ? Labels.Translate("ui.LanguageMenu.system_default", "System default")
                     : packs.Name(code);
                 if (!Equals(entries[i].Header, label) || !Equals(entries[i].Tag, code))
                     throw new Exception($"{where} language entry {code}");

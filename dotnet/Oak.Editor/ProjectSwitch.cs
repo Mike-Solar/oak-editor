@@ -32,7 +32,7 @@ internal sealed partial class Workspace
         }
         foreach (var (id, modified, size) in items.OrderByDescending(item => item.Modified).ThenByDescending(item => item.Id))
         {
-            var when = modified.ToLocalTime().ToString(Local("yyyy-MM-dd HH:mm", "MMM d, yyyy HH:mm"));
+            var when = modified.ToLocalTime().ToString(Labels.Translate("ui.ProjectSwitch.mmm_d_yyyy_hh_mm", "MMM d, yyyy HH:mm"));
             var button = ActionButton($"{when}   {FormatSize(size)}",
                 () => Begin(RecoveryJournal.Recover(recovery, id)));
             ToolTip.SetTip(button, $"{Labels.Recover} · {when}");
@@ -71,17 +71,16 @@ internal sealed partial class Workspace
             }
             if (revert || document.Dirty)
             {
-                var prompt = new Window { Title = revert ? Local("还原项目", "Revert project") : Local("关闭项目", "Close project"),
+                var prompt = new Window { Title = revert ? Labels.Translate("ui.ProjectSwitch.revert_project", "Revert project") : Labels.Translate("ui.ProjectSwitch.close_project", "Close project"),
                     Width = 440, SizeToContent = SizeToContent.Height, WindowStartupLocation = WindowStartupLocation.CenterOwner };
-                var cancel = ActionButton(Local("取消", "Cancel"), () => prompt.Close(false));
+                var cancel = ActionButton(Labels.Translate("ui.CameraWizard.cancel", "Cancel"), () => prompt.Close(false));
                 cancel.IsCancel = true;
                 cancel.IsDefault = true;
                 var proceed = ActionButton(prompt.Title!, () => prompt.Close(true));
                 prompt.Content = new StackPanel { Margin = new Thickness(16), Spacing = 12, Children = {
                     new TextBlock { TextWrapping = Avalonia.Media.TextWrapping.Wrap, Text = revert
-                        ? Local("重新读取磁盘上的项目？当前编辑不会写回文件。", "Reload from disk without saving current edits?") + "\n" + path
-                        : Local("关闭项目并返回项目管理器？未保存的修改仅保留在恢复副本中。",
-                            "Close and return to the project manager? Unsaved edits will only remain in recovery.") },
+                        ? Labels.Translate("ui.ProjectSwitch.reload_from_disk_without_saving_current", "Reload from disk without saving current edits?") + "\n" + path
+                        : Labels.Translate("ui.ProjectSwitch.close_and_return_to_the_project", "Close and return to the project manager? Unsaved edits will only remain in recovery.") },
                     new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { cancel, proceed } }
                 }};
                 if (!await prompt.ShowDialog<bool>(this) || windowClosed) return;
@@ -91,7 +90,7 @@ internal sealed partial class Workspace
             sequenceViewer.EndOverlay();
             if (EditorSession.OpenFxEnabled && document.PreviewPending)
             {
-                status.Text = Local("请等待预览完成后重试", "Wait for preview to finish and retry");
+                status.Text = Labels.Translate("ui.ProjectSwitch.wait_for_preview_to_finish_and", "Wait for preview to finish and retry");
                 return;
             }
             pending = path == null ? null : EditorSession.RestoreOve(File.ReadAllBytes(path));

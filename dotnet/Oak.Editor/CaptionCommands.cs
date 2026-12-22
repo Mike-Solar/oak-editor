@@ -84,10 +84,10 @@ internal sealed partial class Workspace
 
     private ContextMenu CueMenu(Guid id) => new() { Items =
     {
-        Item(Local("编辑字幕", "Edit caption"), () => OpenCaption(id), "Enter"),
-        Item(Local("剪切", "Cut"), () => CopySelection(true), "Ctrl+X"),
-        Item(Local("复制", "Copy"), () => CopySelection(false), "Ctrl+C"),
-        Item(Local("粘贴", "Paste"), () => PasteSelection(false), "Ctrl+V"),
+        Item(Labels.Translate("ui.CaptionCommands.edit_caption", "Edit caption"), () => OpenCaption(id), "Enter"),
+        Item(Labels.Translate("ui.CaptionCommands.cut", "Cut"), () => CopySelection(true), "Ctrl+X"),
+        Item(Labels.Translate("ui.CaptionCommands.copy", "Copy"), () => CopySelection(false), "Ctrl+C"),
+        Item(Labels.Translate("ui.CaptionCommands.paste", "Paste"), () => PasteSelection(false), "Ctrl+V"),
         SelectEarlier(), SelectLater(),
         Item(Labels.DeleteCaption, () => timeline.DeleteSelection(false), "Delete")
     } };

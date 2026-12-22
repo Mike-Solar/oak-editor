@@ -95,7 +95,7 @@ internal sealed partial class Workspace
         _ = dialog.ShowDialog(this);
     }
 
-    private void RenameClip() => AskValue(Local("重命名", "Rename"), "", s => RunClip(EditOperation.RenameBlocks, s));
+    private void RenameClip() => AskValue(Labels.Translate("ui.AssistantSessions.rename", "Rename"), "", s => RunClip(EditOperation.RenameBlocks, s));
 
     private void EditSpeed() => AskValue(Labels.SpeedTitle, "1",
         s => RunClip(EditOperation.SetClipsSpeed, speed: FrameTime.ParseSpeed(s, CultureInfo.CurrentCulture)));
@@ -140,7 +140,7 @@ internal sealed partial class Workspace
     {
         var seq = ActiveSequence;
         if (!delete && document.WorkArea(seq.Id) == null) return;
-        var area = document.WorkArea(seq.Id) ?? throw new InvalidOperationException(Local("请先设置入出点", "Mark a range first"));
+        var area = document.WorkArea(seq.Id) ?? throw new InvalidOperationException(Labels.Translate("ui.MenuCommands.mark_a_range_first", "Mark a range first"));
         long start = FrameTime.Count(area.Start, seq.FrameRate);
         long end = FrameTime.Count(area.End, seq.FrameRate);
         if (delete) Change(() => document.DeleteTargetRange(seq.Id, start, end, !first, timeline.Targets));
@@ -171,7 +171,7 @@ internal sealed partial class Workspace
         var seq = ActiveSequence;
         var time = SequenceTime(seq, sequenceViewer.Position);
         void Save(string? name) => Change(() => document.Marker(seq.Id, time, name));
-        if (add) AskValue(Local("添加标记", "Add marker"), "", Save);
+        if (add) AskValue(Labels.Translate("ui.AssistantPanel.add_marker", "Add marker"), "", Save);
         else Save(null);
     }
 
@@ -181,7 +181,7 @@ internal sealed partial class Workspace
         if (ids.Length == 0) throw new InvalidOperationException(Labels.Select);
         var plan = document.PlanTrim(ActiveSequence.Id, ids[0], head);
         if (ids.Except(plan.Moving.Select(b => b.Id)).Any())
-            throw new InvalidOperationException(Local("请选择一个片段或一组关联片段", "Select one clip or a linked group"));
+            throw new InvalidOperationException(Labels.Translate("ui.MenuCommands.select_one_clip_or_a_linked", "Select one clip or a linked group"));
         long frame = sequenceViewer.Position;
         if (frame != plan.Original) Change(() => document.Trim(plan, frame));
     }
@@ -296,8 +296,8 @@ internal sealed partial class Workspace
             if (entry != null) BindCommand(entry.Id, item);
             group.Items.Add(item);
         }
-        file.Items.Insert(file.Items.Count - 2, Item(Local("项目属性", "Project properties"), EditProjectSettings, "Shift+F10"));
-        string folder = Local("新建文件夹", "New folder");
+        file.Items.Insert(file.Items.Count - 2, Item(Labels.Translate("ui.MediaBrowser.project_properties", "Project properties"), EditProjectSettings, "Shift+F10"));
+        string folder = Labels.Translate("ui.MediaBrowser.new_folder", "New folder");
         file.Items.Insert(2, BindCommand("newfolder", Item(folder, NewBinFolder)));
         edit.Items.Add(new Separator());
         Add(edit, "menu.edit.cut", "剪切", "Cut", () => CopySelection(true), "Ctrl+X");
@@ -330,7 +330,7 @@ internal sealed partial class Workspace
         Add(playback, "menu.playback.shuttle_stop", "暂停", "Pause", () => PlaybackViewer.Pause(), "K");
         Add(playback, "menu.playback.shuttle_right", "向前播放", "Play forward", () => PlaybackViewer.TransportKey(Key.L), "L");
         Add(playback, "menu.playback.play_in_to_out", "播放入点至出点", "Play in to out", () => NavigateRange(PlaybackViewer, Key.Space), "Shift+Space");
-        var loop = Item(Local("循环播放", "Loop playback"), () => sequenceViewer.LoopPlayback = !sequenceViewer.LoopPlayback);
+        var loop = Item(Labels.Translate("ui.MenuCommands.loop_playback", "Loop playback"), () => sequenceViewer.LoopPlayback = !sequenceViewer.LoopPlayback);
         loop.ToggleType = MenuItemToggleType.CheckBox;
         loop.IsChecked = sequenceViewer.LoopPlayback;
         loop.Click += (_, _) => loop.IsChecked = sequenceViewer.LoopPlayback;
@@ -344,7 +344,7 @@ internal sealed partial class Workspace
         Add(sequence, "menu.sequence.cache_clear", "清除序列缓存", "Clear sequence cache", ClearCache);
         Add(sequence, "menu.sequence.remove_marker", "删除标记", "Remove marker", () => SetMarker(false));
         sequence.Items.Add(BindCommand("removetrack", Item(RemoveTrackLabel, () => AskRemoveTrack(timeline.SelectedTrack ??
-            throw new InvalidOperationException(Local("请先点选轨道头", "Select a track header first"))))));
+            throw new InvalidOperationException(Labels.Translate("ui.MenuCommands.select_a_track_header_first", "Select a track header first"))))));
         Add(sequence, "menu.sequence.set_workarea", "从选区设置工作区", "Set work area from selection", WorkAreaFromSelection);
         Add(sequence, "menu.sequence.clear_workarea", "清除工作区", "Clear work area", () => MarkRange(null));
         Add(sequence, "menu.sequence.multicam_wizard", "多机位设置", "Multicam setup", () => left.Select(2));
@@ -352,7 +352,7 @@ internal sealed partial class Workspace
         Add(sequence, "captions.convert", "文字转字幕", "Convert text to captions", ConvertTitleDialog);
         void Audio(string key, string zh, string en, Action<AudioChain> run) => Add(sequence, "menu.sequence.audio_" + key, zh, en, () =>
         {
-            var chain = audioChain ?? throw new InvalidOperationException(Local("请先选择音频片段", "Select an audio clip"));
+            var chain = audioChain ?? throw new InvalidOperationException(Labels.Translate("ui.MenuCommands.select_an_audio_clip", "Select an audio clip"));
             ChangeAudio(() => run(chain));
         });
         foreach (int gain in new[] { 50, 100, 200 })
@@ -402,8 +402,8 @@ internal sealed partial class Workspace
         proxyPreview.ToggleType = MenuItemToggleType.CheckBox;
         proxyPreview.IsChecked = preferences.UseProxyMedia;
         tools.Items.Add(BindCommand("useproxymedia", proxyPreview));
-        tools.Items.Add(Item(Local("批量切换已就绪素材的代理", "Toggle ready proxies on footage"), ToggleProxies));
-        var add = new MenuItem { Header = Local("添加", "Add") };
+        tools.Items.Add(Item(Labels.Translate("ui.MenuCommands.toggle_ready_proxies_on_footage", "Toggle ready proxies on footage"), ToggleProxies));
+        var add = new MenuItem { Header = Labels.Translate("ui.MenuCommands.add", "Add") };
         tools.Items.Add(add);
         Add(add, "menu.tools.addable.subtitle", "添加字幕", "Add subtitle", StartCaption, "Ctrl+Shift+C");
         Add(add, "menu.tools.addable.title", "添加标题", "Add title", () => TextDialog(null, ""));

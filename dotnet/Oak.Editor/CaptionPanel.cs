@@ -184,7 +184,7 @@ internal sealed partial class Workspace
             }, RoutingStrategies.Tunnel);
         addCaptionTrack = ActionButton(Labels.AddCaptionTrack, AddCaptionTrack);
         importCaptions = ActionButton(Labels.ImportCaptions, () => Pick(Operation.ImportCaptions));
-        speechCaptions = ActionButton(Local("语音转写…", "Speech transcription…"), SpeechDialog);
+        speechCaptions = ActionButton(Labels.Translate("ui.CaptionPanel.speech_transcription", "Speech transcription…"), SpeechDialog);
         speechCaptions.Tag = "speech-captions";
         return ListPanel(new StackPanel
         {

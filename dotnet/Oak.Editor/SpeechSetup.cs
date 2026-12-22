@@ -25,7 +25,7 @@ internal sealed partial class Workspace
             HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Stretch
         };
         SpeechDownload Selected() => choice.SelectedIndex == 1 ? SpeechDownload.Turbo : SpeechDownload.Base;
-        var browse = new Button { Tag = "speech-browse", Content = Local("选择本地模型…", "Choose local model…") };
+        var browse = new Button { Tag = "speech-browse", Content = Labels.Translate("ui.SpeechSetup.choose_local_model", "Choose local model…") };
         var download = new Button { Tag = "speech-download" };
         var cancel = new Button { Content = Labels.Discard, IsVisible = false };
         var progress = new ProgressBar { Maximum = 1, Height = 6, IsVisible = false };
@@ -33,7 +33,7 @@ internal sealed partial class Workspace
         var url = new TextBox { IsReadOnly = true, TextWrapping = TextWrapping.Wrap, Tag = "speech-url" };
         var destination = new TextBox { IsReadOnly = true, TextWrapping = TextWrapping.Wrap, Tag = "speech-path" };
         var active = new TextBox { IsReadOnly = true, TextWrapping = TextWrapping.Wrap, Tag = "speech-model" };
-        var hint = SpeechAcceleration.Hint(Labels.Chinese);
+        var hint = SpeechAcceleration.Hint(Labels.Chinese, Labels.Packs);
         bool closed = false;
         CancellationTokenSource? running = null;
 
@@ -42,12 +42,12 @@ internal sealed partial class Workspace
             var model = Selected();
             url.Text = model.Url;
             destination.Text = model.Destination(paths);
-            active.Text = File.Exists(Current()) ? Current() : Local("尚未配置", "Not configured");
+            active.Text = File.Exists(Current()) ? Current() : Labels.Translate("ui.SpeechSetup.not_configured", "Not configured");
             bool installed = File.Exists(destination.Text);
             bool current = installed && Current() == destination.Text;
-            download.Content = current ? (draft == null ? Local("使用中", "In use") : Local("已选择", "Selected")) :
-                installed ? Local("使用此模型", "Use model") :
-                draft == null ? Local("下载并启用", "Download and use") : Local("下载并选择", "Download and select");
+            download.Content = current ? (draft == null ? Labels.Translate("ui.SpeechSetup.in_use", "In use") : Labels.Translate("ui.SpeechSetup.selected", "Selected")) :
+                installed ? Labels.Translate("ui.SpeechSetup.use_model", "Use model") :
+                draft == null ? Labels.Translate("ui.SpeechSetup.download_and_use", "Download and use") : Labels.Translate("ui.SpeechSetup.download_and_select", "Download and select");
             download.IsEnabled = !current && running == null;
             choice.IsEnabled = browse.IsEnabled = running == null;
             cancel.IsVisible = progress.IsVisible = running != null;
@@ -62,7 +62,7 @@ internal sealed partial class Workspace
             {
                 using var file = (await owner.StorageProvider.OpenFilePickerAsync(new()
                 {
-                    Title = Local("选择可信的 Whisper GGML 模型", "Select a trusted Whisper GGML model"),
+                    Title = Labels.Translate("ui.SpeechSetup.select_a_trusted_whisper_ggml_model", "Select a trusted Whisper GGML model"),
                     FileTypeFilter = [new FilePickerFileType("GGML") { Patterns = ["*.bin", "*.BIN"] }]
                 })).FirstOrDefault();
                 if (closed || file == null) return;
@@ -88,7 +88,7 @@ internal sealed partial class Workspace
                 if (File.Exists(path)) SelectModel(path);
                 else
                 {
-                    status.Text = Local("正在下载并校验…", "Downloading and verifying…");
+                    status.Text = Labels.Translate("ui.SpeechSetup.downloading_and_verifying", "Downloading and verifying…");
                     await speech.DownloadAsync(model, new Progress<double>(p =>
                     {
                         if (!closed && running == request) progress.Value = p;
@@ -96,13 +96,13 @@ internal sealed partial class Workspace
                     if (!closed && draft != null) draft.Selected = path;
                 }
                 if (closed) return;
-                status.Text = Local("模型已就绪", "Model ready");
+                status.Text = Labels.Translate("ui.SpeechSetup.model_ready", "Model ready");
                 changed();
             }
             catch (OperationCanceledException) when (request.IsCancellationRequested) { status.Text = Labels.Cancelled; }
             catch (Exception ex)
             {
-                status.Text = Local("下载或校验失败，可展开下方手动下载。", "Download or verification failed. See manual download below.") + " " + ex.Message;
+                status.Text = Labels.Translate("ui.SpeechSetup.download_or_verification_failed_see_manual", "Download or verification failed. See manual download below.") + " " + ex.Message;
             }
             finally
             {
@@ -116,16 +116,14 @@ internal sealed partial class Workspace
             Spacing = 8,
             Children =
             {
-                Field(draft == null ? Local("当前模型", "Current model") : Local("所选模型", "Selected model"), active), choice, Row(download, browse, cancel),
+                Field(draft == null ? Labels.Translate("ui.SpeechSetup.current_model", "Current model") : Labels.Translate("ui.SpeechSetup.selected_model", "Selected model"), active), choice, Row(download, browse, cancel),
                 progress, status,
                 new Expander
                 {
-                    Tag = "speech-manual", Header = Local("手动下载与安装位置", "Manual download and location"),
+                    Tag = "speech-manual", Header = Labels.Translate("ui.SpeechSetup.manual_download_and_location", "Manual download and location"),
                     Content = new StackPanel { Spacing = 6, Children =
                     {
-                        new TextBlock { TextWrapping = TextWrapping.Wrap, Text = Local(
-                            "复制链接到浏览器。将下载的文件按下方完整路径保存，再点“使用此模型”。也可以直接选择本地 .bin 文件。",
-                            "Copy the link into your browser. Save the file at the exact path below and choose Use model, or select any trusted local .bin file.") },
+                        new TextBlock { TextWrapping = TextWrapping.Wrap, Text = Labels.Translate("ui.SpeechSetup.copy_the_link_into_your_browser", "Copy the link into your browser. Save the file at the exact path below and choose Use model, or select any trusted local .bin file.") },
                         url, destination
                     } }
                 },

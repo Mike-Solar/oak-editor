@@ -6,26 +6,34 @@ public static class SpeechAcceleration
     private static readonly string[] Backends = ["libggml-cuda.so", "libggml-vulkan.so"];
 
     /// <summary>Returns a localized CPU fallback tip, or null off Linux or with a local backend.</summary>
-    public static string? Hint(bool chinese)
+    public static string? Hint(bool chinese) => Hint(chinese, null);
+
+    /// <summary>Uses language pack keys ui.speech.arch, ui.speech.debian and ui.speech.other.</summary>
+    public static string? Hint(bool chinese, LanguagePacks? packs)
     {
         if (!OperatingSystem.IsLinux()) return null;
-        return Hint(chinese, linux: true, HasBackend(), ReadOsRelease());
+        return Hint(chinese, linux: true, HasBackend(), ReadOsRelease(), packs);
     }
 
-    internal static string? Hint(bool chinese, bool linux, bool backend, string? osRelease)
+    internal static string? Hint(bool chinese, bool linux, bool backend, string? osRelease) =>
+        Hint(chinese, linux, backend, osRelease, null);
+
+    internal static string? Hint(bool chinese, bool linux, bool backend, string? osRelease, LanguagePacks? packs)
     {
         if (!linux || backend) return null;
+        string HintText(string key, string zh, string en) =>
+            packs?.Get($"ui.speech.{key}", chinese ? zh : en) ?? (chinese ? zh : en);
         return Distro(osRelease) switch
         {
-            "arch" => chinese
-                ? "CPU 转写仍可使用。可选 Vulkan 加速，Arch 请运行：sudo pacman -S ggml-vulkan。安装后重启 Oak。"
-                : "CPU transcription still works. For optional Vulkan acceleration on Arch, run: sudo pacman -S ggml-vulkan. Restart Oak afterward.",
-            "debian" => chinese
-                ? "CPU 转写仍可使用。可选 Vulkan 加速，Debian 如可用请安装 libggml-vulkan。安装后重启 Oak。"
-                : "CPU transcription still works. For optional Vulkan acceleration on Debian, install libggml-vulkan if available. Restart Oak afterward.",
-            _ => chinese
-                ? "CPU 转写仍可使用。可选 Vulkan 加速，请用当前发行版的包管理器安装 GGML Vulkan 包。安装后重启 Oak。"
-                : "CPU transcription still works. For optional Vulkan acceleration, install a GGML Vulkan package with your distro's package manager. Restart Oak afterward."
+            "arch" => HintText("arch",
+                "CPU 转写仍可使用。可选 Vulkan 加速，Arch 请运行：sudo pacman -S ggml-vulkan。安装后重启 Oak。",
+                "CPU transcription still works. For optional Vulkan acceleration on Arch, run: sudo pacman -S ggml-vulkan. Restart Oak afterward."),
+            "debian" => HintText("debian",
+                "CPU 转写仍可使用。可选 Vulkan 加速，Debian 如可用请安装 libggml-vulkan。安装后重启 Oak。",
+                "CPU transcription still works. For optional Vulkan acceleration on Debian, install libggml-vulkan if available. Restart Oak afterward."),
+            _ => HintText("other",
+                "CPU 转写仍可使用。可选 Vulkan 加速，请用当前发行版的包管理器安装 GGML Vulkan 包。安装后重启 Oak。",
+                "CPU transcription still works. For optional Vulkan acceleration, install a GGML Vulkan package with your distro's package manager. Restart Oak afterward.")
         };
     }
 

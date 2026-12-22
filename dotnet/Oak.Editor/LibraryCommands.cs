@@ -182,12 +182,12 @@ internal sealed partial class Workspace
                 catch (InvalidOperationException) when (process.HasExited) { }
                 await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(10));
             }
-            throw new IOException(Local("写入结果未知，请重新打开项目库。", "Write outcome unknown. Reopen the library."), failure);
+            throw new IOException(Labels.Translate("ui.LibraryCommands.write_outcome_unknown_reopen_the_library", "Write outcome unknown. Reopen the library."), failure);
         }
         if (action == "delete" && LibraryDeleteFeedback.MessageForExitCode(process.ExitCode, Local) is { } deleteFeedback)
             throw new IOException(deleteFeedback);
         if (target.Remote && process.ExitCode != 0)
-            throw new IOException(Local("PostgreSQL 操作失败，请检查连接、权限或项目版本。", "PostgreSQL operation failed. Check the connection, permissions and project version."));
+            throw new IOException(Labels.Translate("ui.LibraryCommands.postgresql_operation_failed_check_the_connection", "PostgreSQL operation failed. Check the connection, permissions and project version."));
         if (reading && process.ExitCode == 0 && id == "0") return id;
         if (managing && process.ExitCode == 0 && id.Split('/', 2) is [var left, var encoded] && long.TryParse(left, out var seconds))
         {
@@ -200,7 +200,7 @@ internal sealed partial class Workspace
         if (process.ExitCode != 0 || (managing && id != "0") || (revision.HasValue
             ? !long.TryParse(id, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out _)
             : !Guid.TryParse(id, out _)))
-            throw new IOException(Local("请刷新项目库以核实写入结果。", "Refresh the library to check the write result. ") +
+            throw new IOException(Labels.Translate("ui.LibraryCommands.refresh_the_library_to_check_the", "Refresh the library to check the write result. ") +
                 (target.Remote ? "" : await error));
         return id;
     }
@@ -261,7 +261,7 @@ internal sealed partial class Workspace
         string? id = null;
         try
         {
-            status.Text = Local("正在写入项目库", "Writing to library");
+            status.Text = Labels.Translate("ui.LibraryCommands.writing_to_library", "Writing to library");
             using var lease = !target.Remote && action is "delete" or "rename" ? LibraryLease.Acquire(WorkspaceState, target, value) : null;
             var backup = target.Remote ? "" : await target.BackupAsync(LibraryBackupFolder);
             if (target.Remote && action == "delete")
@@ -282,12 +282,12 @@ internal sealed partial class Workspace
                     if (target.Remote) await RefreshRemote(target);
                     else await LoadLibrary(path);
                     if (!target.Remote && library == null)
-                        throw new IOException(Local("刷新已取消，请重新打开项目库。", "Refresh cancelled. Reopen the library."));
+                        throw new IOException(Labels.Translate("ui.LibraryCommands.refresh_cancelled_reopen_the_library", "Refresh cancelled. Reopen the library."));
                 }
             }
             lastLibraryBackup = string.IsNullOrEmpty(backup) ? null : backup;
             status.Text = lastLibraryBackup == null ? Labels.Saved :
-                Local("已保存，备份可在备份文件夹中查看", "Saved · Backup available in the backups folder");
+                Labels.Translate("ui.LibraryCommands.saved_backup_available_in_the_backups", "Saved · Backup available in the backups folder");
             return id;
         }
         catch (Exception error)
@@ -301,7 +301,7 @@ internal sealed partial class Workspace
     private void CopyToLibrary()
     {
         if (targetLibrary?.Path is not string path || picking) return;
-        AskValue(Local("另存为库中新项目", "Save as new library project") + " — " + path, document.ProjectName, name =>
+        AskValue(Labels.Translate("ui.LibraryCommands.save_as_new_library_project", "Save as new library project") + " — " + path, document.ProjectName, name =>
         {
             EnsureApplied();
             sequenceViewer.EndOverlay();

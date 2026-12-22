@@ -576,8 +576,8 @@ internal sealed partial class Workspace
             Children =
             {
                 sequenceInformation,
-                Field(PropertyDetails.Text("分辨率预设", "Resolution preset"), resolutionPreset),
-                Field(PropertyDetails.Text("帧率预设", "Frame rate preset"), frameRatePreset),
+                Field(Labels.Translate("ui.NewProjectDialog.resolution_preset", "Resolution preset"), resolutionPreset),
+                Field(Labels.Translate("ui.NewProjectDialog.frame_rate_preset", "Frame rate preset"), frameRatePreset),
                 Field(Labels.Name, title), Row(Field(Labels.Width, width), Field(Labels.Height, height)),
                 Row(Field(Labels.Numerator, numerator), Field(Labels.Denominator, denominator)), interlaced,
                 Row(ActionButton(Labels.Create, Create), apply),

@@ -93,15 +93,14 @@ internal sealed partial class Workspace
         var error = new TextBlock { Tag = "loudness-error", Foreground = Brushes.OrangeRed, TextWrapping = TextWrapping.Wrap };
         string title = Text("audio.normalize.title", "响度归一化", "Normalize Loudness");
         var apply = new Button { Content = Text("audio.normalize.apply", "应用归一化", "Normalize"), IsDefault = true };
-        var measure = new Button { Tag = "loudness-measure", Content = Local("测量序列响度", "Measure Sequence") };
+        var measure = new Button { Tag = "loudness-measure", Content = Labels.Translate("ui.LoudnessDialog.measure_sequence", "Measure Sequence") };
         var scopeHint = new TextBlock
         {
             TextWrapping = TextWrapping.Wrap,
             IsVisible = !clip.HasValue,
             Text = clip.HasValue
-                ? Local("片段响度会在归一化时测量。", "Clip loudness is measured during normalization.")
-                : Local("要处理单个片段，请在未锁定的音频轨上选择一个音频片段。",
-                    "To normalize a clip, select one audio clip on an unlocked track.")
+                ? Labels.Translate("ui.LoudnessDialog.clip_loudness_is_measured_during_normalization", "Clip loudness is measured during normalization.")
+                : Labels.Translate("ui.LoudnessDialog.to_normalize_a_clip_select_one", "To normalize a clip, select one audio clip on an unlocked track.")
         };
         var cancel = new Button { Content = Labels.Discard, IsCancel = true };
         var dialog = new Window
@@ -131,7 +130,7 @@ internal sealed partial class Workspace
         void CheckRevision()
         {
             if (selected?.Id != seq.Id || document.Revision != revision)
-                throw new InvalidOperationException(Local("工程已更改，请重新打开响度归一化对话框。", "The project changed; reopen Normalize Loudness."));
+                throw new InvalidOperationException(Labels.Translate("ui.LoudnessDialog.the_project_changed_reopen_normalize_loudness", "The project changed; reopen Normalize Loudness."));
         }
 
         scope.SelectionChanged += (_, _) =>
@@ -192,13 +191,13 @@ internal sealed partial class Workspace
             {
                 CheckRevision();
                 if (target.Value is not decimal targetValue)
-                    throw new ArgumentException(Local("请输入目标响度。", "Enter a target loudness."));
+                    throw new ArgumentException(Labels.Translate("ui.LoudnessDialog.enter_a_target_loudness", "Enter a target loudness."));
                 double targetLufs = (double)targetValue;
                 double? ceiling = null;
                 if (peakEnabled.IsChecked == true)
                 {
                     if (peak.Value is not decimal peakValue)
-                        throw new ArgumentException(Local("请输入真峰值上限。", "Enter a maximum true peak."));
+                        throw new ArgumentException(Labels.Translate("ui.LoudnessDialog.enter_a_maximum_true_peak", "Enter a maximum true peak."));
                     ceiling = (double)peakValue;
                 }
                 LoudnessOptions.ValidateTargets(targetLufs, ceiling);

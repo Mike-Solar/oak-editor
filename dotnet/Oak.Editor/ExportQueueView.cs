@@ -16,12 +16,12 @@ internal sealed partial class Workspace
 
     private static string QueueStateText(ExportState state) => state switch
     {
-        ExportState.Waiting => Local("等待中", "Queued"),
-        ExportState.Running => Local("导出中", "Exporting"),
-        ExportState.Stopping => Local("正在取消", "Stopping"),
-        ExportState.Completed => Local("已完成", "Completed"),
-        ExportState.Cancelled => Local("已取消", "Cancelled"),
-        ExportState.Failed => Local("失败", "Failed"),
+        ExportState.Waiting => Labels.Translate("ui.ExportQueueView.queued", "Queued"),
+        ExportState.Running => Labels.Translate("ui.ExportQueueView.exporting", "Exporting"),
+        ExportState.Stopping => Labels.Translate("ui.ExportQueueView.stopping", "Stopping"),
+        ExportState.Completed => Labels.Translate("ui.ExportQueueView.completed", "Completed"),
+        ExportState.Cancelled => Labels.Translate("ui.ExportQueueView.cancelled", "Cancelled"),
+        ExportState.Failed => Labels.Translate("ui.ExportQueueView.failed", "Failed"),
         _ => throw new ArgumentOutOfRangeException(nameof(state))
     };
 
@@ -32,16 +32,16 @@ internal sealed partial class Workspace
 
         panel.Children.Clear();
         panel.Entry(Path.GetFileName(job.Path));
-        panel.Detail(Local("输出位置", "Location"), Path.GetDirectoryName(job.Path) ?? job.Path);
+        panel.Detail(Labels.Translate("ui.ExportQueueView.location", "Location"), Path.GetDirectoryName(job.Path) ?? job.Path);
         if (!string.IsNullOrWhiteSpace(job.Error))
-            panel.Detail(Local("失败原因", "Error"), job.Error);
-        panel.Section(Local("源序列", "Source"));
-        panel.Detail(Local("序列", "Sequence"), job.SequenceName);
-        panel.Detail(Local("范围", "Range"), job.Settings.Range is { } range
+            panel.Detail(Labels.Translate("ui.ExportQueueView.error", "Error"), job.Error);
+        panel.Section(Labels.Translate("ui.ExportQueueView.source", "Source"));
+        panel.Detail(Labels.Translate("ui.ExportQueueView.sequence", "Sequence"), job.SequenceName);
+        panel.Detail(Labels.Translate("ui.ExportDialogs.range", "Range"), job.Settings.Range is { } range
             ? $"{Seconds(range.Start)} – {Seconds(range.End)}"
-            : Local("整个序列", "Entire sequence"));
-        panel.Detail(Local("时长", "Duration"), Seconds(job.Duration));
-        panel.Section(Local("输出设置", "Output settings"));
+            : Labels.Translate("ui.ExportDialogs.entire_sequence", "Entire sequence"));
+        panel.Detail(Labels.Translate("ui.ExportQueueView.duration", "Duration"), Seconds(job.Duration));
+        panel.Section(Labels.Translate("ui.ExportQueueView.output_settings", "Output settings"));
         if (job.Preset is not (ExportPreset.Wave or ExportPreset.Flac or ExportPreset.M4a))
         {
             string video = job.Preset switch
@@ -51,12 +51,12 @@ internal sealed partial class Workspace
                 ExportPreset.Hevc => "HEVC · MP4",
                 _ => "ProRes 422 · MOV"
             };
-            panel.Detail(Local("视频", "Video"), video);
-            panel.Detail(Local("画面", "Picture"), job.VideoInfo);
+            panel.Detail(Labels.Translate("ui.AssistantSetup.video", "Video"), video);
+            panel.Detail(Labels.Translate("ui.ExportQueueView.picture", "Picture"), job.VideoInfo);
             if (job.Preset is ExportPreset.H264 or ExportPreset.H264Mkv or ExportPreset.Hevc)
             {
                 var quality = job.Quality ?? new VideoQuality(VideoQualityMode.Crf, 18);
-                panel.Detail(Local("质量", "Quality"), quality.Mode switch
+                panel.Detail(Labels.Translate("ui.ExportQueueView.quality", "Quality"), quality.Mode switch
                 {
                     VideoQualityMode.Crf => $"CRF {quality.Value}",
                     VideoQualityMode.Cqp => $"CQP {quality.Value}",
@@ -64,8 +64,8 @@ internal sealed partial class Workspace
                     _ => $"{quality.Value} MiB"
                 });
             }
-            panel.Detail(Local("字幕", "Captions"), job.Captions
-                ? Local("烧录可见字幕", "Burn visible captions") : Local("关闭", "Off"));
+            panel.Detail(Labels.Translate("ui.ExportDialogs.captions", "Captions"), job.Captions
+                ? Labels.Translate("ui.ExportDialogs.burn_visible_captions", "Burn visible captions") : Labels.Translate("ui.AssistantPanel.off", "Off"));
         }
         var audio = job.Preset switch
         {
@@ -75,12 +75,12 @@ internal sealed partial class Workspace
             ExportPreset.Flac => "FLAC",
             _ => "PCM"
         };
-        panel.Detail(Local("音频", "Audio"), job.Settings.IncludeAudio
-            ? $"{audio} · 48 kHz · {Local("立体声", "Stereo")}" : Local("关闭", "Off"));
-        panel.Section(Local("任务记录", "Job history"));
-        panel.Detail(Local("加入队列", "Queued"), Date(job.Created));
-        if (job.Started is { } start) panel.Detail(Local("开始", "Started"), Date(start));
-        if (job.Finished is { } end) panel.Detail(Local("结束", "Finished"), Date(end));
+        panel.Detail(Labels.Translate("ui.ExportDialogs.audio", "Audio"), job.Settings.IncludeAudio
+            ? $"{audio} · 48 kHz · {Labels.Translate("ui.ChannelDialog.stereo", "Stereo")}" : Labels.Translate("ui.AssistantPanel.off", "Off"));
+        panel.Section(Labels.Translate("ui.ExportQueueView.job_history", "Job history"));
+        panel.Detail(Labels.Translate("ui.ExportQueueView.queued2", "Queued"), Date(job.Created));
+        if (job.Started is { } start) panel.Detail(Labels.Translate("ui.ExportQueueView.started", "Started"), Date(start));
+        if (job.Finished is { } end) panel.Detail(Labels.Translate("ui.ExportQueueView.finished", "Finished"), Date(end));
     }
 
     private void ShowExportQueue(ExportJob? selected = null)
@@ -95,7 +95,7 @@ internal sealed partial class Workspace
 
         var window = new Window
         {
-            Title = Local("导出队列", "Export queue"), Tag = "export-queue-window",
+            Title = Labels.Translate("ui.ExportQueueView.export_queue", "Export queue"), Tag = "export-queue-window",
             Background = Panels.Surface, Width = 960, Height = 660, MinWidth = 680, MinHeight = 420,
             WindowStartupLocation = WindowStartupLocation.CenterOwner
         };
@@ -103,7 +103,7 @@ internal sealed partial class Workspace
         ScrollViewer.SetHorizontalScrollBarVisibility(list, ScrollBarVisibility.Disabled);
         AutomationProperties.SetName(list, window.Title);
         var summary = new TextBlock { VerticalAlignment = VerticalAlignment.Center, FontWeight = FontWeight.SemiBold };
-        var start = ActionButton(Local("开始队列", "Start queue"), StartQueue);
+        var start = ActionButton(Labels.Translate("ui.ExportQueueView.start_queue", "Start queue"), StartQueue);
         start.Tag = "export-queue-start";
         start.Classes.Add("accent");
         var top = new DockPanel { LastChildFill = true, Margin = new Thickness(0, 0, 0, 14) };
@@ -115,15 +115,15 @@ internal sealed partial class Workspace
         var scroll = new ScrollViewer { Content = details, Margin = new Thickness(0, 12) };
         var stateLabel = new TextBlock { FontSize = 16, FontWeight = FontWeight.SemiBold };
         var bar = new ProgressBar { Minimum = 0, Maximum = 1, Height = 5, Tag = "export-queue-progress" };
-        AutomationProperties.SetName(bar, Local("导出进度", "Export progress"));
+        AutomationProperties.SetName(bar, Labels.Translate("ui.ExportQueueView.export_progress", "Export progress"));
         var header = new StackPanel { Spacing = 10, Children = { stateLabel, bar } };
         ExportJob? Selection() => (list.SelectedItem as ListBoxItem)?.Tag as ExportJob;
-        var cancel = ActionButton(Local("取消任务", "Cancel job"), () =>
+        var cancel = ActionButton(Labels.Translate("ui.ExportQueueView.cancel_job", "Cancel job"), () =>
         {
             if (Selection() is { Done: false } job) CancelJob(job);
         });
         cancel.Tag = "export-queue-cancel";
-        var remove = ActionButton(Local("移除记录", "Remove from history"), () =>
+        var remove = ActionButton(Labels.Translate("ui.ExportQueueView.remove_from_history", "Remove from history"), () =>
         {
             if (Selection() is { Done: true } job) RemoveJob(job);
         });
@@ -134,7 +134,7 @@ internal sealed partial class Workspace
         var right = new DockPanel { Margin = new Thickness(20, 6, 0, 0), Children = { header, actions, scroll } };
         var empty = new TextBlock
         {
-            Text = Local("暂无导出任务", "No export jobs"), Opacity = .7,
+            Text = Labels.Translate("ui.ExportQueueView.no_export_jobs", "No export jobs"), Opacity = .7,
             HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center
         };
         var body = new Grid { ColumnDefinitions = new("4*,5*"), Children = { list, right, empty } };
@@ -163,7 +163,7 @@ internal sealed partial class Workspace
                 remove.IsVisible = job.Done;
             }
             bar.Value = job.State == ExportState.Completed ? 1 : job.Progress;
-            stateLabel.Text = $"{Local("导出详情", "Export details")}  ·  {QueueStateText(job.State)}  {bar.Value:P0}";
+            stateLabel.Text = $"{Labels.Translate("ui.Export.export_details", "Export details")}  ·  {QueueStateText(job.State)}  {bar.Value:P0}";
         }
         list.SelectionChanged += (_, _) => UpdateDetails();
 
@@ -215,8 +215,7 @@ internal sealed partial class Workspace
                     : $"{state}   ·   {job.SequenceName}";
                 AutomationProperties.SetHelpText(row.Item, row.Status.Text);
             }
-            summary.Text = Local($"共 {rows.Count} 项    ·    正在导出 {running}    ·    等待 {waiting}",
-                $"{rows.Count} jobs    ·    {running} running    ·    {waiting} queued");
+            summary.Text = Labels.Format("ui.ExportQueueView.0_jobs_1_running_2_queued", "{0} jobs    ·    {1} running    ·    {2} queued", rows.Count, running, waiting);
             start.IsEnabled = exportHistory.Any(job => job.State == ExportState.Waiting && !job.Gate.Task.IsCompleted);
             empty.IsVisible = rows.Count == 0;
             list.IsVisible = rows.Count != 0;

@@ -22,7 +22,7 @@ internal sealed partial class Workspace
         int height = Math.Max(1, (int)Math.Round(seq.Height * scale));
         var title = new TextBlock
         {
-            Text = Local("序列预览", "Sequence preview"),
+            Text = Labels.Translate("ui.ExportPreview.sequence_preview", "Sequence preview"),
             FontWeight = FontWeight.SemiBold, Foreground = Panels.Text
         };
         var name = new TextBlock
@@ -53,7 +53,7 @@ internal sealed partial class Workspace
             TickFrequency = 1, IsSnapToTickEnabled = true, SmallChange = 1,
             LargeChange = Math.Max(1, Math.Round((double)rate.Numerator / rate.Denominator))
         };
-        AutomationProperties.SetName(scrub, Local("预览位置", "Preview position"));
+        AutomationProperties.SetName(scrub, Labels.Translate("ui.ExportPreview.preview_position", "Preview position"));
         var clock = new TextBlock { Tag = "export-preview-time", Foreground = Panels.Text };
         var duration = new TextBlock
         {
@@ -64,7 +64,7 @@ internal sealed partial class Workspace
         var source = new TextBlock
         {
             Text = $"{seq.Width} × {seq.Height}   ·   {(double)rate.Numerator / rate.Denominator:0.###} fps   ·   " +
-                (seq.Interlaced ? Local("隔行", "Interlaced") : Local("逐行", "Progressive")),
+                (seq.Interlaced ? Labels.Translate("ui.ExportPreview.interlaced", "Interlaced") : Labels.Translate("ui.ExportPreview.progressive", "Progressive")),
             TextWrapping = TextWrapping.Wrap, Foreground = Panels.Text
         };
         var note = new TextBlock { Foreground = Panels.Muted, TextWrapping = TextWrapping.Wrap };
@@ -110,7 +110,7 @@ internal sealed partial class Workspace
                     if (!token.IsCancellationRequested)
                     {
                         Replace(null);
-                        message.Text = Local("无法预览此帧", "Frame unavailable");
+                        message.Text = Labels.Translate("ui.ExportPreview.frame_unavailable", "Frame unavailable");
                         Console.Error.WriteLine(error.Message);
                     }
                 }
@@ -121,8 +121,8 @@ internal sealed partial class Workspace
         void Describe()
         {
             note.Text = captions.IsChecked == true
-                ? Local("SDR 预览 · 烧录可见字幕", "SDR preview · Visible captions will be burned in")
-                : Local("SDR 序列预览 · 预览中可见的字幕不会烧录到输出", "SDR sequence preview · Captions shown here will not be burned into the output");
+                ? Labels.Translate("ui.ExportPreview.sdr_preview_visible_captions_will_be", "SDR preview · Visible captions will be burned in")
+                : Labels.Translate("ui.ExportPreview.sdr_sequence_preview_captions_shown_here", "SDR sequence preview · Captions shown here will not be burned into the output");
         }
         void RefreshPreview()
         {
@@ -134,14 +134,14 @@ internal sealed partial class Workspace
             if (wave || count == 0)
             {
                 Replace(null);
-                message.Text = wave ? Local("仅导出音频", "Audio only") : Local("序列为空", "Empty sequence");
-                note.Text = wave ? Local("时长 ", "Duration ") + duration.Text : "";
+                message.Text = wave ? Labels.Translate("ui.ExportPreview.audio_only", "Audio only") : Labels.Translate("ui.ExportPreview.empty_sequence", "Empty sequence");
+                note.Text = wave ? Labels.Translate("ui.ExportPreview.duration", "Duration ") + duration.Text : "";
                 return;
             }
             Describe();
             long frame = (long)Math.Round(scrub.Value);
             clock.Text = Timecode.Format(frame, rate);
-            if (image.Source == null) message.Text = Local("正在载入预览…", "Loading preview…");
+            if (image.Source == null) message.Text = Labels.Translate("ui.ExportPreview.loading_preview", "Loading preview…");
             request = new CancellationTokenSource();
             _ = Draw(frame, request);
         }

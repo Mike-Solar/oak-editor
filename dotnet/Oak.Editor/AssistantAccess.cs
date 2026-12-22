@@ -19,15 +19,15 @@ internal sealed partial class Workspace
 
     private static string AssistantAccessLabel(AssistantGrants grant) => grant switch
     {
-        AssistantGrants.Project => Local("读取工程、轨道、剪辑和标记", "Read project, tracks, clips and markers"),
-        AssistantGrants.Media => Local("读取素材清单和完整路径", "Read the media list and full paths"),
-        AssistantGrants.Nodes => Local("读取内置节点和 OpenFX 插件清单", "Read built-in node and OpenFX plugin lists"),
-        AssistantGrants.Suggest => Local("创建需要你确认的剪辑建议", "Create edit proposals that require your confirmation"),
-        AssistantGrants.Frame => Local("读取播放头处的当前帧", "Read the current frame at the playhead"),
-        AssistantGrants.AnyFrame => Local("读取素材和序列的任意帧", "Read any media or sequence frame"),
-        AssistantGrants.Shots => Local("读取序列镜头采样", "Read sequence shot samples"),
-        AssistantGrants.Autonomous => Local("自主剪辑并直接修改当前序列（可撤销）", "Edit the current sequence autonomously (undoable)"),
-        AssistantGrants.Speech => Local("检索素材和序列的台词及静音区间", "Search transcripts and silence across media and sequences"),
+        AssistantGrants.Project => Labels.Translate("ui.AssistantAccess.read_project_tracks_clips_and_markers", "Read project, tracks, clips and markers"),
+        AssistantGrants.Media => Labels.Translate("ui.AssistantAccess.read_the_media_list_and_full", "Read the media list and full paths"),
+        AssistantGrants.Nodes => Labels.Translate("ui.AssistantAccess.read_built_in_node_and_openfx", "Read built-in node and OpenFX plugin lists"),
+        AssistantGrants.Suggest => Labels.Translate("ui.AssistantAccess.create_edit_proposals_that_require_your", "Create edit proposals that require your confirmation"),
+        AssistantGrants.Frame => Labels.Translate("ui.AssistantAccess.read_the_current_frame_at_the", "Read the current frame at the playhead"),
+        AssistantGrants.AnyFrame => Labels.Translate("ui.AssistantAccess.read_any_media_or_sequence_frame", "Read any media or sequence frame"),
+        AssistantGrants.Shots => Labels.Translate("ui.AssistantAccess.read_sequence_shot_samples", "Read sequence shot samples"),
+        AssistantGrants.Autonomous => Labels.Translate("ui.AssistantAccess.edit_the_current_sequence_autonomously_undoable", "Edit the current sequence autonomously (undoable)"),
+        AssistantGrants.Speech => Labels.Translate("ui.AssistantAccess.search_transcripts_and_silence_across_media", "Search transcripts and silence across media and sequences"),
         _ => grant.ToString()
     };
 
@@ -101,15 +101,15 @@ internal sealed partial class Workspace
         if (YoloEnabled) return AssistantAccessChoice.Once;
         var once = new Button
         {
-            Content = Local("本次允许", "Allow once"), Tag = "access-once", IsDefault = true
+            Content = Labels.Translate("ui.AssistantAccess.allow_once", "Allow once"), Tag = "access-once", IsDefault = true
         };
         var always = new Button
         {
-            Content = Local("始终允许", "Always allow"), Tag = "access-always"
+            Content = Labels.Translate("ui.AssistantAccess.always_allow", "Always allow"), Tag = "access-always"
         };
         var deny = new Button
         {
-            Content = Local("拒绝", "Deny"), Tag = "access-deny", IsCancel = true
+            Content = Labels.Translate("ui.AssistantAccess.deny", "Deny"), Tag = "access-deny", IsCancel = true
         };
         AutomationProperties.SetName(once, once.Content as string ?? "");
         AutomationProperties.SetName(always, always.Content as string ?? "");
@@ -117,7 +117,7 @@ internal sealed partial class Workspace
         var body = new StackPanel { Margin = new Thickness(16), Spacing = 10 };
         body.Children.Add(new TextBlock
         {
-            Text = Local("Oak AI 请求以下权限：", "Oak AI requests the following access:"),
+            Text = Labels.Translate("ui.AssistantAccess.oak_ai_requests_the_following_access", "Oak AI requests the following access:"),
             TextWrapping = TextWrapping.Wrap
         });
         foreach (var grant in AssistantAccessFlags(requested))
@@ -128,20 +128,18 @@ internal sealed partial class Workspace
         if (requested.HasFlag(AssistantGrants.Suggest))
             body.Children.Add(new TextBlock
             {
-                Text = Local("剪辑建议同时需要工程读取权限；建议修改仍需你确认。",
-                    "Edit suggestions also require project read access; proposed changes still require your confirmation."),
+                Text = Labels.Translate("ui.AssistantAccess.edit_suggestions_also_require_project_read", "Edit suggestions also require project read access; proposed changes still require your confirmation."),
                 TextWrapping = TextWrapping.Wrap
             });
         body.Children.Add(new TextBlock
         {
-            Text = Local("“本次允许”仅用于当前问题。“始终允许”按当前服务地址保存，可在 AI 上下文中取消。",
-                "Allow once applies to this question. Always allow is saved for this endpoint and can be revoked in AI context options."),
+            Text = Labels.Translate("ui.AssistantAccess.allow_once_applies_to_this_question", "Allow once applies to this question. Always allow is saved for this endpoint and can be revoked in AI context options."),
             TextWrapping = TextWrapping.Wrap, Foreground = assistantMutedBrush
         });
         body.Children.Add(Row(once, always, deny));
         var dialog = new Window
         {
-            Tag = "assistant-access", Title = Local("AI 请求访问权限", "AI access request"),
+            Tag = "assistant-access", Title = Labels.Translate("ui.AssistantAccess.ai_access_request", "AI access request"),
             Width = 500, MaxHeight = Math.Max(360, Bounds.Height - 40), SizeToContent = SizeToContent.Height,
             Background = Panels.Surface, Content = new ScrollViewer { Content = body },
             WindowStartupLocation = WindowStartupLocation.CenterOwner

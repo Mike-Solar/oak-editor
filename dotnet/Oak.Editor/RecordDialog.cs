@@ -16,11 +16,11 @@ internal sealed partial class Workspace
         var lane = document.Tracks(seq).Single(t => t.Id == track && t.Media == TrackMedia.Audio && !t.Locked);
         var revision = document.Revision;
         var device = preferences.InputDevice;
-        var source = device.Length == 0 ? Local("禁用输入", "Input disabled") : device;
+        var source = device.Length == 0 ? Labels.Translate("ui.AudioPreferences.input_disabled", "Input disabled") : device;
         var dialog = new Window { Title = Labels.Translate("menu.tools.record", "Record"),
             Width = 480, Height = 230, WindowStartupLocation = WindowStartupLocation.CenterOwner };
-        var start = new Button { Content = Local("选择文件并开始录音", "Choose file and start recording") };
-        var stop = new Button { Content = Local("停止并插入", "Stop and insert"), IsEnabled = false };
+        var start = new Button { Content = Labels.Translate("ui.RecordDialog.choose_file_and_start_recording", "Choose file and start recording") };
+        var stop = new Button { Content = Labels.Translate("ui.RecordDialog.stop_and_insert", "Stop and insert"), IsEnabled = false };
         var discard = new Button { Content = Labels.Discard };
         var info = new TextBlock { TextWrapping = TextWrapping.Wrap };
         dialog.Content = new ScrollViewer { Content = new StackPanel { Margin = new Thickness(16), Spacing = 12,
@@ -30,9 +30,9 @@ internal sealed partial class Workspace
         if (device.Length == 0)
         {
             start.IsEnabled = false;
-            info.Text = Local("请先在偏好设置中选择输入设备。", "Select an input device in Preferences first.");
+            info.Text = Labels.Translate("ui.RecordDialog.select_an_input_device_in_preferences", "Select an input device in Preferences first.");
             stop.IsEnabled = true;
-            stop.Content = Local("音频设置", "Audio settings");
+            stop.Content = Labels.Translate("ui.RecordDialog.audio_settings", "Audio settings");
             stop.Click += (_, _) => { dialog.Close(); Preferences(false, audioTab: true); };
             discard.Click += (_, _) => dialog.Close();
             _ = dialog.ShowDialog(this);
@@ -64,18 +64,18 @@ internal sealed partial class Workspace
             {
                 using var file = await dialog.StorageProvider.SaveFilePickerAsync(new()
                 {
-                    Title = Local("新建录音文件", "New recording"),
+                    Title = Labels.Translate("ui.RecordDialog.new_recording", "New recording"),
                     SuggestedFileName = $"Oak-{DateTime.Now:yyyyMMdd-HHmmss}.wav", DefaultExtension = "wav",
                     FileTypeChoices = [new FilePickerFileType("WAV") { Patterns = ["*.wav"] }]
                 });
                 if (file == null || cancel.IsCancellationRequested) return;
                 var path = file.TryGetLocalPath() ?? throw new IOException(Labels.LocalOnly);
-                info.Text = Local("正在录音，放弃将删除本次录音。", "Recording. Discard deletes this take.");
+                info.Text = Labels.Translate("ui.RecordDialog.recording_discard_deletes_this_take", "Recording. Discard deletes this take.");
                 stop.IsEnabled = true;
                 take = await Recording.Start(path, device, finish.Token, cancel.Token);
                 if (selected?.Id != seq || revision != document.Revision) throw new InvalidOperationException(Labels.Select);
                 Change(() => document.PlaceRecording(seq, track, at, take));
-                if (take.AtLimit) status.Text = Local("录音达到 1 GiB，已自动保存。", "Recording saved at the 1 GiB limit.") + " " + take.Path;
+                if (take.AtLimit) status.Text = Labels.Translate("ui.RecordDialog.recording_saved_at_the_1_gib", "Recording saved at the 1 GiB limit.") + " " + take.Path;
             }
             catch (OperationCanceledException) when (cancel.IsCancellationRequested) { }
             catch (Exception ex)

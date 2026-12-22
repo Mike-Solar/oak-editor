@@ -27,11 +27,11 @@ internal sealed partial class Workspace
     {
         ChannelPresets.Validate(current);
         var culture = CultureInfo.CurrentCulture;
-        string inputName = Local("输入", "Input");
-        string outputName = Local("输出", "Output");
+        string inputName = Labels.Translate("ui.ChannelDialog.input", "Input");
+        string outputName = Labels.Translate("ui.ChannelDialog.output", "Output");
         var window = new Window
         {
-            Title = $"{Local("音频声道", "Channel routing")} · {System.IO.Path.GetFileName(item.Path)}",
+            Title = $"{Labels.Translate("ui.ChannelDialog.channel_routing", "Channel routing")} · {System.IO.Path.GetFileName(item.Path)}",
             Width = 720, Height = 650, MinWidth = 300, MinHeight = 280,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
             Background = Panels.Surface
@@ -39,7 +39,7 @@ internal sealed partial class Workspace
         var error = new TextBlock { Foreground = Brushes.OrangeRed, TextWrapping = TextWrapping.Wrap };
         var inputCount = new TextBox { Text = current.Inputs.ToString(culture), Width = 72 };
         var outputCount = new TextBox { Text = current.Outputs.ToString(culture), Width = 72 };
-        var automatic = new CheckBox { Content = Local("自动路由", "Automatic routing") };
+        var automatic = new CheckBox { Content = Labels.Translate("ui.ChannelDialog.automatic_routing", "Automatic routing") };
         var matrix = new Grid { ColumnSpacing = 4, RowSpacing = 4 };
         var gainCells = new TextBox[0, 0];
         var gains = current.Gains.ToArray();
@@ -54,26 +54,26 @@ internal sealed partial class Workspace
 
         var presetChoices = new List<ChannelPresetChoice>
         {
-            new(Local("自定义", "Custom"), null),
-            new(Local("混合为单声道", "Mix to mono"), () => new AudioRouting(inputs, 1, Enumerable.Repeat(1d / inputs, inputs).ToArray(), false)),
-            new(Local("立体声", "Stereo"), () => inputs == 1 ? ChannelPresets.Create(ChannelPreset.MonoDuplicate) : ChannelPresets.Identity(inputs, 2)),
-            new(Local("四声道", "Quad"), () => ChannelPresets.Create(ChannelPreset.Quad)),
+            new(Labels.Translate("ui.ChannelDialog.custom", "Custom"), null),
+            new(Labels.Translate("ui.ChannelDialog.mix_to_mono", "Mix to mono"), () => new AudioRouting(inputs, 1, Enumerable.Repeat(1d / inputs, inputs).ToArray(), false)),
+            new(Labels.Translate("ui.ChannelDialog.stereo", "Stereo"), () => inputs == 1 ? ChannelPresets.Create(ChannelPreset.MonoDuplicate) : ChannelPresets.Identity(inputs, 2)),
+            new(Labels.Translate("ui.ChannelDialog.quad", "Quad"), () => ChannelPresets.Create(ChannelPreset.Quad)),
             new("5.1", () => ChannelPresets.Create(ChannelPreset.Surround51)),
             new("7.1", () => ChannelPresets.Create(ChannelPreset.Surround71)),
-            new(Local("单位映射", "Identity"), () => ChannelPresets.Identity(inputs, outputs)),
-            new(Local("全部静音", "Mute all"), () => ChannelPresets.Mute(inputs, outputs))
+            new(Labels.Translate("ui.ChannelDialog.identity", "Identity"), () => ChannelPresets.Identity(inputs, outputs)),
+            new(Labels.Translate("ui.ChannelDialog.mute_all", "Mute all"), () => ChannelPresets.Mute(inputs, outputs))
         };
         if (inputs > 1)
         {
-            presetChoices.Add(new(Local("仅左声道", "Left only"), () => ChannelPresets.Create(ChannelPreset.LeftSoloDuplicate)));
-            presetChoices.Add(new(Local("仅右声道", "Right only"), () => ChannelPresets.Create(ChannelPreset.RightSoloDuplicate)));
-            presetChoices.Add(new(Local("交换左右声道", "Swap stereo"), () => ChannelPresets.Create(ChannelPreset.StereoSwap)));
+            presetChoices.Add(new(Labels.Translate("ui.ChannelDialog.left_only", "Left only"), () => ChannelPresets.Create(ChannelPreset.LeftSoloDuplicate)));
+            presetChoices.Add(new(Labels.Translate("ui.ChannelDialog.right_only", "Right only"), () => ChannelPresets.Create(ChannelPreset.RightSoloDuplicate)));
+            presetChoices.Add(new(Labels.Translate("ui.ChannelDialog.swap_stereo", "Swap stereo"), () => ChannelPresets.Create(ChannelPreset.StereoSwap)));
         }
-        else presetChoices.Add(new(Local("单声道复制到左右声道", "Duplicate mono to stereo"), () => ChannelPresets.Create(ChannelPreset.MonoDuplicate)));
+        else presetChoices.Add(new(Labels.Translate("ui.ChannelDialog.duplicate_mono_to_stereo", "Duplicate mono to stereo"), () => ChannelPresets.Create(ChannelPreset.MonoDuplicate)));
         var presets = new ComboBox { ItemsSource = presetChoices, SelectedIndex = 0, MinWidth = 190 };
-        AutomationProperties.SetName(presets, Local("预设", "Preset"));
-        AutomationProperties.SetName(inputCount, Local("输入声道数", "Input channels"));
-        AutomationProperties.SetName(outputCount, Local("输出声道数", "Output channels"));
+        AutomationProperties.SetName(presets, Labels.Translate("ui.ChannelDialog.preset", "Preset"));
+        AutomationProperties.SetName(inputCount, Labels.Translate("ui.ChannelDialog.input_channels", "Input channels"));
+        AutomationProperties.SetName(outputCount, Labels.Translate("ui.ChannelDialog.output_channels", "Output channels"));
 
         void SetCustomEnabled()
         {
@@ -92,7 +92,7 @@ internal sealed partial class Workspace
             matrix.Children.Clear();
             matrix.ColumnDefinitions = new(string.Join(",", Enumerable.Repeat("Auto", inputs + 1)));
             matrix.RowDefinitions = new(string.Join(",", Enumerable.Repeat("Auto", outputs + 1)));
-            var corner = Text(Local("输出 ↓ / 输入 →", "Output ↓ / Input →"), muted: true);
+            var corner = Text(Labels.Translate("ui.ChannelDialog.output_input", "Output ↓ / Input →"), muted: true);
             corner.VerticalAlignment = VerticalAlignment.Center;
             matrix.Children.Add(corner);
             for (int input = 0; input < inputs; input++)
@@ -195,8 +195,7 @@ internal sealed partial class Workspace
             if (!TryReadCounts(out int nextInputs, out int nextOutputs))
             {
                 outputCount.Focus();
-                throw new ArgumentException(Local("输出声道数须为 1 到 8 的整数。",
-                    "Output channel counts must be integers from 1 through 8."));
+                throw new ArgumentException(Labels.Translate("ui.ChannelDialog.output_channel_counts_must_be_integers", "Output channel counts must be integers from 1 through 8."));
             }
             if (nextInputs != inputs || nextOutputs != outputs) ResizeFromFields();
             var result = new double[checked(inputs * outputs)];
@@ -207,8 +206,7 @@ internal sealed partial class Workspace
                     if (!TryGain(cell.Text, out double gain))
                     {
                         cell.Focus();
-                        throw new ArgumentException(Local("每个增益须为 -4 到 4 之间的有限数值。",
-                            "Every gain must be a finite number from -4 through 4."));
+                        throw new ArgumentException(Labels.Translate("ui.ChannelDialog.every_gain_must_be_a_finite", "Every gain must be a finite number from -4 through 4."));
                     }
                     result[output * inputs + input] = gain;
                 }
@@ -219,16 +217,16 @@ internal sealed partial class Workspace
             double.TryParse(text, NumberStyles.Float, culture, out gain) &&
             double.IsFinite(gain) && gain is >= ChannelPresets.MinimumGain and <= ChannelPresets.MaximumGain;
 
-        var reset = new Button { Content = Local("重置为自动", "Reset to automatic") };
+        var reset = new Button { Content = Labels.Translate("ui.ChannelDialog.reset_to_automatic", "Reset to automatic") };
         reset.Click += (_, _) =>
         {
             MarkCustom();
             Load(ChannelPresets.Identity(inputs, Math.Min(inputs, 8)) with { Automatic = true });
             error.Text = null;
         };
-        var cancel = new Button { Content = Local("取消", "Cancel") };
+        var cancel = new Button { Content = Labels.Translate("ui.CameraWizard.cancel", "Cancel") };
         cancel.Click += (_, _) => window.Close();
-        var ok = new Button { Content = Local("确定", "OK"), IsDefault = true };
+        var ok = new Button { Content = Labels.Translate("ui.Cameras.ok", "OK"), IsDefault = true };
         ok.Click += (_, _) =>
         {
             try { commit(ReadRouting()); window.Close(); }
@@ -239,8 +237,8 @@ internal sealed partial class Workspace
         {
             Children =
             {
-                Field(Local("输入声道数", "Input channels"), inputCount),
-                Field(Local("输出声道数", "Output channels"), outputCount)
+                Field(Labels.Translate("ui.ChannelDialog.input_channels", "Input channels"), inputCount),
+                Field(Labels.Translate("ui.ChannelDialog.output_channels", "Output channels"), outputCount)
             }
         };
         var matrixBorder = new Border
@@ -257,12 +255,10 @@ internal sealed partial class Workspace
                 Spacing = 12, Margin = new Thickness(16),
                 Children =
                 {
-                    Text(Local("每行对应一个输出声道，每列对应一个输入声道。0 为静音，1 为原音量，负值反相。",
-                        "Gains are arranged by output row and input column. Signed gains support mute, reordering, and weighted mixes."), muted: true),
-                    Field(Local("预设", "Preset"), presets), counts,
+                    Text(Labels.Translate("ui.ChannelDialog.gains_are_arranged_by_output_row", "Gains are arranged by output row and input column. Signed gains support mute, reordering, and weighted mixes."), muted: true),
+                    Field(Labels.Translate("ui.ChannelDialog.preset", "Preset"), presets), counts,
                     new WrapPanel { Children = { automatic, reset } },
-                    Text(Local("声道映射应用于整份素材。立体声预览和导出会将多声道混合为左右声道。",
-                        "Routing applies to the entire source. Stereo preview and export mix multichannel audio down to left and right."), muted: true),
+                    Text(Labels.Translate("ui.ChannelDialog.routing_applies_to_the_entire_source", "Routing applies to the entire source. Stereo preview and export mix multichannel audio down to left and right."), muted: true),
                     new ScrollViewer { HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
                         VerticalScrollBarVisibility = ScrollBarVisibility.Disabled, Content = matrixBorder }, error,
                     Row(ok, cancel)

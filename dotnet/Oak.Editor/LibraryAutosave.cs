@@ -28,7 +28,7 @@ internal sealed partial class Workspace
             if (pendingCommit is { IsCompleted: false } commit) await commit;
             if (writerSession != session || windowClosed) return;
             DetachLibrary();
-            Title = Labels.WindowTitle + Local(" · 回写已停止，请另存副本", " · Autosave stopped, save a copy");
+            Title = Labels.WindowTitle + Labels.Translate("ui.LibraryAutosave.autosave_stopped_save_a_copy", " · Autosave stopped, save a copy");
             status.Text = Labels.Translate("manager.lease.lost",
                 Local("写锁已失效，请另存副本。", "Writer lease lost. Save a copy.")) + " " + error.Message;
         }
@@ -61,7 +61,7 @@ internal sealed partial class Workspace
             int row = latest.Projects.ToList().FindIndex(item => item.Uuid == entry.Uuid);
             var token = row < 0 ? default : latest.Revision(row);
             if (token.Row != original.Row)
-                throw new IOException(Local("项目已替换，请重新打开项目库。", "Project replaced. Reopen the library."));
+                throw new IOException(Labels.Translate("ui.LibraryAutosave.project_replaced_reopen_the_library", "Project replaced. Reopen the library."));
             entry = latest.Projects[row];
             target.Verify();
             var session = Guid.NewGuid();
@@ -204,8 +204,8 @@ internal sealed partial class Workspace
             // An IPC failure may have occurred after commit. Keep local edits
             // and never switch to a fresh revision behind the user's back.
             DetachLibrary();
-            Title = Labels.WindowTitle + Local(" · 回写已停止，请另存副本", " · Autosave stopped, save a copy");
-            status.Text = Local("已停止回写，请另存副本。", "Library autosave stopped. Save a copy. ") + error.Message;
+            Title = Labels.WindowTitle + Labels.Translate("ui.LibraryAutosave.autosave_stopped_save_a_copy", " · Autosave stopped, save a copy");
+            status.Text = Labels.Translate("ui.LibraryAutosave.library_autosave_stopped_save_a_copy", "Library autosave stopped. Save a copy. ") + error.Message;
             return false;
         }
     }

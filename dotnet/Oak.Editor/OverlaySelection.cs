@@ -147,7 +147,7 @@ internal sealed partial class Workspace
                 .Where(f => f.Element == -1 && GeometryField(f.Id)).ToArray();
             if (fields.Any(f => f.Keys.Count != 0 || node.Inputs.Any(i => i.Id == f.Id && i.Connected)))
             {
-                if (manual) status.Text = Local("请在检查器中编辑动画或已连接的参数", "Edit animated or connected parameters in the inspector");
+                if (manual) status.Text = Labels.Translate("ui.OverlaySelection.edit_animated_or_connected_parameters_in", "Edit animated or connected parameters in the inspector");
                 return;
             }
             var values = fields.ToDictionary(f => f.Id, f => f.Value);

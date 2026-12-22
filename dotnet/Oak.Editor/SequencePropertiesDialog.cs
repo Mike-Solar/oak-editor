@@ -6,7 +6,7 @@ using Quercus;
 
 internal sealed partial class Workspace
 {
-    private void RenameProject() => AskValue(Local("重命名项目", "Rename project"), document.ProjectName, name =>
+    private void RenameProject() => AskValue(Labels.Translate("ui.MediaBrowser.rename_project", "Rename project"), document.ProjectName, name =>
     {
         EnsureApplied();
         if (name == document.ProjectName) return;
@@ -72,11 +72,11 @@ internal sealed partial class Workspace
         var fields = new CheckBox { Content = Labels.Interlaced, IsChecked = initial.Interlaced };
         var sources = document.Sources.Where(source => source.Width > 0 && source.Height > 0 &&
             source.Rate.Numerator > 0 && source.Rate.Denominator > 0).ToArray();
-        var sourceItems = new List<string> { Local("选择素材…", "Select media…") };
+        var sourceItems = new List<string> { Labels.Translate("ui.SequencePropertiesDialog.select_media", "Select media…") };
         sourceItems.AddRange(sources.Select(source =>
         {
             var file = Path.GetFileName(source.Path);
-            var label = file.Length == 0 ? $"{Local("素材", "Source")} {source.Id}" : file;
+            var label = file.Length == 0 ? $"{Labels.Translate("ui.ProjectSettings.source", "Source")} {source.Id}" : file;
             return $"{label} · {source.Width} × {source.Height} · {PropertyDetails.Fps(source.Rate)}";
         }));
         var sourcePreset = new ComboBox
@@ -158,12 +158,12 @@ internal sealed partial class Workspace
             Margin = new Thickness(20), Spacing = 12, Children =
             {
                 Field(Labels.Name, name),
-                Field(Local("分辨率预设", "Resolution preset"), resolutionPreset),
+                Field(Labels.Translate("ui.NewProjectDialog.resolution_preset", "Resolution preset"), resolutionPreset),
                 Row(Field(Labels.Width, w), Field(Labels.Height, h)),
-                Field(Local("帧率预设", "Frame rate preset"), frameRatePreset),
+                Field(Labels.Translate("ui.NewProjectDialog.frame_rate_preset", "Frame rate preset"), frameRatePreset),
                 Row(Field(Labels.Numerator, n), Field(Labels.Denominator, d)),
                 fields,
-                Field(Local("匹配项目素材", "Match project media"), sourcePreset),
+                Field(Labels.Translate("ui.SequencePropertiesDialog.match_project_media", "Match project media"), sourcePreset),
                 error, buttons
             }
         };
@@ -181,12 +181,11 @@ internal sealed partial class Workspace
             {
                 var label = name.Text?.Trim();
                 if (string.IsNullOrWhiteSpace(label)) throw new ArgumentException(
-                    Local("请输入序列名称。", "Enter a sequence name."));
+                    Labels.Translate("ui.NewProjectDialog.enter_a_sequence_name", "Enter a sequence name."));
                 if (!int.TryParse(w.Text, out int width) || !int.TryParse(h.Text, out int height) ||
                     width <= 0 || height <= 0 || !long.TryParse(n.Text, out long numerator) ||
                     !long.TryParse(d.Text, out long denominator) || numerator <= 0 || denominator <= 0)
-                    throw new ArgumentException(Local("请输入有效的宽度、高度和帧率。",
-                        "Enter a valid width, height and frame rate."));
+                    throw new ArgumentException(Labels.Translate("ui.NewProjectDialog.enter_a_valid_width_height_and", "Enter a valid width, height and frame rate."));
                 var format = new Sequence(0, label, width, height, new Rational(numerator, denominator),
                     fields.IsChecked == true);
                 Change(() => selection = document.Create(format));
@@ -198,7 +197,7 @@ internal sealed partial class Workspace
         _ = dialog.ShowDialog(this);
     }
 
-    private void RenameSequence(Sequence seq) => AskValue(Local("重命名序列", "Rename sequence"), seq.Name,
+    private void RenameSequence(Sequence seq) => AskValue(Labels.Translate("ui.SequencePropertiesDialog.rename_sequence", "Rename sequence"), seq.Name,
         name => { if (name != seq.Name) Change(() => document.Apply(seq with { Name = name })); });
 
     // Edit by persistent sequence id. Opening this dialog must not switch the active timeline.
@@ -212,19 +211,19 @@ internal sealed partial class Workspace
         var h = Number(seq.Height);
         var n = Number(seq.FrameRate.Numerator);
         var d = Number(seq.FrameRate.Denominator);
-        var fields = new CheckBox { Content = Local("隔行扫描", "Interlaced"), IsChecked = seq.Interlaced };
+        var fields = new CheckBox { Content = Labels.Translate("ui.SequencePropertiesDialog.interlaced", "Interlaced"), IsChecked = seq.Interlaced };
         var error = new TextBlock { Foreground = Brushes.Orange, TextWrapping = TextWrapping.Wrap };
-        var ok = new Button { Content = Local("确定", "OK"), IsDefault = true };
-        var cancel = new Button { Content = Local("取消", "Cancel"), IsCancel = true };
+        var ok = new Button { Content = Labels.Translate("ui.Cameras.ok", "OK"), IsDefault = true };
+        var cancel = new Button { Content = Labels.Translate("ui.CameraWizard.cancel", "Cancel"), IsCancel = true };
         var buttons = Row(cancel, ok);
         buttons.HorizontalAlignment = HorizontalAlignment.Right;
-        var dialog = new Window { Title = Local("序列属性", "Sequence properties"), Width = 440, MinWidth = 410,
+        var dialog = new Window { Title = Labels.Translate("ui.SequencePropertiesDialog.sequence_properties", "Sequence properties"), Width = 440, MinWidth = 410,
             SizeToContent = SizeToContent.Height, Background = Panels.Surface,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
             Content = new StackPanel { Margin = new Thickness(20), Spacing = 12, Children = {
                 Field(Labels.Name, name),
-                Row(Field(Local("宽度", "Width"), w), Field(Local("高度", "Height"), h)),
-                Row(Field(Local("帧率分子", "FPS numerator"), n), Field(Local("帧率分母", "FPS denominator"), d)),
+                Row(Field(Labels.Translate("ui.SequencePropertiesDialog.width", "Width"), w), Field(Labels.Translate("ui.SequencePropertiesDialog.height", "Height"), h)),
+                Row(Field(Labels.Translate("ui.SequencePropertiesDialog.fps_numerator", "FPS numerator"), n), Field(Labels.Translate("ui.SequencePropertiesDialog.fps_denominator", "FPS denominator"), d)),
                 fields, error, buttons } } };
         cancel.Click += (_, _) => dialog.Close();
         ok.Click += (_, _) =>

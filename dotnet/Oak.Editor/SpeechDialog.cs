@@ -26,12 +26,12 @@ internal sealed partial class Workspace
         static double Seconds(Rational time) => time.Denominator > 0
             ? (double)time.Numerator / time.Denominator : 0;
         var sources = project.Sequences.Select(sequence => new SpeechSource(
-                $"{Local("序列", "Sequence")} · {sequence.Name}", sequence.Id, Seconds(project.Length(sequence.Id)), sequence.Id))
+                $"{Labels.Translate("ui.ExportQueueView.sequence", "Sequence")} · {sequence.Name}", sequence.Id, Seconds(project.Length(sequence.Id)), sequence.Id))
             .Concat(project.Sources.Where(source => source.HasAudio).Select(source =>
             {
                 string name = Path.GetFileName(source.Path);
-                if (name.Length == 0) name = $"{Local("素材", "Media")} {source.Id}";
-                string kind = source.Width > 0 ? Local("视频", "Video") : Local("音频", "Audio");
+                if (name.Length == 0) name = $"{Labels.Translate("ui.AssistantPanel.media", "Media")} {source.Id}";
+                string kind = source.Width > 0 ? Labels.Translate("ui.AssistantSetup.video", "Video") : Labels.Translate("ui.ExportDialogs.audio", "Audio");
                 return new SpeechSource($"{kind} · {name}", source.Id, Seconds(source.Length), null);
             })).ToArray();
         var source = new ComboBox
@@ -41,23 +41,23 @@ internal sealed partial class Workspace
             HorizontalAlignment = HorizontalAlignment.Stretch
         };
         string[] codes = ["auto", "zh", "en", "ja", "ko", "fr", "de", "es", "ru", "pt", "it"];
-        string[] names = [Local("自动检测", "Automatic"), "中文", "English", "日本語", "한국어", "Français",
+        string[] names = [Labels.Translate("ui.SpeechDialog.automatic", "Automatic"), "中文", "English", "日本語", "한국어", "Français",
             "Deutsch", "Español", "Русский", "Português", "Italiano"];
         if (!codes.Contains(speech.Language)) { codes = [.. codes, speech.Language]; names = [.. names, speech.Language]; }
         var language = new ComboBox { ItemsSource = names, SelectedIndex = Array.IndexOf(codes, speech.Language),
             HorizontalAlignment = HorizontalAlignment.Stretch, Tag = "speech-language" };
-        var transcribe = new Button { Tag = "speech-transcribe", Content = Local("转写", "Transcribe"), IsDefault = true };
-        var generate = new Button { Tag = "speech-generate", Content = Local("生成新字幕轨", "Generate caption track") };
+        var transcribe = new Button { Tag = "speech-transcribe", Content = Labels.Translate("ui.SpeechDialog.transcribe", "Transcribe"), IsDefault = true };
+        var generate = new Button { Tag = "speech-generate", Content = Labels.Translate("ui.SpeechDialog.generate_caption_track", "Generate caption track") };
         var cancelWork = new Button { Tag = "speech-cancel", Content = Labels.Discard, IsEnabled = false };
-        var close = new Button { Content = Local("关闭", "Close"), IsCancel = true };
+        var close = new Button { Content = Labels.Translate("ui.ProjectBin.close", "Close"), IsCancel = true };
         var bar = new ProgressBar { Tag = "speech-progress", Minimum = 0, Maximum = 1, Height = 6 };
         var note = new TextBlock { Tag = "speech-status", TextWrapping = TextWrapping.Wrap };
         var error = new TextBlock { Tag = "speech-error", Foreground = Brushes.Orange, TextWrapping = TextWrapping.Wrap };
-        var search = new TextBox { Tag = "speech-search", PlaceholderText = Local("搜索转写文本或时间", "Search transcript text or time") };
+        var search = new TextBox { Tag = "speech-search", PlaceholderText = Labels.Translate("ui.SpeechDialog.search_transcript_text_or_time", "Search transcript text or time") };
         var rows = new ListBox { Tag = "speech-results", Height = 230 };
         var dialog = new Window
         {
-            Tag = "speech-dialog", Title = Local("本地语音转写", "Local Speech Transcription"),
+            Tag = "speech-dialog", Title = Labels.Translate("ui.SpeechDialog.local_speech_transcription", "Local Speech Transcription"),
             Width = 720, SizeToContent = SizeToContent.Height, MaxHeight = Math.Max(420, Bounds.Height - 40),
             Background = Panels.Surface, WindowStartupLocation = WindowStartupLocation.CenterOwner
         };
@@ -73,9 +73,7 @@ internal sealed partial class Workspace
         bool Current(long revision) => ReferenceEquals(document, project) && selected?.Id == seq.Id && project.Revision == revision;
         void Check(long revision)
         {
-            if (!Current(revision)) throw new InvalidOperationException(Local(
-                "工程或活动序列已更改，请重新打开语音转写。",
-                "The project or active sequence changed; reopen Speech Transcription."));
+            if (!Current(revision)) throw new InvalidOperationException(Labels.Translate("ui.SpeechDialog.the_project_or_active_sequence_changed", "The project or active sequence changed; reopen Speech Transcription."));
         }
         bool ActiveTranscript() => transcriptSource is { } origin && origin.Sequence == seq.Id &&
             source.SelectedItem is SpeechSource choice && choice.Viewer == origin.Viewer && choice.Sequence == origin.Sequence;
@@ -89,8 +87,7 @@ internal sealed partial class Workspace
         static string Label(SpeechSegment segment) => $"{Stamp(segment.Start)} – {Stamp(segment.End)}  {segment.Text}";
         long Frame(double seconds)
         {
-            if (!double.IsFinite(seconds) || seconds < 0) throw new InvalidDataException(Local(
-                "转写包含无效时间。", "The transcript contains invalid timing."));
+            if (!double.IsFinite(seconds) || seconds < 0) throw new InvalidDataException(Labels.Translate("ui.SpeechDialog.the_transcript_contains_invalid_timing", "The transcript contains invalid timing."));
             return checked((long)Math.Round(seconds * seq.FrameRate.Numerator / seq.FrameRate.Denominator,
                 MidpointRounding.AwayFromZero));
         }
@@ -173,11 +170,11 @@ internal sealed partial class Workspace
             if (source.SelectedItem is not SpeechSource choice) return;
             if (!double.IsFinite(choice.Duration) || choice.Duration <= 0)
             {
-                error.Text = Local("所选来源没有有效时长。", "The selected source has no valid duration.");
+                error.Text = Labels.Translate("ui.SpeechDialog.the_selected_source_has_no_valid", "The selected source has no valid duration.");
                 return;
             }
             long revision = openedRevision;
-            await Run(Local("正在转写…", "Transcribing…"), async (cancel, progress) =>
+            await Run(Labels.Translate("ui.SpeechDialog.transcribing", "Transcribing…"), async (cancel, progress) =>
             {
                 Check(revision);
                 var result = await speech.TranscribeAsync(project, choice.Viewer, 0, choice.Duration, progress, cancel);
@@ -189,8 +186,8 @@ internal sealed partial class Workspace
                 transcriptLanguage = speech.Language == "auto" ? "und" : speech.Language;
                 if (closed) return;
                 Filter();
-                note.Text = result.Length == 0 ? Local("没有检测到语音。", "No speech detected.") :
-                    string.Format(CultureInfo.CurrentCulture, Local("转写完成：{0} 段。", "Transcribed {0} segments."), result.Length);
+                note.Text = result.Length == 0 ? Labels.Translate("ui.SpeechDialog.no_speech_detected", "No speech detected.") :
+                    string.Format(CultureInfo.CurrentCulture, Labels.Translate("ui.SpeechDialog.transcribed_0_segments", "Transcribed {0} segments."), result.Length);
             });
         };
         search.TextChanged += (_, _) => Filter();
@@ -218,10 +215,9 @@ internal sealed partial class Workspace
             try
             {
                 Check(transcriptRevision);
-                if (transcript.Length == 0 || !ActiveTranscript()) throw new InvalidOperationException(Local(
-                    "请先转写活动序列。", "Transcribe the active sequence first."));
+                if (transcript.Length == 0 || !ActiveTranscript()) throw new InvalidOperationException(Labels.Translate("ui.SpeechDialog.transcribe_the_active_sequence_first", "Transcribe the active sequence first."));
                 var before = project.ReadCaptions(seq.Id);
-                var after = before.AddTranscript($"{Local("语音转写", "Speech")} {before.Tracks.Count + 1}",
+                var after = before.AddTranscript($"{Labels.Translate("ui.SpeechDialog.speech", "Speech")} {before.Tracks.Count + 1}",
                     transcriptLanguage, transcript.Select(segment =>
                     {
                         long start = Frame(segment.Start);
@@ -238,7 +234,7 @@ internal sealed partial class Workspace
         cancelWork.Click += (_, _) =>
         {
             if (operation is not { IsCancellationRequested: false } request) return;
-            note.Text = Local("正在取消…", "Cancelling…");
+            note.Text = Labels.Translate("ui.SpeechDialog.cancelling", "Cancelling…");
             cancelWork.IsEnabled = false;
             request.Cancel();
         };
@@ -253,8 +249,8 @@ internal sealed partial class Workspace
                 Children =
                 {
                     setup,
-                    Field(Local("语言", "Language"), language),
-                    Field(Local("音频来源", "Audio source"), source),
+                    Field(Labels.Translate("ui.SpeechDialog.language", "Language"), language),
+                    Field(Labels.Translate("ui.SpeechDialog.audio_source", "Audio source"), source),
                     Row(transcribe, generate, cancelWork, close), bar, note, error, search, rows
                 }
             }

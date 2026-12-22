@@ -5,6 +5,12 @@ internal static class Labels
     internal static Oak.Application.LanguagePacks Packs { get; set; } = null!;
     internal static bool Chinese => Packs?.Active.StartsWith("zh", StringComparison.OrdinalIgnoreCase) ??
         CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "zh";
+    internal static string Format(string key, string fallback, params object?[] args)
+    {
+        try { return string.Format(Translate(key, fallback), args); }
+        catch (FormatException) { return string.Format(fallback, args); }
+    }
+
     internal static string Translate(string key, string fallback) => Packs?.Get(key, fallback) ?? fallback;
     internal static string EffectName(string typeId, string fallback) =>
         Oak.Application.EffectLabels.Name(Packs, typeId, fallback);
@@ -74,7 +80,12 @@ internal static class Labels
     public static string MediaTime => Translate("avalonia.MediaTime", Chinese ? "素材时间（秒，分数）" : "Media time (fractional seconds)");
     public static string SetKey => Translate("avalonia.SetKey", Chinese ? "写入关键帧" : "Set keyframe");
     public static string DeleteKey => Translate("avalonia.DeleteKey", Chinese ? "删除关键帧" : "Remove keyframe");
-    public static string[] Curves => Chinese ? ["保持", "线性", "贝塞尔"] : ["Hold", "Linear", "Bezier"];
+    public static string[] Curves =>
+    [
+        Translate("avalonia.Curves.hold", Chinese ? "保持" : "Hold"),
+        Translate("avalonia.Curves.linear", Chinese ? "线性" : "Linear"),
+        Translate("avalonia.Curves.bezier", Chinese ? "贝塞尔" : "Bezier")
+    ];
     public static string OffStack => Translate("avalonia.OffStack", Chinese ? "主效果栈外的节点" : "Nodes outside the main stack");
     public static string FloatPanel => Translate("avalonia.FloatPanel", Chinese ? "移到独立窗口" : "Float panel");
     public static string DockHome => Translate("avalonia.DockHome", Chinese ? "停靠到原面板组" : "Dock in original group");
@@ -163,9 +174,23 @@ internal static class Labels
     public static string DetachStyle => Translate("avalonia.DetachStyle", Chinese ? "解除样式关联" : "Detach style");
     public static string CaptionStyle => Translate("avalonia.CaptionStyle", Chinese ? "字幕样式" : "Caption style");
     public static string Inherit => Translate("avalonia.Inherit", Chinese ? "使用轨道样式" : "Use track style");
-    public static string[] StyleFields => Chinese ?
-        ["字体", "字号（pt）", "字重", "斜体", "下划线", "文字 RRGGBBAA", "背景 RRGGBBAA", "描边", "描边 RRGGBBAA", "发光", "动画", "单位", "持续帧数", "反向"] :
-        ["Font", "Size (pt)", "Weight", "Italic", "Underline", "Text RRGGBBAA", "Fill RRGGBBAA", "Stroke", "Stroke RRGGBBAA", "Glow", "Motion", "Unit", "Duration (frames)", "Reverse"];
+    public static string[] StyleFields =>
+    [
+        Translate("avalonia.StyleFields.font", Chinese ? "字体" : "Font"),
+        Translate("avalonia.StyleFields.size", Chinese ? "字号（pt）" : "Size (pt)"),
+        Translate("avalonia.StyleFields.weight", Chinese ? "字重" : "Weight"),
+        Translate("avalonia.StyleFields.italic", Chinese ? "斜体" : "Italic"),
+        Translate("avalonia.StyleFields.underline", Chinese ? "下划线" : "Underline"),
+        Translate("avalonia.StyleFields.text_color", Chinese ? "文字 RRGGBBAA" : "Text RRGGBBAA"),
+        Translate("avalonia.StyleFields.fill_color", Chinese ? "背景 RRGGBBAA" : "Fill RRGGBBAA"),
+        Translate("avalonia.StyleFields.stroke", Chinese ? "描边" : "Stroke"),
+        Translate("avalonia.StyleFields.stroke_color", Chinese ? "描边 RRGGBBAA" : "Stroke RRGGBBAA"),
+        Translate("avalonia.StyleFields.glow", Chinese ? "发光" : "Glow"),
+        Translate("avalonia.StyleFields.motion", Chinese ? "动画" : "Motion"),
+        Translate("avalonia.StyleFields.unit", Chinese ? "单位" : "Unit"),
+        Translate("avalonia.StyleFields.duration", Chinese ? "持续帧数" : "Duration (frames)"),
+        Translate("avalonia.StyleFields.reverse", Chinese ? "反向" : "Reverse")
+    ];
     public static string[] Motions =>
     [
         Translate("captions.still", Chinese ? "静止" : "Still"),
@@ -174,20 +199,46 @@ internal static class Labels
         Translate("captions.reveal", Chinese ? "逐步显示" : "Reveal"),
         Translate("captions.highlight", Chinese ? "高亮" : "Highlight")
     ];
-    public static string[] Units => Chinese ? ["逐字", "逐词", "逐行"] : ["Character", "Word", "Line"];
+    public static string[] Units =>
+    [
+        Translate("avalonia.Units.character", Chinese ? "逐字" : "Character"),
+        Translate("avalonia.Units.word", Chinese ? "逐词" : "Word"),
+        Translate("avalonia.Units.line", Chinese ? "逐行" : "Line")
+    ];
     public static string UpdateCaption => Translate("avalonia.UpdateCaption", Chinese ? "更新字幕" : "Update caption");
     public static string DeleteCaption => Translate("avalonia.DeleteCaption", Chinese ? "删除字幕" : "Delete caption");
     public static string InsertCaption => Translate("avalonia.InsertCaption", Chinese ? "插入字幕" : "Insert caption");
-    public static string[] Alignment => Chinese ? ["左对齐", "居中", "右对齐"] : ["Left", "Center", "Right"];
+    public static string[] Alignment =>
+    [
+        Translate("avalonia.Alignment.left", Chinese ? "左对齐" : "Left"),
+        Translate("avalonia.Alignment.center", Chinese ? "居中" : "Center"),
+        Translate("avalonia.Alignment.right", Chinese ? "右对齐" : "Right")
+    ];
     public static string LayoutDetails => Translate("avalonia.LayoutDetails", Chinese ? "精确位置（画面比例）" : "Position (frame fractions)");
-    public static string[] LayoutFields => Chinese ? ["水平偏移", "垂直偏移", "宽度", "水平边距", "垂直边距"] :
-        ["X offset", "Y offset", "Width", "X margin", "Y margin"];
+    public static string[] LayoutFields =>
+    [
+        Translate("avalonia.LayoutFields.x", Chinese ? "水平偏移" : "X offset"),
+        Translate("avalonia.LayoutFields.y", Chinese ? "垂直偏移" : "Y offset"),
+        Translate("avalonia.LayoutFields.width", Chinese ? "宽度" : "Width"),
+        Translate("avalonia.LayoutFields.x_margin", Chinese ? "水平边距" : "X margin"),
+        Translate("avalonia.LayoutFields.y_margin", Chinese ? "垂直边距" : "Y margin")
+    ];
     public static string Anchor => Translate("avalonia.Anchor", Chinese ? "字幕位置" : "Caption position");
     public static string ApplyPosition => Translate("avalonia.ApplyPosition", Chinese ? "应用位置" : "Apply position");
-    public static string InvalidCaption => Chinese ? "请填写字幕和有效时间，持续时间至少为一帧" :
-        "Enter caption text, a valid start time and a duration of at least one frame";
-    public static string[] Anchors => Chinese ? ["左上", "上中", "右上", "左中", "中心", "右中", "左下", "下中", "右下"] :
-        ["Top left", "Top center", "Top right", "Middle left", "Center", "Middle right", "Bottom left", "Bottom center", "Bottom right"];
+    public static string InvalidCaption => Translate("avalonia.InvalidCaption", Chinese ? "请填写字幕和有效时间，持续时间至少为一帧" :
+        "Enter caption text, a valid start time and a duration of at least one frame");
+    public static string[] Anchors =>
+    [
+        Translate("avalonia.Anchors.top_left", Chinese ? "左上" : "Top left"),
+        Translate("avalonia.Anchors.top_center", Chinese ? "上中" : "Top center"),
+        Translate("avalonia.Anchors.top_right", Chinese ? "右上" : "Top right"),
+        Translate("avalonia.Anchors.middle_left", Chinese ? "左中" : "Middle left"),
+        Translate("avalonia.Anchors.center", Chinese ? "中心" : "Center"),
+        Translate("avalonia.Anchors.middle_right", Chinese ? "右中" : "Middle right"),
+        Translate("avalonia.Anchors.bottom_left", Chinese ? "左下" : "Bottom left"),
+        Translate("avalonia.Anchors.bottom_center", Chinese ? "下中" : "Bottom center"),
+        Translate("avalonia.Anchors.bottom_right", Chinese ? "右下" : "Bottom right")
+    ];
     public static string AdjustmentLayer => Translate("avalonia.AdjustmentLayer", Chinese ? "调整图层" : "Adjustment Layer");
     public static string AddTextClip => Translate("avalonia.AddTextClip", Chinese ? "添加文字片段" : "Add text clip");
     public static string EditTextClip => Translate("avalonia.EditTextClip", Chinese ? "编辑文字片段" : "Edit text clip");
@@ -202,23 +253,23 @@ internal static class Labels
     public static string Snap => Translate("menu.tools.snapping", Chinese ? "吸附" : "Snap");
     public static string SnapHint => Translate("avalonia.SnapHint", Chinese ? "移动时吸附到播放头和剪辑边界" : "Snap to playhead and clip edges");
     public static string Occupied => Translate("avalonia.Occupied", Chinese ? "目标位置已有片段" : "Destination occupied");
-    public static string PreviewSignal => Chinese ? "提交给合成器的预览信号，显示器输出取决于系统设置" :
-        "Preview signal sent to the compositor. Monitor output depends on system settings.";
+    public static string PreviewSignal => Translate("avalonia.PreviewSignal", Chinese ? "提交给合成器的预览信号，显示器输出取决于系统设置" :
+        "Preview signal sent to the compositor. Monitor output depends on system settings.");
     public static string TrimHint => Translate("avalonia.TrimHint", Chinese ? "拖动两端修剪联动片段，按 Delete 删除选中片段及其关联片段并保留空隙" : "Drag an edge to trim linked clips. Delete lifts selected and linked clips, leaving a gap.");
-    public static string CannotTrim => Chinese ? "无法修剪，请重新选择片段后重试" :
-        "Cannot trim. Reselect the clip and retry";
+    public static string CannotTrim => Translate("avalonia.CannotTrim", Chinese ? "无法修剪，请重新选择片段后重试" :
+        "Cannot trim. Reselect the clip and retry");
     public static string CannotMove => Translate("avalonia.MoveFailed", Chinese ? "无法移动片段，请检查目标轨道" : "Cannot move clips. Check the destination track");
     public static string Split => Translate("menu.edit.split", Chinese ? "切割目标轨" : "Split targeted tracks");
-    public static string NothingToSplit => Chinese ? "请选择播放头下有片段的未锁定目标轨" :
-        "Target an unlocked clip or subtitle spanning the playhead";
+    public static string NothingToSplit => Translate("avalonia.NothingToSplit", Chinese ? "请选择播放头下有片段的未锁定目标轨" :
+        "Target an unlocked clip or subtitle spanning the playhead");
     public static string ZoomOut => Translate("menu.view.zoom_out", Chinese ? "缩小时间线" : "Zoom out timeline");
     public static string ZoomIn => Translate("menu.view.zoom_in", Chinese ? "放大时间线" : "Zoom in timeline");
     public static string Cameras => Translate("panel.multicam", Chinese ? "多机位" : "Multicam");
     public static string Angle => Translate("avalonia.Angle", Chinese ? "选作机位" : "Use as angle");
     public static string CreateCameras => Translate("avalonia.CreateCameras", Chinese ? "新建多机位" : "Create multicam");
     public static string CutAngle => Translate("avalonia.CutAngle", Chinese ? "切换时切割" : "Cut on switch");
-    public static string CameraHint => Chinese ? "在项目中多选至少两段视频，右键新建多机位。" :
-        "Select at least two videos in Project and create a multicam clip.";
+    public static string CameraHint => Translate("avalonia.CameraHint", Chinese ? "在项目中多选至少两段视频，右键新建多机位。" :
+        "Select at least two videos in Project and create a multicam clip.");
     public static string Project => Translate("panel.project", Chinese ? "项目" : "Project");
     public static string Tracks => Translate("panel.timeline", Chinese ? "时间线" : "Timeline");
     public static string ViewMenu => Translate("menu.view", Chinese ? "视图" : "View");
@@ -315,8 +366,13 @@ internal static class Labels
     public static string AppendLinked => Translate("avalonia.AppendLinked", Chinese ? "追加到 V1 / A1" : "Append to V1 / A1");
     public static string AppendAudio => Translate("avalonia.AppendAudio", Chinese ? "追加音频到 A1" : "Append audio to A1");
     public static string Scopes => Translate("viewer.scopes", Chinese ? "示波器" : "Scopes");
-    public static string[] Views => Chinese ? ["画面", "直方图", "波形图", "矢量图"] :
-        ["Picture", "Histogram", "Waveform", "Vectorscope"];
+    public static string[] Views =>
+    [
+        Translate("avalonia.Views.picture", Chinese ? "画面" : "Picture"),
+        Translate("avalonia.Views.histogram", Chinese ? "直方图" : "Histogram"),
+        Translate("avalonia.Views.waveform", Chinese ? "波形图" : "Waveform"),
+        Translate("avalonia.Views.vectorscope", Chinese ? "矢量图" : "Vectorscope")
+    ];
     public static string Play => Translate("viewer.play", Chinese ? "播放" : "Play");
     public static string Pause => Translate("viewer.pause", Chinese ? "暂停" : "Pause");
 }

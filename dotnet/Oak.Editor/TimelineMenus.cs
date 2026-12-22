@@ -5,7 +5,7 @@ using Oak.Application;
 
 internal sealed partial class Workspace
 {
-    private static string RemoveTrackLabel => Local("删除轨道", "Delete track");
+    private static string RemoveTrackLabel => Labels.Translate("ui.TimelineMenus.delete_track", "Delete track");
 
     private async Task SynchronizeSelection(SyncMethod method)
     {
@@ -18,7 +18,7 @@ internal sealed partial class Workspace
         {
             EnsureApplied();
             transport.Stop();
-            status.Text = Local("正在同步片段，Esc 取消", "Synchronizing clips, Esc to cancel");
+            status.Text = Labels.Translate("ui.TimelineMenus.synchronizing_clips_esc_to_cancel", "Synchronizing clips, Esc to cancel");
             long revision = document.Revision;
             var positions = await document.AnalyzeSync(seq.Id, timeline.Selection(), method, request.Token);
             request.Token.ThrowIfCancellationRequested();
@@ -69,21 +69,21 @@ internal sealed partial class Workspace
         timeline.DropSurface.ContextMenu = new ContextMenu { Items = {
             Video(), Audio(), Caption(), Item(Labels.AddTextClip, () => TextDialog(null, "")),
             Item(GeneratorLabel(VideoGenerator.Adjustment), () => TextDialog(null, "", VideoGenerator.Adjustment)),
-            Item(Local("粘贴", "Paste"), () => PasteSelection(false), "Ctrl+V"), new Separator(), SelectEarlier(), SelectLater() } };
+            Item(Labels.Translate("ui.CaptionCommands.paste", "Paste"), () => PasteSelection(false), "Ctrl+V"), new Separator(), SelectEarlier(), SelectLater() } };
         timeline.ClipMenu = () =>
         {
             var transitions = new MenuItem { Header = Labels.Translate("transition.Add", Local("添加转场", "Add transition")) };
             var link = Item(Labels.Link, () => EditSelection(ClipAction.ToggleLinks));
             var keyframes = new MenuItem { Header = QuickKeyLabel };
-            var restoreCameraAudio = Item(Local("恢复多机位音频", "Restore multicam audio"),
+            var restoreCameraAudio = Item(Labels.Translate("ui.TimelineMenus.restore_multicam_audio", "Restore multicam audio"),
                 () => Change(() => document.RestoreCameraAudio(ActiveSequence.Id, timeline.Selection().ToArray())));
             restoreCameraAudio.IsVisible = false;
             var menu = new ContextMenu { Items = {
                 Item(Labels.Inspector, () => right.Select(0)), Item(Labels.Nodes, () => center.Select(1)),
-                Item(Local("重命名", "Rename"), RenameClip, "F2"),
-                Item(Local("速度", "Speed"), EditSpeed, "Ctrl+R"), transitions,
-                Item(Local("剪切", "Cut"), () => CopySelection(true), "Ctrl+X"),
-                Item(Local("复制", "Copy"), () => CopySelection(false), "Ctrl+C"),
+                Item(Labels.Translate("ui.AssistantSessions.rename", "Rename"), RenameClip, "F2"),
+                Item(Labels.Translate("ui.TimelineMenus.speed", "Speed"), EditSpeed, "Ctrl+R"), transitions,
+                Item(Labels.Translate("ui.CaptionCommands.cut", "Cut"), () => CopySelection(true), "Ctrl+X"),
+                Item(Labels.Translate("ui.CaptionCommands.copy", "Copy"), () => CopySelection(false), "Ctrl+C"),
                 Item(Labels.ToggleEnabled, () => EditSelection(ClipAction.ToggleEnabled)),
                 link,
                 Item(Labels.Translate("timeline.context.sync_source_time", "Sync by source time"), () => _ = SynchronizeSelection(SyncMethod.SourceTime)),
@@ -91,7 +91,7 @@ internal sealed partial class Workspace
                 Item(Labels.Translate("timeline.context.sync_waveform_speed", "Sync by waveform and speed"), () => _ = SynchronizeSelection(SyncMethod.WaveformAndSpeed)),
                 keyframes, restoreCameraAudio, SelectEarlier(), SelectLater(),
                 Item(Labels.DeleteClips, () => timeline.DeleteSelection()),
-                Item(Local("波纹删除", "Ripple delete"), () => timeline.DeleteSelection(true), "Shift+Delete")
+                Item(Labels.Translate("ui.TimelineMenus.ripple_delete", "Ripple delete"), () => timeline.DeleteSelection(true), "Shift+Delete")
             } };
             timeline.RegisterLinkItem(link);
             menu.Opening += (_, _) =>
@@ -116,14 +116,14 @@ internal sealed partial class Workspace
         var track = document.Tracks(seq.Id).Single(t => t.Id == id);
         var caption = track.Media == TrackMedia.Subtitle ? document.ReadCaptions(seq.Id).Tracks[track.Index] : null;
         if (track.Locked || caption?.Locked == true)
-            throw new InvalidOperationException(Local("请先解锁轨道", "Unlock the track first"));
+            throw new InvalidOperationException(Labels.Translate("ui.TimelineMenus.unlock_the_track_first", "Unlock the track first"));
         int count = caption?.Cues.Count ?? track.Blocks.Count;
         void Remove() => Change(() => document.RemoveTrack(seq.Id, id));
         if (count == 0) { Remove(); return; }
         string name = (track.Media == TrackMedia.Video ? "V" : track.Media == TrackMedia.Audio ? "A" : "S") + (track.Index + 1);
         var yes = new Button { Content = RemoveTrackLabel };
-        var no = new Button { Content = Local("取消", "Cancel"), IsCancel = true };
-        var prompt = new TextBlock { Text = Local($"删除 {name} 和其中的 {count} 个片段？", $"Delete {name} and its {count} clips?") };
+        var no = new Button { Content = Labels.Translate("ui.CameraWizard.cancel", "Cancel"), IsCancel = true };
+        var prompt = new TextBlock { Text = Labels.Format("ui.TimelineMenus.delete_0_and_its_1_clips", "Delete {0} and its {1} clips?", name, count) };
         var dialog = new Window { Title = RemoveTrackLabel, SizeToContent = SizeToContent.WidthAndHeight,
             WindowStartupLocation = WindowStartupLocation.CenterOwner, Content = new StackPanel
             { Margin = new Thickness(16), Spacing = 14, Children = { prompt, Row(no, yes) } } };

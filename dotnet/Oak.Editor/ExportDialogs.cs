@@ -34,7 +34,7 @@ internal sealed partial class Workspace
         var area = document.WorkArea(sequence);
         var dialog = new Window
         {
-            Title = Local("导出序列", "Export sequence"),
+            Title = Labels.Translate("ui.ExportDialogs.export_sequence", "Export sequence"),
             Width = 1080, Height = 720, MinWidth = 740, MinHeight = 440,
             Background = Panels.Surface, CanResize = true,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
@@ -46,21 +46,21 @@ internal sealed partial class Workspace
             HorizontalAlignment = HorizontalAlignment.Stretch
         };
         var destination = new TextBox { Tag = "export-path" };
-        AutomationProperties.SetName(destination, Local("输出文件", "Output file"));
-        var browse = new Button { Tag = "export-browse", Content = Local("浏览…", "Browse…") };
+        AutomationProperties.SetName(destination, Labels.Translate("ui.ExportDialogs.output_file", "Output file"));
+        var browse = new Button { Tag = "export-browse", Content = Labels.Translate("ui.ExportDialogs.browse", "Browse…") };
         var fileRow = new Grid { ColumnDefinitions = new("*,Auto"), ColumnSpacing = 6 };
         Grid.SetColumn(browse, 1);
         fileRow.Children.Add(destination);
         fileRow.Children.Add(browse);
 
-        var presets = Options("export-preset", 1, Local("自定义", "Custom"),
-            Local("高质量 · H.264", "High quality · H.264"),
-            Local("小文件 · H.264", "Compact · H.264"),
-            Local("母版 · ProRes 422", "Master · ProRes 422"),
-            Local("仅音频 · WAV", "Audio only · WAV"));
+        var presets = Options("export-preset", 1, Labels.Translate("ui.ChannelDialog.custom", "Custom"),
+            Labels.Translate("ui.ExportDialogs.high_quality_h_264", "High quality · H.264"),
+            Labels.Translate("ui.ExportDialogs.compact_h_264", "Compact · H.264"),
+            Labels.Translate("ui.ExportDialogs.master_prores_422", "Master · ProRes 422"),
+            Labels.Translate("ui.ExportDialogs.audio_only_wav", "Audio only · WAV"));
         var format = Options("export-format", 0, "H.264 (MP4)", "ProRes 422 (MOV)", "WAV",
             "HEVC (MP4)", "H.264 (Matroska)", "FLAC", "M4A (AAC)");
-        var range = Options("export-range", 0, Local("整个序列", "Entire sequence"), Local("入点至出点", "In to Out"));
+        var range = Options("export-range", 0, Labels.Translate("ui.ExportDialogs.entire_sequence", "Entire sequence"), Labels.Translate("ui.ExportDialogs.in_to_out", "In to Out"));
         if (area.HasValue)
         {
             // Marks can outlive the last clip after a trim.
@@ -68,13 +68,13 @@ internal sealed partial class Workspace
             catch (ArgumentOutOfRangeException) { area = null; }
         }
         range.IsEnabled = area.HasValue;
-        var mode = Options("export-quality-mode", 0, Local("恒定质量（CRF）", "Constant quality (CRF)"),
-            "CQP", Local("目标码率", "Target bit rate"), Local("目标文件大小", "Target file size"));
+        var mode = Options("export-quality-mode", 0, Labels.Translate("ui.ExportDialogs.constant_quality_crf", "Constant quality (CRF)"),
+            "CQP", Labels.Translate("ui.ExportDialogs.target_bit_rate", "Target bit rate"), Labels.Translate("ui.ExportDialogs.target_file_size", "Target file size"));
         var value = new TextBox { Text = "18", Tag = "export-quality-value", Name = "export-quality-value",
             Width = 110, HorizontalAlignment = HorizontalAlignment.Left };
-        var captions = new CheckBox { Content = Local("烧录可见字幕", "Burn visible captions"),
+        var captions = new CheckBox { Content = Labels.Translate("ui.ExportDialogs.burn_visible_captions", "Burn visible captions"),
             IsChecked = true, Tag = "export-captions", Name = "export-captions" };
-        var audio = new CheckBox { Content = Local("导出音频", "Export audio"), IsChecked = true, Tag = "export-audio" };
+        var audio = new CheckBox { Content = Labels.Translate("ui.ExportDialogs.export_audio", "Export audio"), IsChecked = true, Tag = "export-audio" };
         int[] rates = [128, 192, 256, 320];
         var aac = Options("export-aac", 1, rates.Select(rate => $"{rate} kbps").ToArray());
         var summary = new TextBlock { Tag = "export-summary", TextWrapping = TextWrapping.Wrap };
@@ -86,24 +86,24 @@ internal sealed partial class Workspace
         {
             Spacing = 6, Children =
             {
-                ExportField(ExportLabel(Local("质量模式", "Quality mode")), mode),
+                ExportField(ExportLabel(Labels.Translate("ui.ExportDialogs.quality_mode", "Quality mode")), mode),
                 ExportField(qualityLabel, value),
             }
         };
         string videoSpecs = $"{seq.Width} × {seq.Height}  ·  {(double)seq.FrameRate.Numerator / seq.FrameRate.Denominator:0.###} fps";
-        var videoSection = ExportSection(Local("视频", "Video"),
-            ExportField(ExportLabel(Local("匹配序列", "Match source")), new TextBlock { Text = videoSpecs, TextWrapping = TextWrapping.Wrap }),
+        var videoSection = ExportSection(Labels.Translate("ui.AssistantSetup.video", "Video"),
+            ExportField(ExportLabel(Labels.Translate("ui.ExportDialogs.match_source", "Match source")), new TextBlock { Text = videoSpecs, TextWrapping = TextWrapping.Wrap }),
             qualityPanel);
         var audioSpecs = new TextBlock { TextWrapping = TextWrapping.Wrap };
-        var rateRow = ExportField(ExportLabel(Local("AAC 码率", "AAC bit rate")), aac);
-        var audioSection = ExportSection(Local("音频", "Audio"), audio,
-            ExportField(ExportLabel(Local("编码", "Codec")), audioSpecs), rateRow);
-        var captionSection = ExportSection(Local("字幕", "Captions"), captions);
-        var output = ExportSection(Local("输出", "Output"),
-            ExportField(ExportLabel(Local("文件", "File")), fileRow),
-            ExportField(ExportLabel(Local("预设", "Preset")), presets),
-            ExportField(ExportLabel(Local("格式", "Format")), format),
-            ExportField(ExportLabel(Local("范围", "Range")), range));
+        var rateRow = ExportField(ExportLabel(Labels.Translate("ui.ExportDialogs.aac_bit_rate", "AAC bit rate")), aac);
+        var audioSection = ExportSection(Labels.Translate("ui.ExportDialogs.audio", "Audio"), audio,
+            ExportField(ExportLabel(Labels.Translate("ui.ExportDialogs.codec", "Codec")), audioSpecs), rateRow);
+        var captionSection = ExportSection(Labels.Translate("ui.ExportDialogs.captions", "Captions"), captions);
+        var output = ExportSection(Labels.Translate("ui.ChannelDialog.output", "Output"),
+            ExportField(ExportLabel(Labels.Translate("ui.ExportDialogs.file", "File")), fileRow),
+            ExportField(ExportLabel(Labels.Translate("ui.ChannelDialog.preset", "Preset")), presets),
+            ExportField(ExportLabel(Labels.Translate("ui.ExportDialogs.format", "Format")), format),
+            ExportField(ExportLabel(Labels.Translate("ui.ExportDialogs.range", "Range")), range));
         var settingsScroll = new ScrollViewer
         {
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
@@ -117,7 +117,7 @@ internal sealed partial class Workspace
         };
         var preview = ExportPreview(dialog, seq, previewFormat, captions);
         var monitor = new Grid { RowDefinitions = new("*,Auto") };
-        var details = ExportSection(Local("输出摘要", "Output summary"), summary);
+        var details = ExportSection(Labels.Translate("ui.ExportDialogs.output_summary", "Output summary"), summary);
         details.Margin = new Thickness(16, 0, 16, 14);
         Grid.SetRow(details, 1);
         monitor.Children.Add(preview);
@@ -135,9 +135,9 @@ internal sealed partial class Workspace
         split.Children.Add(divider);
         split.Children.Add(previewScroll);
 
-        var apply = new Button { Content = Local("导出", "Export"), IsDefault = true, Tag = "export-confirm",
+        var apply = new Button { Content = Labels.Translate("ui.ExportDialogs.export", "Export"), IsDefault = true, Tag = "export-confirm",
             Background = Panels.Primary, Foreground = Panels.PrimaryText };
-        var enqueue = new Button { Content = Local("添加到队列", "Add to queue"), Tag = "export-queue" };
+        var enqueue = new Button { Content = Labels.Translate("ui.ExportDialogs.add_to_queue", "Add to queue"), Tag = "export-queue" };
         var cancel = new Button { Content = Labels.Discard, IsCancel = true, Tag = "export-cancel" };
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { enqueue, cancel, apply } };
         foreach (var button in buttons.Children.OfType<Button>())
@@ -160,7 +160,7 @@ internal sealed partial class Workspace
         {
             0 => ExportPreset.H264, 1 => ExportPreset.ProRes, 2 => ExportPreset.Wave,
             3 => ExportPreset.Hevc, 4 => ExportPreset.H264Mkv, 5 => ExportPreset.Flac, 6 => ExportPreset.M4a,
-            _ => throw new InvalidOperationException(Local("请选择导出格式。", "Select an export format."))
+            _ => throw new InvalidOperationException(Labels.Translate("ui.ExportDialogs.select_an_export_format", "Select an export format."))
         };
         ExportSettings Settings() => new(ProfileForFormat() is ExportPreset.Wave or ExportPreset.Flac or ExportPreset.M4a || audio.IsChecked == true,
             rates[aac.SelectedIndex], range.SelectedIndex == 1 ? area : null);
@@ -175,7 +175,7 @@ internal sealed partial class Workspace
             bool aacAudio = profile is ExportPreset.H264 or ExportPreset.H264Mkv or ExportPreset.Hevc or ExportPreset.M4a;
             if (length.Numerator <= 0 || length.Denominator <= 0)
             {
-                summary.Text = Local("序列为空。", "Empty sequence.");
+                summary.Text = Labels.Translate("ui.ExportDialogs.empty_sequence", "Empty sequence.");
                 apply.IsEnabled = enqueue.IsEnabled = browse.IsEnabled = false;
                 return;
             }
@@ -198,10 +198,10 @@ internal sealed partial class Workspace
                     _ => $"  ·  {value.Text} MiB",
                 } : "";
                 lines.Add($"{codec}  ·  {videoSpecs}{quality}");
-                lines.Add(captions.IsChecked == true ? Local("烧录可见字幕", "Burn visible captions") : Local("不烧录字幕", "No captions"));
+                lines.Add(captions.IsChecked == true ? Labels.Translate("ui.ExportDialogs.burn_visible_captions", "Burn visible captions") : Labels.Translate("ui.ExportDialogs.no_captions", "No captions"));
             }
             lines.Add(settings.IncludeAudio ? audioSpecs.Text + (aacAudio ? $"  ·  {settings.AacKbps} kbps" : "")
-                : Local("无音频", "No audio"));
+                : Labels.Translate("ui.ExportDialogs.no_audio", "No audio"));
             summary.Text = string.Join(Environment.NewLine, lines);
         }
 
@@ -230,15 +230,15 @@ internal sealed partial class Workspace
             captions.IsChecked = !audioOnly && captionsWanted;
             audio.IsChecked = audioOnly || audioWanted;
             string codec = aacAudio ? "AAC" : profile == ExportPreset.Flac ? "FLAC" : "PCM";
-            audioSpecs.Text = codec + Local("  ·  48 kHz  ·  立体声", "  ·  48 kHz  ·  Stereo");
+            audioSpecs.Text = codec + Labels.Translate("ui.ExportDialogs.48_khz_stereo", "  ·  48 kHz  ·  Stereo");
             audioSpecs.IsEnabled = audio.IsChecked == true;
             aac.IsEnabled = rateRow.IsVisible = aacAudio && audio.IsChecked == true;
             qualityLabel.Text = qualityMode switch
             {
-                0 => Local("CRF（0–51）", "CRF (0–51)"),
-                1 => Local("CQP（0–51）", "CQP (0–51)"),
-                2 => Local("码率 (Mbps)", "Rate (Mbps)"),
-                _ => Local("大小 (MiB)", "Size (MiB)"),
+                0 => Labels.Translate("ui.ExportDialogs.crf_0_51", "CRF (0–51)"),
+                1 => Labels.Translate("ui.ExportDialogs.cqp_0_51", "CQP (0–51)"),
+                2 => Labels.Translate("ui.ExportDialogs.rate_mbps", "Rate (Mbps)"),
+                _ => Labels.Translate("ui.ExportDialogs.size_mib", "Size (MiB)"),
             };
             AutomationProperties.SetName(value, qualityLabel.Text);
             error.Text = null;
@@ -330,11 +330,11 @@ internal sealed partial class Workspace
                 {
                     int index = mode.SelectedIndex;
                     if (index < 0 || index >= QualityModes.Length)
-                        throw new InvalidOperationException(Local("请选择质量模式。", "Select a quality mode."));
+                        throw new InvalidOperationException(Labels.Translate("ui.ExportDialogs.select_a_quality_mode", "Select a quality mode."));
                     string text = value.Text?.Trim() ?? "";
                     if (!double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out double amount) &&
                         !double.TryParse(text, NumberStyles.Float, CultureInfo.CurrentCulture, out amount))
-                        throw new ArgumentException(Local("请输入有效的质量数值。", "Enter a valid quality value."));
+                        throw new ArgumentException(Labels.Translate("ui.ExportDialogs.enter_a_valid_quality_value", "Enter a valid quality value."));
                     quality = new VideoQuality(QualityModes[index], amount);
                     VideoQuality.Resolve(preset, quality, settings.Duration(length), settings.IncludeAudio ? settings.AacKbps * 1000 : 0);
                 }
@@ -343,16 +343,16 @@ internal sealed partial class Workspace
                 {
                     string file = destination.Text;
                     if (!Path.IsPathFullyQualified(file))
-                        throw new IOException(Local("请输入完整路径或浏览选择文件。", "Enter an absolute path or browse for a file."));
+                        throw new IOException(Labels.Translate("ui.ExportDialogs.enter_an_absolute_path_or_browse", "Enter an absolute path or browse for a file."));
                     string ext = EditorSession.ExportExtension(preset);
                     if (Path.EndsInDirectorySeparator(file) || Directory.Exists(file))
-                        throw new IOException(Local("请指定文件名。", "Specify a file name."));
+                        throw new IOException(Labels.Translate("ui.Export.specify_a_file_name", "Specify a file name."));
                     if (!Path.HasExtension(file)) file += ext;
                     target = Path.GetFullPath(file);
                     if (!string.Equals(Path.GetExtension(target), ext, StringComparison.OrdinalIgnoreCase))
-                        throw new IOException(Local($"文件扩展名应为 {ext}", $"Expected file extension {ext}"));
+                        throw new IOException(Labels.Format("ui.ExportDialogs.expected_file_extension_0", "Expected file extension {0}", ext));
                     if (!Directory.Exists(Path.GetDirectoryName(target)))
-                        throw new IOException(Local("输出文件夹不存在。", "Output folder does not exist."));
+                        throw new IOException(Labels.Translate("ui.ExportDialogs.output_folder_does_not_exist", "Output folder does not exist."));
                 }
                 dialog.Close();
                 _ = StartSequenceExport(sequence, preset, burn, quality, settings, target, queueOnly);
@@ -406,7 +406,7 @@ internal sealed partial class Workspace
         if (!document.PreviewPending) return true;
         using var cancel = new CancellationTokenSource(TimeSpan.FromSeconds(15));
         copying = cancel;
-        status.Text = Local("等待预览完成，按 Esc 取消", "Waiting for preview · Esc to cancel");
+        status.Text = Labels.Translate("ui.ExportDialogs.waiting_for_preview_esc_to_cancel", "Waiting for preview · Esc to cancel");
         try
         {
             while (document.PreviewPending) await Task.Delay(40, cancel.Token);
@@ -465,12 +465,12 @@ internal sealed partial class Workspace
             Tag = "timeline-format",
             Name = "timeline-format",
         };
-        AutomationProperties.SetName(format, Local("时间线格式", "Timeline format"));
+        AutomationProperties.SetName(format, Labels.Translate("ui.ExportDialogs.timeline_format", "Timeline format"));
         var apply = new Button { Content = Labels.Apply, IsDefault = true, Tag = "timeline-confirm" };
         var cancel = new Button { Content = Labels.Discard, IsCancel = true, Tag = "timeline-cancel" };
         var dialog = new Window
         {
-            Title = Local("导出时间线", "Export timeline"),
+            Title = Labels.Translate("ui.ExportDialogs.export_timeline", "Export timeline"),
             Width = 440,
             SizeToContent = SizeToContent.Height,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
@@ -480,7 +480,7 @@ internal sealed partial class Workspace
                 Spacing = 10,
                 Children =
                 {
-                    Field(Local("时间线格式", "Timeline format"), format),
+                    Field(Labels.Translate("ui.ExportDialogs.timeline_format", "Timeline format"), format),
                     new TextBlock { Text = Labels.ExchangeNotice, TextWrapping = TextWrapping.Wrap },
                     Row(apply, cancel),
                 },

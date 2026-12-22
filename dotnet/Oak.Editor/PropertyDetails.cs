@@ -106,36 +106,36 @@ internal sealed class PropertyDetails : StackPanel
             .Sum(track => (long)track.Blocks.Count(block => block.IsClip));
         long cues = captions.Tracks.Sum(track => (long)track.Cues.Count);
         Entry(sequence.Name);
-        Detail(Text("尺寸", "Dimensions"), FormattableString.Invariant($"{sequence.Width} × {sequence.Height}"));
-        Detail(Text("宽高比", "Aspect ratio"), Aspect(sequence.Width, sequence.Height));
-        Detail(Text("帧率", "Frame rate"), Fps(sequence.FrameRate));
-        Detail(Text("扫描方式", "Scan"), sequence.Interlaced ? Labels.Interlaced : Text("逐行扫描", "Progressive"));
+        Detail(Labels.Translate("ui.PropertyDetails.dimensions", "Dimensions"), FormattableString.Invariant($"{sequence.Width} × {sequence.Height}"));
+        Detail(Labels.Translate("ui.PropertyDetails.aspect_ratio", "Aspect ratio"), Aspect(sequence.Width, sequence.Height));
+        Detail(Labels.Translate("ui.PropertyDetails.frame_rate", "Frame rate"), Fps(sequence.FrameRate));
+        Detail(Labels.Translate("ui.PropertyDetails.scan", "Scan"), sequence.Interlaced ? Labels.Interlaced : Labels.Translate("ui.PropertyDetails.progressive", "Progressive"));
         Detail(Labels.Duration, Timecode.Format(frames, sequence.FrameRate));
         Detail(Labels.FrameCount, frames.ToString(CultureInfo.InvariantCulture));
-        Detail(Text("视频轨", "Video tracks"), videoTracks.ToString(CultureInfo.InvariantCulture));
-        Detail(Text("音频轨", "Audio tracks"), audioTracks.ToString(CultureInfo.InvariantCulture));
-        Detail(Text("字幕轨", "Caption tracks"), captions.Tracks.Count.ToString(CultureInfo.InvariantCulture));
-        Detail(Text("视频片段", "Video clips"), videoClips.ToString(CultureInfo.InvariantCulture));
-        Detail(Text("音频片段", "Audio clips"), audioClips.ToString(CultureInfo.InvariantCulture));
-        Detail(Text("字幕提示", "Caption cues"), cues.ToString(CultureInfo.InvariantCulture));
+        Detail(Labels.Translate("ui.PropertyDetails.video_tracks", "Video tracks"), videoTracks.ToString(CultureInfo.InvariantCulture));
+        Detail(Labels.Translate("ui.PropertyDetails.audio_tracks", "Audio tracks"), audioTracks.ToString(CultureInfo.InvariantCulture));
+        Detail(Labels.Translate("ui.PropertyDetails.caption_tracks", "Caption tracks"), captions.Tracks.Count.ToString(CultureInfo.InvariantCulture));
+        Detail(Labels.Translate("ui.PropertyDetails.video_clips", "Video clips"), videoClips.ToString(CultureInfo.InvariantCulture));
+        Detail(Labels.Translate("ui.PropertyDetails.audio_clips", "Audio clips"), audioClips.ToString(CultureInfo.InvariantCulture));
+        Detail(Labels.Translate("ui.PropertyDetails.caption_cues", "Caption cues"), cues.ToString(CultureInfo.InvariantCulture));
         if (colour is not { } settings) return;
         if (!string.IsNullOrWhiteSpace(settings.Working))
-            Detail(Text("工作色彩空间", "Working space"), WorkingSpace(settings.Working));
+            Detail(Labels.Translate("ui.NewProjectDialog.working_space", "Working space"), WorkingSpace(settings.Working));
         if (!string.IsNullOrWhiteSpace(settings.Gamut) && !string.IsNullOrWhiteSpace(settings.Transfer))
-            Detail(Text("输出色彩", "Output colour"), $"{Gamut(settings.Gamut)} · {Transfer(settings.Transfer)}");
+            Detail(Labels.Translate("ui.PropertyDetails.output_colour", "Output colour"), $"{Gamut(settings.Gamut)} · {Transfer(settings.Transfer)}");
     }
 
     internal void AddSource(Footage source)
     {
         string name = Path.GetFileName(source.Path);
-        Entry(name.Length == 0 ? FormattableString.Invariant($"{Text("素材", "Source")} {source.Id}") : name);
+        Entry(name.Length == 0 ? FormattableString.Invariant($"{Labels.Translate("ui.ProjectSettings.source", "Source")} {source.Id}") : name);
         bool video = source.Width > 0 && source.Height > 0;
         if (video)
         {
-            Detail(Text("视频", "Video"), FormattableString.Invariant(
+            Detail(Labels.Translate("ui.AssistantSetup.video", "Video"), FormattableString.Invariant(
                 $"{source.Width} × {source.Height} · {Aspect(source.Width, source.Height)}"));
             if (source.Rate.Numerator > 0 && source.Rate.Denominator > 0)
-                Detail(Text("帧率", "Frame rate"), Fps(source.Rate));
+                Detail(Labels.Translate("ui.PropertyDetails.frame_rate", "Frame rate"), Fps(source.Rate));
         }
         if (source.Length.Numerator > 0 && source.Length.Denominator > 0)
         {
@@ -154,12 +154,12 @@ internal sealed class PropertyDetails : StackPanel
                 Detail(Labels.Duration, value);
             }
         }
-        if (source.HasAudio) Detail(Text("音频", "Audio"), Text("存在", "Present"));
+        if (source.HasAudio) Detail(Labels.Translate("ui.ExportDialogs.audio", "Audio"), Labels.Translate("ui.PropertyDetails.present", "Present"));
     }
 
     internal static ResolutionPreset[] ResolutionPresets() =>
     [
-        new(Text("自定义", "Custom"), 0, 0),
+        new(Labels.Translate("ui.ChannelDialog.custom", "Custom"), 0, 0),
         new("1280 × 720 (HD)", 1280, 720),
         new("1920 × 1080 (Full HD)", 1920, 1080),
         new("2048 × 1080 (DCI 2K)", 2048, 1080),
@@ -180,7 +180,7 @@ internal sealed class PropertyDetails : StackPanel
             new(120000, 1001), new(120, 1)
         ];
         var result = new FrameRatePreset[rates.Length];
-        result[0] = new(Text("自定义", "Custom"), default);
+        result[0] = new(Labels.Translate("ui.ChannelDialog.custom", "Custom"), default);
         for (int i = 1; i < rates.Length; i++) result[i] = new(Fps(rates[i]), rates[i]);
         return result;
     }

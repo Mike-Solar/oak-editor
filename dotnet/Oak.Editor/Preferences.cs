@@ -17,7 +17,7 @@ internal sealed partial class Workspace
         var codes = new[] { "" }.Concat(packs.Codes).ToArray();
         var language = new ComboBox
         {
-            ItemsSource = codes.Select(code => code == "" ? Local("跟随系统", "System default") : packs.Name(code)).ToArray(),
+            ItemsSource = codes.Select(code => code == "" ? Labels.Translate("ui.LanguageMenu.system_default", "System default") : packs.Name(code)).ToArray(),
             SelectedIndex = Math.Max(0, Array.IndexOf(codes, preferences.Language))
         };
         var grid = new CheckBox { Content = Labels.GridView, IsChecked = preferences.Grid };
@@ -25,7 +25,7 @@ internal sealed partial class Workspace
             IsChecked = preferences.CheckUpdates };
         var general = new StackPanel { Spacing = 10, Margin = new Thickness(12), Children = {
             Field(T("preferences.language", "语言", "Language"), language),
-            new TextBlock { Text = Local("语言更改将在重启后生效。自定义 YAML 语言包目录", "Restart to apply language changes. Personal YAML directory") },
+            new TextBlock { Text = Labels.Translate("ui.Preferences.restart_to_apply_language_changes_personal", "Restart to apply language changes. Personal YAML directory") },
             new SelectableTextBlock { Text = LanguagePacks.PersonalDirectory, TextWrapping = Avalonia.Media.TextWrapping.Wrap },
             grid, checkUpdates } };
         var size = new ComboBox
@@ -43,8 +43,8 @@ internal sealed partial class Workspace
         var crf = Number(preferences.Crf, 0, 51, 1);
         w.IsEnabled = h.IsEnabled = size.SelectedIndex == 0;
         size.SelectionChanged += (_, _) => w.IsEnabled = h.IsEnabled = size.SelectedIndex == 0;
-        var audio = new CheckBox { Content = Local("包含音频", "Include audio"), IsChecked = preferences.Audio };
-        var use = new CheckBox { Content = Local("生成后自动启用代理", "Enable newly generated proxies"), IsChecked = preferences.EnableGenerated };
+        var audio = new CheckBox { Content = Labels.Translate("ui.Preferences.include_audio", "Include audio"), IsChecked = preferences.Audio };
+        var use = new CheckBox { Content = Labels.Translate("ui.Preferences.enable_newly_generated_proxies", "Enable newly generated proxies"), IsChecked = preferences.EnableGenerated };
         var previewProxy = new CheckBox { Content = T("preferences.proxy.enable", "使用代理媒体", "Use proxy media"),
             IsChecked = preferences.UseProxyMedia };
         var proxy = new StackPanel { Spacing = 8, Margin = new Thickness(12), Children = {
@@ -52,7 +52,7 @@ internal sealed partial class Workspace
             Field(T("proxydialog.resolution", "代理分辨率", "Proxy resolution"), size),
             Row(Field(T("proxydialog.width", "宽度", "Width"), w), Field(T("proxydialog.height", "高度", "Height"), h)),
             Field(T("proxydialog.crf", "质量 CRF", "CRF"), crf), audio, use,
-            new TextBlock { Text = Local("仅影响之后生成的代理。自定义宽高必须为偶数。", "Applies to future proxies. Custom dimensions must be even.") } } };
+            new TextBlock { Text = Labels.Translate("ui.Preferences.applies_to_future_proxies_custom_dimensions", "Applies to future proxies. Custom dimensions must be even.") } } };
         var keyboard = KeyboardPreferences();
         var devices = AudioPreferences();
         var save = new Button { Content = Labels.Apply };
@@ -68,9 +68,9 @@ internal sealed partial class Workspace
         bool canMap = WindowBackend.SdrOnly && DisplayPolicy.UseProfile(DisplayPolicy.Host, Quercus.DisplayProfile.WindowsAcm, true);
         var useIcc = new CheckBox { IsChecked = preferences.UseDisplayProfile, IsEnabled = canMap,
             Content = canMap ? T("preferences.color.enable", "使用显示器 ICC 配置", "Use display ICC profile")
-                : Local("显示器色彩由系统管理", "The system manages display color") };
+                : Labels.Translate("ui.Preferences.the_system_manages_display_color", "The system manages display color") };
         var iccPath = new TextBox { Text = preferences.DisplayProfilePath,
-            PlaceholderText = Local("留空自动选择当前显示器的配置", "Leave blank for the current monitor profile"),
+            PlaceholderText = Labels.Translate("ui.Preferences.leave_blank_for_the_current_monitor", "Leave blank for the current monitor profile"),
             IsEnabled = canMap && preferences.UseDisplayProfile };
         var browseIcc = new Button { Content = T("preferences.color.browse", "浏览…", "Browse…"),
             IsEnabled = iccPath.IsEnabled };
@@ -80,18 +80,15 @@ internal sealed partial class Workspace
                 useIcc, Field(T("preferences.color.custom", "自定义 ICC 配置", "Custom ICC profile"), iccPath), browseIcc,
                 Field(T("preferences.bit_depth.label", "显示位深", "Display bit depth"), depth),
                 new TextBlock { TextWrapping = Avalonia.Media.TextWrapping.Wrap, Text = WindowBackend.SdrOnly
-                    ? Local("当前桌面后端仅支持 8 位 SDR。", "This desktop backend only supports 8-bit SDR.")
-                    : Local("10 位模式根据画面和设备选择 HDR 或 SDR。8 位兼容模式将 HDR 映射到 SDR。设置在重启后生效。",
-                        "10-bit mode follows the frame and display. 8-bit compatibility mode maps HDR to SDR. Restart to apply.") }
+                    ? Labels.Translate("ui.Preferences.this_desktop_backend_only_supports_8", "This desktop backend only supports 8-bit SDR.")
+                    : Labels.Translate("ui.Preferences.10_bit_mode_follows_the_frame", "10-bit mode follows the frame and display. 8-bit compatibility mode maps HDR to SDR. Restart to apply.") }
             } } };
         var cacheRoot = new TextBox { Text = preferences.CacheRoot, PlaceholderText = OakPaths.Current.Cache };
         var browse = new Button { Content = T("preferences.cache.browse", "浏览", "Browse") };
         var cache = new TabItem { Header = T("preferences.section.cache", "缓存", "Cache"),
             Content = new StackPanel { Margin = new Thickness(12), Spacing = 10, Children = {
                 Field(T("preferences.cache.dir", "磁盘缓存目录", "Disk cache directory"), cacheRoot), browse,
-                new TextBlock { TextWrapping = Avalonia.Media.TextWrapping.Wrap, Text = Local(
-                    "用于新代理和序列预览缓存。留空使用默认目录。项目指定的缓存目录优先。",
-                    "For new proxies and sequence previews. Clear to restore the default. Project cache settings take precedence.") }
+                new TextBlock { TextWrapping = Avalonia.Media.TextWrapping.Wrap, Text = Labels.Translate("ui.Preferences.for_new_proxies_and_sequence_previews", "For new proxies and sequence previews. Clear to restore the default. Project cache settings take precedence.") }
             } } };
         var snapshot = Number(preferences.SnapshotSeconds, 0, 86400, 10);
         var transition = new NumericUpDown { Width = 135, Minimum = 0, Maximum = 60, Increment = 0.5m,
@@ -105,20 +102,16 @@ internal sealed partial class Workspace
             Content = new StackPanel { Margin = new Thickness(12), Spacing = 10, Children = {
                 Field(T("preferences.storage.backend", "项目库后端", "Library storage backend"), backend),
                 Field(T("preferences.storage.pg_url", "PostgreSQL 地址", "PostgreSQL address"), bookmark),
-                new TextBlock { TextWrapping = Avalonia.Media.TextWrapping.Wrap, Text = Local(
-                    "下次启动时使用。可留空，或仅保存不含密码的地址。连接时再输入密码。",
-                    "Applies at next launch. Optionally save an address without a password. Enter the password when connecting.") },
+                new TextBlock { TextWrapping = Avalonia.Media.TextWrapping.Wrap, Text = Labels.Translate("ui.Preferences.applies_at_next_launch_optionally_save", "Applies at next launch. Optionally save an address without a password. Enter the password when connecting.") },
                 Field(T("preferences.transition.default", "默认转场时长（秒）", "Default transition length in seconds"), transition),
                 Field(T("preferences.snapshot.interval", "项目库快照间隔（秒）", "Library snapshot interval in seconds"), snapshot),
-                new TextBlock { TextWrapping = Avalonia.Media.TextWrapping.Wrap, Text = Local(
-                    "设为 0 时，每次向项目库保存更改都会生成快照。此设置不影响 20 秒自动保存间隔。",
-                    "Zero takes a snapshot on every changed library save. Autosave still runs every 20 seconds.") }
+                new TextBlock { TextWrapping = Avalonia.Media.TextWrapping.Wrap, Text = Labels.Translate("ui.Preferences.zero_takes_a_snapshot_on_every", "Zero takes a snapshot on every changed library save. Autosave still runs every 20 seconds.") }
             } } };
         var tabs = new TabControl { Tag = "preferences-tabs", Items = {
             new TabItem { Header = T("preferences.section.general", "常规", "General"), Content = general },
             new TabItem { Header = T("preferences.section.proxy", "代理", "Proxy"), Content = proxy }, keyboard.Tab, devices.Tab, render, cache, project, ai.Tab },
             SelectedIndex = aiTab ? 7 : audioTab ? 3 : proxies ? 1 : 0 };
-        var cancel = new Button { Content = Local("取消", "Cancel"), IsCancel = true };
+        var cancel = new Button { Content = Labels.Translate("ui.CameraWizard.cancel", "Cancel"), IsCancel = true };
         var footer = new StackPanel { Spacing = 8, Children = { error, Row(save, cancel) } };
         DockPanel.SetDock(footer, Dock.Bottom);
         dialog.Content = new DockPanel { Margin = new Thickness(12),
@@ -151,7 +144,7 @@ internal sealed partial class Workspace
             try
             {
                 static int Read(NumericUpDown field) => field.Value is decimal n && decimal.Truncate(n) == n
-                    ? (int)n : throw new ArgumentException(Local("请输入整数", "Enter whole numbers"));
+                    ? (int)n : throw new ArgumentException(Labels.Translate("ui.Preferences.enter_whole_numbers", "Enter whole numbers"));
                 var nextAi = ai.Draft();
                 ai.Validate();
                 var next = new EditorPreferences(codes[language.SelectedIndex], Read(w), Read(h), 1 << size.SelectedIndex,

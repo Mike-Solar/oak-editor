@@ -9,7 +9,7 @@ internal sealed partial class Workspace
         var output = new ComboBox { Tag = "output-device", MinWidth = 260 };
         var input = new ComboBox { Tag = "input-device", MinWidth = 260 };
         var note = new TextBlock { TextWrapping = Avalonia.Media.TextWrapping.Wrap };
-        var refresh = new Button { Content = Local("刷新设备", "Refresh devices") };
+        var refresh = new Button { Content = Labels.Translate("ui.AudioPreferences.refresh_devices", "Refresh devices") };
         var tab = new TabItem { Header = Labels.Translate("preferences.section.audio", "Audio"),
             Content = new StackPanel { Margin = new Thickness(12), Spacing = 10, Children = {
                 Field(Labels.Translate("preferences.audio.output", "Audio output device"), output),
@@ -24,11 +24,11 @@ internal sealed partial class Workspace
             var values = new List<ComboBoxItem>();
             void Add(string name, string label) => values.Add(new() { Tag = name, Content = label });
             Add("", box == output ? Labels.Translate("preferences.audio.default", "System default") :
-                Local("禁用输入", "Input disabled"));
+                Labels.Translate("ui.AudioPreferences.input_disabled", "Input disabled"));
             foreach (string name in names.Distinct())
                 if (name != "") Add(name, name);
             if (selected != "" && !names.Contains(selected))
-                Add(selected, selected + Local("（设备不可用）", " (unavailable)"));
+                Add(selected, selected + Labels.Translate("ui.AudioPreferences.unavailable", " (unavailable)"));
             box.ItemsSource = values;
             box.SelectedIndex = values.FindIndex(item => Equals(item.Tag, selected));
         }
@@ -45,8 +45,7 @@ internal sealed partial class Workspace
                 var devices = await Task.Run(() => (AudioOutput.DeviceNames(true), AudioOutput.DeviceNames(false)));
                 Fill(output, devices.Item1);
                 Fill(input, devices.Item2);
-                note.Text = Local("切换设备会停止播放。输出设备不可用时使用系统默认设备。",
-                    "Changing devices stops playback. Unavailable outputs fall back to the system default.");
+                note.Text = Labels.Translate("ui.AudioPreferences.changing_devices_stops_playback_unavailable_outputs", "Changing devices stops playback. Unavailable outputs fall back to the system default.");
             }
             catch (Exception error) { note.Text = error.Message; }
             finally { refresh.IsEnabled = true; }

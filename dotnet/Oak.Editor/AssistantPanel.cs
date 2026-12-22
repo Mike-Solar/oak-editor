@@ -70,8 +70,7 @@ internal sealed partial class Workspace
     {
         Content = new TextBlock
         {
-            Text = Local("始终允许 AI 请求素材和序列的任意帧",
-                "Always allow AI requests for any media or sequence frame"),
+            Text = Labels.Translate("ui.AssistantPanel.always_allow_ai_requests_for_any", "Always allow AI requests for any media or sequence frame"),
             TextWrapping = TextWrapping.Wrap
         },
         IsChecked = false
@@ -79,14 +78,12 @@ internal sealed partial class Workspace
     // These preferences belong to the configured endpoint.
     private readonly CheckBox shareSpeech = new()
     {
-        Content = new TextBlock { Text = Local("允许 AI 检索所有素材和序列的台词及静音区间（仅发送文本和时间）",
-            "Allow transcript and silence searches across all media and sequences (text and timing only)"),
+        Content = new TextBlock { Text = Labels.Translate("ui.AssistantPanel.allow_transcript_and_silence_searches_across", "Allow transcript and silence searches across all media and sequences (text and timing only)"),
             TextWrapping = TextWrapping.Wrap }
     };
     private readonly CheckBox autoEdit = new()
     {
-        Content = new TextBlock { Text = Local("自主剪辑 · 允许查看全部已导入素材和任意帧，直接修改当前序列",
-            "Autonomous edit · inspect all imported media and any frame, edit the current sequence"), TextWrapping = TextWrapping.Wrap },
+        Content = new TextBlock { Text = Labels.Translate("ui.AssistantPanel.autonomous_edit_inspect_all_imported_media", "Autonomous edit · inspect all imported media and any frame, edit the current sequence"), TextWrapping = TextWrapping.Wrap },
         IsChecked = false
     };
     private readonly CheckBox allowEdit = new()
@@ -149,11 +146,11 @@ internal sealed partial class Workspace
         };
         var target = assistantTarget;
 
-        chatHistory = ActionButton(Local("历史", "History"), ShowChatHistory);
+        chatHistory = ActionButton(Labels.Translate("ui.AssistantPanel.history", "History"), ShowChatHistory);
         chatHistory.FontSize = 11;
         chatHistory.Padding = new Thickness(9, 4);
-        ToolTip.SetTip(chatHistory, Local("历史会话（保存在本机）", "Chat history (saved locally)"));
-        clearChat = ActionButton(Local("新会话", "New chat"), () =>
+        ToolTip.SetTip(chatHistory, Labels.Translate("ui.AssistantPanel.chat_history_saved_locally", "Chat history (saved locally)"));
+        clearChat = ActionButton(Labels.Translate("ui.AssistantPanel.new_chat", "New chat"), () =>
         {
             ClearAssistantChat();
             newChatScope = ChatScope();
@@ -165,8 +162,8 @@ internal sealed partial class Workspace
         clearChat.Background = Brushes.Transparent;
         clearChat.BorderBrush = assistantBorderBrush;
         clearChat.VerticalAlignment = VerticalAlignment.Center;
-        AutomationProperties.SetName(clearChat, Local("开始新会话", "Start a new chat"));
-        ToolTip.SetTip(clearChat, Local("开始新会话", "Start a new chat"));
+        AutomationProperties.SetName(clearChat, Labels.Translate("ui.AssistantPanel.start_a_new_chat", "Start a new chat"));
+        ToolTip.SetTip(clearChat, Labels.Translate("ui.AssistantPanel.start_a_new_chat", "Start a new chat"));
 
         retryAssistant = ActionButton(Labels.AiRetry, RetryAssistantLast);
         retryAssistant.FontSize = 11;
@@ -178,7 +175,7 @@ internal sealed partial class Workspace
         retryAssistant.VerticalAlignment = VerticalAlignment.Center;
         retryAssistant.IsVisible = false;
         AutomationProperties.SetName(retryAssistant, Labels.AiRetry);
-        ToolTip.SetTip(retryAssistant, Local("重新发送上一条消息", "Re-send the last message"));
+        ToolTip.SetTip(retryAssistant, Labels.Translate("ui.AssistantPanel.re_send_the_last_message", "Re-send the last message"));
 
         var actions = new StackPanel
         {
@@ -211,23 +208,22 @@ internal sealed partial class Workspace
             Margin = new Thickness(12, 0, 12, 4),
             IsVisible = false
         };
-        AutomationProperties.SetName(assistantStrip, Local("助手状态", "Assistant status"));
+        AutomationProperties.SetName(assistantStrip, Labels.Translate("ui.AssistantPanel.assistant_status", "Assistant status"));
 
         assistantModelChoices = new ComboBox
         {
             Tag = "assistant-models", MinWidth = 0, Margin = new Thickness(8, 0),
             HorizontalAlignment = HorizontalAlignment.Stretch
         };
-        string modelLabel = Local("模型", "Model");
+        string modelLabel = Labels.Translate("ui.AssistantPanel.model", "Model");
         AutomationProperties.SetName(assistantModelChoices, modelLabel);
-        ToolTip.SetTip(assistantModelChoices, Local("选择本次会话使用的模型；手动模型和扫描在偏好设置中提供。",
-            "Choose a model for this session. Manual entry and scanning are available in Preferences."));
+        ToolTip.SetTip(assistantModelChoices, Labels.Translate("ui.AssistantPanel.choose_a_model_for_this_session", "Choose a model for this session. Manual entry and scanning are available in Preferences."));
         assistantModelChoices.SelectionChanged += (_, _) =>
         {
             if (!assistantModelsRefreshing && assistantModelChoices.SelectedItem is string selected)
                 assistantSessionModel = selected;
         };
-        var configureAi = ActionButton(Local("AI 设置", "AI settings"), ShowAssistantSetup);
+        var configureAi = ActionButton(Labels.Translate("ui.AssistantPanel.ai_settings", "AI settings"), ShowAssistantSetup);
         configureAi.FontSize = 11;
         configureAi.Padding = new Thickness(9, 4);
         var modelBar = new Grid
@@ -269,7 +265,7 @@ internal sealed partial class Workspace
         conversationScroll.Content = conversation;
         conversationScroll.ScrollChanged += OnConversationScrollChanged;
         conversationScroll.PropertyChanged += OnConversationScrollPropertyChanged;
-        AutomationProperties.SetName(conversationScroll, Local("对话历史", "Conversation history"));
+        AutomationProperties.SetName(conversationScroll, Labels.Translate("ui.AssistantPanel.conversation_history", "Conversation history"));
         var emptyPanel = new StackPanel
         {
             Orientation = Orientation.Vertical, Spacing = 6, Margin = new Thickness(24),
@@ -278,13 +274,13 @@ internal sealed partial class Workspace
             {
                 new TextBlock
                 {
-                    Text = Local("有什么可以帮你？", "How can I help?"), FontSize = 16,
+                    Text = Labels.Translate("ui.AssistantPanel.how_can_i_help", "How can I help?"), FontSize = 16,
                     FontWeight = FontWeight.SemiBold, Foreground = assistantTextBrush,
                     TextAlignment = TextAlignment.Center
                 },
                 new TextBlock
                 {
-                    Text = Local("询问剪辑、素材或节点", "Ask about edits, media or nodes"),
+                    Text = Labels.Translate("ui.AssistantPanel.ask_about_edits_media_or_nodes", "Ask about edits, media or nodes"),
                     FontSize = 12, Foreground = assistantMutedBrush, TextWrapping = TextWrapping.Wrap,
                     TextAlignment = TextAlignment.Center, MaxWidth = 300
                 },
@@ -322,8 +318,7 @@ internal sealed partial class Workspace
         {
             Spacing = 7, Margin = new Thickness(8, 2, 0, 2), IsVisible = false,
             Children = { shareFrame, shareAnyFrame, shareShots, shareProject, shareMedia, shareNodes, shareSpeech, allowEdit,
-                new TextBlock { Text = Local("按服务地址记住选项。发送画面需要支持图片的模型。",
-                    "Selections are saved per endpoint. Frames require a vision model."), TextWrapping = TextWrapping.Wrap,
+                new TextBlock { Text = Labels.Translate("ui.AssistantPanel.selections_are_saved_per_endpoint_frames", "Selections are saved per endpoint. Frames require a vision model."), TextWrapping = TextWrapping.Wrap,
                     Foreground = assistantMutedBrush, FontSize = 11 } }
         };
         contextToggle = new ToggleButton
@@ -359,7 +354,7 @@ internal sealed partial class Workspace
             SaveGrants();
         };
         shareSpeech.IsCheckedChanged += (_, _) => SaveGrants();
-        ToolTip.SetTip(autoEdit, Local("自动访问当前工程、素材、任意帧和效果。修改可撤销。", "Access this project, media, frames and effects. Edits are undoable."));
+        ToolTip.SetTip(autoEdit, Labels.Translate("ui.AssistantPanel.access_this_project_media_frames_and", "Access this project, media, frames and effects. Edits are undoable."));
         allowEdit.IsCheckedChanged += (_, _) => SaveGrants();
         UpdateAssistantContextSummary();
         ConfigureAssistantYolo();
@@ -484,7 +479,7 @@ internal sealed partial class Workspace
                 assistantDisplayedEndpoint = settings.Endpoint.AbsoluteUri;
                 LoadGrants(assistantDisplayedEndpoint);
             }
-            assistantTarget.Text = $"{Local("服务", "Service")} · {AssistantServiceIdentity(settings.Endpoint)}";
+            assistantTarget.Text = $"{Labels.Translate("ui.AssistantPanel.service", "Service")} · {AssistantServiceIdentity(settings.Endpoint)}";
             UpdateAssistantModelChoices(settings.EffectiveModel);
             ResumeLastChat();
         }
@@ -537,7 +532,7 @@ internal sealed partial class Workspace
             {
                 new TextBlock
                 {
-                    Text = user ? Local("你", "You") : "Oak AI", FontSize = 10,
+                    Text = user ? Labels.Translate("ui.AssistantPanel.you", "You") : "Oak AI", FontSize = 10,
                     FontWeight = FontWeight.SemiBold,
                     Foreground = user ? assistantAccentBrush : assistantMutedBrush
                 },
@@ -600,22 +595,22 @@ internal sealed partial class Workspace
     private string AssistantContextSummary()
     {
         var selected = new List<string>();
-        if (shareFrame.IsChecked == true) selected.Add(Local("当前帧", "Frame"));
-        if (shareAnyFrame.IsVisible && shareAnyFrame.IsChecked == true) selected.Add(Local("任意帧", "Any frame"));
-        if (shareShots.IsChecked == true) selected.Add(Local("镜头采样", "Shots"));
-        if (shareProject.IsVisible && shareProject.IsChecked == true) selected.Add(Local("工程", "Project"));
-        if (shareMedia.IsVisible && shareMedia.IsChecked == true) selected.Add(Local("素材", "Media"));
-        if (shareNodes.IsVisible && shareNodes.IsChecked == true) selected.Add(Local("节点", "Nodes"));
-        if (autoEdit.IsChecked == true) selected.Add(Local("自主剪辑", "Autonomous edit"));
-        else if (allowEdit.IsChecked == true) selected.Add(Local("剪辑建议", "Edit suggestion"));
-        if (shareSpeech.IsChecked == true) selected.Add(Local("台词与静音", "Speech and silence"));
-        return selected.Count == 0 ? Local("关闭", "Off") : string.Join(" · ", selected);
+        if (shareFrame.IsChecked == true) selected.Add(Labels.Translate("ui.AssistantPanel.frame", "Frame"));
+        if (shareAnyFrame.IsVisible && shareAnyFrame.IsChecked == true) selected.Add(Labels.Translate("ui.AssistantPanel.any_frame", "Any frame"));
+        if (shareShots.IsChecked == true) selected.Add(Labels.Translate("ui.AssistantPanel.shots", "Shots"));
+        if (shareProject.IsVisible && shareProject.IsChecked == true) selected.Add(Labels.Translate("ui.AssistantPanel.project", "Project"));
+        if (shareMedia.IsVisible && shareMedia.IsChecked == true) selected.Add(Labels.Translate("ui.AssistantPanel.media", "Media"));
+        if (shareNodes.IsVisible && shareNodes.IsChecked == true) selected.Add(Labels.Translate("ui.AssistantPanel.nodes", "Nodes"));
+        if (autoEdit.IsChecked == true) selected.Add(Labels.Translate("ui.AssistantPanel.autonomous_edit", "Autonomous edit"));
+        else if (allowEdit.IsChecked == true) selected.Add(Labels.Translate("ui.AssistantPanel.edit_suggestion", "Edit suggestion"));
+        if (shareSpeech.IsChecked == true) selected.Add(Labels.Translate("ui.AssistantPanel.speech_and_silence", "Speech and silence"));
+        return selected.Count == 0 ? Labels.Translate("ui.AssistantPanel.off", "Off") : string.Join(" · ", selected);
     }
 
     private void UpdateAssistantContextSummary()
     {
         if (contextToggle is null || contextOptions is null) return;
-        string label = Local("上下文", "Context");
+        string label = Labels.Translate("ui.AssistantPanel.context", "Context");
         string summary = AssistantContextSummary();
         contextToggle.Content = new TextBlock { Text = $"{(contextOptions.IsVisible ? "▾" : "▸")} {label} · {summary}",
             TextWrapping = TextWrapping.Wrap };
@@ -639,7 +634,7 @@ internal sealed partial class Workspace
     private static string AssistantFailureMessage(AssistantFailure failure) =>
         failure.Kind == AssistantFailureKind.Generation ? GenerationError(failure.Detail) :
         failure is { Kind: AssistantFailureKind.TooLarge, Detail: "Context too large" }
-            ? Local("请求上下文过大，请减少共享内容或新建会话。", "Request context too large. Share less or start a new chat.")
+            ? Labels.Translate("ui.AssistantPanel.request_context_too_large_share_less", "Request context too large. Share less or start a new chat.")
             : AssistantChat.ComposeStatus(AssistantFailureText(failure.Kind), failure.Detail,
                 null, false, null, null) ?? AssistantFailureText(failure.Kind);
 
@@ -676,10 +671,10 @@ internal sealed partial class Workspace
         sendQuestion.Content = label;
         AutomationProperties.SetName(sendQuestion, label);
         ToolTip.SetTip(sendQuestion, stopping
-            ? Local("停止当前请求", "Stop the current run")
+            ? Labels.Translate("ui.AssistantPanel.stop_the_current_run", "Stop the current run")
             : busy
-                ? Local("发送并排队（Enter）", "Send to queue (Enter)")
-                : Local("发送（Enter）", "Send (Enter)"));
+                ? Labels.Translate("ui.AssistantPanel.send_to_queue_enter", "Send to queue (Enter)")
+                : Labels.Translate("ui.AssistantPanel.send_enter", "Send (Enter)"));
         UpdateAssistantStatus();
         UpdateAssistantActions();
     }
@@ -760,7 +755,7 @@ internal sealed partial class Workspace
         string action = plan.Clip == null ? Labels.AiAppend : $"#{plan.Clip} · {Labels.AiCut} {plan.Frame}";
         if (plan.MarkerName is string name)
         {
-            track = Local("添加标记，帧号", "Add marker at frame") + $" {plan.Frame}";
+            track = Labels.Translate("ui.AssistantPanel.add_marker_at_frame", "Add marker at frame") + $" {plan.Frame}";
             action = name;
         }
         suggestion.Children.Add(new TextBlock
@@ -846,35 +841,35 @@ internal sealed partial class Workspace
 
     private static string EditLabel(string name) => name switch
     {
-        "track_add" => Local("添加轨道", "Add track"),
-        "track_set" => Local("切换静音", "Set mute"),
-        "title_add" => Local("插入文字", "Insert title"),
-        "marker_add" => Local("添加标记", "Add marker"),
-        "clip_place" or "clip_place_linked" => Local("放置素材", "Place media"),
-        "clip_move" => Local("移动片段", "Move clip"),
-        "clip_trim" => Local("修剪片段", "Trim clip"),
-        "clip_split" => Local("切割片段", "Split clip"),
-        "clip_delete" => Local("移除片段", "Remove clip"),
-        "clip_slide" => Local("滑动", "Slide"),
-        "clip_slip" => Local("滑移", "Slip"),
-        "clip_speed" => Local("变速", "Change speed"),
-        "clip_set" => Local("切换片段启用状态", "Set clip state"),
-        "transition_remove" => Local("移除转场", "Remove transition"),
-        "adjustment_add" => Local("添加调整图层", "Add adjustment layer"),
-        "transition_add" => Local("添加转场", "Add transition"),
-        "caption_track_add" => Local("添加字幕轨", "Add caption track"),
-        "caption_add" => Local("插入字幕", "Insert caption"),
-        "caption_update" => Local("更新字幕", "Update caption"),
-        "caption_delete" => Local("删除字幕", "Remove caption"),
-        "audio_gain" => Local("调整增益", "Adjust gain"),
-        "audio_pan" => Local("调整声像", "Adjust pan"),
-        "audio_fades" => Local("调整淡入淡出", "Adjust fades"),
-        "effect_add" => Local("添加效果", "Add effect"),
-        "effect_remove" => Local("删除效果", "Remove effect"),
-        "effect_enable" => Local("切换效果启用状态", "Set effect state"),
-        "effect_set_param" => Local("调整效果参数", "Set parameter"),
-        "effect_keyframe" => Local("设置关键帧", "Set keyframe"),
-        "undo" => Local("撤销上一步", "Undo last edit"),
+        "track_add" => Labels.Translate("ui.AssistantPanel.add_track", "Add track"),
+        "track_set" => Labels.Translate("ui.AssistantPanel.set_mute", "Set mute"),
+        "title_add" => Labels.Translate("ui.AssistantPanel.insert_title", "Insert title"),
+        "marker_add" => Labels.Translate("ui.AssistantPanel.add_marker", "Add marker"),
+        "clip_place" or "clip_place_linked" => Labels.Translate("ui.AssistantPanel.place_media", "Place media"),
+        "clip_move" => Labels.Translate("ui.AssistantPanel.move_clip", "Move clip"),
+        "clip_trim" => Labels.Translate("ui.AssistantPanel.trim_clip", "Trim clip"),
+        "clip_split" => Labels.Translate("ui.AssistantPanel.split_clip", "Split clip"),
+        "clip_delete" => Labels.Translate("ui.AssistantPanel.remove_clip", "Remove clip"),
+        "clip_slide" => Labels.Translate("ui.AssistantPanel.slide", "Slide"),
+        "clip_slip" => Labels.Translate("ui.AssistantPanel.slip", "Slip"),
+        "clip_speed" => Labels.Translate("ui.AssistantPanel.change_speed", "Change speed"),
+        "clip_set" => Labels.Translate("ui.AssistantPanel.set_clip_state", "Set clip state"),
+        "transition_remove" => Labels.Translate("ui.AssistantPanel.remove_transition", "Remove transition"),
+        "adjustment_add" => Labels.Translate("ui.AssistantPanel.add_adjustment_layer", "Add adjustment layer"),
+        "transition_add" => Labels.Translate("ui.AssistantPanel.add_transition", "Add transition"),
+        "caption_track_add" => Labels.Translate("ui.AssistantPanel.add_caption_track", "Add caption track"),
+        "caption_add" => Labels.Translate("ui.AssistantPanel.insert_caption", "Insert caption"),
+        "caption_update" => Labels.Translate("ui.AssistantPanel.update_caption", "Update caption"),
+        "caption_delete" => Labels.Translate("ui.AssistantPanel.remove_caption", "Remove caption"),
+        "audio_gain" => Labels.Translate("ui.AssistantPanel.adjust_gain", "Adjust gain"),
+        "audio_pan" => Labels.Translate("ui.AssistantPanel.adjust_pan", "Adjust pan"),
+        "audio_fades" => Labels.Translate("ui.AssistantPanel.adjust_fades", "Adjust fades"),
+        "effect_add" => Labels.Translate("ui.AssistantPanel.add_effect", "Add effect"),
+        "effect_remove" => Labels.Translate("ui.AssistantPanel.remove_effect", "Remove effect"),
+        "effect_enable" => Labels.Translate("ui.AssistantPanel.set_effect_state", "Set effect state"),
+        "effect_set_param" => Labels.Translate("ui.AssistantPanel.set_parameter", "Set parameter"),
+        "effect_keyframe" => Labels.Translate("ui.AssistantPanel.set_keyframe", "Set keyframe"),
+        "undo" => Labels.Translate("ui.AssistantPanel.undo_last_edit", "Undo last edit"),
         _ => name
     };
 
@@ -883,7 +878,7 @@ internal sealed partial class Workspace
         var scope = ChatScope();
         if (activeChat != null && chatScope != scope)
         {
-            status.Text = Local("工程或服务已切换，请选择历史会话或新建会话。", "Project or service changed. Select a conversation or start a new one.");
+            status.Text = Labels.Translate("ui.AssistantPanel.project_or_service_changed_select_a", "Project or service changed. Select a conversation or start a new one.");
             return;
         }
         var grants = Grants;
@@ -944,7 +939,7 @@ internal sealed partial class Workspace
             if (ok == null) calls.Add("?" + name);
             else if (calls.Count > 0) calls[^1] = (ok.Value ? "" : "!") + name;
             log.IsVisible = true;
-            log.Header = Local($"工具 · {calls.Count}  ", $"Tools · {calls.Count}  ") + CallLine(calls[^1]);
+            log.Header = Labels.Format("ui.AssistantPanel.tools_0", "Tools · {0}  ", calls.Count) + CallLine(calls[^1]);
             ((TextBlock)log.Content!).Text = string.Join("\n", calls.Select(CallLine));
             Checkpoint();
             ScrollAssistantToEnd();
@@ -1057,12 +1052,12 @@ internal sealed partial class Workspace
                 if (direct && host != null && !auditing)
                 {
                     auditing = true;
-                    var audit = AssistantMessageText(Local("自主剪辑 · 尚未执行修改", "Autonomous edit · no changes yet"));
+                    var audit = AssistantMessageText(Labels.Translate("ui.AssistantPanel.autonomous_edit_no_changes_yet", "Autonomous edit · no changes yet"));
                     conversation.Children.Insert(conversation.Children.Count - 1, AssistantBubble(false, audit));
                     host.Edited += name =>
                     {
                         steps.Add(CallLabel(name));
-                        audit.Text = Local($"已执行 {steps.Count} 步 · 可逐步撤销", $"{steps.Count} edits · undo one step at a time") +
+                        audit.Text = Labels.Format("ui.AssistantPanel.0_edits_undo_one_step_at", "{0} edits · undo one step at a time", steps.Count) +
                             "\n" + string.Join(" → ", steps);
                         ScrollAssistantToEnd();
                     };
@@ -1144,7 +1139,7 @@ internal sealed partial class Workspace
                 answerBlock.Text = WithPartial(AssistantFailureMessage(failure));
                 if ((grants & (AssistantGrants.Frame | AssistantGrants.AnyFrame | AssistantGrants.Shots)) != 0 &&
                     failure.Kind == AssistantFailureKind.Api)
-                    answerBlock.Text += Local(" 请检查模型是否支持图片输入。", " Check whether the model accepts images.");
+                    answerBlock.Text += Labels.Translate("ui.AssistantPanel.check_whether_the_model_accepts_images", " Check whether the model accepts images.");
                 answerBlock.Foreground = assistantErrorBrush;
             }
         }
@@ -1171,7 +1166,7 @@ internal sealed partial class Workspace
                     catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or
                         InvalidDataException or KeyNotFoundException or System.Text.Json.JsonException)
                     {
-                        status.Text = Local("会话保存失败。", "Chat could not be saved.");
+                        status.Text = Labels.Translate("ui.AssistantPanel.chat_could_not_be_saved", "Chat could not be saved.");
                     }
                 }
                 assistantCancel = null;

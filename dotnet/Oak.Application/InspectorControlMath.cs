@@ -130,15 +130,22 @@ public static class InspectorColorMath
 
 public static class InspectorNumericMath
 {
-    public static string[] ComponentLabels(string fieldId, int count, bool chinese)
+    public static string[] ComponentLabels(string fieldId, int count, bool chinese) =>
+        ComponentLabels(fieldId, count, chinese, null);
+
+    /// <summary>Component labels localized through the language pack keys ui.component.*.</summary>
+    public static string[] ComponentLabels(string fieldId, int count, bool chinese, LanguagePacks? packs)
     {
+        string Label(string key, string zh, string en) =>
+            packs?.Get($"ui.component.{key}", chinese ? zh : en) ?? (chinese ? zh : en);
         if (count == 4 && (fieldId.StartsWith("ocio_grading_primary_", StringComparison.Ordinal) ||
             fieldId.StartsWith("OCIO_NAMESPACE_grading_primary_", StringComparison.Ordinal)))
-            return chinese ? ["总控", "红", "绿", "蓝"] : ["Master", "Red", "Green", "Blue"];
+            return [Label("master", "总控", "Master"), Label("red", "红", "Red"),
+                Label("green", "绿", "Green"), Label("blue", "蓝", "Blue")];
         if (count == 3 && fieldId is "wb_gain_in" or "luma_coefficients_in")
-            return chinese ? ["红", "绿", "蓝"] : ["Red", "Green", "Blue"];
+            return [Label("red", "红", "Red"), Label("green", "绿", "Green"), Label("blue", "蓝", "Blue")];
         if (count == 2 && fieldId is "size_in" or "resolution_in")
-            return chinese ? ["宽度", "高度"] : ["Width", "Height"];
+            return [Label("width", "宽度", "Width"), Label("height", "高度", "Height")];
         if (count == 2 || fieldId == "points_in") return new[] { "X", "Y", "Z", "W" }[..count];
         return Enumerable.Range(1, count).Select(i => i.ToString(CultureInfo.InvariantCulture)).ToArray();
     }

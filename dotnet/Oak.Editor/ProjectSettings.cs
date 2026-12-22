@@ -12,7 +12,7 @@ internal sealed partial class Workspace
         EnsureApplied();
         transport.Stop();
         sequenceViewer.EndOverlay();
-        var dialog = new Window { Title = Local("项目属性", "Project properties"), Width = 740, Height = 760,
+        var dialog = new Window { Title = Labels.Translate("ui.MediaBrowser.project_properties", "Project properties"), Width = 740, Height = 760,
             Background = Panels.Surface, WindowStartupLocation = WindowStartupLocation.CenterOwner };
         var current = document.Settings;
         var sources = document.Sources;
@@ -31,39 +31,39 @@ internal sealed partial class Workspace
         {
             string name = Path.GetFileName(source.Path);
             return name.Length == 0
-                ? FormattableString.Invariant($"{PropertyDetails.Text("素材", "Source")} {source.Id}")
+                ? FormattableString.Invariant($"{Labels.Translate("ui.ProjectSettings.source", "Source")} {source.Id}")
                 : name;
         }
 
         settings.Section(Labels.Project);
         settings.Detail(Labels.Name, document.ProjectName);
-        settings.Detail(PropertyDetails.Text("素材数量", "Sources"), sources.Count.ToString());
-        settings.Detail(PropertyDetails.Text("序列数量", "Sequences"), sequences.Count.ToString());
+        settings.Detail(Labels.Translate("ui.ProjectSettings.sources", "Sources"), sources.Count.ToString());
+        settings.Detail(Labels.Translate("ui.ProjectSettings.sequences", "Sequences"), sequences.Count.ToString());
 
-        settings.Section(PropertyDetails.Text("存储", "Storage"));
+        settings.Section(Labels.Translate("ui.ProjectSettings.storage", "Storage"));
         if (HasWriterLease && targetLibrary is { } target)
         {
-            settings.Detail(PropertyDetails.Text("类型", "Type"), target.Remote
-                ? PropertyDetails.Text("PostgreSQL 项目库", "PostgreSQL library")
-                : PropertyDetails.Text("SQLite 项目库", "SQLite library"));
-            if (!target.Remote) settings.Detail(PropertyDetails.Text("项目库", "Library"), target.Path);
-            settings.Detail(PropertyDetails.Text("修订", "Revision"), liveRevision.Sequence.ToString());
+            settings.Detail(Labels.Translate("ui.ProjectSettings.type", "Type"), target.Remote
+                ? Labels.Translate("ui.ProjectSettings.postgresql_library", "PostgreSQL library")
+                : Labels.Translate("ui.ProjectSettings.sqlite_library", "SQLite library"));
+            if (!target.Remote) settings.Detail(Labels.Translate("ui.NewProjectDialog.library", "Library"), target.Path);
+            settings.Detail(Labels.Translate("ui.ProjectSettings.revision", "Revision"), liveRevision.Sequence.ToString());
         }
         else if (document.SavedPath is { } saved)
         {
-            settings.Detail(PropertyDetails.Text("类型", "Type"), PropertyDetails.Text("独立副本", "Saved copy"));
-            settings.Detail(PropertyDetails.Text("路径", "Path"), saved);
+            settings.Detail(Labels.Translate("ui.ProjectSettings.type", "Type"), Labels.Translate("ui.ProjectSettings.saved_copy", "Saved copy"));
+            settings.Detail(Labels.Translate("ui.ProjectSettings.path", "Path"), saved);
         }
-        else settings.Detail(PropertyDetails.Text("类型", "Type"), Labels.WorkingCopy);
+        else settings.Detail(Labels.Translate("ui.ProjectSettings.type", "Type"), Labels.WorkingCopy);
 
-        settings.Section(PropertyDetails.Text("素材", "Sources"));
-        settings.Detail(PropertyDetails.Text("视频素材", "Video sources"),
+        settings.Section(Labels.Translate("ui.ProjectSettings.sources2", "Sources"));
+        settings.Detail(Labels.Translate("ui.ProjectSettings.video_sources", "Video sources"),
             sources.Count(source => source.Width > 0 && source.Height > 0).ToString());
-        settings.Detail(PropertyDetails.Text("纯音频素材", "Audio-only sources"),
+        settings.Detail(Labels.Translate("ui.ProjectSettings.audio_only_sources", "Audio-only sources"),
             sources.Count(source => source.HasAudio && (source.Width <= 0 || source.Height <= 0)).ToString());
-        settings.Detail(PropertyDetails.Text("含音频素材", "Sources with audio"), sources.Count(source => source.HasAudio).ToString());
+        settings.Detail(Labels.Translate("ui.ProjectSettings.sources_with_audio", "Sources with audio"), sources.Count(source => source.HasAudio).ToString());
         var sourceList = sources.ToList();
-        var sourceItems = new List<string> { PropertyDetails.Text("选择素材…", "Select a source…") };
+        var sourceItems = new List<string> { Labels.Translate("ui.ProjectSettings.select_a_source", "Select a source…") };
         sourceItems.AddRange(sourceList.Select(SourceLabel));
         var sourcePicker = new ComboBox
         {
@@ -83,7 +83,7 @@ internal sealed partial class Workspace
 
         settings.Section(Labels.SequenceMenu);
         var sequenceList = sequences.ToList();
-        var sequenceItems = new List<string> { PropertyDetails.Text("选择序列…", "Select a sequence…") };
+        var sequenceItems = new List<string> { Labels.Translate("ui.ProjectSettings.select_a_sequence", "Select a sequence…") };
         sequenceItems.AddRange(sequenceList.Select(sequence => sequence.Name));
         var sequencePicker = new ComboBox
         {
@@ -109,7 +109,7 @@ internal sealed partial class Workspace
             }
             catch (Exception ex) { error.Text = ex.Message; }
         };
-        var editSequence = new Button { Content = Local("序列属性…", "Sequence properties…"), IsEnabled = false };
+        var editSequence = new Button { Content = Labels.Translate("ui.ProjectSettings.sequence_properties", "Sequence properties…"), IsEnabled = false };
         editSequence.Click += (_, _) =>
         {
             int index = sequencePicker.SelectedIndex - 1;
@@ -132,25 +132,23 @@ internal sealed partial class Workspace
             sequencePicker.SelectedIndex = 1 + Math.Max(0, sequenceList.FindIndex(s => s.Id == selection));
         settings.Children.Add(sequenceDetails);
 
-        settings.Section(PropertyDetails.Text("色彩与输出", "Colour and output"));
-        Add(Local("工作色彩空间", "Working space"), new TextBlock { Text = "ACEScg" });
-        var gamut = Choice("gamut", Local("输出色域", "Output gamut"), ["srgb", "displayp3", "bt2020"], current.Gamut);
-        var transfer = Choice("transfer", Local("输出传递函数", "Output transfer"), ["srgb", "gamma22", "pq", "hlg"], current.Transfer);
-        var config = new TextBox { Text = current.Config, PlaceholderText = Local("留空使用内置配置", "Empty for bundled config") };
-        Add(Local("OCIO 配置文件", "OCIO configuration file"), config);
+        settings.Section(Labels.Translate("ui.ProjectSettings.colour_and_output", "Colour and output"));
+        Add(Labels.Translate("ui.NewProjectDialog.working_space", "Working space"), new TextBlock { Text = "ACEScg" });
+        var gamut = Choice("gamut", Labels.Translate("ui.ProjectSettings.output_gamut", "Output gamut"), ["srgb", "displayp3", "bt2020"], current.Gamut);
+        var transfer = Choice("transfer", Labels.Translate("ui.ProjectSettings.output_transfer", "Output transfer"), ["srgb", "gamma22", "pq", "hlg"], current.Transfer);
+        var config = new TextBox { Text = current.Config, PlaceholderText = Labels.Translate("ui.ProjectSettings.empty_for_bundled_config", "Empty for bundled config") };
+        Add(Labels.Translate("ui.ProjectSettings.ocio_configuration_file", "OCIO configuration file"), config);
 
-        settings.Section(PropertyDetails.Text("缓存", "Cache"));
-        string[] modes = [Local("默认", "Default"), Local("保存的副本旁", "Beside saved copy"), Local("自定义目录", "Custom directory")];
-        var cache = Choice("cache", Local("缓存位置", "Cache location"), modes, modes[Math.Clamp(current.CacheMode, 0, 2)]);
+        settings.Section(Labels.Translate("ui.ProjectSettings.cache", "Cache"));
+        string[] modes = [Labels.Translate("ui.ProjectSettings.default", "Default"), Labels.Translate("ui.ProjectSettings.beside_saved_copy", "Beside saved copy"), Labels.Translate("ui.ProjectSettings.custom_directory", "Custom directory")];
+        var cache = Choice("cache", Labels.Translate("ui.ProjectSettings.cache_location", "Cache location"), modes, modes[Math.Clamp(current.CacheMode, 0, 2)]);
         var path = new TextBox { Text = current.CachePath, IsEnabled = cache.SelectedIndex == 2 };
-        Add(Local("缓存目录", "Cache directory"), path);
+        Add(Labels.Translate("ui.ProjectSettings.cache_directory", "Cache directory"), path);
         cache.SelectionChanged += (_, _) => path.IsEnabled = cache.SelectedIndex == 2;
-        settings.Children.Add(new TextBlock { TextWrapping = TextWrapping.Wrap, Text = Local(
-            "仅应用可信路径。重新打开工程后，外部 OCIO 文件和缓存路径需再次确认。未另存副本时，随工程缓存使用默认目录。",
-            "Apply only trusted paths. Confirm external OCIO and cache paths again after reopening. Project-relative caches use the default until a copy is saved.") });
+        settings.Children.Add(new TextBlock { TextWrapping = TextWrapping.Wrap, Text = Labels.Translate("ui.ProjectSettings.apply_only_trusted_paths_confirm_external", "Apply only trusted paths. Confirm external OCIO and cache paths again after reopening. Project-relative caches use the default until a copy is saved.") });
 
-        var submit = new Button { Content = PropertyDetails.Text("确定", "OK"), IsDefault = true };
-        var cancel = new Button { Content = PropertyDetails.Text("取消", "Cancel"), IsCancel = true };
+        var submit = new Button { Content = Labels.Translate("ui.Cameras.ok", "OK"), IsDefault = true };
+        var cancel = new Button { Content = Labels.Translate("ui.CameraWizard.cancel", "Cancel"), IsCancel = true };
         var footer = new StackPanel
         {
             Margin = new Thickness(14, 0, 14, 14),

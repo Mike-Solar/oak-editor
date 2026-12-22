@@ -13,7 +13,7 @@ internal sealed partial class Workspace
         var endpoint = new TextBox
         {
             Tag = "ai-base-url", Text = initial.BaseUrl,
-            PlaceholderText = Assistant.DefaultBaseUrl + Local(" 或 …/chat/completions", " or …/chat/completions")
+            PlaceholderText = Assistant.DefaultBaseUrl + Labels.Translate("ui.AiPreferences.or_chat_completions", " or …/chat/completions")
         };
         var apiKey = new TextBox
         {

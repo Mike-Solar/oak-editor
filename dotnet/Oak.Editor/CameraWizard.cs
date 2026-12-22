@@ -15,9 +15,9 @@ internal sealed partial class Workspace
         {
             ItemsSource = new[]
             {
-                Local("起点", "Start"),
-                Local("音频波形", "Audio waveform"),
-                Local("时间码", "Timecode")
+                Labels.Translate("ui.CameraWizard.start", "Start"),
+                Labels.Translate("ui.CameraWizard.audio_waveform", "Audio waveform"),
+                Labels.Translate("ui.CameraWizard.timecode", "Timecode")
             },
             SelectedIndex = 0
         };
@@ -36,7 +36,7 @@ internal sealed partial class Workspace
             offsetViews[i] = offset;
             var status = new TextBlock
             {
-                Text = Local("等待", "Waiting"),
+                Text = Labels.Translate("ui.CameraWizard.waiting", "Waiting"),
                 HorizontalAlignment = HorizontalAlignment.Right,
                 VerticalAlignment = VerticalAlignment.Center,
                 Opacity = 0.75
@@ -75,8 +75,8 @@ internal sealed partial class Workspace
         };
 
         var error = new TextBlock { Foreground = Brushes.OrangeRed, TextWrapping = TextWrapping.Wrap };
-        var create = new Button { Content = Local("创建", "Create"), IsDefault = true, IsEnabled = false };
-        var cancel = new Button { Content = Local("取消", "Cancel"), IsCancel = true };
+        var create = new Button { Content = Labels.Translate("ui.CameraWizard.create", "Create"), IsDefault = true, IsEnabled = false };
+        var cancel = new Button { Content = Labels.Translate("ui.CameraWizard.cancel", "Cancel"), IsCancel = true };
         var dialog = new Window
         {
             Title = Labels.CreateCameras,
@@ -91,9 +91,9 @@ internal sealed partial class Workspace
                 Spacing = 12,
                 Children =
                 {
-                    Field(Local("名称", "Name"), name),
-                    Field(Local("同步方式", "Sync method"), sync),
-                    new TextBlock { Text = Local("素材与偏移（秒）", "Files and offsets (seconds)") },
+                    Field(Labels.Translate("ui.CameraWizard.name", "Name"), name),
+                    Field(Labels.Translate("ui.CameraWizard.sync_method", "Sync method"), sync),
+                    new TextBlock { Text = Labels.Translate("ui.CameraWizard.files_and_offsets_seconds", "Files and offsets (seconds)") },
                     new ScrollViewer
                     {
                         MaxHeight = 205,
@@ -116,23 +116,22 @@ internal sealed partial class Workspace
         (string Name, double[] Offsets)? result = null;
 
         string Seconds(double value) =>
-            value.ToString("+0.000;-0.000;0.000", CultureInfo.InvariantCulture) + Local(" 秒", " s");
+            value.ToString("+0.000;-0.000;0.000", CultureInfo.InvariantCulture) + Labels.Translate("ui.CameraWizard.s", " s");
 
         string RunningText(int mode, int done) =>
             mode == 1
-                ? Local($"音频波形分析中：{done}/{items.Length}", $"Analyzing audio waveform: {done}/{items.Length}")
-                : Local($"正在同步：{done}/{items.Length}", $"Syncing: {done}/{items.Length}");
+                ? Labels.Format("ui.CameraWizard.analyzing_audio_waveform_0_1", "Analyzing audio waveform: {0}/{1}", done, items.Length)
+                : Labels.Format("ui.CameraWizard.syncing_0_1", "Syncing: {0}/{1}", done, items.Length);
 
         string DoneText(int mode) =>
             mode == 1
-                ? Local("音频波形分析完成", "Audio waveform analysis complete")
-                : Local("同步完成", "Sync complete");
+                ? Labels.Translate("ui.CameraWizard.audio_waveform_analysis_complete", "Audio waveform analysis complete")
+                : Labels.Translate("ui.CameraWizard.sync_complete", "Sync complete");
 
         string CancelText(int mode) =>
             mode == 1
-                ? Local("分析可能耗时较长，可点击“取消”或关闭窗口停止。",
-                    "Analysis may take a while. Click Cancel or close the window to stop.")
-                : Local("可点击“取消”或关闭窗口停止。", "Click Cancel or close the window to stop.");
+                ? Labels.Translate("ui.CameraWizard.analysis_may_take_a_while_click", "Analysis may take a while. Click Cancel or close the window to stop.")
+                : Labels.Translate("ui.CameraWizard.click_cancel_or_close_the_window", "Click Cancel or close the window to stop.");
 
         async void Recalculate()
         {
@@ -163,7 +162,7 @@ internal sealed partial class Workspace
             int completed = 0;
             bool active = true;
             for (int i = 0; i < items.Length; i++)
-                statusViews[i].Text = Local("等待", "Waiting");
+                statusViews[i].Text = Labels.Translate("ui.CameraWizard.waiting", "Waiting");
             progressBar.Maximum = Math.Max(1, items.Length);
             progressBar.Value = 0;
             progressText.Text = RunningText(mode, 0);
@@ -181,14 +180,14 @@ internal sealed partial class Workspace
                     if (states[index] == 2) return;
                     states[index] = 2;
                     completed++;
-                    statusViews[index].Text = Local("完成", "Done");
+                    statusViews[index].Text = Labels.Translate("ui.CameraWizard.done", "Done");
                     progressBar.Value = completed;
                     progressText.Text = RunningText(mode, completed);
                 }
                 else if (states[index] == 0)
                 {
                     states[index] = 1;
-                    statusViews[index].Text = Local("分析中", "Analyzing");
+                    statusViews[index].Text = Labels.Translate("ui.CameraWizard.analyzing", "Analyzing");
                 }
             }
 
@@ -198,12 +197,11 @@ internal sealed partial class Workspace
                 var computed = await CameraOffsets(items, mode, token, progress);
                 if (closed || requestVersion != version || token.IsCancellationRequested) return;
                 if (computed.Length != items.Length || computed.Any(value => !double.IsFinite(value)))
-                    throw new InvalidOperationException(Local("无法计算有效的同步偏移。",
-                        "Could not calculate valid sync offsets."));
+                    throw new InvalidOperationException(Labels.Translate("ui.CameraWizard.could_not_calculate_valid_sync_offsets", "Could not calculate valid sync offsets."));
                 active = false;
                 for (int i = 0; i < items.Length; i++)
                 {
-                    statusViews[i].Text = Local("完成", "Done");
+                    statusViews[i].Text = Labels.Translate("ui.CameraWizard.done", "Done");
                     offsetViews[i].Text = Seconds(computed[i]);
                 }
                 progressBar.Value = items.Length;
@@ -257,7 +255,7 @@ internal sealed partial class Workspace
             var value = name.Text?.Trim();
             if (string.IsNullOrEmpty(value))
             {
-                error.Text = Local("请输入名称。", "Enter a name.");
+                error.Text = Labels.Translate("ui.CameraWizard.enter_a_name", "Enter a name.");
                 name.Focus();
                 return;
             }

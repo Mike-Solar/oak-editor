@@ -13,13 +13,13 @@ internal sealed partial class Workspace
     {
         string T(string key, string fallback) => Labels.Translate("preferences.keyboard." + key, fallback);
         var draft = ShortcutFile.Parse(shortcutFile.ToString());
-        var search = new TextBox { PlaceholderText = T("search", Local("搜索命令", "Search commands")), Tag = "key-search" };
+        var search = new TextBox { PlaceholderText = T("search", "Search commands"), Tag = "key-search" };
         var list = new ListBox { Height = 200, Tag = "key-list" };
         var note = new TextBlock { TextWrapping = Avalonia.Media.TextWrapping.Wrap };
         var capture = new Button { Tag = "key-record", MinWidth = 130 };
-        var clear = new Button { Tag = "key-clear", Content = T("unbound", Local("解绑", "Unbind")) };
-        var reset = new Button { Tag = "key-reset", Content = T("reset_selected", Local("恢复默认", "Reset")) };
-        var all = new Button { Tag = "key-defaults", Content = T("reset_all", Local("全部重置", "Reset all")) };
+        var clear = new Button { Tag = "key-clear", Content = T("unbound", "Unbind") };
+        var reset = new Button { Tag = "key-reset", Content = T("reset_selected", "Reset") };
+        var all = new Button { Tag = "key-defaults", Content = T("reset_all", "Reset all") };
         var import = new Button { Content = T("import", "Import…") };
         var export = new Button { Content = T("export", "Export…") };
         bool recording = false;

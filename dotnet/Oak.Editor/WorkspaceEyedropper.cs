@@ -64,7 +64,8 @@ internal sealed partial class Workspace
             if (playing != null) await playing.Pending.WaitAsync(cancel.Token);
             var viewers = new[] { sourceViewer, sequenceViewer };
             if (!viewers.Any(v => v.CanPrepareEyedropper))
-                throw new InvalidOperationException(Labels.Chinese ? "请先在查看器中显示画面" : "Display a frame in a viewer first");
+                throw new InvalidOperationException(Labels.Translate("parameter.eyedropper_no_frame",
+                    Labels.Chinese ? "请先在查看器中显示画面" : "Display a frame in a viewer first"));
             var preparations = viewers.Select(v => v.CanPrepareEyedropper
                 ? v.PrepareEyedropper(cancel.Token) : Task.FromResult(true)).ToArray();
             await Task.WhenAll(preparations).WaitAsync(cancel.Token);
@@ -73,7 +74,7 @@ internal sealed partial class Workspace
             bool source = sourceViewer.BeginEyedropper();
             bool sequence = sequenceViewer.BeginEyedropper();
             if (!source && !sequence)
-                throw new InvalidOperationException(Local("画面仍在更新，请稍后再试", "Frame not ready. Please retry."));
+                throw new InvalidOperationException(Labels.Translate("ui.WorkspaceEyedropper.frame_not_ready_please_retry", "Frame not ready. Please retry."));
             begun = begin();
             if (!begun) return;
             eyedropper = new(preview, end);

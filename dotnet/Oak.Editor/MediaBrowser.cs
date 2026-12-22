@@ -56,8 +56,8 @@ internal sealed partial class Workspace
     private Control BuildBrowser()
     {
         ContextMenu ProjectMenu() => new() { Items = {
-            Item(Local("重命名项目", "Rename project"), RenameProject),
-            Item(Local("项目属性", "Project properties"), EditProjectSettings),
+            Item(Labels.Translate("ui.MediaBrowser.rename_project", "Rename project"), RenameProject),
+            Item(Labels.Translate("ui.MediaBrowser.project_properties", "Project properties"), EditProjectSettings),
         } };
         var projectHeader = new Border
         {
@@ -73,7 +73,7 @@ internal sealed partial class Workspace
         var tools = new WrapPanel { Children = {
             ActionButton(Labels.Import, () => Pick(Operation.Import), "Ctrl+I"),
             ActionButton(Labels.Create, NewSequenceDialog),
-            ActionButton(Local("新建文件夹", "New folder"), NewBinFolder),
+            ActionButton(Labels.Translate("ui.MediaBrowser.new_folder", "New folder"), NewBinFolder),
             ActionButton(Labels.SaveCopy, () => Pick(Operation.Save), "Ctrl+Shift+S"), listMode, gridMode, mediaCount } };
         AutomationProperties.SetName(mediaSearch, Labels.SearchMedia);
         mediaSearch.TextChanged += (_, _) => Try(DrawBrowser);
@@ -83,13 +83,13 @@ internal sealed partial class Workspace
         var bottom = mediaActions;
         mediaScroll.ContextMenu = new ContextMenu { Items = {
             Item(Labels.Create, NewSequenceDialog),
-            Item(Local("新建文件夹", "New folder"), NewBinFolder),
+            Item(Labels.Translate("ui.MediaBrowser.new_folder", "New folder"), NewBinFolder),
             Item(Labels.Import, () => Pick(Operation.Import)),
             Item(Labels.SelectAll, () => SelectAllMedia(true)),
             Item(Labels.SelectNone, () => SelectAllMedia(false)),
             Item(Labels.CreateCameras, CreateCameras),
-            Item(Local("重命名项目", "Rename project"), RenameProject),
-            Item(Local("项目属性", "Project properties"), EditProjectSettings),
+            Item(Labels.Translate("ui.MediaBrowser.rename_project", "Rename project"), RenameProject),
+            Item(Labels.Translate("ui.MediaBrowser.project_properties", "Project properties"), EditProjectSettings),
         } };
         DockPanel.SetDock(top, Dock.Top);
         DockPanel.SetDock(bottom, Dock.Bottom);
@@ -198,10 +198,10 @@ internal sealed partial class Workspace
                 new SequenceDrag(this, document!, seq.Id)));
             ToolTip.SetTip(entry, $"{seq.Name} · {seq.FrameRate.Numerator}/{seq.FrameRate.Denominator} fps");
             entry.ContextMenu = new ContextMenu { Items = {
-                Item(Local("重命名", "Rename"), () => RenameSequence(seq)),
+                Item(Labels.Translate("ui.AssistantSessions.rename", "Rename"), () => RenameSequence(seq)),
                 Item(Labels.Properties, () => EditSequenceProperties(seq)),
                 MoveEntryMenu(() => [seq.Id]),
-                Item(Local("从项目中移除", "Remove from project"), () => RequestRemoveEntries([seq.Id]))
+                Item(Labels.Translate("ui.MediaBrowser.remove_from_project", "Remove from project"), () => RequestRemoveEntries([seq.Id]))
             } };
             sequenceButtons.Add(seq.Id, entry);
             sequenceSymbols.Add(seq.Id, symbol);
@@ -223,14 +223,14 @@ internal sealed partial class Workspace
             entry.KeyDown += (_, e) => modifiers = e.KeyModifiers;
             entry.ContextMenu = new ContextMenu { Items = {
                 Item(Labels.OpenMedia, () => ShowSource(item)),
-                Item(Local("追加所选素材", "Append selection"), AppendSelectedMedia),
+                Item(Labels.Translate("ui.MediaBrowser.append_selection", "Append selection"), AppendSelectedMedia),
                 Item(Labels.SelectAll, () => SelectAllMedia(true)),
                 Item(Labels.SelectNone, () => SelectAllMedia(false)),
                 Item(Labels.CreateCameras, CreateCameras),
                 MoveEntryMenu(() => BrowserMediaTargets(item.Id, mediaSelection, binSources.Select(source => source.Id))),
-                Item(Local("从项目中移除", "Remove from project"), () => RequestMediaRemoval(item.Id))
+                Item(Labels.Translate("ui.MediaBrowser.remove_from_project", "Remove from project"), () => RequestMediaRemoval(item.Id))
             } };
-            if (item.HasAudio) entry.ContextMenu.Items.Add(Item(Local("音频声道…", "Audio channels…"), () => EditChannels(item)));
+            if (item.HasAudio) entry.ContextMenu.Items.Add(Item(Labels.Translate("ui.MediaBrowser.audio_channels", "Audio channels…"), () => EditChannels(item)));
             WireDrag(entry, () =>
             {
                 if (!mediaSelection.Contains(item.Id)) SelectMedia(item, modifiers);
@@ -575,14 +575,13 @@ internal sealed partial class Workspace
 
     private void AcceptMedia()
     {
-        timeline.MatchSource.Content = Local("匹配素材分辨率和帧率", "Match source resolution and frame rate");
-        ToolTip.SetTip(timeline.MatchSource, Local("使用首个视频的设置。纯音频或未勾选时使用 1920 × 1080、30 fps。",
-            "Use the first video. Audio-only or unchecked uses 1920 × 1080 at 30 fps."));
+        timeline.MatchSource.Content = Labels.Translate("ui.MediaBrowser.match_source_resolution_and_frame_rate", "Match source resolution and frame rate");
+        ToolTip.SetTip(timeline.MatchSource, Labels.Translate("ui.MediaBrowser.use_the_first_video_audio_only", "Use the first video. Audio-only or unchecked uses 1920 × 1080 at 30 fps."));
         timeline.EmptyDrop.Child = new StackPanel
         {
             HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
             Spacing = 8, Children = {
-                new TextBlock { Text = Local("拖入素材以新建序列", "Drop media here to create a sequence"), FontWeight = FontWeight.SemiBold },
+                new TextBlock { Text = Labels.Translate("ui.MediaBrowser.drop_media_here_to_create_a", "Drop media here to create a sequence"), FontWeight = FontWeight.SemiBold },
                 timeline.MatchSource, ActionButton(Labels.Create, NewSequenceDialog)
             }
         };

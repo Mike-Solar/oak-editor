@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using Oak.Application;
 using Xunit;
 using YamlDotNet.Core;
@@ -36,6 +37,69 @@ public sealed class LanguagePackTests
             Assert.Equal(name, catalog.Name(code));
             Assert.Equal(name, catalog.Get("language.name", "missing"));
         }
+    }
+
+    /// <summary>All eight repository packs must expose exactly the same top-level key set.</summary>
+    [Fact]
+    public void RepoYamlPacksHaveIdenticalKeySets()
+    {
+        var source = RepoI18nDirectory();
+        var packs = RepoPacks.ToDictionary(
+            pack => pack.Code,
+            pack => ReadPack(Path.Combine(source, pack.Code + ".yaml")).Keys.ToHashSet(StringComparer.Ordinal));
+        var expected = packs["en-US"];
+        Assert.NotEmpty(expected);
+        foreach (var (code, keys) in packs)
+        {
+            Assert.True(expected.SetEquals(keys),
+                $"{code} keys differ from en-US: missing [{string.Join(", ", expected.Except(keys).Order())}], " +
+                $"extra [{string.Join(", ", keys.Except(expected).Order())}]");
+        }
+    }
+
+    /// <summary>New ui.* and avalonia.* strings must keep the same numeric placeholders in every language.</summary>
+    [Fact]
+    public void UiAndAvaloniaKeysKeepNumericPlaceholdersAcrossPacks()
+    {
+        var source = RepoI18nDirectory();
+        var packs = RepoPacks.ToDictionary(
+            pack => pack.Code,
+            pack => ReadPack(Path.Combine(source, pack.Code + ".yaml")));
+        var english = packs["en-US"];
+        foreach (string key in english.Keys.Where(key =>
+            key.StartsWith("ui.", StringComparison.Ordinal) || key.StartsWith("avalonia.", StringComparison.Ordinal)))
+        {
+            string expected = NumericPlaceholders(english[key]);
+            foreach (var (code, pack) in packs)
+            {
+                Assert.True(pack.TryGetValue(key, out string? text), $"{code} is missing {key}");
+                Assert.Equal(expected, NumericPlaceholders(text!));
+            }
+        }
+    }
+
+    private static readonly Regex NumericPlaceholder = new(@"\{(\d+)(?::[^{}]*)?\}", RegexOptions.Compiled);
+
+    /// <summary>Returns the sorted numeric placeholder indexes, including duplicates.</summary>
+    private static string NumericPlaceholders(string text) =>
+        string.Join(",", NumericPlaceholder.Matches(text).Select(match => match.Groups[1].Value).Order(StringComparer.Ordinal));
+
+    private static Dictionary<string, string> ReadPack(string file)
+    {
+        using var reader = File.OpenText(file);
+        var parser = new Parser(reader);
+        parser.Consume<StreamStart>();
+        parser.Consume<DocumentStart>();
+        parser.Consume<MappingStart>();
+        var values = new Dictionary<string, string>(StringComparer.Ordinal);
+        while (!parser.TryConsume<MappingEnd>(out _))
+        {
+            string key = parser.Consume<Scalar>().Value;
+            values[key] = parser.Consume<Scalar>().Value;
+        }
+        parser.Consume<DocumentEnd>();
+        parser.Consume<StreamEnd>();
+        return values;
     }
 
     private static string RepoI18nDirectory()

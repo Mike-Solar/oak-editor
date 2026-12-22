@@ -17,7 +17,7 @@ internal sealed partial class Workspace
         void UpdateDestination()
         {
             try { destination.Text = PostgresLibrary.Parse(address.Text ?? "").Destination; }
-            catch (ArgumentException) { destination.Text = Local("请输入有效的项目库地址", "Enter a valid library address"); }
+            catch (ArgumentException) { destination.Text = Labels.Translate("ui.PostgresLibraryMenu.enter_a_valid_library_address", "Enter a valid library address"); }
         }
         UpdateDestination();
         address.PropertyChanged += (_, change) =>
@@ -28,16 +28,14 @@ internal sealed partial class Workspace
             password.Text = "";
             UpdateDestination();
         };
-        var connect = new Button { Content = Local("连接", "Connect"), IsDefault = true };
-        var cancel = new Button { Content = Local("取消", "Cancel"), IsCancel = true };
-        var message = new TextBlock { TextWrapping = TextWrapping.Wrap, Text = Local(
-            "仅连接可信的 Quercus 项目库。需通过 TLS 证书和主机名验证。连接时可能初始化或升级表结构。本次输入不会保存。",
-            "Use a trusted Quercus library with a verified TLS certificate. Connecting may initialize or migrate tables. Input here is not saved.") };
+        var connect = new Button { Content = Labels.Translate("ui.PostgresLibraryMenu.connect", "Connect"), IsDefault = true };
+        var cancel = new Button { Content = Labels.Translate("ui.CameraWizard.cancel", "Cancel"), IsCancel = true };
+        var message = new TextBlock { TextWrapping = TextWrapping.Wrap, Text = Labels.Translate("ui.PostgresLibraryMenu.use_a_trusted_quercus_library_with", "Use a trusted Quercus library with a verified TLS certificate. Connecting may initialize or migrate tables. Input here is not saved.") };
         var dialog = new Window { Title = "PostgreSQL", Width = 510, MaxHeight = 560, SizeToContent = SizeToContent.Height,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
             Content = new ScrollViewer { Content = new StackPanel { Spacing = 12, Margin = new Thickness(18), Children = {
-                Field(Local("项目库地址", "Library address"), address), destination,
-                Field(Local("密码（可选）", "Password (optional)"), password), message, Row(connect, cancel) } } } };
+                Field(Labels.Translate("ui.PostgresLibraryMenu.library_address", "Library address"), address), destination,
+                Field(Labels.Translate("ui.PostgresLibraryMenu.password_optional", "Password (optional)"), password), message, Row(connect, cancel) } } } };
         cancel.Click += (_, _) => dialog.Close();
         connect.Click += (_, _) =>
         {
@@ -51,7 +49,7 @@ internal sealed partial class Workspace
                 dialog.Close();
                 opening = ConnectRemote(target);
             }
-            catch (ArgumentException) { message.Text = Local("请检查 PostgreSQL 地址和连接选项。", "Check the PostgreSQL address and options."); }
+            catch (ArgumentException) { message.Text = Labels.Translate("ui.PostgresLibraryMenu.check_the_postgresql_address_and_options", "Check the PostgreSQL address and options."); }
         };
         _ = dialog.ShowDialog(this);
         if (string.IsNullOrEmpty(address.Text)) address.Focus(); else password.Focus();
@@ -161,7 +159,7 @@ internal sealed partial class Workspace
         if (targetLibrary != target) targetLibrary?.Dispose();
         targetLibrary = target;
         BeginProjectHub(LibraryHeader(target.Path), target.Path);
-        AddProjectHubAccessory(ActionButton(Local("刷新项目库", "Refresh library"), () => opening = ConnectRemote(target)));
+        AddProjectHubAccessory(ActionButton(Labels.Translate("ui.PostgresLibraryMenu.refresh_library", "Refresh library"), () => opening = ConnectRemote(target)));
         foreach (var (entry, modified) in list)
         {
             var button = ActionButton(entry.Name, () => opening = OpenRemote(target, entry, true));
@@ -187,7 +185,7 @@ internal sealed partial class Workspace
             if (live)
             {
                 head = await RemoteRead(target, "head", entry.Uuid, Revision);
-                if (row.HasValue && row != head.Row) throw new IOException(Local("项目已替换", "Project replaced"));
+                if (row.HasValue && row != head.Row) throw new IOException(Labels.Translate("ui.PostgresLibraryMenu.project_replaced", "Project replaced"));
                 await LeaseRequest(target, head, session, "acquire");
                 acquired = true;
             }
@@ -196,7 +194,7 @@ internal sealed partial class Workspace
                 var (version, bytes) = await RemoteRead(target, "read", entry.Uuid, r =>
                     (Revision(r), r.ReadBytes(checked((int)(r.BaseStream.Length - r.BaseStream.Position)))));
                 if (!live) return bytes;
-                if (version != head) throw new IOException(Local("项目已变化", "Project changed"));
+                if (version != head) throw new IOException(Labels.Translate("ui.PostgresLibraryMenu.project_changed", "Project changed"));
                 string folder = Path.Combine(WorkspaceState, "library-backups");
                 Directory.CreateDirectory(folder);
                 var options = new FileStreamOptions { Access = FileAccess.Write, Mode = FileMode.CreateNew };

@@ -81,7 +81,7 @@ internal sealed partial class Workspace
         };
         AutomationProperties.SetName(projectSearch, search);
         AutomationProperties.SetName(projectSort, sort);
-        AutomationProperties.SetName(projects, Local("项目", "Projects"));
+        AutomationProperties.SetName(projects, Labels.Translate("ui.ProjectHub.projects", "Projects"));
 
         projectOpen = ProjectActionButton("open", "打开 / 编辑", "Open / Edit", "project-open", () => OpenProject(selectedProject));
         projectRename = ProjectActionButton("rename", "重命名…", "Rename…", "project-rename",
@@ -92,14 +92,14 @@ internal sealed partial class Workspace
             () => InvokeSelectedProjectAction(DeleteProjectAction));
         projectListMode = ProjectActionButton("list", "列表", "List", "project-list", () => SetProjectLayout(false));
         projectGridMode = ProjectActionButton("grid", "网格", "Grid", "project-grid", () => SetProjectLayout(true));
-        ToolTip.SetTip(projectOpen, Local("Enter 或双击打开", "Enter or double-click to open"));
-        ToolTip.SetTip(projectRename, Local("F2 重命名", "F2 to rename"));
-        ToolTip.SetTip(projectDelete, Local("Delete 删除，需确认", "Delete to remove after confirmation"));
+        ToolTip.SetTip(projectOpen, Labels.Translate("ui.ProjectHub.enter_or_double_click_to_open", "Enter or double-click to open"));
+        ToolTip.SetTip(projectRename, Labels.Translate("ui.ProjectHub.f2_to_rename", "F2 to rename"));
+        ToolTip.SetTip(projectDelete, Labels.Translate("ui.ProjectHub.delete_to_remove_after_confirmation", "Delete to remove after confirmation"));
 
         projectListMode.Content = HubIcon("M0,1 H4 V5 H0 Z M6,1 H20 V5 H6 Z M0,8 H4 V12 H0 Z M6,8 H20 V12 H6 Z M0,15 H4 V19 H0 Z M6,15 H20 V19 H6 Z");
         projectGridMode.Content = HubIcon("M0,0 H8 V8 H0 Z M11,0 H19 V8 H11 Z M0,11 H8 V19 H0 Z M11,11 H19 V19 H11 Z");
-        ToolTip.SetTip(projectListMode, Local("列表视图", "List view"));
-        ToolTip.SetTip(projectGridMode, Local("网格视图", "Grid view"));
+        ToolTip.SetTip(projectListMode, Labels.Translate("ui.ProjectHub.list_view", "List view"));
+        ToolTip.SetTip(projectGridMode, Labels.Translate("ui.ProjectHub.grid_view", "Grid view"));
         ToolTip.SetTip(projectSort, sort);
         projectCount.VerticalAlignment = VerticalAlignment.Center;
         projectCount.Margin = default;
@@ -114,11 +114,11 @@ internal sealed partial class Workspace
     private void BeginProjectHub(Control header, string path)
     {
         projectHeader = header;
-        string label = Local("当前项目库", "Active library");
+        string label = Labels.Translate("ui.NewProjectDialog.active_library", "Active library");
         string display = SafeLibraryDisplay(path);
-        activeLibrary.Text = display.Length == 0 ? label : targetLibrary?.Remote == true ? Local("远程项目库", "Remote library") :
-            path == Oak.Application.OakPaths.Current.PriorLibrary ? Local("旧版项目库", "Legacy library") :
-            path == Oak.Application.OakPaths.Current.Library ? Local("默认项目库", "Default library") : Path.GetFileName(display);
+        activeLibrary.Text = display.Length == 0 ? label : targetLibrary?.Remote == true ? Labels.Translate("ui.NewProjectDialog.remote_library", "Remote library") :
+            path == Oak.Application.OakPaths.Current.PriorLibrary ? Labels.Translate("ui.ProjectHub.legacy_library", "Legacy library") :
+            path == Oak.Application.OakPaths.Current.Library ? Labels.Translate("ui.ProjectHub.default_library", "Default library") : Path.GetFileName(display);
         ToolTip.SetTip(activeLibrary, display);
         activeLibrary.Foreground = HubBlue;
         managerImport.IsEnabled = true;
@@ -160,7 +160,7 @@ internal sealed partial class Workspace
         button.CornerRadius = new CornerRadius(5);
         RenderProject(row);
         AutomationProperties.SetName(button, entry.Name);
-        ToolTip.SetTip(button, $"{entry.Name}\n{Local("Enter 或双击打开", "Enter or double-click to open")}");
+        ToolTip.SetTip(button, $"{entry.Name}\n{Labels.Translate("ui.ProjectHub.enter_or_double_click_to_open", "Enter or double-click to open")}");
         button.GotFocus += (_, _) => SelectProject(row);
         // Use the system double-click threshold. Consume pointer presses
         // before Button can turn the first release into an Open command.
@@ -194,7 +194,7 @@ internal sealed partial class Workspace
         activeLibrary.Text = "";
         ToolTip.SetTip(activeLibrary, null);
         managerEmpty.IsVisible = true;
-        managerEmpty.Text = Local("打开项目库或新建项目", "Open a library or create a project");
+        managerEmpty.Text = Labels.Translate("ui.ManagerLayout.open_a_library_or_create_a", "Open a library or create a project");
         projectCount.Text = "";
         UpdateProjectSelection();
     }
@@ -229,7 +229,7 @@ internal sealed partial class Workspace
         projects.LeadingRows = 1;
         columnLabels.IsVisible = !projectGridLayout;
         managerEmpty.IsVisible = visibleProjectRows.Count == 0;
-        managerEmpty.Text = query.Length == 0 ? Local("项目库为空", "No projects yet") : Local("没有匹配的项目", "No matching projects");
+        managerEmpty.Text = query.Length == 0 ? Labels.Translate("ui.ProjectHub.no_projects_yet", "No projects yet") : Labels.Translate("ui.ProjectHub.no_matching_projects", "No matching projects");
         projects.Children.Add(projectHeader);
         foreach (var row in visibleProjectRows) projects.Children.Add(row.Button);
         projects.SetGrid(projectGridLayout);
@@ -237,7 +237,7 @@ internal sealed partial class Workspace
             selectedProject = visibleProjectRows.FirstOrDefault();
         UpdateProjectSelection();
 
-        projectCount.Text = query.Length == 0 ? Local($"{projectRows.Count} 个项目", $"{projectRows.Count} projects")
+        projectCount.Text = query.Length == 0 ? Labels.Format("ui.ProjectHub.0_projects", "{0} projects", projectRows.Count)
             : $"{visibleProjectRows.Count} / {projectRows.Count}";
     }
 
@@ -257,7 +257,7 @@ internal sealed partial class Workspace
             row.Button.BorderBrush = chosen ? HubInk("#569DEB", "#2670B7") : Brushes.Transparent;
         }
         if (selectedProject == null)
-            projectSelection.Text = Local("未选择项目", "No project selected");
+            projectSelection.Text = Labels.Translate("ui.ProjectHub.no_project_selected", "No project selected");
         else
         {
             string label = ManagerText("selected", Local("已选择项目", "Selected project"));

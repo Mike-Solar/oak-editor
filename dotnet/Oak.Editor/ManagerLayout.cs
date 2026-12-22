@@ -79,22 +79,22 @@ internal sealed partial class Workspace
         Control PriorLibraryLink()
         {
             if (Oak.Application.OakPaths.Current.PriorLibrary is not { } path) return new Border { IsVisible = false };
-            return Link(Local("打开旧版项目库", "Open legacy library"), FolderIcon,
+            return Link(Labels.Translate("ui.ManagerLayout.open_legacy_library", "Open legacy library"), FolderIcon,
                 () => opening = RestoreLibrary(explicitPath: path), path);
         }
         var rail = new StackPanel { Spacing = 5, Children =
         {
-            identity, Section(Local("项目库", "Project libraries")),
+            identity, Section(Labels.Translate("ui.ManagerLayout.project_libraries", "Project libraries")),
             new Border { Padding = new Thickness(11, 10), CornerRadius = new(5),
                 Background = HubInk("#233954", "#DBEBFE"), Child = activeLibrary },
-            Link(Local("打开项目库…", "Open library…"), FolderIcon, () => Pick(Operation.Library), "Ctrl+L"),
-            Link(Local("使用默认库", "Use default library"), "M1,10 L10,1 19,10 V19 H12 V12 H8 V19 H1 Z", () => opening = RestoreLibrary(true)),
+            Link(Labels.Translate("ui.ManagerLayout.open_library", "Open library…"), FolderIcon, () => Pick(Operation.Library), "Ctrl+L"),
+            Link(Labels.Translate("ui.ManagerLayout.use_default_library", "Use default library"), "M1,10 L10,1 19,10 V19 H12 V12 H8 V19 H1 Z", () => opening = RestoreLibrary(true)),
             PriorLibraryLink(),
-            Link(Local("连接 PostgreSQL…", "Connect PostgreSQL…"), "M0,1 H20 V9 H0 Z M3,4 V6 H6 V4 Z M0,11 H20 V19 H0 Z M3,14 V16 H6 V14 Z", ConnectPostgres),
+            Link(Labels.Translate("ui.ManagerLayout.connect_postgresql", "Connect PostgreSQL…"), "M0,1 H20 V9 H0 Z M3,4 V6 H6 V4 Z M0,11 H20 V19 H0 Z M3,14 V16 H6 V14 Z", ConnectPostgres),
             managerAccessories,
-            Section(Local("文件", "Files")),
-            Link(Local("打开工程副本…", "Open project copy…"), "M2,1 H12 L18,7 V19 H2 Z M4,3 V17 H16 V9 H10 V3 Z", () => Pick(Operation.Open), Labels.Open + "   Ctrl+O"),
-            Link(Local("备份文件夹", "Backups folder"), FolderIcon, () =>
+            Section(Labels.Translate("ui.ManagerLayout.files", "Files")),
+            Link(Labels.Translate("ui.ManagerLayout.open_project_copy", "Open project copy…"), "M2,1 H12 L18,7 V19 H2 Z M4,3 V17 H16 V9 H10 V3 Z", () => Pick(Operation.Open), Labels.Open + "   Ctrl+O"),
+            Link(Labels.Translate("ui.ManagerLayout.backups_folder", "Backups folder"), FolderIcon, () =>
             {
                 Directory.CreateDirectory(LibraryBackupFolder);
                 using var launched = System.Diagnostics.Process.Start(
@@ -104,7 +104,7 @@ internal sealed partial class Workspace
         if (!App.NoOpenFx && !EditorSession.OpenFxEnabled) rail.Children.Add(launchPlugins = PluginButton());
         recoverySection = new Expander
         {
-            Header = Local("恢复工程", "Recover projects"), Content = recoveries,
+            Header = Labels.Translate("ui.ManagerLayout.recover_projects", "Recover projects"), Content = recoveries,
             Margin = new Thickness(0, 14, 0, 0), IsVisible = false, HorizontalAlignment = HorizontalAlignment.Stretch
         };
         rail.Children.Add(recoverySection);
@@ -119,7 +119,7 @@ internal sealed partial class Workspace
             PlusIcon, Labels.NewProject, true);
         create.Tag = "manager-create";
         HubButton(managerImport, "M9,0 H11 V9 L15,5 17,7 10,14 3,7 5,5 9,9 Z M1,13 H3 V17 H17 V13 H19 V19 H1 Z",
-            Local("导入 OVE", "Import OVE"));
+            Labels.Translate("ui.ManagerLayout.import_ove", "Import OVE"));
         managerImport.Click += (_, _) => { if (targetLibrary is { } target) Try(() => opening = ImportLibrary(target.Path)); };
         managerImport.IsEnabled = false;
         var heading = HubLineup("*,Auto,Auto", titleText, managerImport, create);
@@ -132,10 +132,10 @@ internal sealed partial class Workspace
         projectSelection.TextWrapping = TextWrapping.NoWrap;
         projectSelection.TextTrimming = TextTrimming.CharacterEllipsis;
         projectSelection.Foreground = HubMuted;
-        ToolTip.SetTip(managerImport, Local("导入会写入当前项目库，可能升级库格式", "Import writes to this library and may upgrade its format"));
+        ToolTip.SetTip(managerImport, Labels.Translate("ui.ManagerLayout.import_writes_to_this_library_and", "Import writes to this library and may upgrade its format"));
         var list = new Grid { Children = { new ScrollViewer { Content = projects }, managerEmpty } };
         managerEmpty.Foreground = HubMuted;
-        managerEmpty.Text = Local("打开项目库或新建项目", "Open a library or create a project");
+        managerEmpty.Text = Labels.Translate("ui.ManagerLayout.open_a_library_or_create_a", "Open a library or create a project");
         var bar = new Border { BorderBrush = HubLine, BorderThickness = new(0, 1, 0, 0),
             Padding = new Thickness(0, 14, 0, 0), Child = footer };
         var main = new Grid { RowDefinitions = new("Auto,Auto,*,Auto"), RowSpacing = 16,
@@ -173,7 +173,7 @@ internal sealed partial class Workspace
         stamp.Foreground = HubMuted;
         var more = new Button { Content = "•••", Background = Brushes.Transparent, Padding = new Thickness(3),
             HorizontalContentAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
-        string actions = Local("项目操作", "Project actions");
+        string actions = Labels.Translate("ui.ManagerLayout.project_actions", "Project actions");
         ToolTip.SetTip(more, actions);
         AutomationProperties.SetName(more, actions);
         more.Click += (_, e) => { e.Handled = true; SelectProject(row); button.ContextMenu?.Open(button); };

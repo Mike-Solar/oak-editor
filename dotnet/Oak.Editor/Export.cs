@@ -25,10 +25,10 @@ internal sealed partial class Workspace
         ExportPreset.H264 => captions ? Labels.VideoExport : Labels.CleanExport,
         ExportPreset.ProRes => Labels.ProResExport,
         ExportPreset.Wave => Labels.WaveExport,
-        ExportPreset.Hevc => Local("HEVC 导出", "HEVC export"),
-        ExportPreset.H264Mkv => Local("H.264 Matroska 导出", "H.264 Matroska export"),
-        ExportPreset.Flac => Local("FLAC 导出", "FLAC export"),
-        ExportPreset.M4a => Local("M4A 导出", "M4A export"),
+        ExportPreset.Hevc => Labels.Translate("ui.Export.hevc_export", "HEVC export"),
+        ExportPreset.H264Mkv => Labels.Translate("ui.Export.h_264_matroska_export", "H.264 Matroska export"),
+        ExportPreset.Flac => Labels.Translate("ui.Export.flac_export", "FLAC export"),
+        ExportPreset.M4a => Labels.Translate("ui.Export.m4a_export", "M4A export"),
         _ => throw new ArgumentOutOfRangeException(nameof(preset))
     };
 
@@ -54,7 +54,7 @@ internal sealed partial class Workspace
     private async Task<ExportReplacement?> ConfirmExportReplacement(string path)
     {
         string target = Path.GetFullPath(path);
-        if (Directory.Exists(target)) throw new IOException(Local("请指定文件名。", "Specify a file name."));
+        if (Directory.Exists(target)) throw new IOException(Labels.Translate("ui.Export.specify_a_file_name", "Specify a file name."));
         if (!File.Exists(target)) return null;
 
         // The save picker cannot cover typed paths or delayed queue entries.
@@ -62,22 +62,21 @@ internal sealed partial class Workspace
         var candidate = new ExportReplacement(target);
         var prompt = new Window
         {
-            Title = Local("替换现有文件？", "Replace existing file?"), Tag = "export-overwrite",
+            Title = Labels.Translate("ui.Export.replace_existing_file", "Replace existing file?"), Tag = "export-overwrite",
             Width = 500, SizeToContent = SizeToContent.Height,
             WindowStartupLocation = WindowStartupLocation.CenterOwner
         };
-        var cancel = ActionButton(Local("取消", "Cancel"), () => prompt.Close(false));
+        var cancel = ActionButton(Labels.Translate("ui.CameraWizard.cancel", "Cancel"), () => prompt.Close(false));
         cancel.Tag = "export-overwrite-cancel";
         cancel.IsCancel = cancel.IsDefault = true;
-        var replace = ActionButton(Local("替换", "Replace"), () => prompt.Close(true));
+        var replace = ActionButton(Labels.Translate("ui.Export.replace", "Replace"), () => prompt.Close(true));
         replace.Tag = "export-overwrite-confirm";
         prompt.Content = new StackPanel
         {
             Margin = new Avalonia.Thickness(18), Spacing = 12,
             Children =
             {
-                new TextBlock { Text = Local("文件已存在。导出成功后替换以下文件？",
-                    "This file already exists. Replace it after a successful export?"),
+                new TextBlock { Text = Labels.Translate("ui.Export.this_file_already_exists_replace_it", "This file already exists. Replace it after a successful export?"),
                     TextWrapping = Avalonia.Media.TextWrapping.Wrap },
                 new TextBlock { Text = target, TextWrapping = Avalonia.Media.TextWrapping.Wrap },
                 Row(cancel, replace)
@@ -158,7 +157,7 @@ internal sealed partial class Workspace
         using var cancel = job.Cancel;
         var row = ActionButton($"{Labels.ExportWaiting} · {name} · {Labels.CancelExport}", () => CancelJob(job));
         ToolTip.SetTip(row, path);
-        var detail = ActionButton(Local("导出详情", "Export details"), () => ShowExportQueue(job));
+        var detail = ActionButton(Labels.Translate("ui.Export.export_details", "Export details"), () => ShowExportQueue(job));
         var strip = new StackPanel { Orientation = Avalonia.Layout.Orientation.Horizontal, Spacing = 6,
             Children = { detail, row } };
         using var registration = cancel.Token.Register(() =>

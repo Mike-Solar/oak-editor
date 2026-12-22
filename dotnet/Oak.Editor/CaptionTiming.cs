@@ -18,9 +18,9 @@ internal sealed partial class Workspace
         {
             Spacing = 6;
             Playhead = new() { Content = Labels.UsePlayhead, GroupName = prefix, Tag = prefix + "-playhead" };
-            Custom = new() { Content = Local("指定时间", "Specify time"), GroupName = prefix, Tag = prefix + "-custom" };
-            Start = new(Local("开始", "Start"), prefix + "-start");
-            Duration = new(Local("持续时间", "Duration"), prefix + "-duration");
+            Custom = new() { Content = Labels.Translate("ui.CaptionTiming.specify_time", "Specify time"), GroupName = prefix, Tag = prefix + "-custom" };
+            Start = new(Labels.Translate("ui.CaptionTiming.start", "Start"), prefix + "-start");
+            Duration = new(Labels.Translate("ui.CaptionTiming.duration", "Duration"), prefix + "-duration");
             Start.Live = () => Playhead.IsChecked == true ? currentFrame() : null;
             Start.UseCustom = () => Custom.IsChecked = true;
             Playhead.IsCheckedChanged += (_, _) =>
@@ -83,9 +83,9 @@ internal sealed partial class Workspace
                 Children.Add(box);
                 return box;
             }
-            Minutes = Part(0, "minutes", Local("分", "Min"));
-            Seconds = Part(1, "seconds", Local("秒", "Sec"));
-            Milliseconds = Part(2, "milliseconds", Local("毫秒", "Ms"));
+            Minutes = Part(0, "minutes", Labels.Translate("ui.CaptionTiming.min", "Min"));
+            Seconds = Part(1, "seconds", Labels.Translate("ui.CaptionTiming.sec", "Sec"));
+            Milliseconds = Part(2, "milliseconds", Labels.Translate("ui.CaptionTiming.ms", "Ms"));
         }
 
         // Read the live position at commit time. Never fall back to a previously

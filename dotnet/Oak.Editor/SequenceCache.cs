@@ -291,7 +291,7 @@ internal sealed partial class Workspace
     {
         caching?.Cancel();
         sequenceViewer.DropRegion();
-        status.Text = Local("已清除序列缓存", "Sequence cache cleared");
+        status.Text = Labels.Translate("ui.SequenceCache.sequence_cache_cleared", "Sequence cache cleared");
     }
 
     private async Task CacheSequence(bool marked)
@@ -306,7 +306,7 @@ internal sealed partial class Workspace
             long start = 0, end = FrameTime.Count(document.Length(seq.Id), seq.FrameRate);
             if (marked)
             {
-                var range = document.WorkArea(seq.Id) ?? throw new InvalidOperationException(Local("请先设置入出点", "Mark a range first"));
+                var range = document.WorkArea(seq.Id) ?? throw new InvalidOperationException(Labels.Translate("ui.MenuCommands.mark_a_range_first", "Mark a range first"));
                 start = FrameTime.Count(range.Start, seq.FrameRate);
                 end = Math.Min(end, FrameTime.Count(range.End, seq.FrameRate));
             }
@@ -315,20 +315,20 @@ internal sealed partial class Workspace
             if (bytes > 4L << 30)
             {
                 var revision = document.Revision;
-                var prompt = new Avalonia.Controls.Window { Title = Local("序列缓存", "Sequence cache"),
+                var prompt = new Avalonia.Controls.Window { Title = Labels.Translate("ui.SequenceCache.sequence_cache", "Sequence cache"),
                     SizeToContent = Avalonia.Controls.SizeToContent.WidthAndHeight,
                     WindowStartupLocation = Avalonia.Controls.WindowStartupLocation.CenterOwner };
-                var no = ActionButton(Local("取消", "Cancel"), () => prompt.Close(false));
+                var no = ActionButton(Labels.Translate("ui.CameraWizard.cancel", "Cancel"), () => prompt.Close(false));
                 no.IsCancel = no.IsDefault = true;
                 prompt.Content = new Avalonia.Controls.StackPanel { Margin = new Avalonia.Thickness(16), Spacing = 8, Children = {
-                    new Avalonia.Controls.TextBlock { Text = Local("所需空间", "Space required") + $"   {bytes / 1073741824d:F2} GiB" },
-                    Row(no, ActionButton(Local("继续", "Continue"), () => prompt.Close(true))) } };
+                    new Avalonia.Controls.TextBlock { Text = Labels.Translate("ui.SequenceCache.space_required", "Space required") + $"   {bytes / 1073741824d:F2} GiB" },
+                    Row(no, ActionButton(Labels.Translate("ui.SequenceCache.continue", "Continue"), () => prompt.Close(true))) } };
                 if (!await prompt.ShowDialog<bool>(this) || windowClosed || document.Revision != revision ||
                     sequenceViewer.Id != seq.Id) return;
             }
             transport.Stop();
             sequenceViewer.EndOverlay();
-            string label = Local("序列缓存", "Sequence cache");
+            string label = Labels.Translate("ui.SequenceCache.sequence_cache", "Sequence cache");
             await sequenceViewer.CacheFrames(start, end, n => status.Text = $"{label}   {n}/{end - start}   Esc", cancel.Token);
             status.Text = $"{label}   {end - start}";
         }

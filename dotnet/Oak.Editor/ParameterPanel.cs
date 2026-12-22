@@ -45,9 +45,9 @@ internal sealed partial class Workspace
             for (int i = 0; i < fields.Length; i++)
             {
                 if (fields[i].Id == "halign_in")
-                    fields[i] = fields[i] with { Options = [Local("左对齐", "Left"), Local("居中", "Center"), Local("右对齐", "Right")] };
+                    fields[i] = fields[i] with { Options = [Labels.Translate("ui.ParameterPanel.left", "Left"), Labels.Translate("ui.ParameterPanel.center", "Center"), Labels.Translate("ui.ParameterPanel.right", "Right")] };
                 if (fields[i].Id == "valign_in")
-                    fields[i] = fields[i] with { Options = [Local("顶部", "Top"), Local("居中", "Middle"), Local("底部", "Bottom")] };
+                    fields[i] = fields[i] with { Options = [Labels.Translate("ui.ParameterPanel.top", "Top"), Labels.Translate("ui.ParameterPanel.middle", "Middle"), Labels.Translate("ui.ParameterPanel.bottom", "Bottom")] };
                 if (fields[i].Id == "size_in" && fields.Any(f => f.Id == "auto_size_in" && f.Value == "1"))
                 {
                     var size = document.TitleExtent(node.Id, new Rational(0, 1));
@@ -146,7 +146,7 @@ internal sealed partial class Workspace
             }
             else if (components != null)
             {
-                string[] names = InspectorNumericMath.ComponentLabels(field.Id, componentCount, Labels.Chinese);
+                string[] names = InspectorNumericMath.ComponentLabels(field.Id, componentCount, Labels.Chinese, Labels.Packs);
                 if (scaleComponents)
                 {
                     var vectorEditor = new WrapPanel
@@ -444,17 +444,15 @@ internal sealed partial class Workspace
                         catch (ArgumentOutOfRangeException) when (field.Minimum is { Count: 1 } lo && field.Maximum is { Count: 1 } hi)
                         {
                             SetText(committed);
-                            throw new InvalidOperationException(Local($"{label} 的允许范围为 {lo[0]} 至 {hi[0]}。",
-                                $"{label} must be between {lo[0]} and {hi[0]}."));
+                            throw new InvalidOperationException(Labels.Format("ui.ParameterPanel.0_must_be_between_1_and", "{0} must be between {1} and {2}.", label, lo[0], hi[0]));
                         }
                         catch (ArgumentOutOfRangeException) when (ocioComponents)
                         {
                             SetText(committed);
                             var (low, high) = ManualRange(node.Type, field, componentCount);
                             throw new InvalidOperationException(double.IsFinite(low) && double.IsFinite(high) ?
-                                Local($"{label} 的允许范围为 {CompactNumber(low)} 至 {CompactNumber(high)}。",
-                                    $"{label} must be between {CompactNumber(low)} and {CompactNumber(high)}.") :
-                                Local($"{label} 的数值超出允许范围。", $"{label} is outside the allowed range."));
+                                Labels.Format("ui.ParameterPanel.0_must_be_between_1_and", "{0} must be between {1} and {2}.", label, CompactNumber(low), CompactNumber(high)) :
+                                Labels.Format("ui.ParameterPanel.0_is_outside_the_allowed_range", "{0} is outside the allowed range.", label));
                         }
                         committed = text;
                         saved = true;
@@ -748,7 +746,7 @@ internal sealed partial class Workspace
             if (picker != null)
             {
                 string pickerName = Labels.Translate("parameter.color_picker",
-                    Labels.Chinese ? $"{label} 颜色选择器" : $"{label} color picker");
+                    Labels.Chinese ? $"{label} 颜色选择器" : $"{label} color picker").Replace("{label}", label);
                 AutomationProperties.SetName(picker.SwatchButton, pickerName);
             }
             parameterTargets.TryAdd(node.Id, focusTarget);

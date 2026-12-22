@@ -15,7 +15,9 @@ internal sealed class ParameterColorPicker : StackPanel
     private readonly TextBox hex = new() { Width = 150 };
     private readonly TextBlock hexError = new()
     {
-        Text = "Expected #RRGGBB or #RRGGBBAA", Foreground = Brushes.IndianRed, IsVisible = false
+        Text = Labels.Translate("parameter.color_hex_invalid",
+            Labels.Chinese ? "请输入 #RRGGBB 或 #RRGGBBAA" : "Expected #RRGGBB or #RRGGBBAA"),
+        Foreground = Brushes.IndianRed, IsVisible = false
     };
     private readonly CheckerSwatch swatch = new(), preview = new();
     private readonly Popup popup;
@@ -32,8 +34,10 @@ internal sealed class ParameterColorPicker : StackPanel
         {
             Width = 44, Height = 30, Padding = new Thickness(2), Content = swatch
         };
-        AutomationProperties.SetName(SwatchButton, "Color picker");
-        ToolTip.SetTip(SwatchButton, "Color picker");
+        string colorPickerName = Labels.Translate("parameter.color_picker_swatch",
+            Labels.Chinese ? "颜色选择器" : "Color picker");
+        AutomationProperties.SetName(SwatchButton, colorPickerName);
+        ToolTip.SetTip(SwatchButton, colorPickerName);
 
         var body = new StackPanel { Spacing = 8, MinWidth = 260 };
         string[] names = ["R", "G", "B", "A"];
@@ -72,7 +76,8 @@ internal sealed class ParameterColorPicker : StackPanel
                 Children = { new TextBlock { Text = names[i], Width = 12 }, slider, readouts[i] }
             });
         }
-        AutomationProperties.SetName(hex, "Hex RGBA");
+        AutomationProperties.SetName(hex, Labels.Translate("parameter.color_hex",
+            Labels.Chinese ? "十六进制 RGBA" : "Hex RGBA"));
         hex.TextChanging += (_, _) =>
         {
             if (syncing || !IsEffectivelyEnabled) return;

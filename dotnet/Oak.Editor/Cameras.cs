@@ -33,7 +33,7 @@ internal sealed partial class Workspace
         var items = SelectedSources();
         if (items.Length < 2 || items.Any(item => item.Width <= 0))
         {
-            var close = new Button { Content = Local("确定", "OK"), IsDefault = true, IsCancel = true,
+            var close = new Button { Content = Labels.Translate("ui.Cameras.ok", "OK"), IsDefault = true, IsCancel = true,
                 HorizontalAlignment = HorizontalAlignment.Right };
             var dialog = new Window
             {
@@ -48,8 +48,7 @@ internal sealed partial class Workspace
                     Spacing = 16,
                     Children =
                     {
-                        new TextBlock { Text = Local("请在项目中选择至少两段视频",
-                            "Select at least two videos in Project, without audio-only files"),
+                        new TextBlock { Text = Labels.Translate("ui.Cameras.select_at_least_two_videos_in", "Select at least two videos in Project, without audio-only files"),
                             TextWrapping = TextWrapping.Wrap },
                         close
                     }
@@ -84,18 +83,18 @@ internal sealed partial class Workspace
         if (mode == 2)
         {
             var times = items.Select(item => document.SourceTimecode(item.Id) ??
-                throw new InvalidOperationException(Local("缺少源时间码", "Missing source timecode") + " · " +
+                throw new InvalidOperationException(Labels.Translate("ui.Cameras.missing_source_timecode", "Missing source timecode") + " · " +
                     Path.GetFileName(item.Path))).ToArray();
             return Synchronization.CameraTimecodes(times);
         }
         foreach (var item in items)
-            if (!item.HasAudio) throw new InvalidOperationException(Local("缺少音频", "Missing audio") +
+            if (!item.HasAudio) throw new InvalidOperationException(Labels.Translate("ui.Cameras.missing_audio", "Missing audio") +
                 " · " + Path.GetFileName(item.Path));
         var streams = items.Select(item => document.AudioStreamCount(item.Id)).ToArray();
         try { return await Task.Run(() => Synchronization.CameraAudio(items, cancel, streams, progress), cancel); }
         catch (InvalidDataException ex)
         {
-            throw new InvalidOperationException(Local("未找到可靠的音频匹配", "No reliable audio match") + " · " + ex.Message);
+            throw new InvalidOperationException(Labels.Translate("ui.Cameras.no_reliable_audio_match", "No reliable audio match") + " · " + ex.Message);
         }
     }
 

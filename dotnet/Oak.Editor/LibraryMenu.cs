@@ -37,7 +37,7 @@ internal sealed partial class Workspace
             catch (Exception error) { status.Text = error.Message; return; }
             finally { picking = false; menu.IsEnabled = shellBody.IsEnabled = true; }
             if (!Current() || windowClosed) return;
-            var cancel = new Button { Content = Local("取消", "Cancel"), IsCancel = true, IsDefault = true };
+            var cancel = new Button { Content = Labels.Translate("ui.CameraWizard.cancel", "Cancel"), IsCancel = true, IsDefault = true };
             var remove = new Button { Content = Label("delete", "Delete") };
             var prompt = new Window
             {
@@ -60,7 +60,7 @@ internal sealed partial class Workspace
             cancel.Focus();
         }
         var actions = new ContextMenu { Items = {
-            Item(Label("duplicate", Local("在此库中复制项目", "Duplicate in this library")), () =>
+            Item(Label("duplicate", Labels.Translate("ui.LibraryMenu.duplicate_in_this_library", "Duplicate in this library")), () =>
             {
                 if (Current()) opening = WriteLibrary(target.Path, "duplicate", entry.Uuid);
             }),
@@ -70,11 +70,11 @@ internal sealed partial class Workspace
                 if (Current()) opening = ExportLibraryRow(snapshot, index, target, entry);
             }),
             Item(Label("delete", "Delete"), () => opening = ConfirmDelete()),
-            Item(Label("lease.copy", Local("打开独立副本", "Open independent copy")), () =>
+            Item(Label("lease.copy", Labels.Translate("ui.LibraryMenu.open_independent_copy", "Open independent copy")), () =>
             {
                 if (Current()) opening = snapshot == null ? OpenRemote(target, entry, false) : OpenEntry(snapshot, index);
             }),
-            Item(Label("details", Local("显示项目详情", "Show project details")), () =>
+            Item(Label("details", Labels.Translate("ui.LibraryMenu.show_project_details", "Show project details")), () =>
             {
                 if (Current()) opening = ShowDetails(snapshot, index, target, entry, button);
             }) } };
@@ -90,7 +90,7 @@ internal sealed partial class Workspace
         picking = true;
         menu.IsEnabled = shellBody.IsEnabled = false;
         var previous = status.Text;
-        status.Text = Local("正在读取项目详情…", "Reading project details…");
+        status.Text = Labels.Translate("ui.LibraryMenu.reading_project_details", "Reading project details…");
         try
         {
             var info = snapshot != null ? await Task.Run(() => snapshot.Details(index))

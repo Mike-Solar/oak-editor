@@ -8,11 +8,11 @@ internal sealed partial class Workspace
 {
     private readonly CheckBox shareFrame = new()
     {
-        Content = new TextBlock { Text = Local("发送播放头处的序列画面", "Send the sequence frame at the playhead"), TextWrapping = TextWrapping.Wrap }
+        Content = new TextBlock { Text = Labels.Translate("ui.AssistantVision.send_the_sequence_frame_at_the", "Send the sequence frame at the playhead"), TextWrapping = TextWrapping.Wrap }
     };
     private readonly CheckBox shareShots = new()
     {
-        Content = new TextBlock { Text = Local("发送序列镜头采样（最多 8 帧）", "Send sequence shot samples (up to 8 frames)"), TextWrapping = TextWrapping.Wrap }
+        Content = new TextBlock { Text = Labels.Translate("ui.AssistantVision.send_sequence_shot_samples_up_to", "Send sequence shot samples (up to 8 frames)"), TextWrapping = TextWrapping.Wrap }
     };
     private bool loadingGrants;
     private string? loadedGrantsEndpoint;
@@ -78,7 +78,7 @@ internal sealed partial class Workspace
         if ((grants & (AssistantGrants.Frame | AssistantGrants.Shots)) == 0) return (frames, notices);
         if (selected is not Sequence seq)
         {
-            notices.Add(Local("未选择序列，已跳过序列图片。", "No sequence selected; sequence images skipped."));
+            notices.Add(Labels.Translate("ui.AssistantVision.no_sequence_selected_sequence_images_skipped", "No sequence selected; sequence images skipped."));
             return (frames, notices);
         }
         var project = document;
@@ -86,23 +86,23 @@ internal sealed partial class Workspace
         long length = FrameTime.Count(project.Length(seq.Id), seq.FrameRate);
         if (length == 0)
         {
-            notices.Add(Local("序列为空，已跳过序列图片。", "Empty sequence; sequence images skipped."));
+            notices.Add(Labels.Translate("ui.AssistantVision.empty_sequence_sequence_images_skipped", "Empty sequence; sequence images skipped."));
             return (frames, notices);
         }
         var indices = new List<long>();
         if (grants.HasFlag(AssistantGrants.Frame))
         {
             if (playhead >= 0 && playhead < length) indices.Add(playhead);
-            else notices.Add(Local("播放头超出序列，已跳过当前帧。", "Playhead outside sequence; current frame skipped."));
+            else notices.Add(Labels.Translate("ui.AssistantVision.playhead_outside_sequence_current_frame_skipped", "Playhead outside sequence; current frame skipped."));
         }
         if (grants.HasFlag(AssistantGrants.Shots))
         {
             var samples = AssistantContext.Samples(project.Tracks(seq.Id), seq.FrameRate);
             var valid = samples.Where(index => index >= 0 && index < length).ToArray();
             if (samples.Length == 0)
-                notices.Add(Local("没有可采样镜头，已跳过镜头采样。", "No visible clips; shot samples skipped."));
+                notices.Add(Labels.Translate("ui.AssistantVision.no_visible_clips_shot_samples_skipped", "No visible clips; shot samples skipped."));
             else if (valid.Length != samples.Length)
-                notices.Add(Local("镜头采样越界，已跳过对应图片。", "Out-of-range shot samples skipped."));
+                notices.Add(Labels.Translate("ui.AssistantVision.out_of_range_shot_samples_skipped", "Out-of-range shot samples skipped."));
             indices.AddRange(valid);
         }
         foreach (var index in indices.Distinct())
@@ -119,7 +119,7 @@ internal sealed partial class Workspace
                 // The first model request will include the change notification.
                 // Never mix pre-edit samples with the current sequence.
                 frames.Clear();
-                notices.Add(Local("时间线已更新，已跳过旧画面。", "Timeline updated. Outdated frames skipped."));
+                notices.Add(Labels.Translate("ui.AssistantVision.timeline_updated_outdated_frames_skipped", "Timeline updated. Outdated frames skipped."));
                 break;
             }
             if (document != project || project.Revision != revision || selectionStamp != selectionRevision)
