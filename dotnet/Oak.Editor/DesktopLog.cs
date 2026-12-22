@@ -10,9 +10,9 @@ internal static partial class DesktopLog
     private static Timer? maintenance;
     private static readonly List<AnonymousPipeServerStream> pipes = [];
 
-    internal static void Start()
+    internal static void Start(bool diagnostics, bool recovery)
     {
-        var log = new EditorLog(OakPaths.Current.Logs, Environment.GetEnvironmentVariable("OAK_LOG_LEVEL"));
+        var log = new EditorLog(OakPaths.Current.Logs, diagnostics ? "Debug" : Environment.GetEnvironmentVariable("OAK_LOG_LEVEL"));
         log.Maintain();
         maintenance = new Timer(_ => log.Maintain(), null, TimeSpan.FromHours(1), TimeSpan.FromHours(1));
         Console.SetOut(new Destination(log, 1));
@@ -21,7 +21,9 @@ internal static partial class DesktopLog
         Capture(log, 2);
         AppDomain.CurrentDomain.UnhandledException += (_, e) => log.Write(4, e.ExceptionObject.ToString() ?? "Unhandled exception");
         log.Write(1, "Oak starting");
-        EngineLog.Configure(log.Minimum, log.Write);
+        if (diagnostics)
+            log.Write(0, $"Troubleshooting pid={Environment.ProcessId} os={RuntimeInformation.OSDescription} arch={RuntimeInformation.ProcessArchitecture} Oak={typeof(App).Assembly.GetName().Version}");
+        if (!recovery) EngineLog.Configure(log.Minimum, log.Write);
         AppDomain.CurrentDomain.ProcessExit += (_, _) =>
         {
             maintenance.Dispose();

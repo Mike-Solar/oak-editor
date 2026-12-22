@@ -265,7 +265,10 @@ internal static class Labels
     public static string NoData => Translate("avalonia.NoData", Chinese ? "无法确定应用数据目录" : "Application data folder unavailable");
     public static string SequenceName => Translate("seqprops.default_name", Chinese ? "序列 1" : "Sequence 1");
     public static string Interlaced => Translate("seqprops.interlaced", Chinese ? "隔行扫描" : "Interlaced");
-    public static string WindowTitle => "Oak";
+    public static string WindowTitle => App.NoOpenFx
+        ? "Oak — " + Translate("startup.safeMode", Chinese ? "安全模式" : "Safe Mode")
+        : App.UseOpenFxWorker ? "Oak — " + Translate("startup.workerMode", Chinese ? "OpenFX 进程外模式" : "OpenFX Worker Mode")
+        : "Oak";
     public static string Undo => Translate("menu.edit.undo", Chinese ? "撤销" : "Undo");
     public static string Redo => Translate("menu.edit.redo", Chinese ? "重做" : "Redo");
     public static string Apply => Translate("dialog.ok", Chinese ? "确定" : "OK");

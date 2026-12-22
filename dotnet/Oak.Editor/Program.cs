@@ -14,7 +14,15 @@ using Quercus;
 
 internal sealed class App : Avalonia.Application
 {
+    private static bool? recovery;
     private static Workspace? workspace;
+
+    private static void Stage(string step)
+    {
+        if (UseOpenFxWorker || NoOpenFx || recovery.HasValue)
+            Console.WriteLine($"Startup pid={Environment.ProcessId} step={step} elapsed={startup.ElapsedMilliseconds}ms");
+    }
+    private static readonly System.Diagnostics.Stopwatch startup = System.Diagnostics.Stopwatch.StartNew();
     private static string? readManifest;
     private static string? openFxWarning;
     private static bool editExtension;
@@ -40,6 +48,7 @@ internal sealed class App : Avalonia.Application
         start.ArgumentList.Add("--probe-ofx");
         start.RedirectStandardInput = true;
         using var child = System.Diagnostics.Process.Start(start) ?? throw new IOException("OpenFX probe");
+        Stage($"preflight pid={child.Id}");
         child.StandardInput.Close();
         if (!child.WaitForExit(15000))
         {
@@ -54,9 +63,17 @@ internal sealed class App : Avalonia.Application
     [STAThread]
     public static int Main(string[] args)
     {
+        int previousPid = 0;
+        if (args is ["--startup-monitor", "inline" or "worker", var pid] && int.TryParse(pid, out previousPid))
+        {
+            if (!Console.IsInputRedirected || !StartupStatus.Interrupted(Console.In)) return 0;
+            recovery = args[1] == "worker";
+            args = ["--safe-mode"];
+        }
+        if (StartupStatus.Monitor(args)) StartupMonitor.Arm(args.Contains("--ofx-worker"));
         // The library worker and automation protocols own their standard streams.
         if (!args.Contains("--smoke") && args is not ["--library-add", ..] and not ["--sqlite-location"])
-            DesktopLog.Start();
+            DesktopLog.Start(args.Any(a => a is "--no-ofx" or "--safe-mode" or "--ofx-worker"), recovery.HasValue);
 #if OAK_DESKTOP
         if (args is ["--smoke", "surface"])
             return new WindowBackend().Configure(AppBuilder.Configure<SurfaceSmoke>()).StartWithClassicDesktopLifetime(args);
@@ -101,7 +118,15 @@ internal sealed class App : Avalonia.Application
             args = options.Remaining;
         }
         catch (IOException) when (args is ["--sqlite-location"]) { return 1; }
-        catch (ArgumentException ex) { Console.Error.WriteLine(ex.Message); return 64; }
+        catch (ArgumentException ex)
+        {
+            // A rejected command line is a controlled exit, not a startup crash.
+            StartupMonitor.Ready();
+            Console.Error.WriteLine(ex.Message);
+            return 64;
+        }
+        Stage(recovery.HasValue ? $"interrupted previousPid={previousPid} worker={recovery.Value}" :
+            NoOpenFx ? "safe (OpenFX disabled)" : "external OpenFX worker");
         var backend = new WindowBackend();
         int result;
         bool stopped;
@@ -111,7 +136,13 @@ internal sealed class App : Avalonia.Application
             {
                 try
                 {
-                    if (openFx == OpenFxStartup.Automatic) CheckOpenFxStartup();
+                    if (openFx == OpenFxStartup.Automatic)
+                    {
+                        Stage("plugin preflight");
+                        CheckOpenFxStartup();
+                        Stage("preflight passed");
+                    }
+                    Stage("register plugins");
                     int count = EnablePlugins();
                     Console.WriteLine($"OpenFX registered {count} plugin types ({(UseOpenFxWorker ? "worker" : "in-process")})");
                 }
@@ -121,6 +152,7 @@ internal sealed class App : Avalonia.Application
                     Console.Error.WriteLine(openFxWarning);
                 }
             }
+            Stage("initialize UI");
             result = backend.Configure(AppBuilder.Configure<App>())
                 .StartWithClassicDesktopLifetime(args);
         }
@@ -137,9 +169,10 @@ internal sealed class App : Avalonia.Application
             {
                 workspace = null;
                 backend.Stop();
-                stopped = clientsStopped && EngineLifetime.Shutdown();
+                stopped = clientsStopped && (recovery.HasValue || EngineLifetime.Shutdown());
             }
         }
+        StartupMonitor.Ready(); // graceful exit before an async startup action completes
         if (stopped) return result;
         Console.Error.WriteLine("Editor clients or shared GPU did not shut down cleanly");
         return result == 0 ? 1 : result;
@@ -177,6 +210,15 @@ internal sealed class App : Avalonia.Application
             base.OnFrameworkInitializationCompleted();
             return;
         }
+        if (recovery is bool failedWorker)
+        {
+            // Keep recovery independent of installed language packs and plugin settings.
+            Labels.Packs = new LanguagePacks([], Workspace.ReadDefaults().Language);
+            desktop.MainWindow = new StartupRecoveryWindow(failedWorker, OakPaths.Current.Logs, StartupMonitor.Restart);
+            desktop.MainWindow.Opened += (_, _) => Stage("recovery dialog visible");
+            base.OnFrameworkInitializationCompleted();
+            return;
+        }
         bool smoke = desktop.Args is ["--smoke", _];
         Smoke = smoke;
         if (!smoke)
@@ -196,7 +238,10 @@ internal sealed class App : Avalonia.Application
         if (desktop.Args is not ["--smoke", _])
             window.Opened += async (_, _) =>
             {
+                Stage($"open workspace language={Labels.Packs.Active} sdr={SdrPreview} proxy={Defaults.UseProxyMedia}");
                 await window.StartProject(desktop.Args);
+                Stage("workspace ready");
+                StartupMonitor.Ready();
                 if (openFxWarning is { } warning) window.ShowOpenFxWarning(warning);
                 await window.CheckAtStartup();
             };
@@ -208,6 +253,8 @@ internal sealed class App : Avalonia.Application
                     if (media == "welcome")
                     {
                         WindowBackend.CheckSdr();
+                        if ((NoOpenFx || UseOpenFxWorker) && (window.Title != Labels.WindowTitle || window.Title == "Oak"))
+                            throw new InvalidOperationException("Missing troubleshooting mode title");
                         if (OperatingSystem.IsWindows() && window.Icon is null)
                             throw new InvalidOperationException("Missing Oak title bar icon");
                         Console.WriteLine($"UI_LANG={System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName}");

@@ -110,3 +110,7 @@ By default Oak checks plugin discovery in a temporary process and renders truste
 - Use `--safe-mode` (also `--no-ofx`) to skip OpenFX scanning and loading for this launch. Use this if Oak crashes during startup. Restart normally to load plugins again.
 
 The Linux application launcher also offers both actions in its context menu. New project windows inherit the selected mode.
+
+If Oak exits unexpectedly before the workspace opens, a recovery dialog offers worker mode or safe mode. After a worker-mode crash only safe mode is offered. Recovery returns to the project manager. Safe mode does not launch another recovery dialog.
+
+Both troubleshooting modes show their name in the title bar and enable Debug logging for that session. The recovery dialog includes a selectable log directory.

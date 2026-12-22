@@ -117,7 +117,7 @@ internal sealed partial class Workspace
         historyCursor = historyLimit = token.Sequence;
         undoItem.IsEnabled = undo.IsEnabled = CanUndo;
         redoItem.IsEnabled = redo.IsEnabled = CanRedo;
-        Title = $"{entry.Name} — Oak";
+        Title = $"{entry.Name} — {Labels.WindowTitle}";
         status.Text = string.Empty;
     }
 

@@ -14,7 +14,7 @@ internal sealed partial class Workspace
         else
         {
             Change(() => document.RenameCopy(name));
-            Title = $"{name} — Oak";
+            Title = $"{name} — {Labels.WindowTitle}";
         }
     });
 
@@ -32,7 +32,7 @@ internal sealed partial class Workspace
             await ApplyRow(target, "rename-live", liveRevision.Uuid, null, name, previous, liveRevision, owner);
             if (owner != writerSession || windowClosed) return;
             document.AcknowledgeLibraryName(name);
-            Title = $"{name} — Oak";
+            Title = $"{name} — {Labels.WindowTitle}";
             DrawBrowser();
         }
         catch (Exception ex) { status.Text = ex.Message; }

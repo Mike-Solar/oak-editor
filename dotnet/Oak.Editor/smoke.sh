@@ -46,6 +46,7 @@ done
 test -S "$runtime/$WAYLAND_DISPLAY"
 export OAK_CAMERA_LEFT="$1" OAK_CAMERA_RIGHT="$(dirname "$1")/other.mkv"
 export OAK_LINKED_MEDIA="$(dirname "$1")/tone.mkv"
+if [[ ${OAK_TEST_STARTUP_RECOVERY:-} == 1 ]]; then python3 check-startup-recovery.py; fi
 # Invalid input must reach the daily log without leaking into the terminal.
 rc=0
 OAK_LOG_LEVEL=Info timeout 15 "$editor" --opp-read >"$runtime/console" 2>&1 || rc=$?
@@ -54,7 +55,7 @@ grep -qF "[Info] Oak starting" "$XDG_STATE_HOME"/oak/logs/oak-*.log
 grep -qF "[Error]" "$XDG_STATE_HOME"/oak/logs/oak-*.log
 export OAK_STILL_FIXTURE="$runtime/still.jpeg"
 ffmpeg -v error -nostdin -f lavfi -i color=red:s=808x888 -frames:v 1 "$OAK_STILL_FIXTURE"
-cases=(welcome about about-zh "$1" recover library library-live cameras stills captions captions-zh tracks export exchange assistant)
+cases=(welcome welcome-safe welcome-worker about about-zh "$1" recover library library-live cameras stills captions captions-zh tracks export exchange assistant)
 if [[ ${OAK_TEST_ALTERNATE_LOCALE:-} != 1 ]]; then
     cases+=(library-close)
     if [[ -n ${OAK_TEST_PG_URL:-} ]]; then cases+=(postgres); fi
@@ -99,6 +100,8 @@ for input in "${cases[@]}"; do
     toolpath=/nonexistent
     if [[ $input == tracks ]]; then toolpath="$runtime/proxy-tools"; fi
     extra=()
+    if [[ $input == welcome-safe ]]; then input=welcome; extra=(--safe-mode); fi
+    if [[ $input == welcome-worker ]]; then input=welcome; extra=(--ofx-worker); fi
     if [[ "$input" == "$1" && ${OAK_TEST_ALTERNATE_LOCALE:-} == 1 ]]; then extra=(--sdr-preview); fi
     if [[ $input == extension ]]; then extra=(--opp-read "$OAK_TEST_MANIFEST"); fi
     if [[ $input == extension-edit ]]; then
