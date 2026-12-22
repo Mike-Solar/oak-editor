@@ -124,7 +124,7 @@ public sealed partial class AutonomousTools
         {
             document.Import(path);
             var item = document.Sources.Single(x => x.Path == path);
-            return new JsonObject { ["footage"] = item.Id.ToString(CultureInfo.InvariantCulture),
+            return new JsonObject { ["footage"] = item.Id.ToString(CultureInfo.InvariantCulture), ["still"] = item.IsStill,
                 ["width"] = item.Width, ["height"] = item.Height, ["video"] = video };
         });
         generationSaved?.Invoke(path);

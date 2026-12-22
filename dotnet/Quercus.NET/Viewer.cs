@@ -1,6 +1,10 @@
 namespace Quercus;
 
-public readonly record struct Footage(ulong Id, string Path, int Width, int Height, Rational Rate, Rational Length, bool HasAudio);
+public readonly record struct Footage(ulong Id, string Path, int Width, int Height, Rational Rate, Rational Length, bool HasAudio)
+{
+    /// <summary>True for still images, whose Length is the default five-second duration.</summary>
+    public bool IsStill { get; init; }
+}
 public sealed record DisplayFrame(int Width, int Height, bool IsPq, ReadOnlyMemory<float> Pixels)
 {
     /// <summary>Only RenderSharedAsync can produce an external image. When
@@ -64,8 +68,9 @@ public sealed unsafe partial class EditorSession
             var path = FootagePath(id);
             bool audio = Native.footage_audio_stream_count(project, id) > 0;
             var length = hasVideo ? Native.footage_video_stream_length(project, id, 0) : Native.footage_duration(project, id);
-            if (hasVideo && IsStill(path, length, audio, video.frame_rate)) length = new(5, 1);
-            result.Add(new(id, path, video.width, video.height, video.frame_rate, length, audio));
+            bool still = hasVideo && IsStill(path, length, audio, video.frame_rate);
+            if (still) length = new(5, 1);
+            result.Add(new(id, path, video.width, video.height, video.frame_rate, length, audio) { IsStill = still });
         }
         return result;
     }

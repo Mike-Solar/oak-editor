@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json.Nodes;
 using Oak.Application;
 using Quercus;
@@ -9,6 +10,7 @@ internal static class GenerationChecks
     public static void Run(string png, string mp4) => SpeechChecks.RunOnEditorThread(async root =>
     {
         AssistantEnvironmentChecks.Run(Directory.CreateDirectory(Path.Combine(root, "environment")).FullName, mp4);
+        StillTrimCheck(png, Directory.CreateDirectory(Path.Combine(root, "still-trim")).FullName);
         using var doc = new ProjectDocument(EditorSession.Create(), root);
         doc.Create(new Sequence(0, "AI tools", 64, 32, new Rational(30, 1)));
         var tools = new AutonomousTools(doc, doc.Sequences.Single(), false, false);
@@ -70,6 +72,47 @@ internal static class GenerationChecks
             throw new Exception("Wrong generated file or missing save notification");
         Console.WriteLine("GENERATION_NORMAL_OK");
     });
+
+    // A real still in a fresh project stays a single clip when placed past its
+    // five-second default, trimmed to 30s and back to 5s, and each write undoes.
+    private static void StillTrimCheck(string png, string recovery)
+    {
+        using var doc = new ProjectDocument(EditorSession.Create(), recovery);
+        ulong id = doc.Create(new Sequence(0, "Still trim", 64, 32, new Rational(30, 1)));
+        var sequence = doc.Sequences.Single();
+        doc.AddTrack(id, TrackMedia.Video);
+        doc.Import(Path.GetFullPath(png));
+        string footage = doc.Sources.Single().Id.ToString(CultureInfo.InvariantCulture);
+        var tools = new AutonomousTools(doc, sequence, false, false);
+        if (tools.Call("media_list", new())["footages"]![0]!["still"]?.GetValue<bool>() != true)
+            throw new Exception("media_list did not identify a still image");
+        long history = EditHistory.Position;
+        TimelineBlock[] Clips() => doc.Tracks(id).SelectMany(t => t.Blocks).Where(b => b.IsClip).ToArray();
+        bool At(Rational time, long frame) =>
+            (Int128)time.Numerator * sequence.FrameRate.Numerator ==
+            (Int128)frame * time.Denominator * sequence.FrameRate.Denominator;
+        var placed = tools.Call("clip_place", new() { ["footage"] = footage, ["start"] = 0d, ["end"] = 12d });
+        string clip = placed["clips"]!.AsArray().Single()!.GetValue<string>();
+        void Require(long frames, string step)
+        {
+            var clips = Clips();
+            if (clips.Length != 1 || clips[0].Id.ToString(CultureInfo.InvariantCulture) != clip ||
+                !At(clips[0].Start, 0) || !At(clips[0].End, frames))
+                throw new Exception($"Still trim {step}: expected one clip ending at frame {frames}");
+        }
+        Require(360, "place");
+        tools.Call("clip_trim", new() { ["clip"] = clip, ["end"] = 30d });
+        Require(900, "extend");
+        tools.Call("clip_trim", new() { ["clip"] = clip, ["end"] = 5d });
+        Require(150, "shorten");
+        tools.Call("undo", new());
+        Require(900, "undo shorten");
+        tools.Call("undo", new());
+        Require(360, "undo extend");
+        tools.Call("undo", new());
+        if (Clips().Length != 0 || EditHistory.Position != history) throw new Exception("Still trim undo place");
+        Console.WriteLine("AI_STILL_TRIM_OK");
+    }
 
     private sealed class GenerationChat(string root, bool normal = false) : HttpMessageHandler
     {

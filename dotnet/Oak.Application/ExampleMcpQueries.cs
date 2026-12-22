@@ -101,7 +101,7 @@ public sealed partial class ProjectDocument
             var item = new JsonObject
             {
                 ["id"] = Key(source.Id), ["name"] = Path.GetFileName(source.Path),
-                ["duration"] = ExampleTime(source.Length),
+                ["duration"] = ExampleTime(source.Length), ["still"] = source.IsStill,
                 ["video_streams"] = video ? 1 : 0, ["audio_streams"] = source.HasAudio ? 1 : 0,
                 ["video"] = video ? new JsonObject
                 {

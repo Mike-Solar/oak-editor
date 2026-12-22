@@ -20,10 +20,11 @@ public sealed partial class AutonomousTools
             "footage":{"type":"string"},"start":{"type":"number","minimum":0},"end":{"type":"number","minimum":0},"media_in":{"type":"number","minimum":0},"track_index":{"type":"integer","minimum":0},
             """;
         const string required = "\"footage\",\"start\",\"end\"";
-        Register("clip_place", "Overwrite one lane with bin footage. Timeline [start,end) and media_in in seconds. Default video, track_index 0, media_in 0.",
+        Register("clip_place", "Overwrite one lane with bin footage. Timeline [start,end) and media_in in seconds. Default video, track_index 0, media_in 0. " +
+            "A still image accepts any legal [start,end) regardless of its default duration in media_list; place it once and use clip_trim to extend or shorten, never repeat it to build length.",
             Schema(range + "\"kind\":{\"type\":\"string\",\"enum\":[\"video\",\"audio\"]}", required), true,
             args => ClipPlace(args, false));
-        Register("clip_place_linked", "Overwrite linked video and audio with bin footage. Timeline [start,end) and media_in in seconds. Video track_index and audio_index default to 0.",
+        Register("clip_place_linked", "Overwrite linked video and audio with bin footage. Timeline [start,end) and media_in in seconds. Video track_index and audio_index default to 0. Stills have no audio; for a still use clip_place once and clip_trim to adjust length.",
             Schema(range + "\"audio_index\":{\"type\":\"integer\",\"minimum\":0}", required), true,
             args => ClipPlace(args, true));
         Clip("clip_move", "Move linked clips to start in seconds, overwriting overlaps. Optional destination track ID for the selected kind.",
@@ -38,7 +39,7 @@ public sealed partial class AutonomousTools
                 if (delta != 0 || lane != null) document.Move(plan, delta, lane);
                 return ClipResult(ids);
             });
-        Clip("clip_trim", "Trim one linked edge at a time. Supply start or end (exclusive) in timeline seconds.",
+        Clip("clip_trim", "Trim one linked edge at a time. Supply start or end (exclusive) in timeline seconds. A still clip can be lengthened or shortened within legal timeline and neighbor bounds; use it to adjust one still instead of placing the image repeatedly.",
             """ "start":{"type":"number","minimum":0},"end":{"type":"number","minimum":0}""", "", args =>
             {
                 bool head = args.ContainsKey("start");

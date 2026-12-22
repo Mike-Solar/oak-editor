@@ -209,7 +209,8 @@ public sealed partial class AutonomousTools
             string name = function["name"]!.GetValue<string>();
             if (name == ExampleMcpTools.MediaList)
             {
-                Register(name, "All imported footage, including unused items and nested bins. Pass next_offset as offset for more.",
+                Register(name, "All imported footage, including unused items and nested bins. Pass next_offset as offset for more. " +
+                    "For a still image (still: true) duration is only the default display length, not a limit: place one clip over any legal range with clip_place and use clip_trim to lengthen or shorten it; never place the same still repeatedly to build duration.",
                     """{"type":"object","properties":{"offset":{"type":"integer","minimum":0,"maximum":2147483647},"limit":{"type":"integer","minimum":1,"maximum":100}},"additionalProperties":false}""",
                     false, args => document.ExampleMedia(media, args["offset"] is {} start ? (int)Number(start) : 0,
                         args["limit"] is {} limit ? (int)Number(limit) : 50));

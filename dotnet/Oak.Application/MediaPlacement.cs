@@ -7,9 +7,11 @@ public sealed partial class ProjectDocument
     public void EditSource(Sequence seq, Footage item, ulong? video, ulong? audio, long start, long length,
         long offset, bool insert)
     {
+        // A still video without audio may extend past its default five-second length.
+        bool extendStill = item.IsStill && video != null && audio == null && offset == 0;
         if (!Sources.Contains(item) || (video != null && item.Width <= 0) || (audio != null && !item.HasAudio) ||
-            checked(offset + length) > FrameTime.Count(item.Width > 0 ?
-                FrameTime.SourceLength(item.Length, item.Rate) : item.Length, seq.FrameRate))
+            (!extendStill && checked(offset + length) > FrameTime.Count(item.Width > 0 ?
+                FrameTime.SourceLength(item.Length, item.Rate) : item.Length, seq.FrameRate)))
             throw new InvalidOperationException("Invalid source selection");
         Change(() => session.EditSource(seq.Id, item.Id, video, audio, start, length, offset, insert));
     }
