@@ -18,13 +18,13 @@ internal sealed partial class Workspace
 
     private static void ClickEffectItem(Button button)
     {
-        if (!button.IsEffectivelyEnabled) throw new Exception($"Disabled effect {button.Content}");
+        if (!button.IsEffectivelyEnabled) throw new Exception($"Disabled button {button.Content}");
         button.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
     }
 
     private void DoubleClickEffectItem(Button button)
     {
-        if (!button.IsEffectivelyEnabled) throw new Exception($"Disabled effect {button.Content}");
+        if (!button.IsEffectivelyEnabled) throw new Exception($"Disabled button {button.Content}");
         using var pointer = new Pointer(9001, PointerType.Mouse, true);
         var origin = button.TranslatePoint(new Point(2, 2), this) ?? new Point(2, 2);
         button.RaiseEvent(new PointerPressedEventArgs(button, pointer, this, origin, 0,
@@ -35,7 +35,7 @@ internal sealed partial class Workspace
 
     private static void ApplyEffectItem(Button button)
     {
-        if (!button.IsEffectivelyEnabled) throw new Exception($"Disabled effect {button.Content}");
+        if (!button.IsEffectivelyEnabled) throw new Exception($"Disabled button {button.Content}");
         SendKey(button, Key.Enter, KeyModifiers.None);
     }
 
@@ -3472,6 +3472,33 @@ internal sealed partial class Workspace
         if (ActiveSequence.Id == prior.Id || ActiveSequence.Name == prior.Name) throw new Exception("Manual sequence");
         Change(document.Undo);
         Console.WriteLine("SEQUENCE_DROP_OK");
+        bool previousGrid = gridMedia;
+        Change(() => document.NewFolder("Test bin"));
+        foreach (bool grid in new[] { false, true })
+        {
+            SetBrowser(grid);
+            UpdateLayout();
+            var folderEntry = folderButtons.Single();
+            ClickEffectItem(folderEntry.Value);
+            if (chosenFolder != folderEntry.Key || bins.SelectedIndex != 0)
+                throw new Exception("Single click entered folder");
+            DoubleClickEffectItem(folderEntry.Value);
+            if ((bins.SelectedItem as Folder)?.Id != folderEntry.Key)
+                throw new Exception("Double click did not open folder");
+            bins.SelectedIndex = 0;
+            UpdateLayout();
+            var asset = sources.First(s => s.Id != sourceViewer.Id);
+            var fileButton = mediaButtons[asset.Id];
+            ClickEffectItem(fileButton);
+            if (!mediaSelection.Contains(asset.Id) || sourceViewer.Id == asset.Id)
+                throw new Exception("Single click opened media");
+            DoubleClickEffectItem(fileButton);
+            if (sourceViewer.Id != asset.Id) throw new Exception("Double click did not open media");
+            left.Select(1);
+        }
+        Change(document.Undo);
+        SetBrowser(previousGrid);
+        Console.WriteLine("BROWSER_ACTIVATION_OK");
         SetLightTheme(true);
         if (mediaButtons.Values.Any(b => b.Background != Panels.Surface && b.Background != Panels.Accent) ||
             timeline.ruler.Background != Panels.Surface) throw new Exception("Stale browser or ruler theme");

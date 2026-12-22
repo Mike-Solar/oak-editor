@@ -26,7 +26,7 @@ internal sealed partial class Workspace
     private Panel rows = new StackPanel();
     private Button listMode = null!, gridMode = null!;
     private bool gridMedia = App.Defaults.Grid, loadingBins;
-    private ulong? chosenMedia, chosenSequence;
+    private ulong? chosenMedia, chosenSequence, chosenFolder;
     private ProjectDocument? drawnDocument;
     private ulong? drawnSequence;
     private IReadOnlyList<Sequence> binSequences = [];
@@ -38,6 +38,8 @@ internal sealed partial class Workspace
     private IReadOnlyList<EditorSession.BinEntry> entries = [];
     private readonly Dictionary<ulong, Button> mediaButtons = [];
     private readonly Dictionary<ulong, Button> sequenceButtons = [];
+    private readonly Dictionary<ulong, Button> folderButtons = [];
+    private readonly Dictionary<ulong, PathIcon> folderSymbols = [];
     private readonly Dictionary<ulong, TextBlock> sequenceSymbols = [];
     private readonly Dictionary<ulong, TextBlock> mediaSymbols = [];
     private readonly List<(Footage Source, Image Image)> posters = [];
@@ -142,6 +144,8 @@ internal sealed partial class Workspace
         browserProjectName.Text = document?.ProjectName ?? "";
         mediaButtons.Clear();
         sequenceButtons.Clear();
+        folderButtons.Clear();
+        folderSymbols.Clear();
         sequenceSymbols.Clear();
         mediaSymbols.Clear();
         proxyButtons.Clear();
@@ -152,6 +156,7 @@ internal sealed partial class Workspace
         mediaScroll.Content = surface;
         BoxSelection.Attach(surface, overlay, () => true, (area, modifiers, _) =>
         {
+            chosenFolder = null;
             BoxSelection.Update(mediaSelection, area is { } rect ? BoxSelection.Hits(surface, mediaButtons, rect) : [], modifiers);
             RefreshSelection();
         });
@@ -170,6 +175,7 @@ internal sealed partial class Workspace
         bool Match(ulong id, string name) => (folder == null || visible.Contains(id)) &&
             name.Contains(query, StringComparison.OrdinalIgnoreCase);
         DrawFolders(folder, query);
+        if (chosenFolder is ulong selectedFolder && !folderButtons.ContainsKey(selectedFolder)) chosenFolder = null;
         foreach (var seq in binSequences.Where(s => Match(s.Id, s.Name)))
         {
             void OpenSequence()
@@ -182,14 +188,11 @@ internal sealed partial class Workspace
             var entry = MediaEntry(seq.Name, "▤", $"{seq.Width} × {seq.Height}", () =>
             {
                 mediaSelection.Clear();
+                chosenFolder = null;
                 chosenSequence = seq.Id;
                 RefreshSelection();
             }, out var symbol);
-            entry.DoubleTapped += (_, e) => { e.Handled = true; Try(OpenSequence); };
-            entry.KeyDown += (_, e) =>
-            {
-                if (e.Key == Key.Enter) { e.Handled = true; Try(OpenSequence); }
-            };
+            WireMediaActivation(entry, OpenSequence);
             WireDrag(entry, () => DataTransferItem.Create(SequenceFormat,
                 new SequenceDrag(this, document!, seq.Id)));
             ToolTip.SetTip(entry, $"{seq.Name} · {seq.FrameRate.Numerator}/{seq.FrameRate.Denominator} fps");
@@ -232,11 +235,7 @@ internal sealed partial class Workspace
                 if (!mediaSelection.Contains(item.Id)) SelectMedia(item, modifiers);
                 return DataTransferItem.Create(MediaFormat, new MediaDrag(this, document!, SelectedSources()));
             });
-            entry.DoubleTapped += (_, _) => Try(() => ShowSource(item));
-            entry.KeyDown += (_, e) =>
-            {
-                if (e.Key == Key.Enter) { Try(() => ShowSource(item)); e.Handled = true; }
-            };
+            WireMediaActivation(entry, () => ShowSource(item));
             ToolTip.SetTip(entry, item.Path);
             mediaButtons.Add(item.Id, entry);
             rows.Children.Add(entry);
@@ -247,6 +246,38 @@ internal sealed partial class Workspace
         RefreshPosters();
         drawnDocument = document;
         drawnSequence = selection;
+    }
+
+    private void WireMediaActivation(Button entry, Action open)
+    {
+        // Buttons handle pointer events themselves. Observe the second click
+        // in the tunnel and let a drag cancel activation before release.
+        IPointer? pending = null;
+        Point origin = default;
+        entry.AddHandler(PointerPressedEvent, (_, e) =>
+        {
+            pending = e.ClickCount == 2 && e.GetCurrentPoint(entry).Properties.IsLeftButtonPressed
+                ? e.Pointer : null;
+            origin = e.GetPosition(entry);
+        }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
+        entry.PointerCaptureLost += (_, _) => pending = null;
+        entry.AddHandler(PointerMovedEvent, (_, e) =>
+        {
+            if (pending == e.Pointer && ((Vector)(e.GetPosition(entry) - origin)).Length >= 5) pending = null;
+        }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
+        entry.AddHandler(PointerReleasedEvent, (_, e) =>
+        {
+            if (pending != e.Pointer) return;
+            pending = null;
+            if (e.InitialPressMouseButton == MouseButton.Left &&
+                ((Vector)(e.GetPosition(entry) - origin)).Length < 5) Try(open);
+        }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
+        entry.AddHandler(KeyDownEvent, (_, e) =>
+        {
+            if (e.Key != Key.Enter) return;
+            e.Handled = true;
+            Try(open);
+        }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
     }
 
     private static void ApplyMediaButtonStyle(Button button, bool selected)
@@ -366,6 +397,7 @@ internal sealed partial class Workspace
     private void SelectMedia(Footage item, KeyModifiers modifiers)
     {
         chosenSequence = null;
+        chosenFolder = null;
         var order = binSources.Where(f => mediaButtons.TryGetValue(f.Id, out var b) && b.IsEnabled).Select(f => f.Id).ToList();
         int from = chosenMedia.HasValue ? order.IndexOf(chosenMedia.Value) : -1, to = order.IndexOf(item.Id);
         if (modifiers.HasFlag(KeyModifiers.Shift) && from >= 0 && to >= 0)
@@ -385,6 +417,7 @@ internal sealed partial class Workspace
     {
         mediaSelection.Clear();
         chosenSequence = null;
+        chosenFolder = null;
         if (all) mediaSelection.UnionWith(mediaButtons.Where(pair => pair.Value.IsEnabled).Select(pair => pair.Key));
         RefreshSelection();
     }
@@ -392,6 +425,13 @@ internal sealed partial class Workspace
     private void RefreshSelection()
     {
         mediaCount.Text = mediaSelection.Count > 0 ? $"  {mediaSelection.Count}/{mediaButtons.Count}" : $"  {rows.Children.Count}";
+        foreach (var (id, button) in folderButtons)
+        {
+            bool active = id == chosenFolder;
+            ApplyMediaButtonStyle(button, active);
+            if (folderSymbols.TryGetValue(id, out var symbol))
+                symbol.Foreground = MediaSymbolBrush(active);
+        }
         foreach (var (id, button) in sequenceButtons)
         {
             bool active = id == chosenSequence;
