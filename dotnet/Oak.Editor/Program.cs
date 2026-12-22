@@ -33,10 +33,15 @@ internal sealed class App : Avalonia.Application
 
     internal static bool UseOpenFxWorker { get; private set; }
 
-    internal static int EnablePlugins() => UseOpenFxWorker
-        ? EditorSession.EnableOpenFx(Path.Combine(AppContext.BaseDirectory,
-            OperatingSystem.IsWindows() ? "quercus-worker.exe" : "quercus-worker"))
-        : EditorSession.EnableOpenFxInProcess();
+    internal static int EnablePlugins()
+    {
+        if (!EditorSession.BindOpenFxDialogs())
+            Console.Error.WriteLine("OFX dialog dispatcher is bound to another thread");
+        return UseOpenFxWorker
+            ? EditorSession.EnableOpenFx(Path.Combine(AppContext.BaseDirectory,
+                OperatingSystem.IsWindows() ? "quercus-worker.exe" : "quercus-worker"))
+            : EditorSession.EnableOpenFxInProcess();
+    }
 
     // Native descriptor callbacks can abort or hang before managed exception
     // handling runs. Probe the same installation in a disposable process
@@ -689,6 +694,7 @@ internal sealed partial class Workspace : Window
         {
             pluginTimer.Tick += (_, _) => Try(() =>
             {
+                if (EditorSession.PumpOpenFxDialog()) InvalidateVisual();
                 if (!picking) sequenceViewer.IdleOverlay();
                 var active = OpenFxRender.Active is { ElapsedMilliseconds: >= 150 } running ? running : null;
                 if (active != shownRender)

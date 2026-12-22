@@ -575,6 +575,10 @@ internal static unsafe partial class Native
     internal static partial byte render_manager_init_ofx_worker(byte* worker, nuint worker_len);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_ofx_cancel_render")]
     internal static partial void ofx_cancel_render();
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_ofx_dialog_bind")]
+    internal static partial byte ofx_dialog_bind();
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_ofx_dialog_pump")]
+    internal static partial byte ofx_dialog_pump();
     [LibraryImport("quercus_engine", EntryPoint = "quercus_ofx_scan")]
     internal static partial int ofx_scan();
     [LibraryImport("quercus_engine", EntryPoint = "quercus_ofx_register_plugin_nodes")]

@@ -2,6 +2,12 @@ namespace Quercus;
 
 public sealed unsafe partial class EditorSession
 {
+    /// <summary>Opt into OFX dialogs on the editor UI thread before scanning.</summary>
+    public static bool BindOpenFxDialogs() => Native.ofx_dialog_bind() != 0;
+
+    /// <summary>Dispatch at most one pending dialog on the bound thread.</summary>
+    public static bool PumpOpenFxDialog() => OpenFxEnabled && Native.ofx_dialog_pump() != 0;
+
     public static bool OpenFxEnabled { get; private set; }
 
     /// <summary>Call on the editor thread with rendering stopped for trusted plugin directories.
