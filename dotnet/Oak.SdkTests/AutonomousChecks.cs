@@ -74,6 +74,20 @@ internal static class AutonomousChecks
             tools.Call("caption_delete", new() { ["track"] = track, ["cue"] = cue });
             doc.Undo();
             if (doc.ReadCaptions(id).Tracks.Single().Cues.Single().Text != "Oak!") throw new Exception("Undo subtitle");
+            var tracks = doc.Tracks(id);
+            var plans = new List<EditProposal>();
+            var target = Clip(TrackMedia.Video);
+            foreach (long frame in new long[] { 2, 4 })
+                plans.Add(EditProposal.Resolve(seq, tracks, EditProposal.Split,
+                    new() { ["clip"] = target, ["time"] = frame }, plans));
+            for (int i = 0; i < 2; i++)
+                plans.Add(EditProposal.Resolve(seq, tracks, EditProposal.Add, new() { ["type"] = "audio" }, plans));
+            doc.ApplyProposals(plans, doc.Revision);
+            if (Clips(TrackMedia.Video).Length != 3 || doc.Tracks(id).Count != tracks.Count + 2)
+                throw new Exception("Incomplete suggestion batch");
+            doc.Undo();
+            if (Clips(TrackMedia.Video).Length != 1 || doc.Tracks(id).Count != tracks.Count)
+                throw new Exception("Partial suggestion undo");
             Console.WriteLine("AUTONOMOUS_ROUGH_CUT_OK");
         }
         finally { root.Delete(true); }
@@ -391,15 +405,15 @@ internal static class AutonomousChecks
         Task<AssistantFrame> Preview(AssistantPreview frame, CancellationToken token)
         {
             token.ThrowIfCancellationRequested();
-            if (frame.Viewer != viewer || frame.Index != seen || frame.Width <= 0 || frame.Height <= 0 ||
+            if (frame.Viewer != viewer || frame.Index != seen % count || frame.Width <= 0 || frame.Height <= 0 ||
                 frame.Rate.Numerator <= 0 || frame.Rate.Denominator <= 0)
                 throw new Exception("Unexpected preview source, index or format");
             seen++;
-            return Task.FromResult(new AssistantFrame($"frame {frame.Index}", ImagePayload(seen, source != null)));
+            return Task.FromResult(new AssistantFrame($"frame {frame.Index}", ImagePayload(seen, source != null && seen <= count)));
         }
         var answer = service.AskAsync("Inspect", true, false, doc.AssistantRead, default,
             nodes: true, extended: true, autonomous: tools, preview: Preview).GetAwaiter().GetResult();
-        if (answer != "Checked" || seen != count) throw new Exception("Incomplete preview conversation");
+        if (answer != "Checked" || seen != 2 * count) throw new Exception("Incomplete preview conversation");
     }
 
     // Request one distinct frame per model turn. Each response must carry
@@ -422,6 +436,25 @@ internal static class AutonomousChecks
                     parts.Any(p => p!["image_url"]?["url"]?.GetValue<string>() == url)))
                     throw new Exception($"Missing assistant image at round {round}");
             }
+            else if (round == count + 3)
+            {
+                var receipt = JsonNode.Parse(messages[^2]!["content"]!.GetValue<string>())!;
+                var parts = messages[^1]!["content"]!.AsArray();
+                if (parts.Count != count * 2 || receipt["results"]!.AsArray().Count != count)
+                    throw new Exception("Incomplete frame batch");
+                for (int i = 0; i < count; i++)
+                    if (receipt["results"]![i]!["frame"]!.GetValue<int>() != i ||
+                        parts[2*i+1]!["image_url"]!["url"]!.GetValue<string>() !=
+                            "data:image/png;base64," + Convert.ToBase64String(ImagePayload(count + i + 1, false)))
+                        throw new Exception("Frame order mismatch");
+            }
+            else if (round == count + 5)
+            {
+                var receipt = JsonNode.Parse(messages[^1]!["content"]!.GetValue<string>())!;
+                if (receipt["results"]!.AsArray().Count != 2 || receipt["skipped"]!.GetValue<int>() != 1 ||
+                    receipt["results"]![1]!["isError"]!.GetValue<bool>() != true)
+                    throw new Exception("Incorrect partial batch receipt");
+            }
             else if (round > count)
             {
                 var last = messages.Last(m => m!["role"]!.GetValue<string>() == "tool");
@@ -429,19 +462,36 @@ internal static class AutonomousChecks
                     throw new Exception("Invalid source or frame was accepted");
             }
             JsonObject message;
-            if (round == count + 2)
+            if (round == count + 5)
                 message = new JsonObject { ["content"] = "Checked" };
             else
             {
                 var args = new JsonObject { ["frame"] = round == count ? int.MaxValue : round % count };
                 if (round == count + 1) args["footage"] = "18446744073709551615";
                 else if (source != null) args["footage"] = source;
+                string name = "preview_frame";
+                if (round == count + 2 || round == count + 3)
+                {
+                    var batch = new JsonArray();
+                    for (int i = 0; i < (round == count + 2 ? count : 11); i++)
+                    {
+                        var item = i == 0 ? new JsonObject { ["time"] = 0 } : new JsonObject { ["frame"] = i };
+                        if (source != null) item["footage"] = source;
+                        batch.Add((JsonNode)item);
+                    }
+                    args = new JsonObject { ["batch"] = batch };
+                }
+                if (round == count + 4)
+                {
+                    name = "timeline_get";
+                    args = JsonNode.Parse("""{"batch":[{},{"offset":-1},{}]}""")!.AsObject();
+                }
                 message = new JsonObject
                 {
                     ["tool_calls"] = new JsonArray(new JsonObject
                     {
                         ["id"] = $"frame{round}", ["type"] = "function",
-                        ["function"] = new JsonObject { ["name"] = "preview_frame", ["arguments"] = args.ToJsonString() }
+                        ["function"] = new JsonObject { ["name"] = name, ["arguments"] = args.ToJsonString() }
                     })
                 };
             }

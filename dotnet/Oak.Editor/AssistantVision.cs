@@ -133,6 +133,9 @@ internal sealed partial class Workspace
         var project = document;
         long revision = project.Revision, selectionStamp = selectionRevision;
         double scale = Math.Min(1, (double)limit / Math.Max(target.Width, target.Height));
+        // Reserve enough space for PNG overhead and base64 even on noisy frames.
+        if (target.BatchSize > 1)
+            scale = Math.Min(scale, Math.Sqrt(1_450_000d / target.BatchSize / target.Width / target.Height));
         int Size(int n) => Math.Max(2, (int)Math.Round(n * scale / 2) * 2);
         var time = new Rational(checked(target.Index * target.Rate.Denominator), target.Rate.Numerator);
         var frame = await project.RenderAsync(target.Viewer, time, Size(target.Width), Size(target.Height), token);

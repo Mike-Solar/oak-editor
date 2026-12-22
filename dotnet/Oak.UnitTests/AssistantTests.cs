@@ -281,7 +281,7 @@ public sealed class AssistantTests
             var tool = Assert.Single(data["tools"]!.AsArray())!["function"]!;
             Assert.Equal(name.Replace('.', '_'), tool["name"]!.GetValue<string>());
             Assert.False(tool["parameters"]!["additionalProperties"]!.GetValue<bool>());
-            if (name == Assistant.Nodes) Assert.Empty(tool["parameters"]!["properties"]!.AsObject());
+            if (name == Assistant.Nodes) Assert.Empty(tool["parameters"]!["properties"]!["batch"]!["items"]!["properties"]!.AsObject());
             if (round++ == 0) return Calls(name);
             var messages = data["messages"]!.AsArray();
             Assert.Equal("a", messages[2]!["tool_call_id"]!.GetValue<string>());
@@ -376,27 +376,35 @@ public sealed class AssistantTests
         Assert.Equal("HTTP 403", error.Message);
     }
 
-    [Theory]
-    [InlineData(false, 0)]
-    [InlineData(true, 1)]
-    public async Task RequiresOverviewAndAllowsOnlyOneProposal(bool overview, int expected)
+    [Fact]
+    public async Task BatchProposalsAreOrderedAndRequireOverview()
     {
-        int proposals = 0;
+        var proposals = new List<string>();
+        int round = 0;
         using var client = Open(new(data =>
         {
-            if (!overview) Assert.Null(data["tools"]);
-            else
+            if (round++ == 0)
             {
                 var append = data["tools"]![1]!["function"]!;
                 Assert.Equal("timeline_add_track", append["name"]!.GetValue<string>());
-                Assert.Contains("appending", append["description"]!.GetValue<string>());
-                Assert.Equal("type", Assert.Single(append["parameters"]!["properties"]!.AsObject()).Key);
+                Assert.NotNull(append["parameters"]!["properties"]!["batch"]!["items"]!["properties"]!["type"]);
+                return Calls(EditProposal.Add, """{"batch":[{"type":"video"},{"type":"audio"}]}""");
             }
+            var receipt = JsonNode.Parse(data["messages"]!.AsArray()[^1]!["content"]!.GetValue<string>())!;
+            Assert.Equal(2, receipt["results"]!.AsArray().Count);
+            Assert.Equal(0, receipt["skipped"]!.GetValue<int>());
+            return Text;
+        }));
+        await client.AskAsync("test", true, false, n => n, default, (_, args) => proposals.Add(args["type"]!.GetValue<string>()));
+        Assert.Equal(new[] { "video", "audio" }, proposals);
+        using var denied = Open(new(data =>
+        {
+            Assert.Null(data["tools"]);
             return Calls(EditProposal.Add);
         }));
         await Assert.ThrowsAsync<InvalidDataException>(() =>
-            client.AskAsync("test", overview, false, n => n, default, (_, _) => proposals++));
-        Assert.Equal(expected, proposals);
+            denied.AskAsync("test", false, false, n => n, default, (_, _) => proposals.Add("unexpected")));
+        Assert.Equal(2, proposals.Count);
     }
 
     [Fact]

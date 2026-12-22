@@ -741,34 +741,44 @@ internal sealed partial class Workspace
         assistantCancel?.Cancel();
     }
 
-    private void ShowSuggestion(EditProposal plan, long revision, long selectionAtSend)
+    private void ShowSuggestion(EditProposal plan, long revision, long selectionAtSend) =>
+        ShowSuggestion([plan], revision, selectionAtSend);
+
+    private void ShowSuggestion(IReadOnlyList<EditProposal> plans, long revision, long selectionAtSend)
     {
-        bool Current() => selectionAtSend == selectionRevision && selected?.Id == plan.Sequence.Id && document.Revision == revision;
+        if (plans.Count == 0) return;
+        var sequence = plans[0].Sequence;
+        bool Current() => selectionAtSend == selectionRevision && selected?.Id == sequence.Id && document.Revision == revision;
         if (!Current()) { status.Text = Labels.AiStale; return; }
         if (YoloEnabled)
         {
-            Change(() => document.ApplyProposal(plan, revision));
+            Change(() => document.ApplyProposals(plans, revision));
             return;
         }
-        string track = (plan.Media == TrackMedia.Video ? "V" : "A") + (plan.Index + 1);
-        string action = plan.Clip == null ? Labels.AiAppend : $"#{plan.Clip} · {Labels.AiCut} {plan.Frame}";
-        if (plan.MarkerName is string name)
+        static string Describe(EditProposal plan)
         {
-            track = Labels.Translate("ui.AssistantPanel.add_marker_at_frame", "Add marker at frame") + $" {plan.Frame}";
-            action = name;
+            string track = (plan.Media == TrackMedia.Video ? "V" : "A") + (plan.Index + 1);
+            string action = plan.Clip == null ? Labels.AiAppend : $"#{plan.Clip} · {Labels.AiCut} {plan.Frame}";
+            if (plan.MarkerName is string name)
+            {
+                track = Labels.Translate("ui.AssistantPanel.add_marker_at_frame", "Add marker at frame") + $" {plan.Frame}";
+                action = name;
+            }
+            return $"{plan.Sequence.Name} · {track} · {action}";
         }
-        suggestion.Children.Add(new TextBlock
+        var summary = new TextBlock
         {
-            Text = $"{Labels.AiPending}\n{plan.Sequence.Name} · {track} · {action}",
+            Text = $"{Labels.AiPending}\n{string.Join("\n", plans.Select(Describe))}",
             TextWrapping = TextWrapping.Wrap, Foreground = assistantTextBrush
-        });
+        };
+        suggestion.Children.Add(plans.Count == 1 ? summary : new ScrollViewer { Content = summary, MaxHeight = 160 });
         var apply = ActionButton(Labels.AiApply, () =>
         {
             suggestion.Children.Clear();
             try
             {
                 if (!Current()) { status.Text = Labels.AiStale; return; }
-                Change(() => document.ApplyProposal(plan, revision));
+                Change(() => document.ApplyProposals(plans, revision));
             }
             finally { ResumeAssistantQueue(); }
         });
@@ -986,7 +996,7 @@ internal sealed partial class Workspace
             bool canGenerate = generationProfiles.Image != null || generationProfiles.Video != null;
             AutonomousTools? host = null;
             bool auditing = false;
-            EditProposal? plan = null;
+            var plans = new List<EditProposal>();
             var steps = new List<string>();
             bool renewed = false;
             while (true)
@@ -1058,7 +1068,7 @@ internal sealed partial class Workspace
                 {
                     if (active == null) { answerBlock.Text = Labels.Select; return; }
                     var tracks = project.Tracks(active.Value.Id);
-                    resolve = (name, args) => plan = EditProposal.Resolve(active.Value, tracks, name, args);
+                    resolve = (name, args) => plans.Add(EditProposal.Resolve(active.Value, tracks, name, args, plans));
                 }
                 bool accessGranted = false;
                 async Task<bool> RequestAccess(AssistantGrants requested, CancellationToken token)
@@ -1101,7 +1111,7 @@ internal sealed partial class Workspace
                 }
                 if (!stop.IsCancellationRequested)
                 {
-                    if (plan != null) ShowSuggestion(plan, revision, selectionAtSend);
+                    if (plans.Count != 0) ShowSuggestion(plans, revision, selectionAtSend);
                     answerBlock.Text = text;
                     completed = true;
                 }

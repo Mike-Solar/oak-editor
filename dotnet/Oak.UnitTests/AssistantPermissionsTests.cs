@@ -41,6 +41,24 @@ public sealed class AssistantPermissionsTests
         return new JsonObject { ["choices"] = new JsonArray(new JsonObject { ["message"] = message }) }.ToJsonString();
     }
 
+    [Fact]
+    public async Task BatchCombinesAccessRequestsIntoOneDecision()
+    {
+        using var transport = new FakeTransport(_ => AccessCall(
+            """{"batch":[{"access":"frames"},{"access":"speech"}]}""", "checking"));
+        using var assistant = Open(transport);
+        int decisions = 0;
+        var permissions = new AssistantPermissions(AssistantGrants.None, (grants, _) =>
+        {
+            Assert.Equal(AssistantGrants.AnyFrame | AssistantGrants.Speech, grants);
+            decisions++;
+            return Task.FromResult(true);
+        }, null);
+        await assistant.AskAsync("inspect", false, false, _ => "{}", default,
+            extended: true, permissions: permissions);
+        Assert.Equal(1, decisions);
+    }
+
     [Theory]
     [InlineData("frames", AssistantGrants.AnyFrame)]
     [InlineData("project", AssistantGrants.Project)]

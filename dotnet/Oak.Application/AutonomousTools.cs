@@ -6,7 +6,10 @@ using Quercus;
 namespace Oak.Application;
 
 /// <summary>A validated source and frame on its native time grid.</summary>
-public readonly record struct AssistantPreview(ulong Viewer, long Index, Rational Rate, int Width, int Height);
+public readonly record struct AssistantPreview(ulong Viewer, long Index, Rational Rate, int Width, int Height)
+{
+    public int BatchSize { get; init; } = 1;
+}
 
 /// <summary>A short-lived capability for one prompt, bound to one live sequence.
 /// No open/save, shell, export, or path-based import tools are exposed.</summary>
