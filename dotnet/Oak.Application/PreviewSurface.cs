@@ -7,6 +7,11 @@ public static class PreviewSurface
 {
     public const int Width = 640, Height = 360, MaxDimension = 7680;
 
+    // Slow effects can finish several ticks late. Let demand rendering
+    // catch up before taking the project lock for a speculative frame.
+    public static bool CanPrefetchAfter(long tail, long clock, long last) =>
+        tail >= clock && tail < last;
+
     // Bound outstanding RGBA32F previews by both count and display pixels.
     // One frame is still needed when a single raster exceeds the budget.
     public static int PrefetchDepth(int width, int height)

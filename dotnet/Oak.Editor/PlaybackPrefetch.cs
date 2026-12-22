@@ -63,7 +63,8 @@ internal sealed partial class Viewer
         if (upcoming.Count >= capacity || (tail != null && tail.Revision != project.Revision)) return;
         if (tail != null && (!tail.Work.IsCompletedSuccessfully || tail.Work.Result.External == null)) return;
         long current = tail?.Position ?? position;
-        if (current >= last || FrameTime.FirstSample(current + 1, rate) >= transport.PlaybackRange.EndSample ||
+        if (!PreviewSurface.CanPrefetchAfter(current, transport.ClockFrame, last) ||
+            FrameTime.FirstSample(current + 1, rate) >= transport.PlaybackRange.EndSample ||
             HasCachedFrame(project, id, current + 1)) return;
         var cancel = new CancellationTokenSource();
         try

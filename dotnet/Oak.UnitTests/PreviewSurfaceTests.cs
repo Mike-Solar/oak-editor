@@ -5,6 +5,15 @@ using Xunit;
 public class PreviewSurfaceTests
 {
     [Theory]
+    [InlineData(4, 10, false)]
+    [InlineData(9, 10, false)]
+    [InlineData(10, 10, true)]
+    [InlineData(11, 10, true)]
+    [InlineData(12, 10, false)]
+    public void PrefetchLeavesLateFramesToDemandRendering(long tail, long clock, bool expected) =>
+        Assert.Equal(expected, PreviewSurface.CanPrefetchAfter(tail, clock, 12));
+
+    [Theory]
     [InlineData(1920, 1080, 10)]
     [InlineData(3840, 2160, 10)]
     [InlineData(4096, 2160, 10)]

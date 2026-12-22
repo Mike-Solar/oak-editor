@@ -451,6 +451,7 @@ internal sealed partial class Workspace
                 return saved;
             }
 
+            ParameterPreview? previews = null;
             void BeginGesture()
             {
                 if (syncing || gesturing || view.Locked || field.Keys.Count != 0) return;
@@ -459,6 +460,7 @@ internal sealed partial class Workspace
                     EnsureApplied();
                     ClearCache();
                     document.BeginParameterGesture(label);
+                    previews = new(() => sequenceViewer.Pending, PreviewValue);
                     gesturing = true;
                 });
             }
@@ -466,11 +468,16 @@ internal sealed partial class Workspace
             void ValueChanged()
             {
                 if (!gesturing) { Commit(); return; }
+                previews!.Update(Value());
+            }
+
+            void PreviewValue(string value)
+            {
                 Try(() =>
                 {
                     try
                     {
-                        document.PreviewParameter(view, node.Id, field, Value());
+                        document.PreviewParameter(view, node.Id, field, value);
                         sequenceViewer.Redraw();
                     }
                     catch { EndGesture(false); throw; }
@@ -486,7 +493,13 @@ internal sealed partial class Workspace
 
             void Finish(bool commit)
             {
-                try { document.EndParameterGesture(commit); }
+                var final = previews!.Close(commit);
+                previews = null;
+                try
+                {
+                    if (final != null) document.PreviewParameter(view, node.Id, field, final);
+                    document.EndParameterGesture(commit);
+                }
                 catch
                 {
                     SetText(committed);
