@@ -158,11 +158,17 @@ internal sealed partial class Workspace
         undo.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         timeline.Focus();
         SendKey(timeline, Key.A);
-        // Generated text is not accepted by the native media clipboard.
-        // A failed cut must leave every selected cue and the title intact.
+        // A generated title and its selected captions share one cut and undo.
         SendKey(timeline, Key.X);
-        if (EditHistory.Position != position + 1 || !before.ContentEquals(document.ReadCaptions(sequence)))
-            throw new Exception("Partial cut on unsupported source");
+        if (EditHistory.Position != position + 2 || document.ReadCaptions(sequence).Tracks.Any(t => t.Cues.Count > 0)
+            || document.Tracks(sequence).Any(t => t.Blocks.Any(b => b.IsClip)))
+            throw new Exception($"Mixed cut was not atomic: {status.Text}");
+        undo.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        if (!before.ContentEquals(document.ReadCaptions(sequence)) ||
+            document.Tracks(sequence).SelectMany(t => t.Blocks).Count(b => b.IsClip) != 1)
+            throw new Exception("Mixed cut undo lost title or cues");
+        timeline.Focus();
+        SendKey(timeline, Key.A);
         SendKey(timeline, Key.Delete, KeyModifiers.None);
         if (EditHistory.Position != position + 2 || document.ReadCaptions(sequence).Tracks.Any(t => t.Cues.Count > 0)
             || document.Tracks(sequence).Any(t => t.Blocks.Any(b => b.IsClip)))
@@ -170,7 +176,22 @@ internal sealed partial class Workspace
         undo.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         if (!before.ContentEquals(document.ReadCaptions(sequence)) || !document.Tracks(sequence).Any(t => t.Blocks.Any(b => b.IsClip)))
             throw new Exception("Mixed undo did not restore both kinds of clips");
+        timeline.SelectClips(true);
+        var beforeLockedDelete = document.ReadCaptions(sequence);
+        Change(() => document.ReplaceCaptions(sequence, beforeLockedDelete,
+            beforeLockedDelete.Configure(0, beforeLockedDelete.Tracks[0].Visible, true, beforeLockedDelete.Tracks[0].Anchor)));
+        long lockedDeleteHistory = EditHistory.Position;
+        string? beforeLockedFeedback = status.Text;
+        timeline.Focus();
+        SendKey(timeline, Key.Delete, KeyModifiers.None);
+        if (timeline.SelectedClipCount != 1 || timeline.SelectedCues.Count != 2 ||
+            EditHistory.Position != lockedDeleteHistory || status.Text == beforeLockedFeedback ||
+            !document.ReadCaptions(sequence).Tracks[0].Locked ||
+            !document.Tracks(sequence).Any(t => t.Blocks.Any(b => b.IsClip)))
+            throw new Exception("Locked mixed delete feedback or atomicity");
+        undo.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         UndoEdit();
+        timeline.SelectClips(false);
         sequenceViewer.Seek(head);
 
         Gesture(null, 0);

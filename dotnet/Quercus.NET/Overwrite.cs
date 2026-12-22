@@ -26,11 +26,17 @@ public sealed partial class EditorSession
         ClipMove.Span[] Snapshot(IEnumerable<TimelineTrack> tracks) =>
             ClipMove.Spans(tracks.ToArray(), rate, new HashSet<ulong>());
         var original = Snapshot(lanes.Values).ToLookup(b => b.Track);
+        var transitions = new HashSet<ulong>();
         foreach (var (track, start, end) in merged)
         foreach (var block in original[track])
         {
             if (!Stationary(block.Id) || block.Start >= end || block.End <= start) continue;
-            if (!block.IsClip) throw new InvalidOperationException("Cannot overwrite a transition");
+            if (!block.IsClip)
+            {
+                if (block.Transition == null) throw new InvalidOperationException("Cannot overwrite a non-clip block");
+                transitions.Add(block.Id);
+                continue;
+            }
             void Cut(long frame)
             {
                 if (!cuts.TryGetValue(frame, out var targets)) cuts[frame] = targets = [];
@@ -39,6 +45,7 @@ public sealed partial class EditorSession
             if (block.Start < start) Cut(start);
             if (block.End > end) Cut(end);
         }
+        foreach (var id in transitions) EditTransition(sequence, id, null);
         foreach (var (frame, targets) in cuts)
         {
             // A previous split may have replaced the right-hand clip ID.
@@ -47,7 +54,7 @@ public sealed partial class EditorSession
             if (ids.Length != targets.Count) throw new InvalidOperationException("Invalid overwrite boundary");
             SplitSelected(ids, frame);
         }
-        var live = cuts.Count == 0 ? original : Snapshot(Tracks(sequence)).ToLookup(b => b.Track);
+        var live = cuts.Count == 0 && transitions.Count == 0 ? original : Snapshot(Tracks(sequence)).ToLookup(b => b.Track);
         foreach (var (track, start, end) in merged)
         foreach (var block in live[track])
         {

@@ -13,7 +13,15 @@ using Quercus;
 internal sealed partial class Workspace
 {
     private readonly TextBox mediaSearch = new() { PlaceholderText = Labels.SearchMedia };
-    private readonly ComboBox bins = new() { HorizontalAlignment = HorizontalAlignment.Stretch };
+    private readonly ComboBox bins = new() { IsVisible = false };
+    private readonly Grid binNavigation = new() { ColumnDefinitions = new("Auto,*"), ColumnSpacing = 2 };
+    private readonly Button binParent = new();
+    private readonly StackPanel binBreadcrumbs = new() { Orientation = Orientation.Horizontal };
+    private readonly ScrollViewer binPathScroll = new()
+    {
+        HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+        VerticalScrollBarVisibility = ScrollBarVisibility.Disabled
+    };
     private readonly ScrollViewer mediaScroll = new() { HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
     private readonly WrapPanel mediaActions = new();
     private readonly TextBlock mediaCount = new() { Foreground = Brushes.Silver, VerticalAlignment = VerticalAlignment.Center };
@@ -68,11 +76,10 @@ internal sealed partial class Workspace
             ActionButton(Local("新建文件夹", "New folder"), NewBinFolder),
             ActionButton(Labels.SaveCopy, () => Pick(Operation.Save), "Ctrl+Shift+S"), listMode, gridMode, mediaCount } };
         AutomationProperties.SetName(mediaSearch, Labels.SearchMedia);
-        AutomationProperties.SetName(bins, Labels.MediaBins);
         mediaSearch.TextChanged += (_, _) => Try(DrawBrowser);
         bins.SelectionChanged += (_, _) => { if (!loadingBins) Try(DrawBrowser); };
         mediaScroll.ScrollChanged += (_, _) => RefreshPosters();
-        var top = new StackPanel { Spacing = 4, Children = { projectHeader, tools, bins, mediaSearch } };
+        var top = new StackPanel { Spacing = 4, Children = { projectHeader, tools, BuildBinNavigation(), mediaSearch } };
         var bottom = mediaActions;
         mediaScroll.ContextMenu = new ContextMenu { Items = {
             Item(Labels.Create, NewSequenceDialog),
@@ -116,16 +123,9 @@ internal sealed partial class Workspace
         entries = nextEntries;
         var previous = (bins.SelectedItem as Folder)?.Id;
         var folders = new List<Folder> { new(null, Labels.AllMedia) };
-        var paths = new Dictionary<ulong, string>();
         foreach (var entry in entries)
-        {
-            if (entry.Folder == null) continue;
-            string prefix = entry.Parent is ulong parent ? paths.GetValueOrDefault(parent, "") + " / " : "";
-            paths[entry.Id] = prefix + (entry.Folder.Length == 0 ? $"#{entry.Id}" : entry.Folder);
-            folders.Add(new(entry.Id, "▸ " + paths[entry.Id]));
-        }
+            if (entry.Folder != null) folders.Add(new(entry.Id, BinDisplayName(entry)));
         loadingBins = true;
-        bins.IsVisible = folders.Count > 1;
         bins.ItemsSource = folders;
         bins.SelectedIndex = Math.Max(0, folders.FindIndex(f => f.Id == previous));
         loadingBins = false;
@@ -165,6 +165,7 @@ internal sealed partial class Workspace
         gridMode.Background = gridMedia ? Panels.Accent : Panels.Surface;
         string query = mediaSearch.Text?.Trim() ?? "";
         var folder = (bins.SelectedItem as Folder)?.Id;
+        DrawBinNavigation(folder);
         var visible = new HashSet<ulong>();
         if (folder is ulong root)
         {
@@ -363,6 +364,11 @@ internal sealed partial class Workspace
     private static readonly DataFormat<MediaDrag> MediaFormat = DataFormat.CreateInProcessFormat<MediaDrag>("oak-media");
 
     private Footage[] SelectedSources() => binSources.Where(f => mediaSelection.Contains(f.Id)).ToArray();
+
+    private static bool CanDropMedia(TimelineTrack? track, IReadOnlyList<Footage> sources) =>
+        track is { Locked: false, Media: not TrackMedia.Subtitle } && sources.Count > 0 &&
+        sources.All(item => item.Width > 0 || item.HasAudio) &&
+        sources.Any(item => track.Media == TrackMedia.Video ? item.Width > 0 : item.HasAudio);
 
     private static ulong[] BrowserMediaTargets(ulong target, HashSet<ulong> selection, IEnumerable<ulong> order)
     {
@@ -635,9 +641,8 @@ internal sealed partial class Workspace
                 if (drop && allowed) Try(() => DropGenerator(generator.Kind, track!.Id, timeline.FrameAt(point.X)));
                 return;
             }
-            bool valid = data?.Owner == this && ReferenceEquals(data.Document, document) && data.Sources.Length > 0 && track is { Locked: false, Media: not TrackMedia.Subtitle }
-                && data.Sources.All(item => track.Media == TrackMedia.Video ? item.Width > 0 : item.HasAudio)
-                && (e.DragEffects & DragDropEffects.Copy) != 0;
+            bool valid = data?.Owner == this && ReferenceEquals(data.Document, document) &&
+                CanDropMedia(track, data.Sources) && (e.DragEffects & DragDropEffects.Copy) != 0;
             e.DragEffects = valid ? DragDropEffects.Copy : DragDropEffects.None;
             e.Handled = true;
             if (drop && valid) Try(() => PlaceSelection(data!.Sources, track!.Id, timeline.FrameAt(point.X)));

@@ -109,6 +109,7 @@ internal static class BinRoutingChecks
         EditHistory.Undo();
         if (session.SequenceLength(target).Numerator != 0) throw new Exception("Nested sequence undo");
         EditHistory.Clear();
+        MediaPlacementChecks.Run(mono, Path.Combine(Path.GetDirectoryName(mono)!, "av-bin.mkv"));
         using var reopened = EditorSession.RestoreOve(saved);
         var src = reopened.MediaItems().Single(f => f.Path == Path.GetFullPath(mono));
         if (reopened.AudioRouting(src.Id).Gains[1] != -.5 ||

@@ -1,7 +1,9 @@
 using Avalonia.Controls.Primitives;
 using Avalonia.Media;
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Layout;
 using Quercus;
 
 internal sealed partial class Workspace
@@ -12,14 +14,114 @@ internal sealed partial class Workspace
         AskValue(Local("新建文件夹", "New folder"), "", name => Change(() => document.NewFolder(name.Trim(), parent)));
     }
 
+    private Control BuildBinNavigation()
+    {
+        binParent.Content = "↑";
+        binParent.Width = binParent.Height = 28;
+        binParent.Padding = new Thickness(0);
+        binParent.FontSize = 16;
+        binParent.VerticalAlignment = VerticalAlignment.Center;
+        binParent.Click += (_, _) => SelectParentBinFolder();
+        binPathScroll.Content = binBreadcrumbs;
+        Grid.SetColumn(binPathScroll, 1);
+        binNavigation.Children.Add(binParent);
+        binNavigation.Children.Add(binPathScroll);
+        return binNavigation;
+    }
+
+    private static string BinDisplayName(EditorSession.BinEntry entry) =>
+        string.IsNullOrEmpty(entry.Folder) ? $"#{entry.Id}" : entry.Folder;
+
+    private IReadOnlyList<Folder> BinTrail(ulong? folder)
+    {
+        var trail = new List<Folder> { new(null, Labels.AllMedia) };
+        if (folder == null) return trail;
+        var byId = entries.Where(entry => entry.Folder != null).ToDictionary(entry => entry.Id);
+        var visited = new HashSet<ulong>();
+        var ancestors = new List<Folder>();
+        while (folder is ulong id && byId.TryGetValue(id, out var entry) && visited.Add(id))
+        {
+            ancestors.Add(new Folder(id, BinDisplayName(entry)));
+            folder = entry.Parent;
+        }
+        ancestors.Reverse();
+        trail.AddRange(ancestors);
+        return trail;
+    }
+
+    private static void ApplyBinButtonStyle(Button button)
+    {
+        button.Background = Brushes.Transparent;
+        button.Foreground = Panels.Text;
+        button.Resources["ButtonBackground"] = Brushes.Transparent;
+        button.Resources["ButtonBackgroundPointerOver"] = Panels.ControlHover;
+        button.Resources["ButtonBackgroundPressed"] = Panels.ControlPressed;
+        button.Resources["ButtonBackgroundDisabled"] = Brushes.Transparent;
+        button.Resources["ButtonForeground"] = Panels.Text;
+        button.Resources["ButtonForegroundPointerOver"] = Panels.Text;
+        button.Resources["ButtonForegroundPressed"] = Panels.Text;
+        button.Resources["ButtonForegroundDisabled"] = Panels.ControlDisabledText;
+        button.Resources["ButtonBorderBrush"] = Brushes.Transparent;
+        button.Resources["ButtonBorderBrushPointerOver"] = Brushes.Transparent;
+        button.Resources["ButtonBorderBrushPressed"] = Brushes.Transparent;
+        button.Resources["ButtonBorderBrushDisabled"] = Brushes.Transparent;
+    }
+
+    private void DrawBinNavigation(ulong? folder)
+    {
+        ApplyBinButtonStyle(binParent);
+        binParent.IsEnabled = folder != null;
+        AutomationProperties.SetName(binParent, Labels.ParentFolder);
+        ToolTip.SetTip(binParent, Labels.ParentFolder);
+        binBreadcrumbs.Children.Clear();
+        var trail = BinTrail(folder);
+        for (int i = 0; i < trail.Count; i++)
+        {
+            var crumb = trail[i];
+            if (i > 0)
+                binBreadcrumbs.Children.Add(new TextBlock
+                {
+                    Text = "›", Foreground = Panels.Muted, Margin = new Thickness(3, 0),
+                    VerticalAlignment = VerticalAlignment.Center
+                });
+            var button = new Button
+            {
+                Content = crumb.Name,
+                Padding = new Thickness(5, 3),
+                MinHeight = 28,
+                BorderThickness = new Thickness(0),
+                FontWeight = i == trail.Count - 1 ? FontWeight.SemiBold : FontWeight.Normal,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            ApplyBinButtonStyle(button);
+            AutomationProperties.SetName(button, crumb.Name);
+            ToolTip.SetTip(button, crumb.Name);
+            button.Click += (_, _) => SelectBinFolder(crumb.Id);
+            binBreadcrumbs.Children.Add(button);
+        }
+        // Keep the current folder in view after layout, including long nested paths.
+        Avalonia.Threading.Dispatcher.UIThread.Post(() => binPathScroll.Offset = new Vector(Math.Max(0, binPathScroll.Extent.Width - binPathScroll.Viewport.Width), 0), Avalonia.Threading.DispatcherPriority.Loaded);
+    }
+
+    private void SelectBinFolder(ulong? id)
+    {
+        if ((bins.SelectedItem as Folder)?.Id == id) return;
+        bins.SelectedItem = bins.Items.OfType<Folder>().First(folder => folder.Id == id);
+    }
+
+    private void SelectParentBinFolder()
+    {
+        if ((bins.SelectedItem as Folder)?.Id is not ulong id) return;
+        SelectBinFolder(entries.FirstOrDefault(entry => entry.Id == id && entry.Folder != null)?.Parent);
+    }
+
     // A folder is a project bin, never a directory on the media volume.
     private void DrawFolders(ulong? parent, string query)
     {
         foreach (var item in entries.Where(e => e.Folder != null && e.Parent == parent &&
             e.Folder.Contains(query, StringComparison.OrdinalIgnoreCase)))
         {
-            void OpenFolder() =>
-                bins.SelectedItem = bins.Items.OfType<Folder>().First(f => f.Id == item.Id);
+            void OpenFolder() => SelectBinFolder(item.Id);
             var symbol = FolderSymbol();
             var button = MediaEntry(item.Folder!, symbol, Local("文件夹", "Folder"), () =>
             {

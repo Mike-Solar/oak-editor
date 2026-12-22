@@ -5,9 +5,9 @@ using Quercus;
 internal sealed partial class Workspace
 {
     // A snapshot keeps cut cues alive even after their source track is removed.
-    // Clipboard times are in sequence frames, just like the A/V clipboard.
+    // Clipboard times use the source sequence's frame grid.
     private sealed record CaptionCopy(Captions Snapshot, (int Track, CaptionCue Cue)[] Items,
-        Rational Rate, long? MediaStart);
+        Rational Rate, long? MediaStart, long? MediaEnd);
     private CaptionCopy? captionClipboard;
 
     private void CopyWithCaptions(bool cut)
@@ -19,13 +19,15 @@ internal sealed partial class Workspace
             .Select(c => (i, c))).ToArray();
         if (items.Length != cues.Count) throw new InvalidOperationException(Labels.Select);
         var ids = timeline.Selection();
-        long? start = null;
+        long? start = null, end = null;
         if (ids.Length != 0)
         {
-            start = document.PlanMove(seq.Id, ids).Moving.Min(span => span.Start);
+            var moving = document.PlanMove(seq.Id, ids).Moving;
+            start = moving.Min(span => span.Start);
+            end = moving.Max(span => span.End);
             document.CopyTimeline(seq.Id, ids);
         }
-        captionClipboard = new(snapshot, items, seq.FrameRate, start);
+        captionClipboard = new(snapshot, items, seq.FrameRate, start, end);
         if (cut) Change(() => document.DeleteSelection(seq.Id, ids, cues.ToArray(), false));
     }
 
@@ -33,12 +35,16 @@ internal sealed partial class Workspace
     {
         if (captionClipboard is not { } clip) return;
         var seq = ActiveSequence;
-        if (!seq.FrameRate.Equals(clip.Rate))
-            throw new InvalidOperationException(Local("字幕帧率与序列不符", "Caption frame rate differs from sequence"));
+        // Match Quercus paste_clip_layout: round offsets from the first
+        // media clip, not absolute source timestamps independently.
+        long anchor = clip.MediaStart ?? clip.Items.Min(item => item.Cue.Start);
+        long targetAnchor = Captions.ConvertFrame(anchor, clip.Rate, seq.FrameRate);
+        long Convert(long frame) => checked(targetAnchor + Math.Sign(frame - anchor) *
+            Captions.ConvertFrame(Math.Abs(frame - anchor), clip.Rate, seq.FrameRate));
         var before = document.ReadCaptions(seq.Id);
-        var placements = new List<(Guid, int, long)>();
-        long first = clip.Items.Min(item => item.Cue.Start);
-        if (clip.MediaStart is long media) first = Math.Min(first, media);
+        var placements = new List<(Guid, int, long, long)>();
+        long first = Convert(clip.Items.Min(item => item.Cue.Start));
+        if (clip.MediaStart is long media) first = Math.Min(first, Convert(media));
         long shift = originalTime ? 0 : sequenceViewer.Position - first;
         // Single-track copies target the dropdown. Multi-track copies retain
         // their lane numbers, including gaps between subtitle tracks.
@@ -48,11 +54,23 @@ internal sealed partial class Workspace
             int index = retarget ? captionTrack.SelectedIndex : track;
             if ((uint)index >= before.Tracks.Count || retarget && before.Tracks[index].Id != captionTrackId)
                 throw new InvalidOperationException(Labels.AddCaptionTrack);
-            placements.Add((cue.Id, index, checked(cue.Start + shift)));
+            long cueStart = checked(Convert(cue.Start) + shift);
+            long cueEnd = checked(Convert(cue.End) + shift);
+            placements.Add((cue.Id, index, cueStart, Math.Max(checked(cueStart + 1), cueEnd)));
         }
-        var after = before.PasteCues(clip.Snapshot, placements);
+        var destination = before;
+        if (insert)
+        {
+            long start = clip.MediaStart is long insertStart ? Convert(insertStart) : first;
+            long end = clip.MediaEnd is long mediaEnd ? Convert(mediaEnd) : Convert(clip.Items.Max(item => item.Cue.End));
+            destination = before.InsertRange(checked(start + shift), Math.Max(1, checked(end - start)));
+        }
+        var after = destination.PasteCues(clip.Snapshot, placements);
         if (clip.MediaStart is long origin)
-            Change(() => document.PasteWithCaptions(seq.Id, checked(origin + shift), insert, before, after));
+        {
+            long frame = checked(Convert(origin) + shift);
+            Change(() => document.PasteWithCaptions(seq.Id, frame, insert, before, after));
+        }
         else Change(() => document.ReplaceCaptions(seq.Id, before, after));
     }
 

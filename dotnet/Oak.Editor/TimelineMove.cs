@@ -105,7 +105,12 @@ internal sealed partial class TimelineView
             RemoveTransition?.Invoke(transition);
             return;
         }
-        if (selectedCues.Any(id => !cueButtons.TryGetValue(id, out var item) || CueLocked(item.Track))) return;
+        if (selectedCues.Any(id => !cueButtons.TryGetValue(id, out var item) || CueLocked(item.Track)))
+        {
+            MoveError?.Invoke(Labels.Translate("avalonia.DeleteLockedCaptions",
+                Labels.Chinese ? "选区包含锁定字幕，请先解锁或取消选择。" : "The selection includes locked captions. Unlock or deselect them first."));
+            return;
+        }
         if (selectedClips.Count + selectedCues.Count != 0)
             DeleteClips?.Invoke(seq, selectedClips.ToArray(), selectedCues.ToArray(), ripple);
     }

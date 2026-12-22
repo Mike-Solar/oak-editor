@@ -94,12 +94,12 @@ public sealed unsafe partial class EditorSession
             ReplaceCaptions(sequence, before, before.RemoveTrack(track.Index));
             return;
         }
-        if (track.Blocks.Any(b => !b.IsClip))
-            throw new InvalidOperationException("Remove transitions first");
         BeginEditGroup("Remove track");
         try
         {
-            foreach (var block in track.Blocks.Reverse())
+            foreach (var block in track.Blocks.Where(b => !b.IsClip))
+                EditTransition(sequence, block.Id, null);
+            foreach (var block in track.Blocks.Reverse().Where(b => b.IsClip))
                 RunEdit(EditOperation.DeleteClip, new() { a = block.Id }, "");
             RunEdit(EditOperation.RemoveTrack, new() { a = id }, "");
         }

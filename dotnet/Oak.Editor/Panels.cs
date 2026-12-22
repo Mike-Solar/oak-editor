@@ -586,7 +586,7 @@ internal sealed partial class Workspace
         };
         var historyPanel = new StackPanel { Spacing = 8, Children = { Row(undo, redo), history } };
         var cameraPanel = BuildCameras();
-        left = new Panels((Labels.Source, sourceViewer), (Labels.Project, BuildBrowser()), (Labels.Cameras, cameraPanel), (Labels.Effects, ListPanel(EffectLibrary())));
+        left = new Panels((Labels.Source, sourceViewer), (Labels.Project, BuildBrowser()), (Labels.Cameras, cameraPanel), (Labels.Effects, EffectLibrary()));
         transport.LevelsChanged += meter.Set;
         InitializeGraphGestures();
         graphScroll = ListPanel(graphTransform);

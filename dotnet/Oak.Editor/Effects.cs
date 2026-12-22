@@ -1,5 +1,6 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Layout;
@@ -22,6 +23,11 @@ internal sealed partial class Workspace
     private readonly Dictionary<ulong, Button> effectHeaders = [];
     private Button? selectedEffectItem;
     private readonly StackPanel effectLibrary = new() { Spacing = 4 };
+    private readonly ScrollViewer effectLibraryScroll = new()
+    {
+        Padding = new Thickness(10, 4, 10, 10),
+        HorizontalScrollBarVisibility = ScrollBarVisibility.Auto
+    };
     private readonly StackPanel effectStack = new() { Spacing = 6 };
     private readonly Canvas nodeCanvas = new() { Background = Panels.GraphCanvas };
     private Panels lower = null!;
@@ -347,13 +353,20 @@ internal sealed partial class Workspace
         return button;
     }
 
-    private StackPanel EffectLibrary()
+    private DockPanel EffectLibrary()
     {
         Avalonia.Automation.AutomationProperties.SetName(effectSearch, Labels.Effects);
         effectSearch.TextChanged += (_, _) => FilterEffects();
         effectKind.SelectionChanged += (_, _) => FilterEffects();
         BuildEffectItems();
-        return effectLibrary;
+        var header = new StackPanel
+        {
+            Margin = new Thickness(10, 10, 10, 0), Spacing = 4,
+            Children = { effectKind, effectSearch }
+        };
+        DockPanel.SetDock(header, Dock.Top);
+        effectLibraryScroll.Content = effectLibrary;
+        return new DockPanel { Children = { header, effectLibraryScroll } };
     }
 
     private void BuildEffectItems()
@@ -367,8 +380,6 @@ internal sealed partial class Workspace
         expandedGroups.Clear();
         openFxRoot = null;
         pluginPrompt = null;
-        effectLibrary.Children.Add(effectKind);
-        effectLibrary.Children.Add(effectSearch);
         if (!EditorSession.OpenFxEnabled) pluginPrompt = App.NoOpenFx ? null : PluginButton();
         else if (!EditorSession.VideoEffects().Any(t => t.OpenFx))
             pluginPrompt = new TextBlock { Text = Labels.EmptyPlugins, TextWrapping = TextWrapping.Wrap };

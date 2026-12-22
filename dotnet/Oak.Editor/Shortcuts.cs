@@ -13,7 +13,11 @@ internal static partial class Shortcuts
         ["`"] = Key.OemTilde, ["backspace"] = Key.Back, ["space"] = Key.Space,
         ["left"] = Key.Left, ["up"] = Key.Up, ["down"] = Key.Down, ["right"] = Key.Right,
         ["home"] = Key.Home, ["end"] = Key.End, ["delete"] = Key.Delete, ["insert"] = Key.Insert,
-        ["pageup"] = Key.PageUp, ["pagedown"] = Key.PageDown, ["enter"] = Key.Enter
+        ["pageup"] = Key.PageUp, ["pagedown"] = Key.PageDown, ["enter"] = Key.Enter, ["tab"] = Key.Tab,
+        ["numpad0"] = Key.NumPad0, ["numpad1"] = Key.NumPad1, ["numpad2"] = Key.NumPad2,
+        ["numpad3"] = Key.NumPad3, ["numpad4"] = Key.NumPad4, ["numpad5"] = Key.NumPad5,
+        ["numpad6"] = Key.NumPad6, ["numpad7"] = Key.NumPad7, ["numpad8"] = Key.NumPad8,
+        ["numpad9"] = Key.NumPad9
     };
 
     // Limit the accepted vocabulary so numeric enum values and malformed

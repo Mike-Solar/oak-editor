@@ -136,6 +136,58 @@ internal sealed partial class Workspace
         UpdateLayout();
     }
 
+    private void VerifyEffectLibraryScroll()
+    {
+        using var pointer = new Pointer(9002, PointerType.Mouse, true);
+        left.Select(3);
+        UpdateLayout();
+        Check();
+        var detached = left.FloatPanel(3);
+        try
+        {
+            detached.Height = 490;
+            detached.UpdateLayout();
+            double tall = Check();
+            detached.Height = 240;
+            detached.UpdateLayout();
+            double compact = Check();
+            if (compact >= tall) throw new Exception("Effect library viewport did not follow floating height");
+        }
+        finally
+        {
+            detached.Close();
+            left.Select(0);
+            UpdateLayout();
+        }
+
+        double Check()
+        {
+            UpdateLayout();
+            if (!effectLibrary.GetVisualAncestors().Contains(effectLibraryScroll) ||
+                effectKind.GetVisualAncestors().Contains(effectLibraryScroll) ||
+                effectSearch.GetVisualAncestors().Contains(effectLibraryScroll) ||
+                !effectKind.IsEffectivelyVisible || !effectSearch.IsEffectivelyVisible)
+                throw new Exception("Effect library header must stay outside the list scroller");
+            double limit = effectLibraryScroll.Extent.Height - effectLibraryScroll.Viewport.Height;
+            if (limit <= 0) throw new Exception("Effect library list has no vertical overflow");
+            var top = TopLevel.GetTopLevel(effectKind)!;
+            Point kind = effectKind.TranslatePoint(default, top)!.Value;
+            Point search = effectSearch.TranslatePoint(default, top)!.Value;
+            effectLibraryScroll.Offset = default;
+            effectLibrary.RaiseEvent(new PointerWheelEventArgs(effectLibrary, pointer, top, default, 0,
+                new(), KeyModifiers.None, new Vector(0, -1)));
+            UpdateLayout();
+            if (effectLibraryScroll.Offset.Y <= 0 || effectLibraryScroll.Offset.Y > limit)
+                throw new Exception("Effect library list did not scroll");
+            if (effectKind.TranslatePoint(default, top)!.Value != kind ||
+                effectSearch.TranslatePoint(default, top)!.Value != search)
+                throw new Exception("Effect library header scrolled with the list");
+            effectLibraryScroll.Offset = default;
+            UpdateLayout();
+            return effectLibraryScroll.Viewport.Height;
+        }
+    }
+
     private void VerifyDockSplitters()
     {
         UpdateLayout();
@@ -441,7 +493,8 @@ internal sealed partial class Workspace
             if (Shortcuts.Load(path)["openproj"] != "alt-o") throw new Exception("Shortcut import");
         }
         finally { temp.Delete(true); }
-        foreach (string key in new[] { "cmd-f1", "super-alt-f24", "win-ctrl-f3" })
+        foreach (string key in new[] { "cmd-f1", "super-alt-f24", "win-ctrl-f3", "tab", "shift-tab",
+            "numpad0", "secondary-numpad9" })
         {
             var gesture = Shortcuts.Parse(key)!;
             if (!gesture.Equals(Shortcuts.Parse(Shortcuts.Format(gesture.Key, gesture.KeyModifiers)!)))
@@ -473,6 +526,12 @@ internal sealed partial class Workspace
         Press("key-record");
         SendKey(record, Key.S);
         Press("key-defaults");
+        Press("key-record");
+        SendKey(record, Key.Tab, KeyModifiers.None);
+        if (!Equals(record.Content, Shortcuts.Parse("tab")!.ToString())) throw new Exception("Tab recording");
+        Press("key-record");
+        SendKey(record, Key.NumPad7, KeyModifiers.None);
+        if (!Equals(record.Content, Shortcuts.Parse("numpad7")!.ToString())) throw new Exception("Numpad recording");
         Press("key-record");
         SendKey(record, Key.F8, KeyModifiers.Alt);
     }
@@ -801,6 +860,7 @@ internal sealed partial class Workspace
         timeline.Load(selected, [], new Rational(60, 1));
         if (timeline.CanvasWidth < 60 * 96) throw new Exception("Trailing gap lost");
         VerifyNavigation();
+        VerifyEffectLibraryScroll();
         Fill(selected);
         right.Select(4);
         UpdateLayout();
@@ -1423,15 +1483,30 @@ internal sealed partial class Workspace
         if (!keyEditor.IsVisible || keyEditor.Children.OfType<TextBlock>().Count(t => !string.IsNullOrEmpty(t.Text)) != 2 ||
             keyEditor.Children.OfType<TextBox>().Single().Text != "0")
             throw new Exception("Missing keyframe labels or incorrect default time");
+        var animatedClip = document.Tracks(seq.Id).SelectMany(t => t.Blocks).Single(b => b.Id == graph!.Clip);
+        sequenceViewer.Seek(Oak.Application.FrameTime.Count(animatedClip.Start, seq.FrameRate));
+        var keyTime = document.KeyframeTime(seq.Id, graph!.Clip, SequenceTime(seq, sequenceViewer.Position), true);
+        keyEditor.Children.OfType<TextBox>().Single().Text = KeyTime.Format(keyTime);
+        keyEditor.Children.OfType<ComboBox>().Single().SelectedIndex = (int)CurveMode.Bezier;
         Click(ParameterButton(Labels.SetKey));
         UpdateLayout();
-        if (Opacity().Keys.Single().Value != "0.4") throw new Exception("Write key");
-        long keyedRevision = document.Revision;
+        if (Opacity().Keys.Single().Value != "0.4" || !Opacity().Keys.Single().Time.Equals(keyTime))
+            throw new Exception("Write key");
+        long keyedRevision = document.Revision, keyedHistory = EditHistory.Position;
         var keyedBox = (TextBox)parameterTargets[edited];
         keyedBox.Text = "0.5";
         SendKey(keyedBox, Key.Enter, KeyModifiers.None);
-        if (Opacity().Value != "0.4" || document.Revision != keyedRevision)
-            throw new Exception("Static write on keyed parameter");
+        UpdateLayout();
+        if (Opacity().Keys.Single() is not { Value: "0.5", Mode: CurveMode.Bezier } keyed ||
+            !keyed.Time.Equals(keyTime) || document.Revision != keyedRevision + 1 || EditHistory.Position != keyedHistory + 1)
+            throw new Exception($"Manual write on keyed parameter: {status.Text}");
+        Click(undo);
+        UpdateLayout();
+        if (Opacity().Keys.Single().Value != "0.4" || ((TextBox)parameterTargets[edited]).Text != "0.4")
+            throw new Exception("Keyed manual input undo or inspector sync");
+        Click(redo);
+        UpdateLayout();
+        if (Opacity().Keys.Single().Value != "0.5") throw new Exception("Keyed manual input redo");
         Click(ParameterButton(Labels.DeleteKey));
         UpdateLayout();
         if (Opacity().Keys.Count != 0) throw new Exception("Delete key");

@@ -102,8 +102,110 @@ internal static class TransitionChecks
         finally { temp.Delete(true); }
     }
 
+    private static void DefaultTransitionLengths()
+    {
+        using var session = EditorSession.Create();
+        var sequence = session.CreateSequence("Default transition lengths", 64, 32, new(30, 1));
+        var lane = session.Tracks(sequence).Single(t => t.Media == TrackMedia.Video && t.Index == 0);
+        var clip = session.PlaceTitle(sequence, lane.Id, 0, 4000, "Length");
+        long initial = EditHistory.Position;
+        session.ClipCommand(sequence, [clip], EditOperation.AddDefaultTransition, "", 1, 60);
+        TimelineBlock[] Transitions() => session.Tracks(sequence).Single(t => t.Id == lane.Id)
+            .Blocks.Where(b => b.Transition != null).ToArray();
+        void Check()
+        {
+            var transitions = Transitions();
+            if (transitions.Length != 2) throw new Exception("Default free-edge transition count");
+            foreach (var block in transitions)
+            {
+                var info = block.Transition!;
+                if (info.Previous != 0 && info.Next != 0) throw new Exception("Unexpected default seam");
+                var width = info.Previous == 0 ? info.Right : info.Left;
+                if ((Int128)width.Numerator != 60 * (Int128)width.Denominator)
+                    throw new Exception("Default free-edge transition did not use the full preference");
+            }
+        }
+        Check();
+        if (EditHistory.Position != initial + 1) throw new Exception("Default transition history");
+        EditHistory.Undo();
+        if (Transitions().Length != 0) throw new Exception("Default transition undo");
+        EditHistory.Redo();
+        Check();
+        Console.WriteLine("DEFAULT_TRANSITION_LENGTHS_OK");
+    }
+
+    private static void RemoveTrackWithTransitions(string path)
+    {
+        using var session = EditorSession.Create();
+        var source = session.Import(path);
+        var sequence = session.CreateSequence("Remove transitioned track", 64, 32, new(30, 1));
+        session.PlaceVideo(source, 0, 0, 12);
+        session.PlaceVideo(source, 0, 12, 24);
+        TimelineTrack Lane() => session.Tracks(sequence).Single(t => t.Media == TrackMedia.Video && t.Index == 0);
+        var clips = Lane().Blocks.Where(b => b.IsClip).Select(b => b.Id).ToArray();
+        session.AddTransition(sequence, clips[0], clips[1], new(3, 30), TransitionStyle.Wipe);
+        session.AddTransition(sequence, 0, clips[0], new(2, 30), TransitionStyle.Fade);
+        var before = Lane().Blocks.ToArray();
+        long initial = EditHistory.Position;
+        session.SetTrack(Lane().Id, TrackSwitch.Locked, true);
+        try { session.RemoveTrack(sequence, Lane().Id); throw new Exception("Locked transitioned track removed"); }
+        catch (InvalidOperationException) { }
+        EditHistory.Undo();
+        ulong id = Lane().Id;
+        session.RemoveTrack(sequence, id);
+        if (session.Tracks(sequence).Any(t => t.Id == id) || EditHistory.Position != initial + 1)
+            throw new Exception("Transitioned track removal");
+        EditHistory.Undo();
+        if (!Lane().Blocks.SequenceEqual(before)) throw new Exception("Transitioned track removal undo");
+        EditHistory.Redo();
+        if (session.Tracks(sequence).Any(t => t.Id == id)) throw new Exception("Transitioned track removal redo");
+        Console.WriteLine("REMOVE_TRANSITIONED_TRACK_OK");
+    }
+
+    private static void SourceOverwriteTransition(string path)
+    {
+        using var session = EditorSession.Create();
+        var source = session.Import(path);
+        var sequence = session.CreateSequence("Source overwrite transition", 64, 32, new(30, 1));
+        session.PlaceVideo(source, 0, 0, 12);
+        session.PlaceVideo(source, 0, 12, 24);
+        TimelineTrack Lane() => session.Tracks(sequence).Single(t => t.Media == TrackMedia.Video && t.Index == 0);
+        var clips = Lane().Blocks.Select(b => b.Id).ToArray();
+        session.AddTransition(sequence, clips[0], clips[1], new(3, 30), TransitionStyle.CrossDissolve);
+        var before = Lane().Blocks.ToArray();
+        void Overwrite(long start, long length, long[] starts, long[] ends)
+        {
+            long initial = EditHistory.Position;
+            session.EditSource(sequence, source, Lane().Id, null, start, length, 0, false);
+            void Check()
+            {
+                var blocks = Lane().Blocks;
+                if (blocks.Any(b => b.Transition != null) || blocks.Count != starts.Length)
+                    throw new Exception("Source overwrite left the old seam transition");
+                long Frame(Rational time) => time.Numerator * 30 / time.Denominator;
+                if (!blocks.Select(b => Frame(b.Start)).SequenceEqual(starts) ||
+                    !blocks.Select(b => Frame(b.End)).SequenceEqual(ends))
+                    throw new Exception("Source overwrite across a seam damaged the surviving clips");
+            }
+            Check();
+            if (EditHistory.Position != initial + 1) throw new Exception("Source overwrite transition history");
+            EditHistory.Undo();
+            if (!Lane().Blocks.SequenceEqual(before)) throw new Exception("Source overwrite transition undo");
+            EditHistory.Redo();
+            Check();
+            EditHistory.Undo();
+            if (!Lane().Blocks.SequenceEqual(before)) throw new Exception("Source overwrite transition restore");
+        }
+        Overwrite(6, 12, [0, 6, 18], [6, 18, 24]);
+        Overwrite(0, 24, [0], [24]);
+        Console.WriteLine("SOURCE_OVERWRITE_TRANSITION_OK");
+    }
+
     internal static void Run(string path)
     {
+        DefaultTransitionLengths();
+        RemoveTrackWithTransitions(path);
+        SourceOverwriteTransition(path);
         MixedSources(path);
         using var session = EditorSession.Create();
         var source = session.Import(path);

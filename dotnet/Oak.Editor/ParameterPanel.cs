@@ -416,18 +416,31 @@ internal sealed partial class Workspace
             var refresh = node.Role == GraphRole.Effect ? RefreshScope.VideoEffect : RefreshScope.Project;
             void EditParameter(Action edit) => Change(edit, scope: refresh);
 
-            bool Commit()
+            bool Commit(bool allowKeyframes = false)
             {
                 string text = Value();
                 if (syncing || writing) return false;
-                if (view.Locked || field.Keys.Count != 0 || text == committed) return true;
+                if (view.Locked || text == committed || field.Keys.Count != 0 && !allowKeyframes) return true;
                 bool saved = false;
                 writing = true;
                 try
                 {
                     Try(() => EditParameter(() =>
                     {
-                        try { document.SetParameter(view, node.Id, field, text); }
+                        Rational? time = null;
+                        var mode = CurveMode.Linear;
+                        if (field.Keys.Count != 0)
+                        {
+                            if (selected is not { } sequence || sequence.Id != view.Sequence)
+                                throw new InvalidOperationException(Labels.Translate("avalonia.KeyOutsideClip",
+                                    Local("请将播放头移到选中的未锁定片段内。", "Move the playhead inside the selected unlocked clip.")));
+                            time = document.KeyframeTime(view.Sequence, view.Clip,
+                                SequenceTime(sequence, sequenceViewer.Position), true);
+                            mode = field.Keys.FirstOrDefault(key =>
+                                (Int128)key.Time.Numerator * time.Value.Denominator ==
+                                (Int128)time.Value.Numerator * key.Time.Denominator)?.Mode ?? CurveMode.Linear;
+                        }
+                        try { document.SetParameter(view, node.Id, field, text, time, mode); }
                         catch (ArgumentOutOfRangeException) when (field.Minimum is { Count: 1 } lo && field.Maximum is { Count: 1 } hi)
                         {
                             SetText(committed);
@@ -519,11 +532,12 @@ internal sealed partial class Workspace
                 }
             }
 
-            void SetColor(RgbaColor color)
+            void SetColor(RgbaColor color, bool allowKeyframes = false)
             {
                 if (syncing || view.Locked) return;
                 SetText(InspectorColorMath.FormatColor(color));
-                ValueChanged();
+                if (allowKeyframes) Commit(true);
+                else ValueChanged();
             }
 
             void WireTextEditor(TextBox edit, bool numericEdit, int component)
@@ -577,7 +591,7 @@ internal sealed partial class Workspace
                 {
                     if (e.Key == Key.Enter)
                     {
-                        Commit();
+                        Commit(true);
                         e.Handled = true;
                     }
                     else if (e.Key == Key.Escape)
@@ -588,7 +602,7 @@ internal sealed partial class Workspace
                 };
                 edit.LostFocus += (_, _) =>
                 {
-                    bool valid = Commit();
+                    bool valid = Commit(true);
                     if (numericEdit) SetText(valid ? current : committed);
                 };
             }
@@ -626,7 +640,7 @@ internal sealed partial class Workspace
                 {
                     if (syncing || view.Locked) return;
                     SetText(check.IsChecked == true ? "1" : "0");
-                    Commit();
+                    Commit(true);
                 };
             }
             if (choice != null)
@@ -635,7 +649,7 @@ internal sealed partial class Workspace
                 {
                     if (syncing || view.Locked || choice.SelectedIndex < 0) return;
                     SetText(choice.SelectedIndex.ToString(CultureInfo.InvariantCulture));
-                    Commit();
+                    Commit(true);
                 };
             }
             void WireSliderGesture(Slider target)
@@ -697,7 +711,7 @@ internal sealed partial class Workspace
             }
             if (picker != null)
             {
-                picker.ColorCommitted += SetColor;
+                picker.ColorCommitted += color => SetColor(color, true);
                 picker.EyedropperEnabled = !view.Locked && field.Keys.Count == 0;
                 picker.EyedropperRequested += () => Try(() =>
                 {
@@ -716,7 +730,7 @@ internal sealed partial class Workspace
             if (wheel != null)
             {
                 wheel.GestureStarted += BeginGesture;
-                wheel.ColorChanged += SetColor;
+                wheel.ColorChanged += color => SetColor(color);
                 wheel.GestureEnded += EndGesture;
             }
 
