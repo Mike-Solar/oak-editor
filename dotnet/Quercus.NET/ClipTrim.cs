@@ -7,6 +7,7 @@ public sealed class ClipTrim
 {
     private readonly ClipMove group;
     private readonly long[] targets;
+    private readonly List<(ulong Id, TransitionInfo Info)> movingEdges = [];
     public bool Head { get; }
     public long Earliest { get; }
     public long Latest { get; }
@@ -31,13 +32,31 @@ public sealed class ClipTrim
                 throw new InvalidOperationException("Linked edges do not align");
             if (head) Latest = Math.Min(Latest, block.End - 1);
             else Earliest = Math.Max(Earliest, block.Start + 1);
+            long fixedLimit = head ? block.End : block.Start;
+            long fadeLength = 0;
             foreach (var other in fixedClips.Where(b => b.Track == block.Track))
             {
+                // A transition overlays its own inputs. The fixed end must still
+                // cover its wedge. A single-sided fade travels with the dragged edge.
+                if (other.Transition is { } t && (t.Next == block.Id || t.Previous == block.Id))
+                {
+                    if (head == (t.Next == block.Id))
+                    {
+                        movingEdges.Add((other.Id, t));
+                        if (t.Next == 0 || t.Previous == 0)
+                            fadeLength = other.End - other.Start;
+                    }
+                    else fixedLimit = head ? Math.Min(fixedLimit, other.Start) : Math.Max(fixedLimit, other.End);
+                    continue;
+                }
                 if (other.Start < block.End && other.End > block.Start)
                     throw new InvalidOperationException("Overlapping clip");
                 if (head && other.End <= Original) Earliest = Math.Max(Earliest, other.End);
                 if (!head && other.Start >= Original) Latest = Math.Min(Latest, other.Start);
             }
+            if (head) Latest = Math.Min(Latest, fixedLimit - fadeLength);
+            else Earliest = Math.Max(Earliest, checked(fixedLimit + fadeLength));
+            if (Earliest > Latest) throw new InvalidOperationException("Transition exceeds available frames");
         }
     }
 
@@ -60,7 +79,7 @@ public sealed class ClipTrim
             throw new InvalidOperationException("Trim exceeds source or adjacent clip");
         // Reject unrepresentable NTSC boundaries before starting any linked edit.
         group.ValidateTrim(Head, frame);
-        session.CommitTrim(Moving, Head, frame);
+        session.CommitTrim(Moving, Head, frame, live.movingEdges);
     }
 }
 
@@ -157,7 +176,8 @@ public sealed unsafe partial class EditorSession
         return checked((long)((n + (offset.HasValue ? d - 1 : 0)) / d));
     }
 
-    internal void CommitTrim(IReadOnlyList<ClipMove.Span> clips, bool head, long frame)
+    internal void CommitTrim(IReadOnlyList<ClipMove.Span> clips, bool head, long frame,
+        IReadOnlyList<(ulong Id, TransitionInfo Info)> movingEdges)
     {
         ReadOnlySpan<byte> name = "Trim linked clips"u8;
         fixed (byte* p = name)
@@ -165,11 +185,27 @@ public sealed unsafe partial class EditorSession
                 throw new InvalidOperationException("An undo group is already open");
         try
         {
+            // Opening a gap breaks the shared seam. Detach it in the same
+            // undo group so undo restores both clips and their original transition.
+            foreach (var (id, info) in movingEdges)
+                if (Native.block_edit_transition(project, id, info.Left, info.Right, -1) == 0)
+                    throw new InvalidOperationException("Cannot detach transition");
             foreach (var block in clips)
                 RunEdit(EditOperation.TrimClip, new()
                 {
                     a = block.Id, in_ts = head ? frame : block.Start, out_ts = head ? block.End : frame
                 }, "");
+            foreach (var (_, info) in movingEdges)
+            {
+                if (info.Previous != 0 && info.Next != 0) continue;
+                var fade = RunEdit(EditOperation.AddTransitionAtEdge, new()
+                {
+                    a = head ? info.Next : info.Previous, start_edge = head ? (byte)1 : (byte)0,
+                    rate = head ? info.Right : info.Left
+                }, "").primary;
+                if (Native.block_edit_transition(project, fade, info.Left, info.Right, (int)info.Style) == 0)
+                    throw new InvalidOperationException("Cannot relocate fade");
+            }
         }
         catch
         {

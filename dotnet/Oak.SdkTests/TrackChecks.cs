@@ -559,7 +559,7 @@ internal static class TrackChecks
         catch (InvalidOperationException) { }
         try
         {
-            session.CommitTrim([head.Moving[0], head.Moving[1] with { Id = seq }], true, 4);
+            session.CommitTrim([head.Moving[0], head.Moving[1] with { Id = seq }], true, 4, []);
             throw new Exception("Invalid linked trim succeeded");
         }
         catch (EditException) { }

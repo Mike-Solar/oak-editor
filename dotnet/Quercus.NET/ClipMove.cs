@@ -7,6 +7,7 @@ public sealed class ClipMove
     {
         // The frame grid is only a drag preview. Include exact boundaries in
         // snapshot equality, even when a sub-frame edit rounds to the same pixel.
+        internal TransitionInfo? Transition { get; init; }
         internal (Rational Start, Rational End)? Exact { get; init; }
     }
     private readonly Span[] all;
@@ -68,7 +69,7 @@ public sealed class ClipMove
 
     internal static Span[] Spans(IReadOnlyList<TimelineTrack> tracks, Rational rate, IReadOnlySet<ulong>? strict = null) =>
         tracks.Where(t => t.Media != TrackMedia.Subtitle).SelectMany(t => t.Blocks.Select(b =>
-            new Span(b.Id, t.Id, Grid(b.Start, rate, strict == null || strict.Contains(b.Id), false), Grid(b.End, rate, strict == null || strict.Contains(b.Id), true), t.Locked, b.IsClip))).ToArray();
+            new Span(b.Id, t.Id, Grid(b.Start, rate, strict == null || strict.Contains(b.Id), false), Grid(b.End, rate, strict == null || strict.Contains(b.Id), true), t.Locked, b.IsClip) { Transition = b.Transition })).ToArray();
 
     internal static Span[] MoveSpans(IReadOnlyList<TimelineTrack> tracks, Rational rate, IReadOnlySet<ulong> ids)
     {
@@ -90,7 +91,7 @@ public sealed class ClipMove
                 end = Nearest(b.End);
             }
             return new Span(b.Id, t.Id, start, end, t.Locked, b.IsClip)
-                { Exact = exact ? null : (b.Start, b.End) };
+                { Transition = b.Transition, Exact = exact ? null : (b.Start, b.End) };
         })).ToArray();
     }
 
@@ -169,7 +170,8 @@ public sealed class ClipMove
         {
             long start = head ? frame : block.Start, end = head ? block.End : frame;
             EditorSession.CheckTitleRange(rate, start, end);
-            var neighbours = all.Where(b => b.Track == block.Track && b.Id != block.Id);
+            var neighbours = all.Where(b => b.Track == block.Track && b.Id != block.Id &&
+                b.Transition?.Previous != block.Id && b.Transition?.Next != block.Id);
             EditorSession.CheckTitleGaps(neighbours, rate, start, end);
         }
     }

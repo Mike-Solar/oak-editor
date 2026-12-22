@@ -77,6 +77,26 @@ internal static class TransitionChecks
             static float Linear(float c) => c <= .04045f ? c / 12.92f : MathF.Pow((c + .055f) / 1.055f, 2.4f);
             foreach (int channel in new[] { center, center + 2 })
                 Near(Linear(mix[channel]), (Linear(red[channel]) + Linear(blue[channel])) / 2, 84);
+            TimelineBlock[] Blocks() => editor.Tracks(id).Single(t => t.Id == lane.Id).Blocks.ToArray();
+            var original = Blocks();
+            var tail = editor.PlanTrim(id, t3, false);
+            if (tail.Earliest != 100) throw new Exception("Missing incoming wedge bound");
+            tail.Apply(editor, 103);
+            var shortened = Blocks().Single(b => b.Id == t3);
+            if (shortened.End.Numerator * 30 != 103 * shortened.End.Denominator ||
+                !Blocks().Where(b => !b.IsClip).SequenceEqual(original.Where(b => !b.IsClip)))
+                throw new Exception("Free title edge disturbed the transition");
+            EditHistory.Undo();
+            editor.PlanTrim(id, t3, true).Apply(editor, 98);
+            if (Blocks().Any(b => b.Transition?.Next == t3)) throw new Exception("Detached seam still active");
+            EditHistory.Undo();
+            if (!Blocks().SequenceEqual(original)) throw new Exception("Trim failed to restore seam");
+            editor.PlanTrim(id, t2, false).Apply(editor, 59);
+            var fade = Blocks().Single(b => b.Transition?.Previous == t2);
+            if (fade.End.Numerator * 30 != 59 * fade.End.Denominator)
+                throw new Exception("Fade did not follow the trimmed edge");
+            EditHistory.Undo();
+            if (!Blocks().SequenceEqual(original)) throw new Exception("Fade trim undo");
             Console.WriteLine("MIXED_TRANSITIONS_OK");
         }
         finally { temp.Delete(true); }
