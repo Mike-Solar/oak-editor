@@ -14,10 +14,12 @@ internal sealed partial class Workspace
         {
             using var client = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false })
                 { Timeout = TimeSpan.FromSeconds(5), MaxResponseContentBufferSize = 1024 * 1024 };
-            var release = await UpdateCheck.Fetch(client, true, updateLifetime.Token);
+            client.DefaultRequestHeaders.Accept.ParseAdd("application/json");
+            var release = await UpdateCheck.Fetch(client, true, updateLifetime.Token,
+                message => Console.WriteLine($"Startup update check ({UpdateCheck.Current}): {message}"));
             if (release != null) await NotifyWhenReady(release);
         }
-        catch (Exception e) { Console.Error.WriteLine(e.Message); }
+        catch (Exception e) { Console.Error.WriteLine($"Startup update check failed: {e.GetType().Name}"); }
     }
 
     private async Task NotifyWhenReady(ReleaseNotice release)
@@ -36,7 +38,7 @@ internal sealed partial class Workspace
         }
     }
 
-    private void ShowRelease(ReleaseNotice release)
+    private Window ShowRelease(ReleaseNotice release)
     {
         string T(string key) => Labels.Translate("update." + key, key);
         var dialog = new Window { Title = T("title"), Width = 520, SizeToContent = SizeToContent.Height,
@@ -52,5 +54,6 @@ internal sealed partial class Workspace
                 Text = release.Notes.Length == 0 ? T("no_notes") : release.Notes, TextWrapping = TextWrapping.Wrap } },
             Row(later, download) } };
         _ = dialog.ShowDialog(this);
+        return dialog;
     }
 }

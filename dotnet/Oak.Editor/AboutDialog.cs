@@ -1,4 +1,3 @@
-using System.Reflection;
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
@@ -13,12 +12,12 @@ internal sealed partial class Workspace
 {
     internal const string AboutWebsiteUrl = "https://www.oakvideoeditor.org";
     internal const string AboutSourceUrl = "https://github.com/OakVideoEditorCommunity/oak-editor";
+    // The bug-report and feedback entries share one public form.
     internal const string AboutBugReportUrl = "https://www.oakvideoeditor.org/bug-report";
-    internal const string AboutFeedbackUrl = "https://github.com/OakVideoEditorCommunity/oak-editor/issues";
+    internal const string AboutFeedbackUrl = AboutBugReportUrl;
     internal const string AboutLicenseUrl = "https://www.gnu.org/licenses/gpl-3.0.html";
 
-    internal static string AboutVersionText => "Oak Video Editor " +
-        (typeof(UpdateCheck).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0] ?? UpdateCheck.Current);
+    internal static string AboutVersionText => "Oak Video Editor " + UpdateCheck.Current;
 
     private static Button AboutLink(string label, string url)
     {
@@ -169,29 +168,21 @@ internal sealed partial class Workspace
             if (Text("about-fork-notice") != Labels.Translate("about.fork_notice",
                     "This project is a fork of Olive Video Editor."))
                 throw new Exception("About dialog fork notice");
-            string[] expectedLinks =
+            (string Label, string Url)[] expectedLinks =
             [
-                AboutWebsiteUrl, AboutSourceUrl, AboutBugReportUrl,
-                AboutFeedbackUrl, UpdateCheck.Downloads, AboutLicenseUrl
+                (Labels.Translate("menu.help.bug_report", "Report a Bug…"), "https://www.oakvideoeditor.org/bug-report"),
+                (Labels.Translate("menu.help.feedback", "Send Feedback…"), "https://www.oakvideoeditor.org/bug-report"),
+                (Labels.Translate("update.download", "Go to Downloads"), UpdateCheck.Downloads),
+                (AboutWebsiteUrl, AboutWebsiteUrl),
+                (AboutSourceUrl, AboutSourceUrl),
+                (AboutLicenseUrl, AboutLicenseUrl)
             ];
             var links = dialog.GetVisualDescendants().OfType<Button>()
                 .Where(b => b.Tag is string url && url.StartsWith("https://", StringComparison.Ordinal)).ToArray();
             if (links.Length != expectedLinks.Length ||
-                expectedLinks.Any(url => !links.Any(link => Equals(link.Tag, url))))
+                expectedLinks.Any(expected => !links.Any(link =>
+                    Equals(link.Tag, expected.Url) && Equals(link.Content, expected.Label))))
                 throw new Exception("About dialog links");
-            string LabelFor(string url) => url switch
-            {
-                AboutBugReportUrl => Labels.Translate("menu.help.bug_report", "Report a Bug…"),
-                AboutFeedbackUrl => Labels.Translate("menu.help.feedback", "Send Feedback…"),
-                _ when url == UpdateCheck.Downloads => Labels.Translate("update.download", "Go to Downloads"),
-                _ => url
-            };
-            foreach (var link in links)
-            {
-                string url = (string)link.Tag!;
-                if (!Equals(link.Content, LabelFor(url)))
-                    throw new Exception($"About dialog link label {url}");
-            }
             var close = dialog.GetVisualDescendants().OfType<Button>().Single(b => b.IsCancel);
             if (!Equals(close.Content, Labels.Translate("dialog.close", "Close")))
                 throw new Exception("About dialog close button");
@@ -202,6 +193,15 @@ internal sealed partial class Workspace
         {
             if (dialog.IsVisible) dialog.Close();
         }
+        var update = ShowRelease(new ReleaseNotice("v99.0.0", "Test release"));
+        try
+        {
+            update.UpdateLayout();
+            if (!update.IsVisible || !update.GetVisualDescendants().OfType<TextBlock>().Any(block =>
+                block.Text?.Contains("v99.0.0") == true && block.Text.Contains(UpdateCheck.Current)))
+                throw new Exception("Update dialog versions");
+        }
+        finally { update.Close(); }
         Console.WriteLine("ABOUT_OK");
     }
 }
