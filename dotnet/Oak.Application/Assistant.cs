@@ -376,6 +376,7 @@ public sealed partial class Assistant : IDisposable
             return output;
         }
         int firstRound = messages.Count;
+        int reductions = 0;
         while (true)
         {
             cancel.ThrowIfCancellationRequested();
@@ -397,7 +398,17 @@ public sealed partial class Assistant : IDisposable
                 transcript.Append(part);
                 delta?.Invoke(part);
             }
-            var message = await CompleteAsync(payload, Append, cancel);
+            JsonObject message;
+            try { message = await CompleteAsync(payload, Append, cancel); }
+            catch (ContextRejected)
+            {
+                // Retry only the rejected model request, never replay tools or streamed text.
+                if (started || reductions >= 3 ||
+                    !ReduceContext(messages, ref firstRound, ref imageBytes, reductions++))
+                    throw new InvalidDataException("Context too large");
+                continue;
+            }
+            reductions = 0;
             cancel.ThrowIfCancellationRequested();
             if (NotifyChange())
             {

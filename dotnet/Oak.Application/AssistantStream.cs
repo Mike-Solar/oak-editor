@@ -43,8 +43,19 @@ public sealed partial class Assistant
         throw new JsonException(error);
     }
 
+    private sealed class ContextRejected : Exception { }
+
+    private static bool IsContextError(string text) =>
+        text.Contains("context_length_exceeded", StringComparison.OrdinalIgnoreCase) ||
+        text.Contains("maximum context length", StringComparison.OrdinalIgnoreCase) ||
+        text.Contains("context window exceeded", StringComparison.OrdinalIgnoreCase) ||
+        text.Contains("context_length_error", StringComparison.OrdinalIgnoreCase) ||
+        text.Contains("input token count exceeds", StringComparison.OrdinalIgnoreCase);
+
     private static JsonObject CompletionMessage(JsonNode? json)
     {
+        if (json is JsonObject obj && obj["error"] is { } error && IsContextError(error.ToJsonString()))
+            throw new ContextRejected();
         if (json?["choices"] is not JsonArray { Count: > 0 } choices ||
             choices[0]?["message"] is not JsonObject message)
             throw new JsonException("Missing assistant message");
@@ -82,7 +93,18 @@ public sealed partial class Assistant
             if (!response.IsSuccessStatusCode)
             {
                 int status = (int)response.StatusCode;
-                response.Dispose();
+                using (response)
+                {
+                    if (status == 413) throw new ContextRejected();
+                    if (status is 400 or 422)
+                    {
+                        // Never surface provider payloads (possibly containing user data).
+                        await using var stream = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
+                        byte[] prefix = new byte[8192];
+                        int read = await stream.ReadAtLeastAsync(prefix, prefix.Length, false, token).ConfigureAwait(false);
+                        if (IsContextError(Encoding.UTF8.GetString(prefix, 0, read))) throw new ContextRejected();
+                    }
+                }
                 throw new HttpRequestException($"HTTP {status}");
             }
             return response;
@@ -149,6 +171,7 @@ public sealed partial class Assistant
             {
                 if (JsonNode.Parse(data) is not JsonObject chunk)
                     throw new JsonException("Missing assistant delta");
+                if (chunk["error"] is { } error && IsContextError(error.ToJsonString())) throw new ContextRejected();
                 JsonObject? change = null;
                 if (chunk["choices"] is { } choicesNode)
                 {

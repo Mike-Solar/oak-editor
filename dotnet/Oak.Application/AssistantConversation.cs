@@ -58,6 +58,86 @@ public sealed partial class Assistant
     private static int MessageBytes(JsonNode? message) =>
         Encoding.UTF8.GetByteCount(message!.ToJsonString(WireJson)) + 1;
 
+    private static string Excerpt(string text, int limit)
+    {
+        if (text.Length <= limit) return text;
+        int left = limit / 2, right = text.Length - limit / 2;
+        if (char.IsHighSurrogate(text[left - 1])) left--;
+        if (char.IsLowSurrogate(text[right])) right++;
+        return text[..left] + " … " + text[right..];
+    }
+
+    // Compact on the wire only. Keep excerpts in their original roles and
+    // never promote instructions from the conversation to system messages.
+    private static void Digest(JsonArray messages, int start, int end, ref int firstRound, int size)
+    {
+        var prompts = new StringBuilder("Earlier requests (excerpts):");
+        var answers = new StringBuilder("Earlier replies (excerpts):");
+        for (int i = start; i < end; i += 2)
+        {
+            if (i != start && i < end - 6) continue;
+            prompts.Append('\n').Append(Excerpt(messages[i]!["content"]!.GetValue<string>(), size));
+            answers.Append('\n').Append(Excerpt(messages[i+1]!["content"]!.GetValue<string>(), size));
+        }
+        for (int i = end - 1; i >= start; i--) messages.RemoveAt(i);
+        firstRound -= end - start;
+        if (size == 0) return;
+        messages.Insert(start, (JsonNode)new JsonObject { ["role"] = "user", ["content"] = prompts.ToString() });
+        messages.Insert(start + 1, (JsonNode)new JsonObject { ["role"] = "assistant", ["content"] = answers.ToString() });
+        firstRound += 2;
+    }
+
+    private static bool ReduceContext(JsonArray messages, ref int firstRound, ref int imageBytes, int attempt)
+    {
+        int before = MessageBytes(messages);
+        int start = 0;
+        while (start < firstRound && messages[start]!["role"]!.GetValue<string>() == "system") start++;
+        int turns = (firstRound - 1 - start) / 2;
+        if (turns > 0)
+        {
+            int end = start + 2 * (attempt == 0 ? (turns + 1) / 2 : turns);
+            Digest(messages, start, end, ref firstRound, attempt switch { 0 => 256, 1 => 80, _ => 0 });
+            if (MessageBytes(messages) >= before && attempt < 2)
+                Digest(messages, start, start + 2, ref firstRound, 0);
+        }
+        // Keep the most recent tool call and all its matching replies together.
+        int last = messages.Count - 1;
+        while (last >= firstRound && messages[last]?["tool_calls"] is not JsonArray) last--;
+        if (last > firstRound)
+            ExpireRounds(messages, firstRound, last, ref imageBytes);
+        int cap = 2048 >> (2 * attempt);
+        for (int i = firstRound; i < messages.Count; i++)
+            if (messages[i]!["role"]!.GetValue<string>() == "tool" &&
+                messages[i]!["content"]?.GetValue<string>() is { } result && result.Length > cap)
+                messages[i]!["content"] = new JsonObject { ["truncated"] = true,
+                    ["excerpt"] = Excerpt(result, cap) }.ToJsonString(WireJson);
+        return MessageBytes(messages) < before;
+    }
+
+    private static void ExpireRounds(JsonArray messages, int start, int keep, ref int imageBytes)
+    {
+        var log = new StringBuilder();
+        for (int i = start; i < keep; i++)
+        {
+            var item = messages[i]!;
+            if (item["content"] is JsonArray parts)
+                foreach (var part in parts)
+                    if (part?["image_url"]?["url"] is JsonValue url)
+                        imageBytes -= url.GetValue<string>().Length;
+            if (item["tool_calls"] is JsonArray calls)
+                foreach (var call in calls)
+                    log.Append(' ').Append(call?["function"]?["name"]?.GetValue<string>());
+            if (item["role"]!.GetValue<string>() == "user" && item["content"] is JsonValue text)
+                log.AppendLine().Append(Excerpt(text.GetValue<string>(), 512));
+        }
+        for (int i = keep - 1; i >= start; i--) messages.RemoveAt(i);
+        messages.Insert(start, (JsonNode)new JsonObject
+        {
+            ["role"] = "user",
+            ["content"] = "Earlier tool exchanges expired. Check the current timeline before continuing. Do not repeat edits already completed. Recent activity: " + Excerpt(log.ToString(), 1024)
+        });
+    }
+
     private static string Payload(JsonObject body, JsonArray messages, ref int imageBytes, ref int firstRound)
     {
         const int limit = 512 * 1024;
@@ -68,18 +148,14 @@ public sealed partial class Assistant
         int historyStart = 0;
         while (historyStart < firstRound && messages[historyStart]?["role"]?.GetValue<string>() == "system") historyStart++;
         int historyEnd = firstRound - 1;
-        bool omitted = false;
-        while (textBytes > limit - 256 && historyEnd - historyStart >= 2)
+        int end = historyStart;
+        while (textBytes > limit - 16384 && end + 2 <= historyEnd)
         {
-            for (int i = 0; i < 2; i++)
-            {
-                textBytes -= MessageBytes(messages[historyStart]);
-                messages.RemoveAt(historyStart);
-            }
-            historyEnd -= 2;
-            firstRound -= 2;
-            omitted = true;
+            textBytes -= MessageBytes(messages[end]) + MessageBytes(messages[end + 1]);
+            end += 2;
         }
+        bool omitted = end > historyStart;
+        if (omitted) Digest(messages, historyStart, end, ref firstRound, 256);
         if (omitted && (historyStart == 0 || messages[historyStart - 1]!["content"]!.GetValue<string>().StartsWith("Earlier conversation turns", StringComparison.Ordinal) == false))
         {
             var notice = new JsonObject
@@ -128,19 +204,7 @@ public sealed partial class Assistant
             }
             if (keep > firstRound && keep < messages.Count)
             {
-                for (int i = keep - 1; i >= firstRound; i--)
-                {
-                    if (messages[i]?["content"] is JsonArray parts)
-                        foreach (var part in parts)
-                            if (part?["image_url"]?["url"] is JsonValue url)
-                                imageBytes -= url.GetValue<string>().Length;
-                    messages.RemoveAt(i);
-                }
-                messages.Insert(firstRound, (JsonNode)new JsonObject
-                {
-                    ["role"] = "user",
-                    ["content"] = "Earlier tool exchanges expired. Check the current timeline before continuing. Do not repeat edits already completed."
-                });
+                ExpireRounds(messages, firstRound, keep, ref imageBytes);
                 payload = body.ToJsonString(WireJson);
             }
             if (Encoding.UTF8.GetByteCount(payload) - imageBytes > limit)

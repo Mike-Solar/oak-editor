@@ -158,20 +158,57 @@ public sealed class AssistantTests
     }
 
     [Fact]
+    public async Task ProviderContextRejectionRetriesWithShorterHistory()
+    {
+        int count = 0;
+        using var service = Open(new Stub(data =>
+        {
+            if (++count == 1) return """{"error":{"code":"context_length_exceeded"}}""";
+            var messages = data["messages"]!.AsArray();
+            Assert.Contains("old request", messages[0]!["content"]!.GetValue<string>());
+            Assert.True(messages[1]!["content"]!.GetValue<string>().Length < 400);
+            Assert.Equal("latest", messages[^1]!["content"]!.GetValue<string>());
+            return Text;
+        }));
+        var prior = new[] { new AssistantTurn("old request", new string('a', 5000), [], 0) };
+        Assert.Equal("回复", await service.AskAsync("latest", false, false, _ => "", default, history: prior));
+        Assert.Equal(2, count);
+    }
+
+    [Fact]
     public async Task HistoryBudgetNeverDropsLatestQuestion()
     {
         using var service = Open(new Stub(data =>
         {
             var messages = data["messages"]!.AsArray();
-            Assert.Equal(2, messages.Count);
+            Assert.Equal(4, messages.Count);
             Assert.Equal("system", messages[0]!["role"]!.GetValue<string>());
             Assert.Contains("omitted", messages[0]!["content"]!.GetValue<string>());
-            Assert.Equal("latest question", messages[1]!["content"]!.GetValue<string>());
-            Assert.Equal("user", messages[1]!["role"]!.GetValue<string>());
+            Assert.Equal("latest question", messages[^1]!["content"]!.GetValue<string>());
+            Assert.Equal("user", messages[^1]!["role"]!.GetValue<string>());
             return Text;
         }));
         var prior = new[] { new AssistantTurn("old question", new string('a', 600 * 1024), [], 0) };
         Assert.Equal("回复", await service.AskAsync("latest question", false, false, _ => "", default, history: prior));
+    }
+
+    [Fact]
+    public async Task ShorteningToolReceiptDoesNotReplayTheCall()
+    {
+        int round = 0, executed = 0;
+        using var service = Open(new Stub(data =>
+        {
+            if (++round == 1) return Calls("project_get_overview");
+            if (round == 2) return """{"error":{"code":"context_length_exceeded"}}""";
+            var receipt = data["messages"]!.AsArray().Last()!;
+            Assert.Equal("a", receipt["tool_call_id"]!.GetValue<string>());
+            Assert.True(JsonNode.Parse(receipt["content"]!.GetValue<string>())!["truncated"]!.GetValue<bool>());
+            return Text;
+        }));
+        Assert.Equal("回复", await service.AskAsync("test", true, false,
+            _ => { executed++; return new string('a', 10000); }, default));
+        Assert.Equal(1, executed);
+        Assert.Equal(3, round);
     }
 
     [Fact]
