@@ -511,6 +511,30 @@ internal sealed partial class Workspace
         var record = Find<Button>("key-record");
         void Press(string id) => Find<Button>(id).RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
         var search = Find<TextBox>("key-search");
+        var preset = Shortcuts.Premiere(parsed);
+        var routes = Shortcuts.Build(preset);
+        if (preset["future"] != "unknown" || parsed["openproj"] != "alt-o" ||
+            routes[Shortcuts.Parse("ctrl-n")!]?.Equals(Shortcuts.Parse("ctrl-shift-n")) != true ||
+            routes[Shortcuts.Parse("a")!]?.Equals(Shortcuts.Parse("d")) != true)
+            throw new Exception("Premiere preset routes");
+        var resolved = Shortcuts.MergeBindings(preset,
+            [new("split", "ctrl-b"), new("copy", "ctrl-b"), new("paste", "ctrl-shift-l")], out int skipped);
+        if (skipped != 2 || resolved["newfolder"] != "" || resolved["split"] != "ctrl-b" ||
+            Shortcuts.Build(resolved)[Shortcuts.Parse("ctrl-b")!]?.Equals(Shortcuts.Parse("ctrl-k")) != true)
+            throw new Exception("Resolve shortcut collision");
+        var imported = Shortcuts.MergeBindings(preset, ResolveShortcuts.Parse(
+            "editBladeRazor := Ctrl+B\r\neditSnapping := N\r\neditBlade := B", out int ignored), out skipped);
+        var mapped = Shortcuts.Build(imported);
+        if (ignored + skipped != 0 ||
+            mapped[Shortcuts.Parse("ctrl-b")!]?.Equals(Shortcuts.Parse("ctrl-k")) != true ||
+            mapped[Shortcuts.Parse("n")!]?.Equals(Shortcuts.Parse("s")) != true ||
+            mapped[Shortcuts.Parse("b")!]?.Equals(Shortcuts.Parse("c")) != true)
+            throw new Exception("Resolve shortcut routes");
+        Press("key-premiere");
+        search.Text = "newseq";
+        await Task.Delay(40);
+        if (!Equals(record.Content, Shortcuts.Parse("ctrl-n")!.ToString())) throw new Exception("Premiere preset UI");
+        Press("key-defaults");
         search.Text = "notfound-928";
         await Task.Delay(40);
         if (record.IsEnabled) throw new Exception("Recording without an action");

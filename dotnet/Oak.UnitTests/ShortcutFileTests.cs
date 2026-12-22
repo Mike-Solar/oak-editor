@@ -34,6 +34,11 @@ public sealed class ShortcutFileTests
             Assert.Equal("", ShortcutFile.Read(path)["split"]);
             file.Save(path, true);
             Assert.Equal(file.ToString(), ShortcutFile.Read(path).ToString());
+            new ShortcutFile().Save(path, true, export: true);
+            var defaults = ShortcutFile.Read(path);
+            Assert.True(defaults.HasHeader);
+            Assert.Empty(defaults.Entries);
+            Assert.False(ShortcutFile.Parse("editUndo := Ctrl+Z").HasHeader);
             File.WriteAllBytes(path, new byte[1048577]);
             Assert.Throws<InvalidDataException>(() => ShortcutFile.Read(path));
         }

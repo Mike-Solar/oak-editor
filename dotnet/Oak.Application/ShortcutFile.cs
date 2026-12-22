@@ -6,6 +6,8 @@ namespace Oak.Application;
 /// keystroke. Empty values explicitly unbind. Keep unknown actions on edit.</summary>
 public sealed class ShortcutFile
 {
+    private const string Header = "# Oak shortcuts v1";
+    public bool HasHeader { get; private set; }
     private readonly Dictionary<string, string> bindings = new(StringComparer.Ordinal);
     public string? this[string id] => bindings.GetValueOrDefault(id);
     public IEnumerable<KeyValuePair<string, string>> Entries => bindings;
@@ -25,6 +27,7 @@ public sealed class ShortcutFile
         using var reader = new StringReader(body);
         while (reader.ReadLine() is { } line)
         {
+            if (line == Header) { file.HasHeader = true; continue; }
             int tab = line.IndexOf('\t');
             if (tab <= 0 || line.IndexOf('\t', tab + 1) >= 0) continue;
             string id = line[..tab].Trim();
@@ -44,14 +47,14 @@ public sealed class ShortcutFile
 
     public override string ToString() => string.Join("\n", bindings.Select(pair => $"{pair.Key}\t{pair.Value}"));
 
-    public void Save(string path, bool overwrite)
+    public void Save(string path, bool overwrite, bool export = false)
     {
         var parent = Path.GetDirectoryName(Path.GetFullPath(path))!;
         Directory.CreateDirectory(parent);
         var temp = Path.Combine(parent, $".shortcuts-{Guid.NewGuid():N}");
         try
         {
-            File.WriteAllText(temp, ToString());
+            File.WriteAllText(temp, export ? Header + "\n" + ToString() : ToString());
             File.Move(temp, path, overwrite);
         }
         finally { File.Delete(temp); }
