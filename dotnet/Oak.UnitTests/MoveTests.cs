@@ -13,6 +13,28 @@ public class MoveTests
     private static ClipMove Plan(params ulong[] ids) => new(1, new(30, 1), Items, ids);
 
     [Fact]
+    public void FractionalTitleMovesAcrossTracksWithoutRoundingItsSnapshot()
+    {
+        Rational rate = new(25, 1), boundary = new(241241, 30000);
+        TimelineTrack[] tracks =
+        [
+            new(10, TrackMedia.Video, 0,
+                [new(1, "title", new(0, 1), boundary, true),
+                 new(2, "next", boundary, new(10, 1), true)], false, false, false),
+            new(11, TrackMedia.Video, 1, [], false, false, false)
+        ];
+        var ids = new HashSet<ulong> { 1, 2 };
+        var spans = ClipMove.MoveSpans(tracks, rate, ids);
+        Assert.Equal(201L, spans[0].End);
+        Assert.Equal(spans[0].End, spans[1].Start);
+        Assert.Equal(boundary, spans[0].Exact!.Value.End);
+        Assert.NotEqual(spans[0], spans[0] with { Exact = null });
+        var plan = new ClipMove(1, rate, spans, ids.ToArray(), tracks: tracks);
+        Assert.Equal(0L, plan.Preview(0, 0, 0, new(1, 11)));
+        Assert.Equal(0L, plan.Preview(-1, 0, 0, new(2, 11)));
+    }
+
+    [Fact]
     public void GroupClampSnapAndCollision()
     {
         var plan = Plan(1, 2, 1);

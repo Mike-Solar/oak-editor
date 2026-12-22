@@ -218,8 +218,7 @@ internal sealed partial class TimelineView
                 e.Handled = true;
                 Inspect?.Invoke(id);
                 button.Focus();
-                // Selection (including deletion) works even for off-grid audio.
-                // Only drag and trim previews require aligned frame boundaries.
+                // Moving preserves sub-frame timing. Trimming has its own source bounds.
                 ClipTrim? trim = null;
                 ClipMove? plan = null;
                 string? errorHint = null;

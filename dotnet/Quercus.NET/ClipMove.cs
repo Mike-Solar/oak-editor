@@ -3,7 +3,12 @@ namespace Quercus;
 /// <summary>Overwrite moves on the sequence frame grid.</summary>
 public sealed class ClipMove
 {
-    public readonly record struct Span(ulong Id, ulong Track, long Start, long End, bool Locked, bool IsClip);
+    public readonly record struct Span(ulong Id, ulong Track, long Start, long End, bool Locked, bool IsClip)
+    {
+        // The frame grid is only a drag preview. Include exact boundaries in
+        // snapshot equality, even when a sub-frame edit rounds to the same pixel.
+        internal (Rational Start, Rational End)? Exact { get; init; }
+    }
     private readonly Span[] all;
     private readonly Span[] moving;
     private readonly HashSet<ulong> ids;
@@ -49,7 +54,7 @@ public sealed class ClipMove
         occupied = stationary.GroupBy(b => b.Track).ToDictionary(g => g.Key, g => g.OrderBy(b => b.Start).ToArray());
         anchors = stationary.SelectMany(b => new[] { b.Start, b.End }).Append(0).Distinct().Order().ToArray();
         edges = moving.SelectMany(b => new[] { b.Start, b.End }).Distinct().ToArray();
-        min = -moving.Min(b => b.Start);
+        min = -moving.Min(b => b.Exact is { } x ? Grid(x.Start, rate, false, false) : b.Start);
         max = long.MaxValue / rate.Denominator - moving.Max(b => b.End);
     }
 
@@ -64,6 +69,30 @@ public sealed class ClipMove
     internal static Span[] Spans(IReadOnlyList<TimelineTrack> tracks, Rational rate, IReadOnlySet<ulong>? strict = null) =>
         tracks.Where(t => t.Media != TrackMedia.Subtitle).SelectMany(t => t.Blocks.Select(b =>
             new Span(b.Id, t.Id, Grid(b.Start, rate, strict == null || strict.Contains(b.Id), false), Grid(b.End, rate, strict == null || strict.Contains(b.Id), true), t.Locked, b.IsClip))).ToArray();
+
+    internal static Span[] MoveSpans(IReadOnlyList<TimelineTrack> tracks, Rational rate, IReadOnlySet<ulong> ids)
+    {
+        // Match Quercus rational_to_ts (ties away from zero). Adjacent clips
+        // share one rounded boundary, regardless of how the project was timed.
+        long Nearest(Rational time)
+        {
+            long floor = Grid(time, rate, false, false);
+            Int128 d = (Int128)time.Denominator * rate.Denominator;
+            return checked(floor + ((Int128)time.Numerator * rate.Numerator % d * 2 >= d ? 1 : 0));
+        }
+        return tracks.Where(t => t.Media != TrackMedia.Subtitle).SelectMany(t => t.Blocks.Select(b =>
+        {
+            long start = Grid(b.Start, rate, false, false), end = Grid(b.End, rate, false, true);
+            bool exact = start == Grid(b.Start, rate, false, true) && end == Grid(b.End, rate, false, false);
+            if (!exact && ids.Contains(b.Id))
+            {
+                start = Nearest(b.Start);
+                end = Nearest(b.End);
+            }
+            return new Span(b.Id, t.Id, start, end, t.Locked, b.IsClip)
+                { Exact = exact ? null : (b.Start, b.End) };
+        })).ToArray();
+    }
 
     public readonly record struct Transfer(ulong Clip, ulong Track);
 
@@ -151,7 +180,7 @@ public sealed class ClipMove
         var latest = session.VideoSequences().Single(s => s.Id == sequence);
         var tracks = session.Tracks(sequence);
         if (!latest.FrameRate.Equals(rate) || !Layout(tracks).SequenceEqual(layout) ||
-            !Spans(tracks, rate, ids).SequenceEqual(all) ||
+            !MoveSpans(tracks, rate, ids).SequenceEqual(all) ||
             links.Any(p => !session.LinkedBlocks(p.Key).Order().SequenceEqual(p.Value)))
             throw new InvalidOperationException("Timeline changed or occupied");
     }
@@ -182,7 +211,10 @@ public sealed class ClipMove
             if (captions is { } edit) session.ReplaceCaptions(sequence, edit.Before, edit.After);
             if (delta != 0 || transfer != null)
             {
-                session.ClearOverwrites(sequence, destinations, ids);
+                // Splitting at a rounded boundary would erase part of a neighbour.
+                // Quercus places fractional ranges with its rational overwrite command.
+                if (moving.All(b => b.Exact == null))
+                    session.ClearOverwrites(sequence, destinations, ids);
                 // The ABI rehomes only the leader. Vacate outer lanes first so
                 // an inner clip never overwrites a selected neighbour.
                 int Index(ulong lane) => layout.Single(t => t.Id == lane).Index;
@@ -206,7 +238,7 @@ public sealed unsafe partial class EditorSession
         var rate = VideoSequences().Single(s => s.Id == sequence).FrameRate;
         var tracks = Tracks(sequence);
         var ids = ResolveSelection(tracks, selected, followLinks ? LinkedBlocks : _ => []);
-        return new(sequence, rate, ClipMove.Spans(tracks, rate, ids.ToHashSet()), ids, this, tracks);
+        return new(sequence, rate, ClipMove.MoveSpans(tracks, rate, ids.ToHashSet()), ids, this, tracks);
     }
 
     public ulong[] LinkedSelection(ulong sequence, IEnumerable<ulong> selected) =>
