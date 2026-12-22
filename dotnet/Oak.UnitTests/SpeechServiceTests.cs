@@ -206,4 +206,16 @@ public sealed class SpeechServiceTests : IDisposable
         Assert.Equal("fr", service.Language);
         Assert.False(service.Ready);
     }
+
+    [Fact]
+    public void SpeechPreferenceIsOnlyActivatedOnConfirmation()
+    {
+        var service = Service();
+        var draft = new SpeechDraft(service) { Selected = Model() };
+        AssertDefaults(service);
+        Assert.False(File.Exists(Config));
+        draft.Save();
+        Assert.Equal(draft.Selected, service.ModelPath);
+        Assert.Equal(draft.Selected, Service().ModelPath);
+    }
 }

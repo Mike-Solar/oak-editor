@@ -221,79 +221,34 @@ internal sealed partial class Workspace
         };
     }
 
-    private void ShowGenerationPreferences(Window? owner = null)
+    private (GenerationProfileForm Image, GenerationProfileForm Video, GenerationSettings Initial) CreateGenerationForms()
     {
         string T(string key, string zh, string en) => Labels.Translate(key, Local(zh, en));
-        string Text(string key, string zh, string en) => T(key, zh, en);
         var initial = App.Smoke ? new GenerationSettings(null, null) : GenerationStore.Load(OakPaths.Current);
-        var image = new GenerationProfileForm(initial.Image, false, Text,
-            "generation-image", T("preferences.generation.image", "图像生成", "Image generation"));
-        var video = new GenerationProfileForm(initial.Video, true, Text,
+        var image = new GenerationProfileForm(initial.Image, false, T,
+            "generation-image", T("preferences.generation.image", "图片生成", "Image generation"));
+        var video = new GenerationProfileForm(initial.Video, true, T,
             "generation-video", T("preferences.generation.video", "视频生成", "Video generation"));
-        var tabs = new TabControl
-        {
-            Items =
-            {
-                new TabItem
-                {
-                    Header = T("preferences.generation.image", "图像生成", "Image generation"),
-                    Content = image.Content
-                },
-                new TabItem
-                {
-                    Header = T("preferences.generation.video", "视频生成", "Video generation"),
-                    Content = video.Content
-                }
-            }
-        };
-        var save = new Button { Content = Labels.Apply, IsDefault = true };
-        var cancel = new Button { Content = Local("取消", "Cancel"), IsCancel = true };
-        var error = new TextBlock { TextWrapping = Avalonia.Media.TextWrapping.Wrap };
-        var footer = new StackPanel { Spacing = 8, Children = { error, Row(save, cancel) } };
-        DockPanel.SetDock(footer, Dock.Bottom);
-        var dialog = new Window
-        {
-            Tag = "generation-options", Background = Panels.Surface, Width = 600, Height = 560,
-            Title = T("preferences.generation.title", "生成设置", "Generation settings"),
-            WindowStartupLocation = WindowStartupLocation.CenterOwner,
-            Content = new DockPanel
-            {
-                Margin = new Thickness(12),
-                Children = { footer, new ScrollViewer { Content = tabs } }
-            }
-        };
-        void Pick(GenerationProfileForm form)
-        {
-            form.Browse.Click += async (_, _) =>
-            {
-                try
-                {
-                    using var file = (await dialog.StorageProvider.OpenFilePickerAsync(new()
-                    {
-                        Title = T("preferences.generation.choose_workflow", "选择 ComfyUI API JSON", "Choose ComfyUI API JSON"),
-                        AllowMultiple = false,
-                        FileTypeFilter = [new FilePickerFileType("ComfyUI API JSON") { Patterns = ["*.json", "*.JSON"] }]
-                    })).FirstOrDefault();
-                    if (file != null)
-                        form.Workflow.Text = file.TryGetLocalPath() ?? throw new IOException(Labels.LocalOnly);
-                }
-                catch (Exception ex) { error.Text = ex.Message; }
-            };
-        }
-        Pick(image);
-        Pick(video);
-        cancel.Click += (_, _) => dialog.Close();
-        save.Click += (_, _) =>
+        return (image, video, initial);
+    }
+
+    private void GenerationWorkflowPicker(Window dialog, GenerationProfileForm form, TextBlock error)
+    {
+        form.Browse.Click += async (_, _) =>
         {
             try
             {
-                var next = new GenerationSettings(image.Draft(), video.Draft());
-                if (App.Smoke) GenerationStore.Validate(next);
-                else GenerationStore.Save(OakPaths.Current, next);
-                dialog.Close();
+                using var file = (await dialog.StorageProvider.OpenFilePickerAsync(new()
+                {
+                    Title = Labels.Translate("preferences.generation.choose_workflow",
+                        Local("选择 ComfyUI API JSON", "Choose ComfyUI API JSON")),
+                    AllowMultiple = false,
+                    FileTypeFilter = [new FilePickerFileType("ComfyUI API JSON") { Patterns = ["*.json", "*.JSON"] }]
+                })).FirstOrDefault();
+                if (file != null)
+                    form.Workflow.Text = file.TryGetLocalPath() ?? throw new IOException(Labels.LocalOnly);
             }
             catch (Exception ex) { error.Text = ex.Message; }
         };
-        _ = dialog.ShowDialog(owner ?? this);
     }
 }

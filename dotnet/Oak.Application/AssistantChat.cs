@@ -13,6 +13,7 @@ public enum AssistantFailureKind
     BadResponse,
     TooLarge,
     ToolLimit,
+    Generation,
     Unknown
 }
 
@@ -57,6 +58,7 @@ public static class AssistantChat
     public static AssistantFailure Classify(Exception error, bool stopRequested)
     {
         ArgumentNullException.ThrowIfNull(error);
+        if (error is GenerationFailure generation) return new(AssistantFailureKind.Generation, generation.Message);
         if (error is OperationCanceledException)
             return stopRequested
                 ? new(AssistantFailureKind.Stopped, "")

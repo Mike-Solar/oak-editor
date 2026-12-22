@@ -79,11 +79,23 @@ public sealed partial class AutonomousTools
         catch (Exception error) when (!cancel.IsCancellationRequested && error is not OutOfMemoryException)
         {
             // Never relay response bodies, signed URLs or API keys to the chat model.
-            throw new InvalidOperationException("Generation failed. Do not retry automatically.");
+            throw GenerationFailure.From(error);
         }
         cancel.ThrowIfCancellationRequested();
         CheckCurrent();
         if (data == null) throw new OperationCanceledException("Generation declined", cancel);
+        try
+        {
+            return await ImportGenerated(name, video, data, cancel);
+        }
+        catch (Exception ex) when (ex is not (OperationCanceledException or OutOfMemoryException))
+        {
+            throw new GenerationFailure(ex is InvalidDataException ? "response" : "import");
+        }
+    }
+
+    private async Task<JsonObject> ImportGenerated(string name, bool video, byte[] data, CancellationToken cancel)
+    {
         string path = Path.Combine(outputDirectory, Guid.NewGuid().ToString("N") + Extension(data, video));
         Directory.CreateDirectory(outputDirectory);
         try

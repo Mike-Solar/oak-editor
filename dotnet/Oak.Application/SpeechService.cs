@@ -61,7 +61,7 @@ public sealed class SpeechService
         finally { File.Delete(temp); }
     }
 
-    public async Task DownloadAsync(SpeechDownload model, IProgress<double> progress, CancellationToken cancel)
+    public async Task DownloadAsync(SpeechDownload model, IProgress<double> progress, CancellationToken cancel, bool activate = true)
     {
         if (model != SpeechDownload.Base && model != SpeechDownload.Turbo)
             throw new ArgumentException("Unknown speech model", nameof(model));
@@ -69,7 +69,7 @@ public sealed class SpeechService
         using var client = new HttpClient();
         await using var input = await client.GetStreamAsync(model.Url, cancel);
         await model.StoreAsync(input, path, progress, cancel);
-        Configure(path, Language);
+        if (activate) Configure(path, Language);
     }
 
     // Hash the actual mix so edits, proxy changes and external media replacements

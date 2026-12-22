@@ -5,7 +5,8 @@ using Oak.Application;
 
 internal sealed partial class Workspace
 {
-    private (TabItem Tab, Func<AiSettings> Draft, Action<AiSettings> Save, Action Cancel) AiPreferences()
+    private (TabItem Tab, Func<AiSettings> Draft, Action<AiSettings> Save, Action Cancel, Action Validate) AiPreferences(
+        Window? dialog = null, Button? save = null, TextBlock? error = null)
     {
         string T(string key, string zh, string en) => Labels.Translate(key, Local(zh, en));
         var initial = ReadAssistantSettings();
@@ -23,8 +24,6 @@ internal sealed partial class Workspace
         var scanned = new ComboBox { Tag = "ai-models", ItemsSource = new[] { initial.EffectiveModel },
             SelectedItem = initial.EffectiveModel, MinWidth = 220 };
         var scan = new Button { Tag = "ai-scan-models", Content = T("preferences.ai.scan", "扫描模型", "Scan models") };
-        var generation = new Button { Content = Local("图片和视频生成设置", "Image and video generation") };
-        generation.Click += (_, _) => ShowGenerationPreferences(TopLevel.GetTopLevel(generation) as Window);
         var note = new TextBlock { TextWrapping = Avalonia.Media.TextWrapping.Wrap };
         var explanation = new TextBlock
         {
@@ -33,21 +32,58 @@ internal sealed partial class Workspace
                 "支持 OpenAI 兼容服务地址或完整的 chat/completions 地址。仅允许 HTTPS，或本机 HTTP。密钥按服务地址绑定；扫描使用 GET models。OAK_AI_* 环境变量仍可用于未保存的配置。",
                 "Enter an OpenAI-compatible base URL or a full chat/completions URL. HTTPS and loopback HTTP are supported. Keys are bound to the service URL; scanning uses GET models. OAK_AI_* environment variables remain available for unsaved configurations.")
         };
+        var conversation = new StackPanel
+        {
+            Spacing = 10, Margin = new Thickness(12),
+            Children =
+            {
+                Field(T("preferences.ai.endpoint", "服务地址", "Service URL"), endpoint),
+                Field(T("preferences.ai.api_key", "API 密钥", "API key"), apiKey),
+                Field(T("preferences.ai.manual_model", "手动输入模型", "Manual model"), model),
+                Field(T("preferences.ai.scanned_models", "扫描到的模型", "Scanned models"), scanned),
+                scan, note, explanation
+            }
+        };
+        Control content = conversation;
+        GenerationProfileForm? image = null;
+        GenerationProfileForm? video = null;
+        GenerationSettings? initialGeneration = null;
+        SpeechDraft? speechDraft = null;
+        if (dialog != null && save != null)
+        {
+            var generation = CreateGenerationForms();
+            image = generation.Image;
+            video = generation.Video;
+            initialGeneration = generation.Initial;
+            speechDraft = new SpeechDraft();
+            var speech = SpeechSetup(dialog, busy => save.IsEnabled = !busy, () => { }, speechDraft);
+            GenerationWorkflowPicker(dialog, image, error ?? note);
+            GenerationWorkflowPicker(dialog, video, error ?? note);
+            content = new TabControl
+            {
+                Tag = "ai-assistant-tabs",
+                Items =
+                {
+                    new TabItem { Header = T("preferences.ai.conversation", "对话", "Conversation"), Content = conversation },
+                    new TabItem
+                    {
+                        Header = T("preferences.ai.speech", "语音识别", "Speech recognition"),
+                        Content = new StackPanel { Margin = new Thickness(12), Children = { speech } }
+                    },
+                    new TabItem
+                    {
+                        Header = T("preferences.generation.image", "图片生成", "Image generation"), Content = image.Content
+                    },
+                    new TabItem
+                    {
+                        Header = T("preferences.generation.video", "视频生成", "Video generation"), Content = video.Content
+                    }
+                }
+            };
+        }
         var tab = new TabItem
         {
-            Header = T("preferences.section.ai", "AI 助手", "AI assistant"),
-            Content = new StackPanel
-            {
-                Spacing = 10, Margin = new Thickness(12),
-                Children =
-                {
-                    Field(T("preferences.ai.endpoint", "服务地址", "Service URL"), endpoint),
-                    Field(T("preferences.ai.api_key", "API 密钥", "API key"), apiKey),
-                    Field(T("preferences.ai.manual_model", "手动输入模型", "Manual model"), model),
-                    Field(T("preferences.ai.scanned_models", "扫描到的模型", "Scanned models"), scanned),
-                    Row(scan, generation), note, explanation
-                }
-            }
+            Header = T("preferences.section.ai", "AI 助手", "AI assistant"), Content = content
         };
         // TextChanged is deferred. Bind credentials synchronously before any scan or save.
         var draftModels = new List<string>();
@@ -77,6 +113,9 @@ internal sealed partial class Workspace
             if (scanned.SelectedItem is string selected) model.Text = selected;
         };
 
+        GenerationSettings? GenerationDraft() => image == null || video == null
+            ? null : new GenerationSettings(image.Draft(), video.Draft());
+
         AiSettings Draft()
         {
             string url = endpoint.Text ?? "";
@@ -85,6 +124,11 @@ internal sealed partial class Workspace
             bool fromEnvironment = key.Length == 0 && initial.ApiKeyFromEnvironment;
             if (fromEnvironment) key = initial.CredentialFor(resolved);
             return new(url, model.Text, key, key.Length == 0 ? "" : resolved.AbsoluteUri, fromEnvironment);
+        }
+
+        void Validate()
+        {
+            if (GenerationDraft() is { } generation && generation != initialGeneration) GenerationStore.Validate(generation);
         }
 
         async void Scan()
@@ -141,13 +185,19 @@ internal sealed partial class Workspace
         AutomationProperties.SetName(scan, scan.Content as string ?? "");
         void Save(AiSettings next)
         {
+            Validate();
+            var nextGeneration = GenerationDraft();
             scanCancel?.Cancel();
             if (App.Smoke) assistantSessionSettings = AiSettingsStore.Resolve(next, assistantSetting);
             else
             {
                 AiSettingsStore.Save(AiSettingsFile, next);
+                if (nextGeneration != null && nextGeneration != initialGeneration)
+                    GenerationStore.Save(OakPaths.Current, nextGeneration);
                 assistantSessionSettings = null;
             }
+            speechDraft?.Save();
+            if (nextGeneration != null) initialGeneration = nextGeneration;
             assistantScannedModels.Clear();
             assistantScannedModels.AddRange(draftModels);
             // Never carry project access or autonomous editing to a new service.
@@ -160,6 +210,6 @@ internal sealed partial class Workspace
             if (assistantPanel != null) RefreshAssistantConfiguration();
         }
         void Cancel() => scanCancel?.Cancel();
-        return (tab, Draft, Save, Cancel);
+        return (tab, Draft, Save, Cancel, Validate);
     }
 }

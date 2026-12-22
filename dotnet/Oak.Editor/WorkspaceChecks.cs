@@ -579,7 +579,7 @@ internal sealed partial class Workspace
         SendKey(this, Key.OemComma);
         var prefs = OwnedWindows.Single();
         prefs.UpdateLayout();
-        var tabs = prefs.GetVisualDescendants().OfType<TabControl>().Single();
+        var tabs = prefs.GetVisualDescendants().OfType<TabControl>().Single(c => Equals(c.Tag, "preferences-tabs"));
         if (tabs.SelectedIndex != 0) throw new Exception("Preferences general tab");
         tabs.SelectedIndex = 6;
         prefs.UpdateLayout();
@@ -4147,9 +4147,27 @@ internal sealed partial class Workspace
         assistantSessionSettings = null;
         RefreshAssistantConfiguration();
         aiDraft.Cancel();
-        ShowGenerationPreferences();
+        bool originalLight = preferences.Light;
+        SetLightTheme(true);
+        if (assistantPanelBrush.Color.R < 200 || assistantTextBrush.Color.R > 100 ||
+            assistantBubbleBrush.Color.R < 200 || assistantComposerBrush.Color.R < 200)
+            throw new Exception("Assistant light theme contrast");
+        SetLightTheme(false);
+        if (assistantPanelBrush.Color.R > 100 || assistantTextBrush.Color.R < 200)
+            throw new Exception("Assistant dark theme contrast");
+        SetLightTheme(originalLight);
+        Preferences(false, aiTab: true);
         await Task.Delay(60);
-        var options = OwnedWindows.Single(w => Equals(w.Tag, "generation-options"));
+        var options = OwnedWindows.Single();
+        options.UpdateLayout();
+        var aiTabs = options.GetVisualDescendants().OfType<TabControl>()
+            .Single(c => Equals(c.Tag, "ai-assistant-tabs"));
+        if (aiTabs.Items.Count != 4) throw new Exception("AI assistant preference subpages");
+        aiTabs.SelectedIndex = 1;
+        options.UpdateLayout();
+        if (!options.GetVisualDescendants().OfType<ComboBox>().Any(c => Equals(c.Tag, "speech-weights")))
+            throw new Exception("Speech recognition preference subpage");
+        aiTabs.SelectedIndex = 2;
         options.UpdateLayout();
         T GenerationField<T>(string name) where T : Control => options.GetVisualDescendants()
             .OfType<T>().Single(c => Equals(c.Tag, "generation-image-" + name));
@@ -4166,6 +4184,10 @@ internal sealed partial class Workspace
         if (GenerationField<TextBox>("base-url").Text != "" ||
             GenerationField<TextBox>("template").Text != GenerationAdapter.Example(false))
             throw new Exception("Custom adapter must start with an example and its own address");
+        aiTabs.SelectedIndex = 3;
+        options.UpdateLayout();
+        if (!options.GetVisualDescendants().OfType<CheckBox>().Any(c => Equals(c.Tag, "generation-video-enabled")))
+            throw new Exception("Video generation preference subpage");
         options.Close();
         ShowAssistantSetup();
         await Task.Delay(40);

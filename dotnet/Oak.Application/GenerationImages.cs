@@ -34,9 +34,27 @@ public sealed partial class GenerationClient
         return await ImageFromResponseAsync(response, cancel).ConfigureAwait(false);
     }
 
+    // Qwen caps total pixel count, not each edge. Share the fitted size with
+    // the approval dialog so the user sees exactly what will be submitted.
+    public static GenerationRequest OutputSize(GenerationProfile profile, GenerationRequest request)
+    {
+        if (request.Video || profile.Provider != "aliyun" ||
+            !profile.Model.StartsWith("qwen-image-3.0", StringComparison.OrdinalIgnoreCase) ||
+            request.Width <= 0 || request.Height <= 0) return request;
+        long pixels = (long)request.Width * request.Height;
+        if (pixels is >= 262144 and <= 4194304) return request;
+        bool enlarge = pixels < 262144;
+        double factor = (enlarge ? 512 : 2048) / Math.Sqrt(pixels);
+        int Fit(int edge) => (int)(enlarge ? Math.Ceiling(edge * factor) : Math.Floor(edge * factor));
+        return request with { Width = Fit(request.Width), Height = Fit(request.Height) };
+    }
+
     private async Task<byte[]> AliyunImageAsync(GenerationProfile p, GenerationRequest r, CancellationToken cancel)
     {
-        var body = ImageBody(p, r);
+        var body = ImageBody(p, OutputSize(p, r));
+        // Inline results avoid a second connection to a temporary signed CDN URL.
+        if (p.Model.StartsWith("qwen-image-3.0", StringComparison.OrdinalIgnoreCase))
+            body["response_format"] = "b64_json";
         if (r.Reference is { Length: > 0 } reference)
             body["image"] = DataUrl(reference);
         var response = await SendAsync(p, HttpMethod.Post, "images/generations", Json(body), cancel).ConfigureAwait(false);

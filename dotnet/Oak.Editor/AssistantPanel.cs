@@ -6,29 +6,45 @@ using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Styling;
 using Avalonia.Threading;
 using Oak.Application;
 using Quercus;
 
 internal sealed partial class Workspace
 {
-    private static readonly IBrush assistantPanelBrush = new SolidColorBrush(Color.Parse("#FF15181D"));
-    private static readonly IBrush assistantBubbleBrush = new SolidColorBrush(Color.Parse("#FF1D2128"));
-    private static readonly IBrush userBubbleBrush = new SolidColorBrush(Color.Parse("#FF23303C"));
-    private static readonly IBrush assistantBorderBrush = new SolidColorBrush(Color.Parse("#FF303641"));
-    private static readonly IBrush userBorderBrush = new SolidColorBrush(Color.Parse("#FF34485A"));
-    private static readonly IBrush assistantTextBrush = new SolidColorBrush(Color.Parse("#FFE8EBF0"));
-    private static readonly IBrush assistantMutedBrush = new SolidColorBrush(Color.Parse("#FF96A0AE"));
-    private static readonly IBrush assistantAccentBrush = new SolidColorBrush(Color.Parse("#FF83A9CA"));
-    private static readonly IBrush assistantErrorBrush = new SolidColorBrush(Color.Parse("#FFE57373"));
-    private static readonly IBrush suggestionBrush = new SolidColorBrush(Color.Parse("#FF282720"));
-    private static readonly IBrush suggestionBorderBrush = new SolidColorBrush(Color.Parse("#FF514C39"));
+    private static readonly List<(SolidColorBrush Brush, Color Dark, Color Light)> assistantBrushes = [];
+    private static readonly SolidColorBrush assistantPanelBrush = AssistantBrush("#FF15181D", "#FFECECEC");
+    private static readonly SolidColorBrush assistantBubbleBrush = AssistantBrush("#FF1D2128", "#FFFFFFFF");
+    private static readonly SolidColorBrush userBubbleBrush = AssistantBrush("#FF23303C", "#FFDCEAF7");
+    private static readonly SolidColorBrush assistantBorderBrush = AssistantBrush("#FF303641", "#FFC4CBD4");
+    private static readonly SolidColorBrush userBorderBrush = AssistantBrush("#FF34485A", "#FF8FAEC7");
+    private static readonly SolidColorBrush assistantTextBrush = AssistantBrush("#FFE8EBF0", "#FF1D232B");
+    private static readonly SolidColorBrush assistantMutedBrush = AssistantBrush("#FF96A0AE", "#FF4F5B67");
+    private static readonly SolidColorBrush assistantAccentBrush = AssistantBrush("#FF83A9CA", "#FF175CA3");
+    private static readonly SolidColorBrush assistantErrorBrush = AssistantBrush("#FFE57373", "#FFB42318");
+    private static readonly SolidColorBrush suggestionBrush = AssistantBrush("#FF282720", "#FFFFF4D6");
+    private static readonly SolidColorBrush suggestionBorderBrush = AssistantBrush("#FF514C39", "#FFB89A4A");
+    private static readonly SolidColorBrush assistantSendBrush = AssistantBrush("#FF36536B", "#FF4A90D9");
+    private static readonly SolidColorBrush assistantComposerBrush = AssistantBrush("#FF111419", "#FFFFFFFF");
+
+    private static SolidColorBrush AssistantBrush(string dark, string light)
+    {
+        var brush = new SolidColorBrush(Color.Parse(dark));
+        assistantBrushes.Add((brush, Color.Parse(dark), Color.Parse(light)));
+        return brush;
+    }
+
+    private static void ApplyAssistantTheme(bool light)
+    {
+        foreach (var entry in assistantBrushes) entry.Brush.Color = light ? entry.Light : entry.Dark;
+    }
 
     private readonly TextBox question = new()
     {
         PlaceholderText = Labels.AiPrompt, AcceptsReturn = true, MaxLength = 8192,
         TextWrapping = TextWrapping.Wrap, MinHeight = 64, MaxHeight = 144,
-        Background = Brushes.Transparent, BorderThickness = new Thickness(0),
+        Background = Brushes.Transparent, Foreground = assistantTextBrush, BorderThickness = new Thickness(0),
         Padding = new Thickness(10, 8), MinWidth = 0
     };
     private SelectableTextBlock answer = new() { TextWrapping = TextWrapping.Wrap };
@@ -200,7 +216,7 @@ internal sealed partial class Workspace
         configureAi.Padding = new Thickness(9, 4);
         var modelBar = new Grid
         {
-            ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto,Auto"), Margin = new Thickness(12, 0, 12, 4)
+            ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"), Margin = new Thickness(12, 0, 12, 4)
         };
         modelBar.Children.Add(new TextBlock
         {
@@ -211,10 +227,6 @@ internal sealed partial class Workspace
         modelBar.Children.Add(assistantModelChoices);
         Grid.SetColumn(configureAi, 2);
         modelBar.Children.Add(configureAi);
-        var generationOptions = ActionButton(Local("生成设置", "Generation"), () => ShowGenerationPreferences());
-        generationOptions.FontSize = 11;
-        Grid.SetColumn(generationOptions, 3);
-        modelBar.Children.Add(generationOptions);
 
         conversationScroll.Content = conversation;
         AutomationProperties.SetName(conversationScroll, Local("对话历史", "Conversation history"));
@@ -316,14 +328,14 @@ internal sealed partial class Workspace
         sendQuestion.Margin = new Thickness(8, 0, 0, 0);
         sendQuestion.Padding = new Thickness(12, 6);
         sendQuestion.VerticalAlignment = VerticalAlignment.Bottom;
-        sendQuestion.Background = new SolidColorBrush(Color.Parse("#FF36536B"));
+        sendQuestion.Background = assistantSendBrush;
         sendQuestion.BorderBrush = userBorderBrush;
         sendQuestion.Foreground = assistantTextBrush;
         question.TextChanging += (_, _) => UpdateAssistantSendButton(assistantCancel != null);
 
         var composerBox = new Border
         {
-            Child = question, Background = new SolidColorBrush(Color.Parse("#FF111419")),
+            Child = question, Background = assistantComposerBrush,
             BorderBrush = assistantBorderBrush, BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(8)
         };
@@ -355,6 +367,9 @@ internal sealed partial class Workspace
         Grid.SetRow(composer, 6);
         layout.Children.Add(composer);
         assistantPanel = layout;
+        void ApplyTheme() => ApplyAssistantTheme(layout.ActualThemeVariant == ThemeVariant.Light);
+        layout.ActualThemeVariantChanged += (_, _) => ApplyTheme();
+        ApplyTheme();
         RefreshAssistantConfiguration();
         UpdateAssistantEmptyState();
         UpdateAssistantSendButton(false);
@@ -522,6 +537,7 @@ internal sealed partial class Workspace
     };
 
     private static string AssistantFailureMessage(AssistantFailure failure) =>
+        failure.Kind == AssistantFailureKind.Generation ? GenerationError(failure.Detail) :
         failure is { Kind: AssistantFailureKind.TooLarge, Detail: "Context too large" }
             ? Local("请求上下文过大，请减少共享内容或新建会话。", "Request context too large. Share less or start a new chat.")
             : AssistantChat.ComposeStatus(AssistantFailureText(failure.Kind), failure.Detail,

@@ -267,4 +267,36 @@ public sealed class GenerationImagesTests
 
         Assert.DoesNotContain("fixture-secret", error.Message);
     }
+
+    [Theory]
+    [InlineData(3840, 2160)]
+    [InlineData(1920, 1080)]
+    [InlineData(320, 180)]
+    public async Task AliyunQwenEditUsesApprovedDimensionsAndInlineResponse(int width, int height)
+    {
+        var handler = new FakeHandler(_ => JsonResponse("""{"data":[{"b64_json":"AQID"}]}"""));
+        using var http = new HttpClient(handler);
+        var profile = new GenerationProfile("aliyun", "https://dashscope.example/compatible-mode/v1", "qwen-image-3.0", "fake");
+        var request = new GenerationRequest(false, "background", width, height, 0, PngReference());
+        var approved = GenerationClient.OutputSize(profile, request);
+        Assert.InRange(approved.Width * approved.Height, 512 * 512, 2048 * 2048);
+        Assert.InRange(Math.Abs((double)approved.Width / approved.Height - (double)width / height), 0, .01);
+        Assert.Equal(approved, GenerationClient.OutputSize(profile, approved));
+        Assert.Equal(request, GenerationClient.OutputSize(profile with { Provider = "openai" }, request));
+        Assert.Equal(new byte[] { 1, 2, 3 }, await new GenerationClient(http).GenerateAsync(profile, request, default));
+        var body = JsonNode.Parse(Assert.Single(handler.Requests).Text)!;
+        Assert.Equal("b64_json", body["response_format"]!.GetValue<string>());
+        Assert.Equal($"{approved.Width}x{approved.Height}", body["size"]!.GetValue<string>());
+        Assert.Equal(DataUrl(PngReference()), body["image"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public void GenerationErrorsNeverEchoProviderPayloads()
+    {
+        var error = GenerationFailure.From(new HttpRequestException("secret-url", null, HttpStatusCode.Unauthorized));
+        Assert.Equal(new AssistantFailure(AssistantFailureKind.Generation, "HTTP 401"), AssistantChat.Classify(error, false));
+        Assert.Equal("timeout", GenerationFailure.From(new TaskCanceledException("secret")).Message);
+        Assert.Equal("response", GenerationFailure.From(new InvalidDataException("secret")).Message);
+        Assert.Equal("network", GenerationFailure.From(new HttpRequestException("secret")).Message);
+    }
 }

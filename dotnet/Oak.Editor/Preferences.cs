@@ -55,7 +55,11 @@ internal sealed partial class Workspace
             new TextBlock { Text = Local("仅影响之后生成的代理。自定义宽高必须为偶数。", "Applies to future proxies. Custom dimensions must be even.") } } };
         var keyboard = KeyboardPreferences();
         var devices = AudioPreferences();
-        var ai = AiPreferences();
+        var save = new Button { Content = Labels.Apply };
+        var dialog = new Window { Width = 550, Height = 500, Title = T("preferences.title", "偏好设置", "Preferences"),
+            WindowStartupLocation = WindowStartupLocation.CenterOwner };
+        var error = new TextBlock { TextWrapping = Avalonia.Media.TextWrapping.Wrap };
+        var ai = AiPreferences(dialog, save, error);
         var depth = new ComboBox { Tag = "display-depth",
             ItemsSource = new[] { T("preferences.bit_depth.10bit", "10 位", "10-bit"),
                 T("preferences.bit_depth.8bit", "8 位", "8-bit") },
@@ -110,18 +114,15 @@ internal sealed partial class Workspace
                     "设为 0 时，每次向项目库保存更改都会生成快照。此设置不影响 20 秒自动保存间隔。",
                     "Zero takes a snapshot on every changed library save. Autosave still runs every 20 seconds.") }
             } } };
-        var tabs = new TabControl { Items = {
+        var tabs = new TabControl { Tag = "preferences-tabs", Items = {
             new TabItem { Header = T("preferences.section.general", "常规", "General"), Content = general },
             new TabItem { Header = T("preferences.section.proxy", "代理", "Proxy"), Content = proxy }, keyboard.Tab, devices.Tab, render, cache, project, ai.Tab },
             SelectedIndex = aiTab ? 7 : audioTab ? 3 : proxies ? 1 : 0 };
-        var save = new Button { Content = Labels.Apply };
         var cancel = new Button { Content = Local("取消", "Cancel"), IsCancel = true };
-        var error = new TextBlock { TextWrapping = Avalonia.Media.TextWrapping.Wrap };
         var footer = new StackPanel { Spacing = 8, Children = { error, Row(save, cancel) } };
         DockPanel.SetDock(footer, Dock.Bottom);
-        var dialog = new Window { Width = 550, Height = 500, Title = T("preferences.title", "偏好设置", "Preferences"),
-            WindowStartupLocation = WindowStartupLocation.CenterOwner, Content = new DockPanel { Margin = new Thickness(12),
-                Children = { footer, new ScrollViewer { Content = tabs } } } };
+        dialog.Content = new DockPanel { Margin = new Thickness(12),
+            Children = { footer, new ScrollViewer { Content = tabs } } };
         browseIcc.Click += async (_, _) =>
         {
             try
@@ -152,6 +153,7 @@ internal sealed partial class Workspace
                 static int Read(NumericUpDown field) => field.Value is decimal n && decimal.Truncate(n) == n
                     ? (int)n : throw new ArgumentException(Local("请输入整数", "Enter whole numbers"));
                 var nextAi = ai.Draft();
+                ai.Validate();
                 var next = new EditorPreferences(codes[language.SelectedIndex], Read(w), Read(h), 1 << size.SelectedIndex,
                     Read(crf), audio.IsChecked == true, use.IsChecked == true, grid.IsChecked == true, preferences.Light,
                     devices.Output(), devices.Input(), checkUpdates.IsChecked == true,
@@ -190,6 +192,7 @@ internal sealed partial class Workspace
         sequenceViewer.ApplyTheme();
         timeline.RefreshRulerTheme();
         ApplyGraphTheme();
+        ApplyAssistantTheme(light);
         meter.ApplyTheme();
         DrawBrowser();
     }

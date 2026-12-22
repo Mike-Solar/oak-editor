@@ -7,15 +7,21 @@ internal sealed partial class Workspace
 {
     // Shared by first run and the caption dialog. No model network access
     // until the user explicitly asks for a download.
-    private Control SpeechSetup(Window owner, Action<bool> busyChanged, Action changed)
+    private Control SpeechSetup(Window owner, Action<bool> busyChanged, Action changed, SpeechDraft? draft = null)
     {
         var speech = SpeechService.Default;
         var paths = OakPaths.Current;
+        string Current() => draft?.Selected ?? speech.ModelPath;
+        void SelectModel(string path)
+        {
+            if (draft != null) draft.Selected = path;
+            else speech.Configure(path, speech.Language);
+        }
         var choice = new ComboBox
         {
             Tag = "speech-weights",
             ItemsSource = new[] { "Whisper Base · 148 MB", "Whisper Large v3 Turbo Q5 · 574 MB" },
-            SelectedIndex = speech.ModelPath == SpeechDownload.Turbo.Destination(paths) ? 1 : 0,
+            SelectedIndex = Current() == SpeechDownload.Turbo.Destination(paths) ? 1 : 0,
             HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Stretch
         };
         SpeechDownload Selected() => choice.SelectedIndex == 1 ? SpeechDownload.Turbo : SpeechDownload.Base;
@@ -36,11 +42,12 @@ internal sealed partial class Workspace
             var model = Selected();
             url.Text = model.Url;
             destination.Text = model.Destination(paths);
-            active.Text = speech.Ready ? speech.ModelPath : Local("尚未配置", "Not configured");
+            active.Text = File.Exists(Current()) ? Current() : Local("尚未配置", "Not configured");
             bool installed = File.Exists(destination.Text);
-            bool current = installed && speech.ModelPath == destination.Text;
-            download.Content = current ? Local("使用中", "In use") :
-                installed ? Local("使用此模型", "Use model") : Local("下载并启用", "Download and use");
+            bool current = installed && Current() == destination.Text;
+            download.Content = current ? (draft == null ? Local("使用中", "In use") : Local("已选择", "Selected")) :
+                installed ? Local("使用此模型", "Use model") :
+                draft == null ? Local("下载并启用", "Download and use") : Local("下载并选择", "Download and select");
             download.IsEnabled = !current && running == null;
             choice.IsEnabled = browse.IsEnabled = running == null;
             cancel.IsVisible = progress.IsVisible = running != null;
@@ -59,7 +66,7 @@ internal sealed partial class Workspace
                     FileTypeFilter = [new FilePickerFileType("GGML") { Patterns = ["*.bin", "*.BIN"] }]
                 })).FirstOrDefault();
                 if (closed || file == null) return;
-                speech.Configure(file.TryGetLocalPath() ?? throw new IOException(Labels.LocalOnly), speech.Language);
+                SelectModel(file.TryGetLocalPath() ?? throw new IOException(Labels.LocalOnly));
                 status.Text = "";
                 Refresh();
                 changed();
@@ -78,14 +85,15 @@ internal sealed partial class Workspace
             try
             {
                 string path = model.Destination(paths);
-                if (File.Exists(path)) speech.Configure(path, speech.Language);
+                if (File.Exists(path)) SelectModel(path);
                 else
                 {
                     status.Text = Local("正在下载并校验…", "Downloading and verifying…");
                     await speech.DownloadAsync(model, new Progress<double>(p =>
                     {
                         if (!closed && running == request) progress.Value = p;
-                    }), request.Token);
+                    }), request.Token, activate: draft == null);
+                    if (!closed && draft != null) draft.Selected = path;
                 }
                 if (closed) return;
                 status.Text = Local("模型已就绪", "Model ready");
@@ -108,7 +116,7 @@ internal sealed partial class Workspace
             Spacing = 8,
             Children =
             {
-                Field(Local("当前模型", "Current model"), active), choice, Row(download, browse, cancel),
+                Field(draft == null ? Local("当前模型", "Current model") : Local("所选模型", "Selected model"), active), choice, Row(download, browse, cancel),
                 progress, status,
                 new Expander
                 {
