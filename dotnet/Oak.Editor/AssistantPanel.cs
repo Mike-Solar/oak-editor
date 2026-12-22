@@ -918,19 +918,13 @@ internal sealed partial class Workspace
         answer = answerBlock;
         var calls = new List<string>();
         var log = ToolLog(calls);
-        var reasoning = new System.Text.StringBuilder();
-        var reasoningLog = ReasoningLog(null);
-        var reasoningBlock = (SelectableTextBlock)reasoningLog.Content!;
-        string? ReasoningText()
-        {
-            lock (reasoning) return reasoning.Length == 0 ? null : reasoning.ToString();
-        }
+        var reasoning = new ReasoningView();
+        var reasoningTimer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(125) };
         int access = (int)grants;
         var prior = activeChat?.Turns ?? [];
         string pending = Guid.NewGuid().ToString("N");
         string? id = activeChat?.Id;
         bool completed = false;
-        bool ended = false;
         Task<AssistantThread>? saving = null;
         long nextSave = Environment.TickCount64 + 1500;
         void Checkpoint()
@@ -939,7 +933,7 @@ internal sealed partial class Workspace
             nextSave = Environment.TickCount64 + 1500;
             string savedId = saving.Result.Id;
             var update = new AssistantTurn(prompt, answerBlock.Text == Labels.AiBusy ? "" : answerBlock.Text ?? "",
-                calls.ToArray(), access, pending, ReasoningText(), queued?.Parts);
+                calls.ToArray(), access, pending, reasoning.Snapshot(), queued?.Parts);
             saving = Task.Run(() => ChatStore(scope).Checkpoint(savedId, pending, update));
         }
         string WithPartial(string notice) => answerBlock.Text is { Length: > 0 } partial &&
@@ -957,7 +951,7 @@ internal sealed partial class Workspace
             ScrollAssistantToEnd();
         }
         conversation.Children.Add(AssistantBubble(false, new StackPanel
-            { Spacing = 5, Children = { reasoningLog, log, answerBlock } }));
+            { Spacing = 5, Children = { reasoning.Panel, log, answerBlock } }));
         UpdateAssistantEmptyState();
         UpdateAssistantSendButton(true);
         UpdateAssistantStatus();
@@ -978,27 +972,12 @@ internal sealed partial class Workspace
             }
             if (!string.IsNullOrWhiteSpace(assistantSessionModel)) settings = settings with { Model = assistantSessionModel };
             using var service = new Assistant(settings, assistantTransport());
-            reasoningLog.Expanded += (_, _) => reasoningBlock.Text = ReasoningText();
-            bool reasoningUpdatePending = false;
-            service.ReasoningReceived += part =>
+            service.ReasoningReceived += reasoning.Append;
+            reasoningTimer.Tick += (_, _) =>
             {
-                if (string.IsNullOrEmpty(part)) return;
-                lock (reasoning)
-                {
-                    reasoning.Append(part);
-                    if (reasoningUpdatePending) return;
-                    reasoningUpdatePending = true;
-                }
-                Dispatcher.UIThread.Post(() =>
-                {
-                    if (!Current()) return;
-                    lock (reasoning) reasoningUpdatePending = false;
-                    reasoningLog.IsVisible = true;
-                    if (reasoningLog.IsExpanded) reasoningBlock.Text = ReasoningText();
-                    if (!ended && assistantCancel == stop) Checkpoint();
-                    ScrollAssistantToEnd();
-                });
+                if (Current() && reasoning.Refresh()) Checkpoint();
             };
+            reasoningTimer.Start();
             saving = Task.Run(() => ChatStore(scope).Append(id, new AssistantTurn(prompt, "", [], access, pending, PromptParts: queued?.Parts)));
             long revision = document.Revision, selectionAtSend = selectionRevision;
             var project = document;
@@ -1155,7 +1134,8 @@ internal sealed partial class Workspace
         }
         finally
         {
-            ended = true;
+            reasoningTimer.Stop();
+            if (Current()) reasoning.Finish();
             if (assistantRunGeneration == generation)
             {
                 if (calls.LastOrDefault() is { } last && last.StartsWith('?')) ReportTool(last[1..], false);
@@ -1165,7 +1145,7 @@ internal sealed partial class Workspace
                     {
                         var draft = await saving;
                         var turn = new AssistantTurn(prompt, answerBlock.Text ?? "", calls.ToArray(), access,
-                            completed ? null : pending, ReasoningText(), queued?.Parts);
+                            completed ? null : pending, reasoning.Snapshot(), queued?.Parts);
                         var saved = await Task.Run(() => ChatStore(scope).Checkpoint(draft.Id, pending, turn));
                         if (Current() && ChatScope() == scope)
                         {

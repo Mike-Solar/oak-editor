@@ -4315,6 +4315,51 @@ internal sealed partial class Workspace
         }
     }
 
+    private async Task VerifyReasoningLayout()
+    {
+        var view = new ReasoningView();
+        conversation.Children.Add(view.Panel);
+        UpdateAssistantEmptyState();
+        try
+        {
+            string first = new('字', ReasoningView.PageSize - 1);
+            string chunk = "🎬" + first;
+            await Task.Run(() =>
+            {
+                view.Append(first);
+                for (int i = 0; i < 512; i++) view.Append(chunk);
+            });
+            view.Refresh();
+            if (!string.IsNullOrEmpty(view.Body.Text)) throw new Exception("Collapsed reasoning was laid out");
+            view.Panel.IsExpanded = true;
+            UpdateLayout();
+            if (view.Body.Text is not { Length: > 0 and <= ReasoningView.PageSize + 1 })
+                throw new Exception("Unbounded reasoning layout");
+            view.Navigate(0);
+            if (view.Body.Text != first) throw new Exception("Split surrogate at page end");
+            view.Navigate(1);
+            if (view.Body.Text != chunk) throw new Exception("Lost surrogate at page start");
+            for (int i = 0; i < 5000; i++) view.Append("流");
+            view.Refresh();
+            if (view.Body.Text != chunk || view.Refresh()) throw new Exception("Reading position lost");
+            view.Navigate(int.MaxValue);
+            view.Append("完成");
+            view.Finish();
+            if (view.Body.Text?.EndsWith("完成") != true ||
+                view.Snapshot()?.Length != first.Length + 512 * chunk.Length + 5002)
+                throw new Exception("Final reasoning delta lost");
+            var restored = new ReasoningView(view.Snapshot());
+            restored.Panel.IsExpanded = true;
+            if (restored.Body.Text != first) throw new Exception("Reasoning history");
+            Console.WriteLine("REASONING_LAYOUT_OK");
+        }
+        finally
+        {
+            conversation.Children.Remove(view.Panel);
+            UpdateAssistantEmptyState();
+        }
+    }
+
     internal async Task VerifyAssistant()
     {
         Console.WriteLine($"UI_LANG={System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName}");
@@ -4328,6 +4373,7 @@ internal sealed partial class Workspace
         FileAction(Operation.Import, Environment.GetEnvironmentVariable("OAK_LINKED_MEDIA")!);
         right.Select(3);
         RefreshAssistantConfiguration();
+        await VerifyReasoningLayout();
         var aiDraft = AiPreferences();
         var fields = ((StackPanel)aiDraft.Tab.Content!).Children.OfType<StackPanel>().SelectMany(panel => panel.Children)
             .OfType<TextBox>().ToArray();
