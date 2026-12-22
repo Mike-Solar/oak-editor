@@ -72,6 +72,7 @@ public enum EditOperation : uint
     Connect = 43,
     Disconnect = 44,
     SetNodeStandardValue = 58,
+    PushNodeButton = 62,
     SetNodeTextValue = 63,
     UpsertNodeKeyframe = 59,
     RemoveNodeKeyframe = 60,

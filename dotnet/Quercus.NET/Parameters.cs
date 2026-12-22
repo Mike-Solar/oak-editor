@@ -23,7 +23,10 @@ public sealed record EffectParameter(string Id, string Label, int Element, Param
 
 public sealed unsafe partial class EditorSession
 {
-    public IReadOnlyList<EffectParameter> Parameters(EffectGraph graph, ulong node)
+    public IReadOnlyList<EffectParameter> Parameters(EffectGraph graph, ulong node) =>
+        Parameters(graph, node, includeButtons: false);
+
+    public IReadOnlyList<EffectParameter> Parameters(EffectGraph graph, ulong node, bool includeButtons)
     {
         CheckAccess();
         if (graph.Owner != this || !graph.Nodes.Any(n => n.Id == node && n.Role == GraphRole.Effect))
@@ -39,6 +42,13 @@ public sealed unsafe partial class EditorSession
             if (Native.editor_params_at(handle, i, &raw) == 0) throw new InvalidDataException("Missing input");
             var id = GraphText((p, n) => Native.editor_params_input_at(handle, i, p, n));
             var label = GraphText((p, n) => Native.editor_params_label_at(handle, i, p, n));
+            const int pushButtonType = 22; // Quercus ValueType::PushButton
+            if (raw.value_type == pushButtonType)
+            {
+                if (includeButtons)
+                    result.Add(new(id, label, -1, ParameterKind.Button, "", false, [], []));
+                continue;
+            }
             var options = new List<string>();
             double[]? min = null, max = null;
             for (int j = 0; j < raw.property_count; j++)
@@ -116,6 +126,14 @@ public sealed unsafe partial class EditorSession
         if (graph.Nodes.Any(n => n.Id == node && n.Type == TextType) &&
             Native.editor_text_has_caption_design(session, node) != 0)
             throw new InvalidOperationException("Edit the caption design instead of plain text parameters");
+    }
+
+    public void PushParameterButton(EffectGraph graph, ulong node, string id)
+    {
+        CheckEditableParameter(graph, node);
+        byte[] input = Utf8.GetBytes(id);
+        fixed (byte* p = input)
+            RunEdit(EditOperation.PushNodeButton, new() { a = node, input_id = (nint)p, input_id_len = (nuint)input.Length }, "");
     }
 
     public void SetParameter(EffectGraph graph, ulong node, string id, int element, string text,

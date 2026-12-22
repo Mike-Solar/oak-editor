@@ -333,6 +333,11 @@ public sealed partial class ProjectDocument : IDisposable
 
     public EffectGraph Graph(ulong sequence, ulong clip) => session.Graph(sequence, clip);
     public IReadOnlyList<EffectParameter> Parameters(EffectGraph graph, ulong node) => session.Parameters(graph, node);
+    public IReadOnlyList<EffectParameter> InspectorParameters(EffectGraph graph, ulong node) =>
+        session.Parameters(graph, node, includeButtons: true);
+    public void PushParameterButton(EffectGraph graph, ulong node, string id) =>
+        ChangeParameter(() => session.PushParameterButton(graph, node, id));
+
     public void SetParameter(EffectGraph graph, ulong node, EffectParameter field, string text,
         Rational? time = null, CurveMode mode = CurveMode.Linear) =>
         ChangeParameter(() => session.SetParameter(graph, node, field.Id, field.Element, text, time, mode));

@@ -3,7 +3,7 @@ using System.Globalization;
 namespace Quercus;
 
 // QuercusNodeValue POD discriminants, distinct from input ValueType ordinals.
-public enum ParameterKind { None, Integer, Float, Boolean, Rational, Color, Vector2, Vector3, Vector4, Combo, Text }
+public enum ParameterKind { None, Integer, Float, Boolean, Rational, Color, Vector2, Vector3, Vector4, Combo, Text, Button }
 
 internal static unsafe class ParameterValue
 {
