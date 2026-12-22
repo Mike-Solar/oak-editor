@@ -144,6 +144,7 @@ internal sealed partial class Workspace
         var start = EditorProcess();
         if (App.SdrPreview) start.ArgumentList.Add("--sdr-preview");
         if (App.NoOpenFx) start.ArgumentList.Add("--no-ofx");
+        else if (App.UseOpenFxWorker) start.ArgumentList.Add("--ofx-worker");
         return start;
     }
 

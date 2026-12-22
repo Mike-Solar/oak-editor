@@ -8,3 +8,14 @@ TryExec=oak-editor-nativeaot
 Icon=oak-editor-nativeaot
 Terminal=false
 Categories=AudioVideo;Video;AudioVideoEditing;
+Actions=SafeMode;OpenFxWorker;
+
+[Desktop Action SafeMode]
+Name=Safe Mode (Skip OpenFX)
+Name[zh_CN]=安全模式（跳过 OpenFX 扫描）
+Exec=oak-editor-nativeaot --safe-mode
+
+[Desktop Action OpenFxWorker]
+Name=Render OpenFX in a Separate Process
+Name[zh_CN]=使用独立进程渲染 OpenFX
+Exec=oak-editor-nativeaot --ofx-worker

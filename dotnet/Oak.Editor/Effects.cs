@@ -333,8 +333,7 @@ internal sealed partial class Workspace
                     dialog.Close();
                     transport.Stop();
                     if (exports.Count > 0 || document != null && document.PreviewPending) throw new InvalidOperationException(Labels.Reading);
-                    int count = EditorSession.EnableOpenFx(System.IO.Path.Combine(AppContext.BaseDirectory,
-                        OperatingSystem.IsWindows() ? "quercus-worker.exe" : "quercus-worker"));
+                    int count = App.EnablePlugins();
                     status.Text = $"OpenFX · {count}";
                     if (document == null) { launchPlugins.IsEnabled = false; return; }
                     StartPluginTimer();
@@ -370,7 +369,7 @@ internal sealed partial class Workspace
         pluginPrompt = null;
         effectLibrary.Children.Add(effectKind);
         effectLibrary.Children.Add(effectSearch);
-        if (!EditorSession.OpenFxEnabled) pluginPrompt = PluginButton();
+        if (!EditorSession.OpenFxEnabled) pluginPrompt = App.NoOpenFx ? null : PluginButton();
         else if (!EditorSession.VideoEffects().Any(t => t.OpenFx))
             pluginPrompt = new TextBlock { Text = Labels.EmptyPlugins, TextWrapping = TextWrapping.Wrap };
         if (pluginPrompt != null) effectLibrary.Children.Add(pluginPrompt);

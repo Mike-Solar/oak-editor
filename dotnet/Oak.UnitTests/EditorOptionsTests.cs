@@ -76,6 +76,22 @@ public class EditorOptionsTests
     }
 
     [Fact]
+    public void OpenFxBackendIsIndependentOfDiscovery()
+    {
+        Assert.False(EditorOptions.Parse([]).UseOpenFxWorker);
+        var worker = EditorOptions.Parse(["--ofx-worker", "--new-project"]);
+        Assert.True(worker.UseOpenFxWorker);
+        Assert.Equal(OpenFxStartup.Automatic, worker.OpenFx);
+        Assert.Equal(["--new-project"], worker.Remaining);
+        Assert.Equal(OpenFxStartup.Required, EditorOptions.Parse(["--ofx-worker", "--ofx"]).OpenFx);
+        var safe = EditorOptions.Parse(["--new-project", "--safe-mode"]);
+        Assert.Equal(OpenFxStartup.Disabled, safe.OpenFx);
+        Assert.Equal(["--new-project"], safe.Remaining);
+        Assert.Throws<ArgumentException>(() => EditorOptions.Parse(["--safe-mode", "--ofx"]));
+        Assert.Throws<ArgumentException>(() => EditorOptions.Parse(["--no-ofx", "--ofx-worker"]));
+    }
+
+    [Fact]
     public void ConflictingOpenFxOptionsFailClosed()
     {
         Assert.Throws<ArgumentException>(() => EditorOptions.Parse(["--ofx", "--no-ofx"]));

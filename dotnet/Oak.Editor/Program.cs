@@ -23,6 +23,13 @@ internal sealed class App : Avalonia.Application
     internal static bool SdrPreview { get; private set; }
     internal static bool NoOpenFx { get; private set; }
 
+    internal static bool UseOpenFxWorker { get; private set; }
+
+    internal static int EnablePlugins() => UseOpenFxWorker
+        ? EditorSession.EnableOpenFx(Path.Combine(AppContext.BaseDirectory,
+            OperatingSystem.IsWindows() ? "quercus-worker.exe" : "quercus-worker"))
+        : EditorSession.EnableOpenFxInProcess();
+
     // Native descriptor callbacks can abort or hang before managed exception
     // handling runs. Probe the same installation in a disposable process
     // before letting the editor construct its own in-process descriptors.
@@ -58,8 +65,7 @@ internal sealed class App : Avalonia.Application
         {
             try
             {
-                EditorSession.EnableOpenFx(Path.Combine(AppContext.BaseDirectory,
-                    OperatingSystem.IsWindows() ? "quercus-worker.exe" : "quercus-worker"));
+                EditorSession.EnableOpenFxInProcess();
                 return ProbeSuccess;
             }
             catch (Exception error) { Console.Error.WriteLine(error.Message); return 1; }
@@ -73,8 +79,7 @@ internal sealed class App : Avalonia.Application
                 if (args.Length == 1) return Workspace.LibraryWorker();
                 try
                 {
-                    EditorSession.EnableOpenFx(Path.Combine(AppContext.BaseDirectory,
-                        OperatingSystem.IsWindows() ? "quercus-worker.exe" : "quercus-worker"));
+                    EditorSession.EnableOpenFxInProcess();
                     return Workspace.LibraryWorker();
                 }
                 finally { EngineLifetime.Shutdown(); }
@@ -87,8 +92,9 @@ internal sealed class App : Avalonia.Application
             }
             var options = EditorOptions.Parse(args);
             SdrPreview = options.SdrPreview;
+            UseOpenFxWorker = options.UseOpenFxWorker;
             NoOpenFx = options.OpenFx == OpenFxStartup.Disabled &&
-                (options.Remaining is not ["--smoke", _] || args.Contains("--no-ofx"));
+                (options.Remaining is not ["--smoke", _] || args.Contains("--no-ofx") || args.Contains("--safe-mode"));
             readManifest = options.ReadManifest;
             editExtension = options.AllowEdits;
             openFx = options.OpenFx;
@@ -105,10 +111,9 @@ internal sealed class App : Avalonia.Application
             {
                 try
                 {
-                    var worker = Path.Combine(AppContext.BaseDirectory, OperatingSystem.IsWindows() ? "quercus-worker.exe" : "quercus-worker");
                     if (openFx == OpenFxStartup.Automatic) CheckOpenFxStartup();
-                    int count = EditorSession.EnableOpenFx(worker);
-                    Console.WriteLine($"OpenFX registered {count} plugin types");
+                    int count = EnablePlugins();
+                    Console.WriteLine($"OpenFX registered {count} plugin types ({(UseOpenFxWorker ? "worker" : "in-process")})");
                 }
                 catch (Exception error) when (openFx == OpenFxStartup.Automatic)
                 {

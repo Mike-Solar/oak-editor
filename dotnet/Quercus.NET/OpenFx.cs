@@ -6,15 +6,29 @@ public sealed unsafe partial class EditorSession
 
     /// <summary>Call on the editor thread with rendering stopped for trusted plugin directories.
     /// Only rendering is isolated. Discovery and instance creation execute in this process.</summary>
-    public static int EnableOpenFx(string worker)
+    public static int EnableOpenFx(string worker) => StartOpenFx(worker ?? throw new ArgumentNullException(nameof(worker)));
+
+    /// <summary>Render trusted effects in the application process. Plugin faults
+    /// can terminate the editor. This uses the same render/decode threads as the worker mode.</summary>
+    public static int EnableOpenFxInProcess() => StartOpenFx(null);
+
+    private static int StartOpenFx(string? worker)
     {
         if (OpenFxEnabled)
             throw new InvalidOperationException("Initialize OpenFX before reading the effects library");
-        if (!Path.IsPathFullyQualified(worker) || !File.Exists(worker)) throw new FileNotFoundException(worker);
-        var path = Utf8.GetBytes(worker);
-        fixed (byte* p = path)
-            if (Native.render_manager_init_ofx_worker(p, (nuint)path.Length) == 0)
-                throw new InvalidOperationException("Restart Oak and enable OpenFX before opening the project.");
+        const int pipeline = 2; // QUERCUS_RENDER_BACKEND_PIPELINE
+        bool initialized;
+        if (worker == null)
+            initialized = Native.render_manager_init(pipeline) != 0;
+        else
+        {
+            if (!Path.IsPathFullyQualified(worker) || !File.Exists(worker)) throw new FileNotFoundException(worker);
+            var path = Utf8.GetBytes(worker);
+            fixed (byte* p = path)
+                initialized = Native.render_manager_init_ofx_worker(p, (nuint)path.Length) != 0;
+        }
+        if (!initialized)
+            throw new InvalidOperationException("Restart Oak and enable OpenFX before opening the project.");
         try
         {
             // Use identical standard directories and inherited OFX_PLUGIN_PATH in both processes.

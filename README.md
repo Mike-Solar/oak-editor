@@ -101,3 +101,12 @@ See the [Build Guide](docs/build.md) and the
 | **0.7** | **Animation, Tracking & Collaboration** | Bézier keyframe curve editor, basic point tracking, image stabilizer |
 | **0.8** | **Stability Milestone** | Project file format freeze (backward compatibility promise) — the "feature freeze" testing period before 1.0 |
 | **1.0** | **Production Ready** | Complete documentation, installers, known issues list, community support channels — declared "ready for serious projects" |
+
+## OpenFX startup in the NativeAOT editor
+
+By default Oak checks plugin discovery in a temporary process and renders trusted OpenFX effects in the editor. A faulty plugin can crash the editor.
+
+- Use `--ofx-worker` to render in a separate process. Discovery and instance creation still run in the editor.
+- Use `--safe-mode` (also `--no-ofx`) to skip OpenFX scanning and loading for this launch. Use this if Oak crashes during startup. Restart normally to load plugins again.
+
+The Linux application launcher also offers both actions in its context menu. New project windows inherit the selected mode.

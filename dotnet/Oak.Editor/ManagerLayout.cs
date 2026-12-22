@@ -101,7 +101,7 @@ internal sealed partial class Workspace
                     new System.Diagnostics.ProcessStartInfo(LibraryBackupFolder) { UseShellExecute = true });
             })
         }};
-        if (!EditorSession.OpenFxEnabled) rail.Children.Add(launchPlugins = PluginButton());
+        if (!App.NoOpenFx && !EditorSession.OpenFxEnabled) rail.Children.Add(launchPlugins = PluginButton());
         recoverySection = new Expander
         {
             Header = Local("恢复工程", "Recover projects"), Content = recoveries,

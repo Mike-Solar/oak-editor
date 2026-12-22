@@ -671,6 +671,7 @@ internal sealed partial class Workspace
             var expected = new List<string>();
             if (App.SdrPreview) expected.Add("--sdr-preview");
             if (App.NoOpenFx) expected.Add("--no-ofx");
+            else if (App.UseOpenFxWorker) expected.Add("--ofx-worker");
             expected.AddRange(tail);
             if (!actual.SequenceEqual(expected))
                 throw new Exception($"Unexpected project launch arguments: {string.Join(' ', actual)}");
