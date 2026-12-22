@@ -17,7 +17,7 @@ public sealed record GenerationSettings(GenerationProfile? Image, GenerationProf
 public static class GenerationStore
 {
     public const string FileName = "generation-settings.json";
-    private static readonly string[] Providers = ["openai", "aliyun", "siliconflow", "gemini", "comfyui"];
+    private static readonly string[] Providers = ["openai", "aliyun", "siliconflow", "gemini", "comfyui", "runway", "replicate", "bfl", "luma", "custom"];
     private static readonly string[] StringPlaceholders = ["prompt", "image"];
     private static readonly string[] NumericPlaceholders = ["width", "height", "seconds"];
 
@@ -54,6 +54,7 @@ public static class GenerationStore
             ["image"] = WriteProfile(image, video: false),
             ["video"] = WriteProfile(video, video: true)
         }.ToJsonString();
+        if (Encoding.UTF8.GetByteCount(json) > 262144) throw new ArgumentException("Generation settings too large");
         string target = Path.GetFullPath(file);
         string directory = Path.GetDirectoryName(target)!;
         Directory.CreateDirectory(directory);
@@ -109,17 +110,21 @@ public static class GenerationStore
             throw new ArgumentException("Unsupported generation provider");
         var uri = ValidateEndpoint(profile.Provider, profile.BaseUrl, video);
         if (profile.Model.Length > 256 || profile.Model.Any(char.IsControl) ||
-            (profile.Provider != "comfyui" && profile.Model.Length == 0))
+            (profile.Provider is not ("comfyui" or "custom") && profile.Model.Length == 0))
             throw new ArgumentException("Invalid generation model");
         if (profile.ApiKey.Length > 4096 || profile.ApiKey.Any(c => char.IsControl(c) || char.IsWhiteSpace(c)))
             throw new ArgumentException("Invalid generation API key");
-        if (profile.Provider == "comfyui")
+        if (video && profile.Provider == "bfl" || !video && profile.Provider == "luma")
+            throw new ArgumentException("Unsupported media type");
+        if (profile.Provider == "custom")
+            GenerationAdapter.Parse(profile.Workflow);
+        else if (profile.Provider == "comfyui")
         {
             if (profile.Workflow.Length == 0) throw new ArgumentException("ComfyUI workflow path required");
             ValidateWorkflow(profile.Workflow);
         }
         else if (profile.Workflow.Length != 0)
-            throw new ArgumentException("Workflow is only supported for ComfyUI");
+            throw new ArgumentException("Unexpected workflow or template");
     }
 
     private static Uri ValidateEndpoint(string provider, string baseUrl, bool video)
@@ -137,6 +142,7 @@ public static class GenerationStore
         }
         else if (uri.Scheme != "https") throw new ArgumentException("HTTPS or loopback HTTP required");
         if (uri.Host.Length == 0) throw new ArgumentException("Invalid generation API root");
+        if (provider == "custom") return uri;
         string path = uri.AbsolutePath;
         if (path.Length > 1) path = path.TrimEnd('/');
         if (provider == "comfyui")

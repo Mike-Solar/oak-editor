@@ -31,6 +31,11 @@ remains available without it.
 
 ### Agent-generated media
 
+New presets include Runway (images and video), Replicate (owner/model
+predictions), Black Forest Labs (FLUX images) and Luma Dream Machine (video). Chinese end user instructions
+for these presets and editable custom JSON templates are in
+[docs/zh/ai-generation-adapters.md](../../docs/zh/ai-generation-adapters.md).
+
 Open **Generation** in the AI assistant, or **Image and video generation**
 in AI preferences. Configure images and video independently. For example,
 use a local ComfyUI server for images and a cloud account for video.

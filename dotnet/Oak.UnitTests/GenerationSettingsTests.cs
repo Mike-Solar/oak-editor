@@ -48,6 +48,18 @@ public sealed class GenerationSettingsTests : IDisposable
         """;
 
     [Fact]
+    public void CustomTemplatesSurviveRestartAndFailedUpdates()
+    {
+        var image = new GenerationProfile("custom", "http://localhost:8844/local", "", "", GenerationAdapter.Example(false));
+        var video = new GenerationProfile("custom", "https://example.test/api", "film", "fake", GenerationAdapter.Example(true));
+        var settings = new GenerationSettings(image, video);
+        GenerationStore.Save(paths, settings);
+        Assert.Equal(settings, GenerationStore.Load(paths));
+        Assert.Throws<ArgumentException>(() => GenerationStore.Save(paths, new(image, video with { Workflow = "{}" })));
+        Assert.Equal(settings, GenerationStore.Load(paths));
+    }
+
+    [Fact]
     public void RoundTripsProfilesAtomicallyWithOwnerOnlyPermissions()
     {
         var settings = new GenerationSettings(

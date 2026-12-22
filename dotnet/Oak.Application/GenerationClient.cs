@@ -18,6 +18,10 @@ public sealed partial class GenerationClient(HttpClient http)
             r.Width is < 64 or > 8192 || r.Height is < 64 or > 8192 ||
             r.Video && r.Seconds is < 1 or > 60 || r.Reference is { Length: > 16_777_216 })
             throw new ArgumentException("Invalid generation request");
+        if (p.Provider == "custom") return await AdaptAsync(p, r, GenerationAdapter.Parse(p.Workflow), cancel).ConfigureAwait(false);
+        if (p.Provider == "bfl" && !r.Video) return await BflAsync(p, r, cancel).ConfigureAwait(false);
+        if (p.Provider is "runway" or "replicate" || p.Provider == "luma" && r.Video)
+            return await AdaptAsync(p, r, GenerationAdapter.Preset(p, r), cancel).ConfigureAwait(false);
         if (p.Provider == "comfyui") return await ComfyAsync(p, r, cancel).ConfigureAwait(false);
         if (p.Provider is not ("openai" or "aliyun" or "siliconflow" or "gemini"))
             throw new ArgumentException("Unsupported provider");
@@ -40,7 +44,8 @@ public sealed partial class GenerationClient(HttpClient http)
         var request = new HttpRequestMessage(method, uri);
         if (!string.IsNullOrEmpty(p.ApiKey))
         {
-            if (p.Provider == "gemini" && !root.AbsolutePath.EndsWith("/openai/", StringComparison.Ordinal))
+            if (p.Provider == "bfl") request.Headers.Add("x-key", p.ApiKey);
+            else if (p.Provider == "gemini" && !root.AbsolutePath.EndsWith("/openai/", StringComparison.Ordinal))
                 request.Headers.Add("x-goog-api-key", p.ApiKey);
             else request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", p.ApiKey);
         }

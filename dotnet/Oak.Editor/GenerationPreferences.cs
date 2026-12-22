@@ -7,7 +7,10 @@ using Oak.Application;
 
 internal sealed partial class Workspace
 {
-    private static readonly string[] GenerationProviders = ["openai", "aliyun", "siliconflow", "gemini", "comfyui"];
+    private static readonly string[] GenerationImageProviders =
+        ["openai", "aliyun", "siliconflow", "gemini", "comfyui", "runway", "replicate", "bfl", "custom"];
+    private static readonly string[] GenerationVideoProviders =
+        ["openai", "aliyun", "siliconflow", "gemini", "comfyui", "runway", "replicate", "luma", "custom"];
 
     private sealed class GenerationProfileForm
     {
@@ -17,7 +20,9 @@ internal sealed partial class Workspace
         private readonly TextBox model;
         private readonly TextBox apiKey;
         private readonly TextBox workflow;
+        private readonly TextBox template;
         private readonly StackPanel workflowField;
+        private readonly StackPanel templateField;
         private readonly StackPanel fields;
 
         public Button Browse { get; }
@@ -32,12 +37,28 @@ internal sealed partial class Workspace
                 Content = text("preferences.generation.enable", "启用", "Enabled"),
                 IsChecked = initial != null
             };
+            string[] providers = video ? GenerationVideoProviders : GenerationImageProviders;
             provider = new ComboBox
             {
                 Tag = prefix + "-provider",
-                ItemsSource = GenerationProviders,
-                SelectedItem = initial?.Provider is { Length: > 0 } selected && GenerationProviders.Contains(selected)
-                    ? selected : "openai",
+                ItemsSource = providers,
+                ItemTemplate = new Avalonia.Controls.Templates.FuncDataTemplate<string>((id, _) =>
+                    new TextBlock { Text = id switch
+                    {
+                        "openai" => "OpenAI",
+                        "aliyun" => text("preferences.generation.aliyun", "阿里云百炼", "Alibaba Cloud"),
+                        "siliconflow" => "SiliconFlow",
+                        "gemini" => "Google Gemini",
+                        "comfyui" => "ComfyUI",
+                        "runway" => "Runway",
+                        "replicate" => "Replicate",
+                        "bfl" => "Black Forest Labs (FLUX)",
+                        "luma" => "Luma Dream Machine",
+                        "custom" => text("preferences.generation.custom", "自定义接口", "Custom API"),
+                        _ => id
+                    }}),
+                SelectedItem = initial?.Provider is { Length: > 0 } initialProvider && providers.Contains(initialProvider)
+                    ? initialProvider : "openai",
                 MinWidth = 180
             };
             baseUrl = new TextBox { Tag = prefix + "-base-url", Text = initial?.BaseUrl ?? "" };
@@ -62,6 +83,39 @@ internal sealed partial class Workspace
             };
             workflowField = Field(text("preferences.generation.workflow", "工作流文件", "Workflow file"),
                 Row(workflow, Browse));
+            template = new TextBox
+            {
+                Tag = prefix + "-template",
+                Text = initial is { Provider: "custom" } ? initial.Workflow ?? "" : "",
+                AcceptsReturn = true,
+                TextWrapping = Avalonia.Media.TextWrapping.Wrap,
+                MinHeight = 180,
+                MaxHeight = 240,
+                FontSize = 12,
+                PlaceholderText = text("preferences.generation.template_hint",
+                    "自定义 API JSON 模板", "Custom API JSON template")
+            };
+            var resetTemplate = new Button
+            {
+                Tag = prefix + "-template-reset",
+                Content = text("preferences.generation.reset_template", "重置示例", "Reset example")
+            };
+            var templateHelp = new TextBlock
+            {
+                TextWrapping = Avalonia.Media.TextWrapping.Wrap,
+                Text = text("preferences.generation.template_help",
+                    "JSON 模板：auth 为 bearer、none 或自定义请求头（如 X-API-Key，可加 prefix）；path 为相对路径；body 可整体使用 {{model}}、{{prompt}}、{{width}}、{{height}}、{{seconds}}、{{ratio}}、{{reference}}、{{base64}} 占位符；result 为结果路径；format 为 url、base64 或 binary；poll 可选（id、path、status、success、failure、interval）。缺少参考图时省略对应属性，模板中不要填写密钥。",
+                    "JSON template: auth is bearer, none or a custom header name (e.g. X-API-Key, with optional prefix); path is relative; body uses whole-value placeholders {{model}}, {{prompt}}, {{width}}, {{height}}, {{seconds}}, {{ratio}}, {{reference}} and {{base64}}; result is a result path; format is url, base64 or binary; optional poll has id, path, status, success, failure and interval. Properties with an absent reference are omitted; never put API keys in the template.")
+            };
+            templateField = new StackPanel
+            {
+                Spacing = 6,
+                Children =
+                {
+                    Field(text("preferences.generation.template", "模板", "Template"), template),
+                    resetTemplate, templateHelp
+                }
+            };
             fields = new StackPanel
             {
                 Spacing = 10,
@@ -71,7 +125,8 @@ internal sealed partial class Workspace
                     Field(text("preferences.generation.base_url", "API 根地址", "API root"), baseUrl),
                     Field(text("preferences.generation.model", "模型", "Model"), model),
                     Field(text("preferences.generation.api_key", "API 密钥", "API key"), apiKey),
-                    workflowField
+                    workflowField,
+                    templateField
                 }
             };
             var root = new StackPanel
@@ -84,21 +139,31 @@ internal sealed partial class Workspace
                     {
                         TextWrapping = Avalonia.Media.TextWrapping.Wrap,
                         Text = text("preferences.generation.endpoint_help",
-                            "API 根地址需包含版本路径；ComfyUI 填服务器根地址，阿里云视频到 /api/v1，Gemini 视频到 /v1beta。仅允许 HTTPS 或本机 HTTP，地址不能包含凭据、查询或片段。更改服务或地址会清除密钥。工作流支持字符串占位符 {{prompt}}、{{image}} 和数字占位符 {{width}}、{{height}}、{{seconds}}。",
-                            "The API root includes the version path; ComfyUI uses its server root, Aliyun video ends with /api/v1 and Gemini video ends with /v1beta. Only HTTPS or loopback HTTP is allowed; URLs cannot contain credentials, queries or fragments. Changing the provider or address clears the key. Workflows support string placeholders {{prompt}}, {{image}} and numeric placeholders {{width}}, {{height}}, {{seconds}}.")
+                            "API 根地址需包含版本路径；ComfyUI 填服务器根地址，阿里云视频到 /api/v1，Gemini 视频到 /v1beta，自定义可填任意 HTTPS 或本机 HTTP 根地址。地址不能包含凭据、查询或片段。更改服务或地址会清除密钥。ComfyUI 工作流支持字符串占位符 {{prompt}}、{{image}} 和数字占位符 {{width}}、{{height}}、{{seconds}}。",
+                            "The API root includes the version path; ComfyUI uses its server root, Aliyun video ends with /api/v1, Gemini video ends with /v1beta, and custom accepts any HTTPS or loopback HTTP root. URLs cannot contain credentials, queries or fragments. Changing the provider or address clears the key. ComfyUI workflows support string placeholders {{prompt}}, {{image}} and numeric placeholders {{width}}, {{height}}, {{seconds}}.")
                     }
                 }
             };
             Content = root;
             enabled.IsCheckedChanged += (_, _) => fields.IsEnabled = enabled.IsChecked == true;
             fields.IsEnabled = enabled.IsChecked == true;
+            UpdateProvider();
             void UpdateProvider()
             {
                 string selected = provider.SelectedItem as string ?? "openai";
-                baseUrl.PlaceholderText = DefaultGenerationBaseUrl(selected, video);
-                if (string.IsNullOrWhiteSpace(baseUrl.Text)) baseUrl.Text = baseUrl.PlaceholderText;
+                string defaultRoot = DefaultGenerationBaseUrl(selected, video);
+                baseUrl.PlaceholderText = defaultRoot.Length > 0
+                    ? defaultRoot
+                    : text("preferences.generation.custom_root_hint", "https://api.example.com/v1", "https://api.example.com/v1");
+                if (string.IsNullOrWhiteSpace(baseUrl.Text) && defaultRoot.Length > 0) baseUrl.Text = defaultRoot;
+                string defaultModel = DefaultGenerationModel(selected, video);
+                if (string.IsNullOrWhiteSpace(model.Text) && defaultModel.Length > 0) model.Text = defaultModel;
                 workflowField.IsVisible = selected == "comfyui";
-                model.PlaceholderText = selected == "comfyui"
+                templateField.IsVisible = selected == "custom";
+                if (selected == "custom" && string.IsNullOrWhiteSpace(template.Text))
+                    template.Text = GenerationAdapter.Example(video);
+                bool optionalModel = selected is "comfyui" or "custom";
+                model.PlaceholderText = optionalModel
                     ? text("preferences.generation.model_optional", "可选", "Optional")
                     : text("preferences.generation.model_hint", "模型名称", "Model name");
                 apiKey.PlaceholderText = selected == "comfyui"
@@ -107,7 +172,7 @@ internal sealed partial class Workspace
                         "留空表示未配置；更改服务或地址后需重新输入",
                         "Leave blank for none; re-enter after changing provider or address");
             }
-            UpdateProvider();
+            resetTemplate.Click += (_, _) => template.Text = GenerationAdapter.Example(video);
             provider.SelectionChanged += (_, _) =>
             {
                 apiKey.Text = ""; baseUrl.Text = ""; model.Text = "";
@@ -124,7 +189,12 @@ internal sealed partial class Workspace
             if (enabled.IsChecked != true) return null;
             string selected = provider.SelectedItem as string ?? "openai";
             return new(selected, baseUrl.Text ?? "", model.Text ?? "", apiKey.Text ?? "",
-                selected == "comfyui" ? workflow.Text ?? "" : "");
+                selected switch
+                {
+                    "comfyui" => workflow.Text ?? "",
+                    "custom" => template.Text ?? "",
+                    _ => ""
+                });
         }
 
         private static string DefaultGenerationBaseUrl(string provider, bool video) => provider switch
@@ -134,6 +204,19 @@ internal sealed partial class Workspace
             "aliyun" => video ? "https://dashscope.aliyuncs.com/api/v1" : "https://dashscope.aliyuncs.com/compatible-mode/v1",
             "gemini" => "https://generativelanguage.googleapis.com/v1beta" + (video ? "" : "/openai"),
             "comfyui" => "http://127.0.0.1:8188",
+            "runway" => "https://api.dev.runwayml.com/v1",
+            "replicate" => "https://api.replicate.com/v1",
+            "bfl" => "https://api.bfl.ai/v1",
+            "luma" => "https://api.lumalabs.ai/dream-machine/v1",
+            _ => ""
+        };
+
+        private static string DefaultGenerationModel(string provider, bool video) => provider switch
+        {
+            "runway" => video ? "gen4.5" : "gen4_image",
+            "replicate" => video ? "kwaivgi/kling-v2.1-master" : "black-forest-labs/flux-schnell",
+            "bfl" => "flux-2-pro",
+            "luma" => "ray-2",
             _ => ""
         };
     }

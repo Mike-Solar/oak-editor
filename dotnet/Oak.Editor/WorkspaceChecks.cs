@@ -4158,6 +4158,13 @@ internal sealed partial class Workspace
         if (GenerationField<TextBox>("api-key").Text != "" ||
             GenerationField<TextBox>("base-url").Text != "http://127.0.0.1:8188")
             throw new Exception("Generation credentials crossed services");
+        GenerationField<ComboBox>("provider").SelectedItem = "runway";
+        if (GenerationField<TextBox>("model").Text != "gen4_image")
+            throw new Exception("Missing Runway image preset");
+        GenerationField<ComboBox>("provider").SelectedItem = "custom";
+        if (GenerationField<TextBox>("base-url").Text != "" ||
+            GenerationField<TextBox>("template").Text != GenerationAdapter.Example(false))
+            throw new Exception("Custom adapter must start with an example and its own address");
         options.Close();
         ShowAssistantSetup();
         await Task.Delay(40);
