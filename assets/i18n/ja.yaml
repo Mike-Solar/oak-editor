@@ -1453,7 +1453,6 @@
 "ai.example.3": "タイムラインにあるものは？"
 "ai.notice.stopped": "タスクは停止されました"
 "ai.queued": "キュー済み — この実行が終わると送信されます"
-"ai.queued_replaced": "新しいキュー済みメッセージが前のメッセージを置き換えました。前のメッセージは送信されていません"
 "ai.retry": "再試行"
 "ai.stop": "停止"
 "audio.normalize.apply": "正規化"

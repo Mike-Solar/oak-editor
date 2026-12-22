@@ -1453,7 +1453,6 @@
 "ai.example.3": "我的时间线上有什么？"
 "ai.notice.stopped": "任务已停止"
 "ai.queued": "已排队 — 本轮结束后自动发送"
-"ai.queued_replaced": "新的排队消息已替换上一条 — 上一条不会发送"
 "ai.retry": "重试"
 "ai.stop": "停止"
 "audio.normalize.apply": "应用归一化"

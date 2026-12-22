@@ -122,9 +122,12 @@ internal sealed partial class Workspace
     private Func<HttpMessageHandler?> assistantTransport = () => null;
     private AssistantFailure? assistantFailure;
     private string? assistantLastPrompt;
-    private string? assistantQueuedPrompt;
-    private (AssistantGrants Grants, string? Endpoint, long Position, long Selection) queuedContext;
-    private bool assistantQueuedReplaced;
+    private readonly List<QueuedPrompt> assistantQueuedPrompts = [];
+    private string? assistantQueuedPrompt => assistantQueuedPrompts.Count == 0
+        ? null : string.Join("\n\n", assistantQueuedPrompts.Select(item => item.Text));
+    private readonly record struct QueuedPrompt(string Text, AssistantGrants Grants, string? Endpoint, long Position, long Selection);
+    private readonly record struct QueuedBatch(AssistantGrants Grants, string? Endpoint, long Position, long Selection,
+        bool SameEndpoint, bool SameSelection, string[]? Parts);
     private long assistantRunGeneration;
     private static string AiSettingsFile => AiSettingsStore.DefaultFile;
 
@@ -642,9 +645,7 @@ internal sealed partial class Workspace
     {
         if (assistantStrip is null) return;
         string? errorText = assistantFailure is { } failure ? AssistantFailureMessage(failure) : null;
-        string? queuedText = assistantQueuedPrompt != null
-            ? (assistantQueuedReplaced ? Labels.AiQueuedReplaced : Labels.AiQueued)
-            : null;
+        string? queuedText = assistantQueuedPrompts.Count != 0 ? Labels.AiQueued : null;
         bool busy = assistantCancel is { IsCancellationRequested: false };
         string? body = AssistantChat.ComposeStatus(errorText, null,
             queuedText, busy, Labels.AiBusy, null);
@@ -697,8 +698,7 @@ internal sealed partial class Workspace
         conversation.Children.Clear();
         assistantFollow = true;
         suggestion.Children.Clear();
-        assistantQueuedPrompt = null;
-        assistantQueuedReplaced = false;
+        assistantQueuedPrompts.Clear();
         assistantLastPrompt = null;
         assistantFailure = null;
         assistantRunGeneration++;
@@ -737,8 +737,7 @@ internal sealed partial class Workspace
     // wake up a queued line against a document that is being replaced.
     private void CancelAssistantForReset()
     {
-        assistantQueuedPrompt = null;
-        assistantQueuedReplaced = false;
+        assistantQueuedPrompts.Clear();
         assistantCancel?.Cancel();
     }
 
@@ -795,10 +794,8 @@ internal sealed partial class Workspace
         if (assistantCancel != null || suggestion.Children.Count != 0)
         {
             if (string.IsNullOrEmpty(text)) return;
-            // Busy ⇒ queue (at most one line). The queued bubble is shown now
-            // and the composer is cleared; the flush reuses it without a
-            // second bubble. Replacing an earlier queued line keeps both
-            // visible and states that the earlier one will not be sent.
+            // Busy ⇒ queue: every line keeps its own bubble and joins the next
+            // batch in send order; the flush reuses the bubbles already shown.
             if (!alreadyShown)
             {
                 conversation.Children.Add(AssistantBubble(true, AssistantMessageText(text)));
@@ -806,28 +803,40 @@ internal sealed partial class Workspace
                 UpdateAssistantEmptyState();
                 ScrollAssistantToEnd();
             }
-            assistantQueuedReplaced = assistantQueuedPrompt != null;
-            assistantQueuedPrompt = text;
             // A later toggle can revoke a queued grant, never add one.
-            queuedContext = (Grants, assistantDisplayedEndpoint, sequenceViewer.Position, selectionRevision);
+            assistantQueuedPrompts.Add(new(text, Grants, assistantDisplayedEndpoint, sequenceViewer.Position, selectionRevision));
             UpdateAssistantStatus();
             UpdateAssistantActions();
             return;
         }
         if (string.IsNullOrWhiteSpace(text)) { question.Focus(); return; }
-        _ = RunAssistantQueueAsync(text, alreadyShown);
+        _ = RunAssistantQueueAsync(text, null, alreadyShown);
     }
 
     private void ResumeAssistantQueue()
     {
         if (windowClosed || assistantCancel != null || suggestion.Children.Count != 0 ||
-            assistantQueuedPrompt is not { Length: > 0 } prompt) return;
-        assistantQueuedPrompt = null;
-        assistantQueuedReplaced = false;
-        _ = RunAssistantQueueAsync(prompt, true);
+            assistantQueuedPrompts.Count == 0) return;
+        // Snapshot the queue: lines arriving while this batch runs wait for the next one.
+        var batch = assistantQueuedPrompts.ToArray();
+        assistantQueuedPrompts.Clear();
+        var grants = batch[0].Grants;
+        bool sameEndpoint = true, sameSelection = true;
+        foreach (var item in batch.Skip(1))
+        {
+            grants &= item.Grants;
+            sameEndpoint &= item.Endpoint == batch[0].Endpoint;
+            sameSelection &= item.Selection == batch[0].Selection;
+        }
+        var prompt = string.Join("\n\n", batch.Select(item => item.Text));
+        var queued = new QueuedBatch(grants, batch[0].Endpoint, batch[0].Position, batch[0].Selection,
+            sameEndpoint, sameSelection, batch.Length > 1 ? batch.Select(item => item.Text).ToArray() : null);
+        UpdateAssistantStatus();
+        UpdateAssistantActions();
+        _ = RunAssistantQueueAsync(prompt, queued, true);
     }
 
-    private async Task RunAssistantQueueAsync(string prompt, bool alreadyShown)
+    private async Task RunAssistantQueueAsync(string prompt, QueuedBatch? queued, bool alreadyShown)
     {
         if (windowClosed) return;
         var scope = ChatScope();
@@ -835,7 +844,7 @@ internal sealed partial class Workspace
         await restoringChat;
         if (windowClosed || scope != ChatScope() || assistantCancel != null ||
             generation != assistantRunGeneration && activeChat == null) return;
-        await RunAssistantOnceAsync(prompt, alreadyShown);
+        await RunAssistantOnceAsync(prompt, queued, alreadyShown);
         ResumeAssistantQueue();
     }
 
@@ -873,7 +882,7 @@ internal sealed partial class Workspace
         _ => name
     };
 
-    private async Task RunAssistantOnceAsync(string prompt, bool alreadyShown)
+    private async Task RunAssistantOnceAsync(string prompt, QueuedBatch? queued, bool alreadyShown)
     {
         var scope = ChatScope();
         if (activeChat != null && chatScope != scope)
@@ -882,11 +891,14 @@ internal sealed partial class Workspace
             return;
         }
         var grants = Grants;
-        if (alreadyShown)
+        long position = sequenceViewer.Position;
+        if (queued is { } batch)
         {
-            if (queuedContext.Endpoint != assistantDisplayedEndpoint) { status.Text = Labels.AiConfig; return; }
-            grants &= queuedContext.Grants;
-            if (queuedContext.Selection != selectionRevision) grants &= ~(AssistantGrants.Frame | AssistantGrants.Shots | AssistantGrants.Autonomous | AssistantGrants.Speech | AssistantGrants.Suggest);
+            if (!batch.SameEndpoint || batch.Endpoint != assistantDisplayedEndpoint) { status.Text = Labels.AiConfig; return; }
+            grants &= batch.Grants;
+            if (!batch.SameSelection || batch.Selection != selectionRevision)
+                grants &= ~(AssistantGrants.Frame | AssistantGrants.Shots | AssistantGrants.Autonomous | AssistantGrants.Speech | AssistantGrants.Suggest);
+            position = batch.Position;
         }
         if (grants.HasFlag(AssistantGrants.Autonomous))
             grants |= AssistantGrants.Project | AssistantGrants.Media | AssistantGrants.Nodes | AssistantGrants.AnyFrame;
@@ -927,7 +939,7 @@ internal sealed partial class Workspace
             nextSave = Environment.TickCount64 + 1500;
             string savedId = saving.Result.Id;
             var update = new AssistantTurn(prompt, answerBlock.Text == Labels.AiBusy ? "" : answerBlock.Text ?? "",
-                calls.ToArray(), access, pending, ReasoningText());
+                calls.ToArray(), access, pending, ReasoningText(), queued?.Parts);
             saving = Task.Run(() => ChatStore(scope).Checkpoint(savedId, pending, update));
         }
         string WithPartial(string notice) => answerBlock.Text is { Length: > 0 } partial &&
@@ -987,7 +999,7 @@ internal sealed partial class Workspace
                     ScrollAssistantToEnd();
                 });
             };
-            saving = Task.Run(() => ChatStore(scope).Append(id, new AssistantTurn(prompt, "", [], access, pending)));
+            saving = Task.Run(() => ChatStore(scope).Append(id, new AssistantTurn(prompt, "", [], access, pending, PromptParts: queued?.Parts)));
             long revision = document.Revision, selectionAtSend = selectionRevision;
             var project = document;
             var active = selected;
@@ -1083,8 +1095,7 @@ internal sealed partial class Workspace
                     Checkpoint();
                     return true;
                 }
-                var (frames, frameNotices) = await AssistantFrames(grants,
-                    alreadyShown ? queuedContext.Position : sequenceViewer.Position, stop.Token, direct);
+                var (frames, frameNotices) = await AssistantFrames(grants, position, stop.Token, direct);
                 if (!Current()) return;
                 if (frameNotices.Count != 0)
                 {
@@ -1096,8 +1107,7 @@ internal sealed partial class Workspace
                 if (assistantDisplayedEndpoint != settings.Endpoint.AbsoluteUri) { answerBlock.Text = Labels.AiConfig; return; }
                 Task<AssistantFrame> Inspect(AssistantPreview target, CancellationToken token) => CaptureAssistantFrame(target, token);
                 var permissions = new AssistantPermissions(grants, RequestAccess, direct ? null : host, YoloEnabled);
-                var environment = AssistantEnvironment.Describe(project, active,
-                    alreadyShown ? queuedContext.Position : sequenceViewer.Position, grants);
+                var environment = AssistantEnvironment.Describe(project, active, position, grants);
                 string requestPrompt = renewed ? AssistantAccessPrompt(prompt, grants, steps) : prompt;
                 var text = await TypeAnswer(delta => service.AskAsync(requestPrompt, overview, media, project.AssistantRead,
                     stop.Token, resolve, nodes, extended: true, delta: delta, frames: frames,
@@ -1155,7 +1165,7 @@ internal sealed partial class Workspace
                     {
                         var draft = await saving;
                         var turn = new AssistantTurn(prompt, answerBlock.Text ?? "", calls.ToArray(), access,
-                            completed ? null : pending, ReasoningText());
+                            completed ? null : pending, ReasoningText(), queued?.Parts);
                         var saved = await Task.Run(() => ChatStore(scope).Checkpoint(draft.Id, pending, turn));
                         if (Current() && ChatScope() == scope)
                         {

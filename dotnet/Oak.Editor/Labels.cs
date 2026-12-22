@@ -36,7 +36,6 @@ internal static class Labels
     public static string AiStop => Translate("ai.stop", Chinese ? "停止" : "Stop");
     public static string AiRetry => Translate("ai.retry", Chinese ? "重试" : "Retry");
     public static string AiQueued => Translate("ai.queued", Chinese ? "已排队 — 本轮结束后自动发送" : "Queued — sends when this run finishes");
-    public static string AiQueuedReplaced => Translate("ai.queued_replaced", Chinese ? "新的排队消息已替换上一条 — 上一条不会发送" : "New queued message replaced the previous one — the previous one was not sent");
     public static string AiStopped => Translate("ai.notice.stopped", Chinese ? "任务已停止" : "The task was stopped");
     public static string AiExample1 => Translate("ai.example.1", Chinese ? "将第一个片段裁剪到 5 秒" : "Trim the first clip to 5 seconds");
     public static string AiExample2 => Translate("ai.example.2", Chinese ? "为开场添加淡入" : "Add a fade-in to the opening");

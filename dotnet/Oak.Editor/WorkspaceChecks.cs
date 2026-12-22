@@ -4087,6 +4087,7 @@ internal sealed partial class Workspace
         internal int EmptyRound;
         internal ulong AutoSource;
         internal bool HoldNoTools;
+        internal string SentMessages = "";
         internal bool FailNext;
         internal bool SimpleReply;
         private static string[] ToolNames(System.Text.Json.Nodes.JsonNode json, out bool requestAccess)
@@ -4099,6 +4100,7 @@ internal sealed partial class Workspace
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancel)
         {
             var json = System.Text.Json.Nodes.JsonNode.Parse(await request.Content!.ReadAsStringAsync(cancel))!;
+            SentMessages = json["messages"]!.ToJsonString();
             Count++;
             if (EmptyRound > 0)
             {
@@ -4450,7 +4452,7 @@ internal sealed partial class Workspace
         shareFrame.IsChecked = shareShots.IsChecked = false;
         shareProject.IsChecked = shareMedia.IsChecked = shareNodes.IsChecked = false;
         // Busy sends queue instead of cancelling; Stop cancels the live run,
-        // and a replacement queued line is shown but the earlier one is not sent.
+        // and all queued lines are sent together, once, in submission order.
         fixture.HoldNoTools = true;
         question.Text = "剪辑";
         Click();
@@ -4461,7 +4463,7 @@ internal sealed partial class Workspace
             AutomationProperties.GetName(sendQuestion) != Labels.AiStop)
             throw new Exception($"Busy empty button {sendQuestion.Content}");
         SendKey(question, Key.Enter, KeyModifiers.None);
-        if (assistantCancel == null || fixture.Count != 3 || assistantQueuedPrompt != null)
+        if (assistantCancel == null || fixture.Count != 3)
             throw new Exception("Empty Enter stopped the busy run");
         question.Text = "draft";
         if (sendQuestion.Content as string != Labels.Ask ||
@@ -4472,20 +4474,23 @@ internal sealed partial class Workspace
             throw new Exception($"Cleared draft button {sendQuestion.Content}");
         question.Text = "draft";
         Click();
-        if (assistantQueuedPrompt != "draft" || assistantQueuedReplaced || question.Text != "" ||
+        if (question.Text != "" ||
             assistantStrip.Text != Labels.AiQueued || conversation.Children.Count != 5 ||
             sendQuestion.Content as string != Labels.AiStop)
-            throw new Exception($"Queue assistant {assistantQueuedPrompt} {assistantStrip.Text} {conversation.Children.Count}");
-        question.Text = "replacement";
+            throw new Exception($"Queue assistant {assistantStrip.Text} {conversation.Children.Count}");
+        question.Text = "second-part";
         if (sendQuestion.Content as string != Labels.Ask)
-            throw new Exception($"Replacement draft button {sendQuestion.Content}");
+            throw new Exception($"Second draft button {sendQuestion.Content}");
         Click();
-        if (assistantQueuedPrompt != "replacement" || !assistantQueuedReplaced || question.Text != "" ||
-            assistantStrip.Text != Labels.AiQueuedReplaced || conversation.Children.Count != 6 ||
+        if (question.Text != "" ||
+            assistantStrip.Text != Labels.AiQueued || conversation.Children.Count != 6 ||
             sendQuestion.Content as string != Labels.AiStop)
-            throw new Exception($"Queue replacement {assistantQueuedPrompt} {assistantStrip.Text} {conversation.Children.Count}");
+            throw new Exception($"Queue second message {assistantStrip.Text} {conversation.Children.Count}");
         sendQuestion.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
         for (int i = 0; i < 100 && fixture.Count < 4; i++) await Task.Delay(25);
+        if (!fixture.SentMessages.Contains(@"draft\n\nsecond-part") ||
+            fixture.SentMessages.Split("second-part").Length != 2 || fixture.SentMessages.Split("draft").Length != 2)
+            throw new Exception("Queued lines did not reach the model exactly once in order");
         if (fixture.Count != 4 || assistantCancel == null || conversation.Children.Count != 7 ||
             assistantStrip.Text != Labels.AiBusy || sendQuestion.Content as string != Labels.AiStop)
             throw new Exception($"Queued run did not start after stop {fixture.Count} {conversation.Children.Count} {assistantStrip.Text}");
@@ -4495,7 +4500,7 @@ internal sealed partial class Workspace
             sendQuestion.Content as string != Labels.Ask || assistantStrip.IsVisible)
             throw new Exception($"Stop assistant {answer.Text} {assistantStrip.Text}");
         if (activeChat == null || ChatStore(ChatScope()).List().Single(t => t.Id == activeChat.Id)
-                .Turns.Last() is not { Prompt: "replacement", Pending: not null })
+                .Turns.Last() is not { Prompt: "draft\n\nsecond-part", PromptParts: ["draft", "second-part"], Pending: not null })
             throw new Exception("Stopped queued turn missing from history");
         fixture.HoldNoTools = false;
         fixture.Count = 3;

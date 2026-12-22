@@ -1453,7 +1453,6 @@
 "ai.example.3": "What is on my timeline?"
 "ai.notice.stopped": "The task was stopped"
 "ai.queued": "Queued — sends when this run finishes"
-"ai.queued_replaced": "New queued message replaced the previous one — the previous one was not sent"
 "ai.retry": "Retry"
 "ai.stop": "Stop"
 "audio.normalize.apply": "Normalize"

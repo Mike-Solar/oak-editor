@@ -1453,7 +1453,6 @@
 "ai.example.3": "Que contient ma chronologie ?"
 "ai.notice.stopped": "La tâche a été arrêtée"
 "ai.queued": "En file d'attente — envoyé à la fin de cette exécution"
-"ai.queued_replaced": "Le nouveau message en file d'attente a remplacé le précédent — le précédent n'a pas été envoyé"
 "ai.retry": "Réessayer"
 "ai.stop": "Arrêter"
 "audio.normalize.apply": "Normaliser"

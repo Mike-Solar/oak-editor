@@ -1453,7 +1453,6 @@
 "ai.example.3": "Was befindet sich in meiner Zeitleiste?"
 "ai.notice.stopped": "Die Aufgabe wurde beendet"
 "ai.queued": "In Warteschlange – wird gesendet, wenn dieser Lauf endet"
-"ai.queued_replaced": "Neue Nachricht in Warteschlange hat die vorherige ersetzt – die vorherige wurde nicht gesendet"
 "ai.retry": "Wiederholen"
 "ai.stop": "Stopp"
 "audio.normalize.apply": "Normalisieren"

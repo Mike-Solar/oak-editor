@@ -6,7 +6,7 @@ using System.Text.Json.Serialization;
 namespace Oak.Application;
 
 public sealed record AssistantTurn(string Prompt, string Answer, string[] Tools, int Grants, string? Pending = null,
-    string? Reasoning = null);
+    string? Reasoning = null, string[]? PromptParts = null);
 
 public sealed record AssistantThread(string Id, string Title, DateTimeOffset Updated, AssistantTurn[] Turns);
 
@@ -154,6 +154,9 @@ public sealed class AssistantHistory(string root, string projectKey, string endp
     {
         if (turn is null) throw new InvalidDataException("Missing assistant turn.");
         ValidateText(turn.Prompt, MaxTextBytes, nameof(turn.Prompt));
+        if (turn.PromptParts is { } parts &&
+            (parts.Length < 2 || parts.Any(string.IsNullOrWhiteSpace) || string.Join("\n\n", parts) != turn.Prompt))
+            throw new InvalidDataException("Invalid assistant message boundaries.");
         ValidateText(turn.Answer, MaxFileBytes, nameof(turn.Answer));
         if (turn.Reasoning is { } reasoning) ValidateText(reasoning, MaxFileBytes, nameof(turn.Reasoning));
         if (turn.Tools is null)

@@ -1453,7 +1453,6 @@
 "ai.example.3": "¿Qué hay en mi línea de tiempo?"
 "ai.notice.stopped": "La tarea se detuvo"
 "ai.queued": "En cola: se enviará cuando termine esta ejecución"
-"ai.queued_replaced": "El nuevo mensaje en cola reemplazó al anterior; el anterior no se envió"
 "ai.retry": "Reintentar"
 "ai.stop": "Detener"
 "audio.normalize.apply": "Normalizar"

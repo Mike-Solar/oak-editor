@@ -93,7 +93,10 @@ internal sealed partial class Workspace
         chatScope = ChatScope();
         foreach (var turn in thread.Turns)
         {
-            conversation.Children.Add(AssistantBubble(true, AssistantMessageText(turn.Prompt)));
+            // Queued lines are stored as one double-newline-joined prompt but
+            // keep their separate bubbles when the chat is restored.
+            foreach (var line in turn.PromptParts ?? [turn.Prompt])
+                conversation.Children.Add(AssistantBubble(true, AssistantMessageText(line)));
             answer = AssistantMessageText(turn.Pending == null ? turn.Answer :
                 (turn.Answer + "\n" + Labels.Translate("ui.AssistantSessions.incomplete_turn", "Incomplete turn")).Trim());
             conversation.Children.Add(AssistantBubble(false, new StackPanel
