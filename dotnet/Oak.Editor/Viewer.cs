@@ -24,6 +24,8 @@ internal sealed partial class Viewer : DockPanel
         HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center
     };
     private readonly List<Button> transportButtons = [];
+    private readonly Slider seek = new() { Minimum = 0, Maximum = 0, IsEnabled = false, Focusable = false, Height = 22 };
+    private bool seekUpdating;
 
     private static TextBlock TimeLabel(string name, IBrush brush)
     {
@@ -149,6 +151,14 @@ internal sealed partial class Viewer : DockPanel
             Children = { first, previous, play, next, final }
         };
         var controls = new Grid { ColumnDefinitions = new("*,Auto,*"), Height = 34, Margin = new Thickness(6, 0) };
+        string seekHint = Labels.Translate("viewer.context.playback_position", "Playback position");
+        Avalonia.Automation.AutomationProperties.SetName(seek, seekHint);
+        ToolTip.SetTip(seek, seekHint);
+        seek.Margin = new Thickness(8, 2, 8, 0);
+        seek.ValueChanged += (_, args) =>
+        {
+            if (!seekUpdating) Seek((long)Math.Round(args.NewValue));
+        };
         Grid.SetColumn(buttons, 1);
         controls.Children.Add(buttons);
         ToolTip.SetTip(output, Labels.PreviewSignal);
@@ -179,8 +189,9 @@ internal sealed partial class Viewer : DockPanel
             };
             right.Children.Add(views);
         }
-        SetDock(controls, Dock.Bottom);
-        if (gridClick == null) Children.Add(controls);
+        var transportArea = new StackPanel { Orientation = Orientation.Vertical, Children = { seek, controls } };
+        SetDock(transportArea, Dock.Bottom);
+        if (gridClick == null) Children.Add(transportArea);
         fit = new Viewbox { Stretch = Stretch.Uniform, Child = plane };
         native = new ScrollViewer
         {
@@ -290,6 +301,10 @@ internal sealed partial class Viewer : DockPanel
         proxySize = null;
         first.IsEnabled = previous.IsEnabled = next.IsEnabled = final.IsEnabled = plane.IsVisible = false;
         duration.Text = counter.Text = "";
+        seekUpdating = true;
+        seek.Maximum = seek.Value = 0;
+        seek.IsEnabled = false;
+        seekUpdating = false;
         Publish(null);
     }
 
@@ -467,6 +482,11 @@ internal sealed partial class Viewer : DockPanel
         counter.Text = Timecode.Format(position, rate);
         first.IsEnabled = previous.IsEnabled = position > 0;
         final.IsEnabled = next.IsEnabled = position < last;
+        seekUpdating = true;
+        seek.Maximum = last;
+        seek.Value = position;
+        seek.IsEnabled = play.IsEnabled;
+        seekUpdating = false;
         if (!hasVideo) return;
         request = new();
         Pending = DrawAsync(document, id, request);

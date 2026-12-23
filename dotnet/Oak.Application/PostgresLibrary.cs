@@ -36,7 +36,7 @@ public sealed class PostgresLibrary
         Func<string, CancellationToken, Task<IPAddress[]>> resolve, CancellationToken token)
     {
         var uri = new Uri(EngineUri);
-        if (uri.Query is "?sslmode=verify-full" or "?sslmode=verify-ca") return false;
+        if (TlsMode(uri.Query.TrimStart('?')) is "verify-full" or "verify-ca") return false;
         if (IPAddress.TryParse(uri.IdnHost, out var ip)) return !IsLocal(ip);
         var addresses = await resolve(uri.IdnHost, token);
         return addresses.Any(a => !IsLocal(a));
@@ -76,6 +76,47 @@ public sealed class PostgresLibrary
         return Parse(address.Insert(at, ":" + Uri.EscapeDataString(password)));
     }
 
+    private static string TlsMode(string policy)
+    {
+        static ArgumentException Invalid() => new("Invalid PostgreSQL TLS options", "address");
+        if (string.IsNullOrEmpty(policy)) return "prefer";
+        string mode = "prefer";
+        bool sawMode = false, sawCert = false, sawKey = false;
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (string part in policy.Split('&'))
+        {
+            var pair = part.Split('=', 2);
+            if (pair.Length != 2 || pair[0].Length == 0 || !seen.Add(pair[0])) throw Invalid();
+            string value = Uri.UnescapeDataString(pair[1]);
+            switch (pair[0])
+            {
+                case "sslmode":
+                    if (sawMode || value is not ("prefer" or "disable" or "require" or "verify-ca" or "verify-full")) throw Invalid();
+                    sawMode = true;
+                    mode = value;
+                    break;
+                case "sslrootcert":
+                    if (!ValidCertificatePath(value)) throw Invalid();
+                    break;
+                case "sslcert":
+                    sawCert = true;
+                    if (!ValidCertificatePath(value)) throw Invalid();
+                    break;
+                case "sslkey":
+                    sawKey = true;
+                    if (!ValidCertificatePath(value)) throw Invalid();
+                    break;
+                default: throw Invalid();
+            }
+        }
+        if (sawCert != sawKey) throw Invalid();
+        return mode;
+    }
+
+    private static bool ValidCertificatePath(string value) =>
+        value.Length > 0 && !value.Any(char.IsControl) &&
+        (value[0] == '/' || value.Length > 2 && char.IsLetter(value[0]) && value[1] == ':' && value[2] == '/');
+
     public static PostgresLibrary Parse(string address)
     {
         static ArgumentException Invalid() => new("Invalid PostgreSQL library address", "address");
@@ -98,8 +139,8 @@ public sealed class PostgresLibrary
         // Query keys such as host and ssl-mode override the authority in
         // SQLx. Only allow a single TLS mode, including worker round trips.
         var policy = path.Length == 2 ? path[1] : "sslmode=prefer";
-        if (policy is not ("sslmode=prefer" or "sslmode=disable" or "sslmode=require"
-            or "sslmode=verify-ca" or "sslmode=verify-full")) throw Invalid();
+        if (path.Length == 2 && policy.Length == 0) throw Invalid();
+        _ = TlsMode(policy);
         try
         {
             var user = uri.GetComponents(UriComponents.UserInfo, UriFormat.UriEscaped);

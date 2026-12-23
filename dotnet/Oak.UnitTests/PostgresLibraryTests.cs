@@ -38,6 +38,28 @@ public class PostgresLibraryTests
     }
 
     [Theory]
+    [InlineData("postgres://user@localhost/db?sslmode=verify-full&sslrootcert=%2Ftls%2Fca.crt&sslcert=%2Ftls%2Fclient.crt&sslkey=%2Ftls%2Fclient.key")]
+    [InlineData("postgres://user@localhost/db?sslrootcert=C%3A%2Ftls%2Fca.crt&sslcert=C%3A%2Ftls%2Fclient.crt&sslkey=C%3A%2Ftls%2Fclient.key&sslmode=verify-ca")]
+    public void AcceptsTLSCertificatePaths(string address) =>
+        Assert.NotNull(PostgresLibrary.Parse(address));
+
+    [Fact]
+    public async Task VerifiedTLSWithCertificatePathsNeedsNoWarning()
+    {
+        var library = PostgresLibrary.Parse("postgres://user@[2001:db8::1]/db?sslmode=verify-full&sslrootcert=%2Ftls%2Fca.crt&sslcert=%2Ftls%2Fclient.crt&sslkey=%2Ftls%2Fclient.key");
+        Assert.False(await library.NeedsWarningAsync(default));
+    }
+
+    [Theory]
+    [InlineData("postgres://localhost/db?sslrootcert=relative.crt")]
+    [InlineData("postgres://localhost/db?sslrootcert=%2Ftls%2Fca.crt&sslrootcert=%2Ftls%2Fother.crt")]
+    [InlineData("postgres://localhost/db?sslcert=%2Ftls%2Fclient.crt")]
+    [InlineData("postgres://localhost/db?sslkey=%2Ftls%2Fclient.key")]
+    [InlineData("postgres://localhost/db?sslrootcert=")]
+    public void RejectsInvalidTLSCertificatePaths(string address) =>
+        Assert.Throws<ArgumentException>(() => PostgresLibrary.Parse(address));
+
+    [Theory]
     [InlineData("postgres://u:p%40ss@[2001:db8::1]/db?sslmode=verify-full", "quercusdb+pg://u:p%40ss@[2001:db8::1]:5432/db?sslmode=verify-full")]
     [InlineData("postgresql://u:p@localhost:6543/db", "quercusdb+pg://u:p@localhost:6543/db?sslmode=prefer")]
     [InlineData("quercusdb+pg://u:p@localhost/db", "quercusdb+pg://u:p@localhost:5432/db?sslmode=prefer")]

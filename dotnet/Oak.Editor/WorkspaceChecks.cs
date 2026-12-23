@@ -338,7 +338,12 @@ internal sealed partial class Workspace
         Press(Labels.Last, withAudio ? 29 : 2);
         if (Find<Button>(Labels.Last).IsEnabled || Find<Button>(Labels.Next).IsEnabled)
             throw new Exception("Can step beyond last");
-        Press(Labels.Previous, withAudio ? 28 : 1);
+        var seek = Find<Slider>("Playback position");
+        if (seek.Maximum != viewer.Position || seek.Value != viewer.Position || !seek.IsEnabled)
+            throw new Exception("Playback slider did not follow transport");
+        seek.Value = withAudio ? 14 : 1;
+        if (viewer.Position != (withAudio ? 14 : 1)) throw new Exception("Playback slider seek");
+        Press(Labels.Previous, withAudio ? 13 : 0);
         Press(Labels.First, 0);
         if (Find<Button>(Labels.First).IsEnabled || Find<Button>(Labels.Previous).IsEnabled)
             throw new Exception("Can step before zero");
@@ -5391,6 +5396,14 @@ internal sealed partial class Workspace
         await RestoreLibrary();
         var dialog = OwnedWindows.Single();
         dialog.UpdateLayout();
+        var serviceAddress = dialog.GetVisualDescendants().OfType<TextBox>().Single(t => Equals(t.Tag, "pg-service"));
+        var serviceUser = dialog.GetVisualDescendants().OfType<TextBox>().Single(t => Equals(t.Tag, "pg-user"));
+        var serviceConnect = dialog.GetVisualDescendants().OfType<Button>().Single(b => b.IsDefault);
+        serviceAddress.Text = "http://203.0.113.7";
+        serviceUser.Text = "oak";
+        serviceConnect.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        await opening!;
+        if (!serviceConnect.IsEnabled) throw new Exception("External service warning left Connect disabled");
         // The dialog opens on the management service form, with the service
         // password masked and the connection string form one toggle away.
         if (dialog.GetVisualDescendants().OfType<TextBox>().Single(t => Equals(t.Tag, "pg-address")).IsEffectivelyVisible ||

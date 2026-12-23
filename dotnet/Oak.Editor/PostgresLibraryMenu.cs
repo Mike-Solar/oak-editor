@@ -231,6 +231,7 @@ internal sealed partial class Workspace
                     : Labels.Translate("ui.PostgresLibraryMenu.enter_a_valid_service_address", "Enter a valid service address (http or https).");
                 return;
             }
+            finally { connect.IsEnabled = service.IsEnabled = user.IsEnabled = servicePassword.IsEnabled = serviceDatabases.IsEnabled = true; }
             string location;
             RemoteLibrary selected;
             try
