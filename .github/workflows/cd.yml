@@ -83,7 +83,7 @@ jobs:
             platform: macos
             distro: macos
             arch: arm64
-            runner: macos-26
+            runner: macos-15
             triplet: arm64-osx
             artifact: macos
             container: ''
