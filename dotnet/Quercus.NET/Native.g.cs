@@ -665,6 +665,10 @@ internal static unsafe partial class Native
     internal static partial byte editor_proxy_status(SessionHandle session, ulong footage, RawProxyStatus* @out);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_editor_proxy_path")]
     internal static partial int editor_proxy_path(SessionHandle session, ulong footage, byte* buf, nuint buf_len);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_editor_set_path_mappings")]
+    internal static partial byte editor_set_path_mappings(byte* json, nuint json_len);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_editor_relocate_path_prefix")]
+    internal static partial byte editor_relocate_path_prefix(SessionHandle session, byte* source, nuint source_len, byte* target, nuint target_len);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_editor_proxy_generate")]
     internal static partial ulong editor_proxy_generate(SessionHandle session, ulong footage, byte* cache_path, nuint cache_path_len, byte* @error, nuint error_len);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_editor_proxy_complete")]

@@ -956,6 +956,7 @@ internal sealed partial class Workspace : Window
     private async Task LoadLibrary(string path, bool remember = true)
     {
         status.Text = Labels.Reading;
+        EditorSession.SetPathMappings("[]");
         using var cancel = new CancellationTokenSource(TimeSpan.FromMinutes(2));
         copying = cancel;
         try

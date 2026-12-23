@@ -90,6 +90,12 @@ public sealed partial class ProjectDocument : IDisposable
     public IReadOnlyList<string> Media => session.FootagePaths();
     public IReadOnlyList<EditorSession.BinEntry> BinEntries => session.BinEntries();
     public IReadOnlyList<Footage> Sources => session.MediaItems();
+    public void RelocatePathPrefix(string source, string target)
+    {
+        session.RelocatePathPrefix(source, target);
+        dirty = true;
+        journal.Invalidate();
+    }
     public (int Width, int Height)? StillExtent(ulong clip) => session.StillExtent(clip);
     public IReadOnlyList<TimelineTrack> Tracks(ulong sequence) => session.Tracks(sequence);
     public Rational Length(ulong sequence) => session.SequenceLength(sequence);

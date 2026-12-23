@@ -198,6 +198,24 @@ public sealed unsafe partial class EditorSession : IDisposable
         }
     }
 
+    public static void SetPathMappings(string json)
+    {
+        var bytes = Utf8.GetBytes(json);
+        fixed (byte* p = bytes)
+            if (Native.editor_set_path_mappings(p, (nuint)bytes.Length) == 0)
+                throw new ArgumentException("Invalid path mappings", nameof(json));
+    }
+
+    public void RelocatePathPrefix(string source, string target)
+    {
+        CheckAccess();
+        var from = Utf8.GetBytes(source);
+        var to = Utf8.GetBytes(target);
+        fixed (byte* s = from, t = to)
+            if (Native.editor_relocate_path_prefix(session, s, (nuint)from.Length, t, (nuint)to.Length) == 0)
+                throw new IOException("No media paths matched the selected prefix");
+    }
+
     public IReadOnlyList<string> FootagePaths()
     {
         CheckAccess();

@@ -376,6 +376,7 @@ internal sealed partial class Workspace
 
     private async Task ConnectRemote(LibraryTarget target)
     {
+        ApplyPathMappings();
         picking = true;
         menu.IsEnabled = shellBody.IsEnabled = false;
         try { await RefreshRemote(target); }

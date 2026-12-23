@@ -4,6 +4,7 @@ using Avalonia.Layout;
 using Avalonia.Media;
 using Oak.Application;
 using Quercus;
+using System.Text.Json;
 
 internal sealed partial class Workspace
 {
@@ -62,6 +63,9 @@ internal sealed partial class Workspace
         settings.Detail(Labels.Translate("ui.ProjectSettings.audio_only_sources", "Audio-only sources"),
             sources.Count(source => source.HasAudio && (source.Width <= 0 || source.Height <= 0)).ToString());
         settings.Detail(Labels.Translate("ui.ProjectSettings.sources_with_audio", "Sources with audio"), sources.Count(source => source.HasAudio).ToString());
+        var locate = new Button { Content = Labels.Translate("ui.ProjectSettings.locate_media", "Locate media…") };
+        settings.Children.Add(locate);
+        locate.Click += async (_, _) => await LocateMedia();
         var sourceList = sources.ToList();
         var sourceItems = new List<string> { Labels.Translate("ui.ProjectSettings.select_a_source", "Select a source…") };
         sourceItems.AddRange(sourceList.Select(SourceLabel));
@@ -180,5 +184,41 @@ internal sealed partial class Workspace
             catch (Exception ex) { error.Text = ex.Message; }
         };
         _ = dialog.ShowDialog(this);
+    }
+
+    private static void ApplyPathMappings()
+    {
+        EditorSession.SetPathMappings(JsonSerializer.Serialize(MediaPaths.Load()));
+    }
+
+    private async Task LocateMedia()
+    {
+        var sources = document.Sources;
+        string source = MediaPaths.CommonRoot(sources.Select(source => source.Path));
+        if (source.Length == 0)
+        {
+            status.Text = Labels.Translate("ui.ProjectSettings.no_media_to_locate", "There are no media files to locate.");
+            return;
+        }
+        var folder = (await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions
+        {
+            Title = Labels.Translate("ui.ProjectSettings.locate_media", "Locate media…")
+        })).FirstOrDefault();
+        if (folder == null) return;
+        string target = folder.TryGetLocalPath() ?? throw new IOException(Labels.LocalOnly);
+        bool remote = HasWriterLease && targetLibrary is { Remote: true };
+        if (remote)
+        {
+            MediaPaths.Add(new MediaPathMapping(source, target));
+            ApplyPathMappings();
+        }
+        else
+        {
+            document.RelocatePathPrefix(source, target);
+            document.Save();
+        }
+        if (sourceViewer.Id != null) sourceViewer.Seek(sourceViewer.Position);
+        if (sequenceViewer.Id != null) sequenceViewer.Seek(sequenceViewer.Position);
+        Refresh();
     }
 }
