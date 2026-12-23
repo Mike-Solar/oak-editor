@@ -2,6 +2,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Platform.Storage;
 using Oak.Application;
 using Quercus;
 using System.Text.Json;
@@ -188,7 +189,7 @@ internal sealed partial class Workspace
 
     private static void ApplyPathMappings()
     {
-        EditorSession.SetPathMappings(JsonSerializer.Serialize(MediaPaths.Load()));
+        EditorSession.SetPathMappings(JsonSerializer.Serialize(MediaPaths.Load(), MediaPathJson.Default.MediaPathMappingArray));
     }
 
     private async Task LocateMedia()
