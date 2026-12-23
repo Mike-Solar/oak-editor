@@ -241,7 +241,11 @@ internal sealed partial class Workspace
                     using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false })
                         { Timeout = TimeSpan.FromSeconds(20) };
                     remoteLibraries = await RemoteLibraryService.FetchLibrariesAsync(http, serviceAddress, username, secret, lookup.Token);
-                    if (remoteLibraries.Count == 0) throw new RemoteLibraryException(RemoteLibraryFailure.InvalidResponse);
+                    if (remoteLibraries.Count == 0)
+                    {
+                        message.Text = ServiceMessage(RemoteLibraryFailure.InvalidResponse);
+                        return;
+                    }
                     if (remoteLibraries.Count > 1)
                     {
                         serviceDatabases.ItemsSource = remoteLibraries.Select(library => library.Database).ToArray();
