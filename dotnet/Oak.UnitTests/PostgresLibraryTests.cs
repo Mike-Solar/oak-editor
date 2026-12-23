@@ -6,11 +6,43 @@ namespace Oak.Application.Tests;
 public class PostgresLibraryTests
 {
     [Theory]
+    [InlineData("127.0.0.1", false)]
+    [InlineData("10.10.0.1", false)]
+    [InlineData("192.168.0.1", false)]
+    [InlineData("172.16.0.1", false)]
+    [InlineData("172.31.255.255", false)]
+    [InlineData("172.32.0.1", true)]
+    [InlineData("169.254.1.1", false)]
+    [InlineData("[::1]", false)]
+    [InlineData("[fd00::1]", false)]
+    [InlineData("[fc00::1]", false)]
+    [InlineData("[fe80::1]", false)]
+    [InlineData("[::ffff:192.168.1.1]", false)]
+    [InlineData("[::ffff:8.8.8.8]", true)]
+    [InlineData("[2001:db8::1]", true)]
+    public async Task WarnsOnlyForUnverifiedExternalHosts(string host, bool warn)
+    {
+        foreach (string mode in new[] { "", "?sslmode=disable", "?sslmode=prefer", "?sslmode=require" })
+            Assert.Equal(warn, await PostgresLibrary.Parse($"postgres://{host}/db{mode}").NeedsWarningAsync(default));
+        foreach (string mode in new[] { "verify-full", "verify-ca" })
+            Assert.False(await PostgresLibrary.Parse($"postgres://{host}/db?sslmode={mode}").NeedsWarningAsync(default));
+    }
+
+    [Fact]
+    public async Task ChecksAllResolvedAddresses()
+    {
+        var db = PostgresLibrary.Parse("postgres://user@db.example/db");
+        var local = System.Net.IPAddress.Parse("10.0.1.2");
+        Assert.False(await db.NeedsWarningAsync((_, _) => Task.FromResult(new[] { local, System.Net.IPAddress.IPv6Loopback }), default));
+        Assert.True(await db.NeedsWarningAsync((_, _) => Task.FromResult(new[] { local, System.Net.IPAddress.Parse("2001:db8::1") }), default));
+    }
+
+    [Theory]
     [InlineData("postgres://u:p%40ss@[2001:db8::1]/db?sslmode=verify-full", "quercusdb+pg://u:p%40ss@[2001:db8::1]:5432/db?sslmode=verify-full")]
-    [InlineData("postgresql://u:p@localhost:6543/db", "quercusdb+pg://u:p@localhost:6543/db?sslmode=verify-full")]
-    [InlineData("quercusdb+pg://u:p@localhost/db", "quercusdb+pg://u:p@localhost:5432/db?sslmode=verify-full")]
-    [InlineData("postgres://localhost/db", "quercusdb+pg://localhost:5432/db?sslmode=verify-full")]
-    [InlineData("postgres://oak@localhost/db", "quercusdb+pg://oak@localhost:5432/db?sslmode=verify-full")]
+    [InlineData("postgresql://u:p@localhost:6543/db", "quercusdb+pg://u:p@localhost:6543/db?sslmode=prefer")]
+    [InlineData("quercusdb+pg://u:p@localhost/db", "quercusdb+pg://u:p@localhost:5432/db?sslmode=prefer")]
+    [InlineData("postgres://localhost/db", "quercusdb+pg://localhost:5432/db?sslmode=prefer")]
+    [InlineData("postgres://oak@localhost/db", "quercusdb+pg://oak@localhost:5432/db?sslmode=prefer")]
     public void ConvertsValidAddresses(string input, string expected)
     {
         var result = PostgresLibrary.Parse(input);
@@ -102,7 +134,7 @@ public class PostgresLibraryTests
         target.WriteLocation(writer);
         buffer.Position = 0;
         using var reader = new BinaryReader(buffer);
-        Assert.Equal("quercusdb+pg://user:%3A%40%2F%25%3F%23@[::1]:5432/db?sslmode=verify-full", reader.ReadString());
+        Assert.Equal("quercusdb+pg://user:%3A%40%2F%25%3F%23@[::1]:5432/db?sslmode=prefer", reader.ReadString());
         Assert.Equal("PostgreSQL", PostgresLibrary.WithPassword(location, "").ToString());
         Assert.Throws<ArgumentException>(() => PostgresLibrary.WithPassword("postgres://host/db", "secret"));
         Assert.Throws<ArgumentException>(() => PostgresLibrary.WithPassword("postgres://host/db@name", "secret"));

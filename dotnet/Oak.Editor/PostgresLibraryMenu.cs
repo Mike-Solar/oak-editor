@@ -20,6 +20,11 @@ internal sealed partial class Workspace
             catch (ArgumentException) { destination.Text = Labels.Translate("ui.PostgresLibraryMenu.enter_a_valid_library_address", "Enter a valid library address"); }
         }
         UpdateDestination();
+        var connect = new Button { Content = Labels.Translate("ui.PostgresLibraryMenu.connect", "Connect"), IsDefault = true };
+        var cancel = new Button { Content = Labels.Translate("ui.CameraWizard.cancel", "Cancel"), IsCancel = true };
+        string hint = Labels.Translate("ui.PostgresLibraryMenu.connection_hint", "TLS is preferred. Add ?sslmode=verify-full to verify the server. Connecting may initialize tables. Input is not saved.");
+        var message = new TextBlock { TextWrapping = TextWrapping.Wrap, Text = hint };
+        bool warned = false;
         address.PropertyChanged += (_, change) =>
         {
             if (change.Property != TextBox.TextProperty) return;
@@ -27,30 +32,50 @@ internal sealed partial class Workspace
             // to the destination, even before a queued TextChanged event.
             password.Text = "";
             UpdateDestination();
+            warned = false;
+            message.Text = hint;
+            connect.Content = Labels.Translate("ui.PostgresLibraryMenu.connect", "Connect");
         };
-        var connect = new Button { Content = Labels.Translate("ui.PostgresLibraryMenu.connect", "Connect"), IsDefault = true };
-        var cancel = new Button { Content = Labels.Translate("ui.CameraWizard.cancel", "Cancel"), IsCancel = true };
-        var message = new TextBlock { TextWrapping = TextWrapping.Wrap, Text = Labels.Translate("ui.PostgresLibraryMenu.use_a_trusted_quercus_library_with", "Use a trusted Quercus library with a verified TLS certificate. Connecting may initialize or migrate tables. Input here is not saved.") };
         var dialog = new Window { Title = "PostgreSQL", Width = 510, MaxHeight = 560, SizeToContent = SizeToContent.Height,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
             Content = new ScrollViewer { Content = new StackPanel { Spacing = 12, Margin = new Thickness(18), Children = {
                 Field(Labels.Translate("ui.PostgresLibraryMenu.library_address", "Library address"), address), destination,
                 Field(Labels.Translate("ui.PostgresLibraryMenu.password_optional", "Password (optional)"), password), message, Row(connect, cancel) } } } };
         cancel.Click += (_, _) => dialog.Close();
-        connect.Click += (_, _) =>
+        var lookup = new CancellationTokenSource();
+        dialog.Closed += (_, _) => { lookup.Cancel(); lookup.Dispose(); };
+        connect.Click += (_, _) => opening = TryConnect();
+        async Task TryConnect()
         {
+            PostgresLibrary connection;
             try
             {
-                var target = new LibraryTarget(string.IsNullOrEmpty(password.Text)
+                connection = string.IsNullOrEmpty(password.Text)
                     ? PostgresLibrary.Parse(address.Text ?? "")
-                    : PostgresLibrary.WithPassword(address.Text ?? "", password.Text));
-                password.Text = "";
-                address.Text = "";
-                dialog.Close();
-                opening = ConnectRemote(target);
+                    : PostgresLibrary.WithPassword(address.Text ?? "", password.Text);
+                connect.IsEnabled = address.IsEnabled = password.IsEnabled = false;
+                if (!warned && await connection.NeedsWarningAsync(lookup.Token))
+                {
+                    if (!dialog.IsVisible) return;
+                    warned = true;
+                    message.Text = Labels.Translate("ui.PostgresLibraryMenu.public_warning", "This server is outside the local network. Its TLS certificate will not be verified. Your password and project data may be exposed.");
+                    connect.Content = Labels.Translate("ui.PostgresLibraryMenu.continue", "Connect anyway");
+                    return;
+                }
             }
-            catch (ArgumentException) { message.Text = Labels.Translate("ui.PostgresLibraryMenu.check_the_postgresql_address_and_options", "Check the PostgreSQL address and options."); }
-        };
+            catch (OperationCanceledException) when (!dialog.IsVisible) { return; }
+            catch (Exception error) when (error is ArgumentException or System.Net.Sockets.SocketException)
+            {
+                message.Text = Labels.Translate("ui.PostgresLibraryMenu.check_the_postgresql_address_and_options", "Check the PostgreSQL address and options.");
+                return;
+            }
+            finally { connect.IsEnabled = address.IsEnabled = password.IsEnabled = true; }
+            if (!dialog.IsVisible) return;
+            password.Text = "";
+            address.Text = "";
+            dialog.Close();
+            await ConnectRemote(new LibraryTarget(connection));
+        }
         _ = dialog.ShowDialog(this);
         if (string.IsNullOrEmpty(address.Text)) address.Focus(); else password.Focus();
     }

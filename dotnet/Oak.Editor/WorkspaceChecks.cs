@@ -5376,7 +5376,7 @@ internal sealed partial class Workspace
             try
             {
                 Environment.SetEnvironmentVariable("PGSSLROOTCERT", Path.Combine(WorkspaceState, "no-such-ca.crt"));
-                await ConnectRemote(new LibraryTarget(PostgresLibrary.Parse(address)));
+                await ConnectRemote(new LibraryTarget(PostgresLibrary.Parse(address.Split('?')[0] + "?sslmode=verify-full")));
                 if (targetLibrary != null || status.Text?.Contains(address) == true)
                     throw new Exception("TLS verification or redaction failed");
             }
@@ -5400,6 +5400,11 @@ internal sealed partial class Workspace
         if (!string.IsNullOrEmpty(secret.Text)) throw new Exception("Password followed edited address");
         connect.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
         if (!dialog.IsVisible) throw new Exception("Invalid address accepted");
+        var initialLabel = connect.Content;
+        field.Text = "postgres://oak@[2001:db8::1]/fixture";
+        connect.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        await opening!;
+        if (!dialog.IsVisible || Equals(initialLabel, connect.Content)) throw new Exception("Missing external database warning");
         field.Text = address;
         connect.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
         await opening!;

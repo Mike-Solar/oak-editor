@@ -1,3 +1,5 @@
+using System.Net;
+
 namespace Oak.Application;
 
 /// <summary>Ephemeral PostgreSQL location. Do not log EngineUri or persist
@@ -6,7 +8,7 @@ public sealed class PostgresLibrary
 {
     internal string EngineUri { get; }
     private PostgresLibrary(string address) => EngineUri = address;
-    /// <summary>Show the actual TLS destination without userinfo or query
+    /// <summary>Show the actual destination without userinfo or query
     /// parameters. Use the same normalized host as the native connection.</summary>
     public string Destination
     {
@@ -15,6 +17,29 @@ public sealed class PostgresLibrary
             var uri = new Uri(EngineUri);
             return uri.Authority + uri.AbsolutePath;
         }
+    }
+
+    internal static bool IsLocal(IPAddress ip)
+    {
+        if (ip.IsIPv4MappedToIPv6) ip = ip.MapToIPv4();
+        if (IPAddress.IsLoopback(ip)) return true;
+        var bytes = ip.GetAddressBytes();
+        if (bytes.Length == 16) return ip.IsIPv6LinkLocal || (bytes[0] & 0xfe) == 0xfc;
+        return bytes[0] == 10 || bytes[0] == 172 && bytes[1] is >= 16 and <= 31
+            || bytes[0] == 192 && bytes[1] == 168 || bytes[0] == 169 && bytes[1] == 254;
+    }
+
+    public Task<bool> NeedsWarningAsync(CancellationToken token) =>
+        NeedsWarningAsync(Dns.GetHostAddressesAsync, token);
+
+    internal async Task<bool> NeedsWarningAsync(
+        Func<string, CancellationToken, Task<IPAddress[]>> resolve, CancellationToken token)
+    {
+        var uri = new Uri(EngineUri);
+        if (uri.Query is "?sslmode=verify-full" or "?sslmode=verify-ca") return false;
+        if (IPAddress.TryParse(uri.IdnHost, out var ip)) return !IsLocal(ip);
+        var addresses = await resolve(uri.IdnHost, token);
+        return addresses.Any(a => !IsLocal(a));
     }
 
     public override string ToString() => "PostgreSQL";
@@ -60,8 +85,10 @@ public sealed class PostgresLibrary
         if (path[0].Length <= 1 || path[0].IndexOf('/', 1) >= 0 || Uri.UnescapeDataString(path[0][1..]) is "." or "..")
             throw Invalid();
         // Query keys such as host and ssl-mode override the authority in
-        // SQLx. Accept only a single, explicit verified-TLS policy.
-        if (path.Length == 2 && path[1] != "sslmode=verify-full") throw Invalid();
+        // SQLx. Only allow a single TLS mode, including worker round trips.
+        var policy = path.Length == 2 ? path[1] : "sslmode=prefer";
+        if (policy is not ("sslmode=prefer" or "sslmode=disable" or "sslmode=require"
+            or "sslmode=verify-ca" or "sslmode=verify-full")) throw Invalid();
         try
         {
             var user = uri.GetComponents(UriComponents.UserInfo, UriFormat.UriEscaped);
@@ -71,7 +98,7 @@ public sealed class PostgresLibrary
             if (uri.HostNameType == UriHostNameType.IPv6) host = "[" + host + "]";
             int port = uri.Port < 0 ? 5432 : uri.Port;
             string auth = user.Length == 0 ? "" : user + "@";
-            return new($"quercusdb+pg://{auth}{host}:{port}{path[0]}?sslmode=verify-full");
+            return new($"quercusdb+pg://{auth}{host}:{port}{path[0]}?{policy}");
         }
         catch (UriFormatException) { throw Invalid(); }
     }
