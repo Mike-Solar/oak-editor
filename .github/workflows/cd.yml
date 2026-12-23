@@ -220,7 +220,7 @@ jobs:
       - name: Verify hardware codec support
         shell: bash
         run: |
-          config=".cache/ffmpeg/ffbuild/config.mak"
+          config=".cache/ffmpeg-src/ffbuild/config.mak"
           case "${{ matrix.platform }}" in
             linux)
               required="CONFIG_VAAPI CONFIG_LIBVPL"
