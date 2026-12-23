@@ -80,6 +80,8 @@ Personal packs override system and bundled packs. On Linux the default personal 
 
 ## Build Instructions
 
+**C# / NativeAOT** — [Build the C# editor from a clean checkout (中文)](docs/zh/build-csharp.md). The instructions below cover the Rust frontend.
+
 The editor consumes Quercus as a git submodule (`quercus-engine/`), with every
 consumer declaring both the pinned version and the submodule path
 (`quercus-engine-rs = { version = "=0.6.1", path = "../../quercus-engine/crates/quercus-engine-rs" }`).
