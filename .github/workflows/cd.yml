@@ -5,11 +5,6 @@ on:
     tags:
       - 'v*'
   workflow_dispatch:
-    inputs:
-      macos_only:
-        description: Build only the macOS ARM64 package
-        type: boolean
-        default: false
   schedule:
     # 00:00 UTC (08:00 CST): daily nightly build, off the top-of-hour
     # peak when scheduled workflows get delayed for tens of minutes.
@@ -33,7 +28,6 @@ concurrency:
 jobs:
   package:
     name: Package (${{ matrix.name }})
-    if: github.event_name != 'workflow_dispatch' || !inputs.macos_only || matrix.platform == 'macos'
     runs-on: ${{ matrix.runner }}
     # Container entries carry the container as JSON ({"image":...,
     # "options":...}); the empty string means "run on the host"
