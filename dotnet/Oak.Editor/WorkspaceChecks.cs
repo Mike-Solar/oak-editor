@@ -668,12 +668,16 @@ internal sealed partial class Workspace
         prefs.UpdateLayout();
         var storage = prefs.GetVisualDescendants().OfType<ComboBox>().Single(c => Equals(c.Tag, "library-backend"));
         var bookmark = prefs.GetVisualDescendants().OfType<TextBox>().Single(c => Equals(c.Tag, "pg-bookmark"));
-        if (storage.SelectedIndex != 0 || bookmark.IsEnabled) throw new Exception("Unexpected startup library");
+        var serviceBookmark = prefs.GetVisualDescendants().OfType<TextBox>().Single(c => Equals(c.Tag, "pg-service-bookmark"));
+        if (storage.SelectedIndex != 0 || bookmark.IsEnabled || serviceBookmark.IsEnabled)
+            throw new Exception("Unexpected startup library");
         storage.SelectedIndex = 1;
-        if (!bookmark.IsEnabled) throw new Exception("Missing PostgreSQL settings");
+        if (!bookmark.IsEnabled || !serviceBookmark.IsEnabled) throw new Exception("Missing PostgreSQL settings");
         bookmark.Text = "postgres://oak@localhost/fixture";
+        serviceBookmark.Text = "https://svc.example.com/fixture";
         storage.SelectedIndex = 0;
-        if (bookmark.IsEnabled) throw new Exception("PostgreSQL enabled with SQLite selected");
+        if (bookmark.IsEnabled || serviceBookmark.IsEnabled)
+            throw new Exception("PostgreSQL enabled with SQLite selected");
         var projectNumbers = prefs.GetVisualDescendants().OfType<NumericUpDown>().ToArray();
         projectNumbers.Single(n => n.Maximum == 60).Value = 1.25m;
         projectNumbers.Single(n => n.Maximum == 86400).Value = 0;
@@ -710,7 +714,8 @@ internal sealed partial class Workspace
         numbers[0].Value = 1280;
         savePrefs.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
         if (prefs.IsVisible) throw new Exception("Valid proxy defaults rejected");
-        if (preferences.StartWithPostgres || preferences.PostgresBookmark != "postgres://oak@localhost/fixture")
+        if (preferences.StartWithPostgres || preferences.PostgresBookmark != "postgres://oak@localhost/fixture" ||
+            preferences.LibraryService != "https://svc.example.com/fixture")
             throw new Exception("Library preferences lost");
         if (preferences is not { TransitionSeconds: 1.25m, SnapshotSeconds: 0 })
             throw new Exception("Project timing preferences lost");
@@ -5385,6 +5390,15 @@ internal sealed partial class Workspace
         preferences = preferences with { StartWithPostgres = true, PostgresBookmark = "postgres://test@localhost/fixture" };
         await RestoreLibrary();
         var dialog = OwnedWindows.Single();
+        dialog.UpdateLayout();
+        // The dialog opens on the management service form, with the service
+        // password masked and the connection string form one toggle away.
+        if (dialog.GetVisualDescendants().OfType<TextBox>().Single(t => Equals(t.Tag, "pg-address")).IsEffectivelyVisible ||
+            dialog.GetVisualDescendants().OfType<TextBox>().Single(t => Equals(t.Tag, "pg-service")).PasswordChar != '\0' ||
+            dialog.GetVisualDescendants().OfType<TextBox>().Single(t => Equals(t.Tag, "pg-service-password")).PasswordChar == '\0')
+            throw new Exception("Remote library service form");
+        dialog.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Tag, "pg-mode"))
+            .RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
         dialog.UpdateLayout();
         var field = dialog.GetVisualDescendants().OfType<TextBox>().Single(t => Equals(t.Tag, "pg-address"));
         var connect = dialog.GetVisualDescendants().OfType<Button>().Single(b => b.IsDefault);

@@ -57,7 +57,7 @@ public sealed unsafe partial class EditorSession
                     expected.Row, expected.Sequence, writer, (nuint)token.Length)
                 : Native.storage_library_save_at(project, root, (nuint)uri.Length, id, (nuint)key.Length,
                 expected.Row, expected.Sequence);
-            if (seq < 0) throw new IOException($"Library write rejected ({seq})");
+            if (seq < 0) throw new LibraryOperationException((int)seq, $"Library write rejected ({seq})");
             return seq;
         }
     }

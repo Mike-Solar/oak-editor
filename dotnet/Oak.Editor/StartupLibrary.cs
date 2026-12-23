@@ -103,7 +103,7 @@ internal sealed partial class Workspace
         if (picking || document != null || targetLibrary != null) return;
         if (preferences.StartWithPostgres)
         {
-            ConnectPostgres();
+            ConnectRemoteLibrary();
             return;
         }
         picking = true;
@@ -155,7 +155,7 @@ internal sealed partial class Workspace
         // database, even when a remote server is unavailable.
         if (explicitPath == null && !useDefault && preferences.StartWithPostgres)
         {
-            ConnectPostgres();
+            ConnectRemoteLibrary();
             return;
         }
         picking = true;

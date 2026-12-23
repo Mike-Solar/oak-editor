@@ -66,7 +66,10 @@ public sealed unsafe partial class EditorSession
         fixed (byte* root = uri, row = id, output = data)
             length = Native.storage_library_details_json(root, (nuint)uri.Length, row, (nuint)id.Length,
                 output, (nuint)data.Length);
-        if (length <= 0 || length >= data.Length) throw new IOException($"Cannot read project details ({length})");
+        // A non-positive length is a QUERCUSSTORAGE_E_* code; an oversized
+        // length only means the fixed buffer was too small.
+        if (length <= 0) throw new LibraryOperationException(length, $"Cannot read project details ({length})");
+        if (length >= data.Length) throw new IOException($"Cannot read project details ({length})");
         using var json = JsonDocument.Parse(data.AsMemory(0, length));
         var fields = json.RootElement;
         return new(fields.GetProperty("modified_at").GetInt64(), fields.GetProperty("duration_ms").GetInt64(),

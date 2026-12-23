@@ -97,10 +97,13 @@ internal sealed partial class Workspace
             SelectedIndex = preferences.StartWithPostgres ? 1 : 0 };
         var bookmark = new TextBox { Tag = "pg-bookmark", Text = preferences.PostgresBookmark,
             IsEnabled = preferences.StartWithPostgres, PlaceholderText = "postgresql://user@host/database" };
-        backend.SelectionChanged += (_, _) => bookmark.IsEnabled = backend.SelectedIndex == 1;
+        var service = new TextBox { Tag = "pg-service-bookmark", Text = preferences.LibraryService,
+            IsEnabled = preferences.StartWithPostgres, PlaceholderText = "https://library.example.com" };
+        backend.SelectionChanged += (_, _) => bookmark.IsEnabled = service.IsEnabled = backend.SelectedIndex == 1;
         var project = new TabItem { Header = T("preferences.section.project", "项目", "Project"),
             Content = new StackPanel { Margin = new Thickness(12), Spacing = 10, Children = {
                 Field(T("preferences.storage.backend", "项目库后端", "Library storage backend"), backend),
+                Field(T("preferences.storage.service_url", "管理服务地址", "Management service address"), service),
                 Field(T("preferences.storage.pg_url", "PostgreSQL 地址", "PostgreSQL address"), bookmark),
                 new TextBlock { TextWrapping = Avalonia.Media.TextWrapping.Wrap, Text = Labels.Translate("ui.Preferences.applies_at_next_launch_optionally_save", "Applies at next launch. Optionally save an address without a password.") },
                 Field(T("preferences.transition.default", "默认转场时长（秒）", "Default transition length in seconds"), transition),
@@ -153,7 +156,8 @@ internal sealed partial class Workspace
                     WindowBackend.SdrOnly ? preferences.DisplayBits : depth.SelectedIndex == 1 ? 8 : 10,
                     previewProxy.IsChecked == true, cacheRoot.Text ?? "", Read(snapshot),
                     transition.Value ?? throw new ArgumentException(Labels.NoData),
-                    useIcc.IsChecked == true, iccPath.Text ?? "", backend.SelectedIndex == 1, bookmark.Text ?? "");
+                    useIcc.IsChecked == true, iccPath.Text ?? "", backend.SelectedIndex == 1, bookmark.Text ?? "",
+                    service.Text ?? "", preferences.LibraryUser);
                 if (canMap && next.UseDisplayProfile && next.DisplayProfilePath.Length != 0 &&
                     (next.DisplayProfilePath != preferences.DisplayProfilePath || !preferences.UseDisplayProfile))
                     Quercus.DisplayProfile.Open(next.DisplayProfilePath).Dispose();

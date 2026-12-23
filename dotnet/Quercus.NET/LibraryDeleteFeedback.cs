@@ -1,7 +1,8 @@
 namespace Quercus;
 
 /// <summary>Native storage rejection carrying its QUERCUSSTORAGE_E_* code. The message never contains the library URI.</summary>
-public sealed class LibraryOperationException(int code, string message) : IOException(message)
+public sealed class LibraryOperationException(int code, string message) : IOException(
+    code == LibrarySchemaFeedback.SchemaCode ? "Incompatible remote project library schema" : message)
 {
     public int Code { get; } = code;
 }

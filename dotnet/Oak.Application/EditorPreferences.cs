@@ -12,7 +12,7 @@ public sealed record EditorPreferences(string Language = "", int Width = 1280, i
     string OutputDevice = "", string InputDevice = "", bool CheckUpdates = true, int DisplayBits = 10,
     bool UseProxyMedia = true, string CacheRoot = "", int SnapshotSeconds = 600, decimal TransitionSeconds = 0.5m,
     bool UseDisplayProfile = true, string DisplayProfilePath = "",
-    bool StartWithPostgres = false, string PostgresBookmark = "")
+    bool StartWithPostgres = false, string PostgresBookmark = "", string LibraryService = "", string LibraryUser = "")
 {
     public static EditorPreferences Read(string file)
     {
@@ -28,7 +28,8 @@ public sealed record EditorPreferences(string Language = "", int Width = 1280, i
                 (string?)json["cacheRoot"] ?? "", (int?)json["snapshotSeconds"] ?? 600,
                 (decimal?)json["transitionSeconds"] ?? 0.5m, (bool?)json["useDisplayProfile"] ?? true,
                 (string?)json["displayProfilePath"] ?? "", (bool?)json["startWithPostgres"] ?? false,
-                (string?)json["postgresBookmark"] ?? "");
+                (string?)json["postgresBookmark"] ?? "", (string?)json["libraryService"] ?? "",
+                (string?)json["libraryUser"] ?? "");
             settings.Validate();
             return settings;
         }
@@ -42,6 +43,10 @@ public sealed record EditorPreferences(string Language = "", int Width = 1280, i
         if (SnapshotSeconds is < 0 or > 86400 || TransitionSeconds is < 0 or > 60)
             throw new ArgumentException("Invalid project time settings");
         if (PostgresBookmark != "") PostgresLibrary.ValidateBookmark(PostgresBookmark);
+        if (LibraryService != "") RemoteLibraryService.NormalizeAddress(LibraryService);
+        // The remembered login pairs the service address with this username;
+        // it is not a secret, unlike the password which stays in the keyring.
+        if (LibraryUser.Any(char.IsControl)) throw new ArgumentException("Invalid service username");
         if (DisplayProfilePath == null || DisplayProfilePath.Contains('\0') ||
             DisplayProfilePath != "" && !Path.IsPathFullyQualified(DisplayProfilePath))
             throw new ArgumentException("Select an absolute ICC profile path");
@@ -70,7 +75,8 @@ public sealed record EditorPreferences(string Language = "", int Width = 1280, i
             ["displayBits"] = DisplayBits, ["useProxyMedia"] = UseProxyMedia, ["cacheRoot"] = CacheRoot,
             ["snapshotSeconds"] = SnapshotSeconds, ["transitionSeconds"] = TransitionSeconds,
             ["useDisplayProfile"] = UseDisplayProfile, ["displayProfilePath"] = DisplayProfilePath,
-            ["startWithPostgres"] = StartWithPostgres, ["postgresBookmark"] = PostgresBookmark
+            ["startWithPostgres"] = StartWithPostgres, ["postgresBookmark"] = PostgresBookmark,
+            ["libraryService"] = LibraryService, ["libraryUser"] = LibraryUser
         };
         Directory.CreateDirectory(Path.GetDirectoryName(file)!);
         string temp = file + "." + Guid.NewGuid().ToString("N");

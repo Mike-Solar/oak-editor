@@ -7,9 +7,10 @@ using Quercus;
 internal sealed partial class Workspace
 {
     // Only the password-free address may be written to preferences.
-    private void ConnectPostgres()
+    private void ConnectRemoteLibrary()
     {
         if (picking || document != null) return;
+        // Manual mode: a raw PostgreSQL location.
         var password = new TextBox { Tag = "pg-password", PasswordChar = '●' };
         var address = new TextBox { Tag = "pg-address", Text = preferences.PostgresBookmark, PlaceholderText = "postgresql://user@host/database" };
         var remember = new CheckBox { Tag = "pg-remember", Content = Labels.Translate("ui.PostgresLibraryMenu.remember", "Remember address and password") };
@@ -25,9 +26,48 @@ internal sealed partial class Workspace
         UpdateDestination();
         var connect = new Button { Content = Labels.Translate("ui.PostgresLibraryMenu.connect", "Connect"), IsDefault = true };
         var cancel = new Button { Content = Labels.Translate("ui.CameraWizard.cancel", "Cancel"), IsCancel = true };
-        string hint = Labels.Translate("ui.PostgresLibraryMenu.connection_hint", "TLS is preferred. Add ?sslmode=verify-full to verify the server. Connecting may initialize tables.");
-        var message = new TextBlock { TextWrapping = TextWrapping.Wrap, Text = hint };
-        bool warned = false;
+        string hint = Labels.Translate("ui.PostgresLibraryMenu.connection_hint", "TLS is preferred. Add ?sslmode=verify-full to verify the server. The library must already be initialized by the web management service; Oak never creates or migrates tables.");
+        string serviceHint = Labels.Translate("ui.PostgresLibraryMenu.service_hint", "Sign in with the account of the web management service. Oak then connects directly to its project library.");
+        var message = new TextBlock { TextWrapping = TextWrapping.Wrap, Text = serviceHint };
+        // Default mode: the web management service hands out the library address.
+        var service = new TextBox { Tag = "pg-service", Text = preferences.LibraryService, PlaceholderText = "https://library.example.com" };
+        var user = new TextBox { Tag = "pg-user", Text = preferences.LibraryUser };
+        var servicePassword = new TextBox { Tag = "pg-service-password", PasswordChar = '●' };
+        var serviceRemember = new CheckBox { Tag = "pg-service-remember",
+            Content = Labels.Translate("ui.PostgresLibraryMenu.remember_service", "Remember service address and password") };
+        bool serviceSaved = false;
+        int serviceRevision = 0;
+        void ServiceEdited()
+        {
+            // Service logins are bound to the service address and username.
+            serviceRevision++;
+            serviceSaved = false;
+            serviceRemember.IsChecked = false;
+            servicePassword.Text = "";
+            ResetWarning();
+        }
+        var servicePanel = new StackPanel { Spacing = 12, Children = {
+            Field(Labels.Translate("ui.PostgresLibraryMenu.service_address", "Service address"), service),
+            Field(Labels.Translate("ui.PostgresLibraryMenu.username", "Username"), user),
+            Field(Labels.Translate("ui.PostgresLibraryMenu.password", "Password"), servicePassword), serviceRemember } };
+        var manualPanel = new StackPanel { Spacing = 12, IsVisible = false, Children = {
+            Field(Labels.Translate("ui.PostgresLibraryMenu.library_address", "Library address"), address), destination,
+            Field(Labels.Translate("ui.PostgresLibraryMenu.password_optional", "Password (optional)"), password), remember } };
+        var switchMode = new Button { Tag = "pg-mode",
+            Content = Labels.Translate("ui.PostgresLibraryMenu.use_connection_string", "Use a PostgreSQL connection string instead") };
+        // Each unverified external destination needs its own explicit warning.
+        // A warning only ever confirms the exact address it was shown for.
+        bool warnedInsecure = false;
+        string? warnedInsecureAt = null;
+        bool warnedLibrary = false;
+        string? warnedLibraryAt = null;
+        void ResetWarning()
+        {
+            warnedInsecure = warnedLibrary = false;
+            warnedInsecureAt = warnedLibraryAt = null;
+            message.Text = manualPanel.IsVisible ? hint : serviceHint;
+            connect.Content = Labels.Translate("ui.PostgresLibraryMenu.connect", "Connect");
+        }
         address.PropertyChanged += (_, change) =>
         {
             if (change.Property != TextBox.TextProperty) return;
@@ -45,15 +85,28 @@ internal sealed partial class Workspace
                 return;
             }
             UpdateDestination();
-            warned = false;
-            message.Text = hint;
-            connect.Content = Labels.Translate("ui.PostgresLibraryMenu.connect", "Connect");
+            ResetWarning();
         };
-        var dialog = new Window { Title = "PostgreSQL", Width = 510, MaxHeight = 560, SizeToContent = SizeToContent.Height,
+        service.PropertyChanged += (_, change) => { if (change.Property == TextBox.TextProperty) ServiceEdited(); };
+        user.PropertyChanged += (_, change) => { if (change.Property == TextBox.TextProperty) ServiceEdited(); };
+        switchMode.Click += (_, _) =>
+        {
+            servicePanel.IsVisible = !servicePanel.IsVisible;
+            manualPanel.IsVisible = !manualPanel.IsVisible;
+            switchMode.Content = Labels.Translate(manualPanel.IsVisible
+                    ? "ui.PostgresLibraryMenu.use_service" : "ui.PostgresLibraryMenu.use_connection_string",
+                manualPanel.IsVisible
+                    ? "Use a management service address instead"
+                    : "Use a PostgreSQL connection string instead");
+            ResetWarning();
+            var focus = manualPanel.IsVisible ? address : service;
+            if (string.IsNullOrEmpty(focus.Text)) focus.Focus(); else (manualPanel.IsVisible ? password : user).Focus();
+        };
+        var dialog = new Window { Title = Labels.Translate("ui.PostgresLibraryMenu.window_title", "Remote project library"),
+            Width = 510, MaxHeight = 560, SizeToContent = SizeToContent.Height,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
             Content = new ScrollViewer { Content = new StackPanel { Spacing = 12, Margin = new Thickness(18), Children = {
-                Field(Labels.Translate("ui.PostgresLibraryMenu.library_address", "Library address"), address), destination,
-                Field(Labels.Translate("ui.PostgresLibraryMenu.password_optional", "Password (optional)"), password), remember, message, Row(connect, cancel) } } } };
+                servicePanel, manualPanel, message, switchMode, Row(connect, cancel) } } } };
         async Task RestorePassword()
         {
             if (App.Smoke || saved || !string.IsNullOrEmpty(password.Text) || string.IsNullOrEmpty(address.Text)) return;
@@ -69,15 +122,41 @@ internal sealed partial class Workspace
             catch (ArgumentException) { } // Incomplete address or missing username.
             catch (Exception) { } // A locked or missing keyring must not prevent manual entry.
         }
+        async Task RestoreServicePassword()
+        {
+            if (App.Smoke || serviceSaved || !string.IsNullOrEmpty(servicePassword.Text) ||
+                string.IsNullOrEmpty(service.Text) || string.IsNullOrEmpty(user.Text)) return;
+            int current = ++serviceRevision;
+            try
+            {
+                string? secret = await PostgresPasswords.ReadService(service.Text, user.Text);
+                if (current != serviceRevision || !dialog.IsVisible || string.IsNullOrEmpty(secret) ||
+                    !string.IsNullOrEmpty(servicePassword.Text)) return;
+                servicePassword.Text = secret;
+                serviceSaved = true;
+                serviceRemember.IsChecked = true;
+            }
+            catch (ArgumentException) { } // Incomplete address or missing username.
+            catch (Exception) { } // A locked or missing keyring must not prevent manual entry.
+        }
         address.LostFocus += (_, _) => loading = RestorePassword();
+        service.LostFocus += (_, _) => loading = RestoreServicePassword();
+        user.LostFocus += (_, _) => loading = RestoreServicePassword();
         cancel.Click += (_, _) => dialog.Close();
         var lookup = new CancellationTokenSource();
         dialog.Closed += (_, _) => { lookup.Cancel(); lookup.Dispose(); };
-        connect.Click += (_, _) => opening = TryConnect();
-        async Task TryConnect()
+        // Disable synchronously so a second click cannot interleave with an
+        // attempt already in flight; every path below re-enables the button.
+        connect.Click += (_, _) =>
+        {
+            if (!connect.IsEnabled) return;
+            connect.IsEnabled = false;
+            opening = manualPanel.IsVisible ? TryConnectManual() : TryConnectService();
+        };
+        async Task TryConnectManual()
         {
             await loading;
-            if (!dialog.IsVisible || !connect.IsEnabled) return;
+            if (!dialog.IsVisible) return;
             PostgresLibrary connection;
             try
             {
@@ -85,10 +164,12 @@ internal sealed partial class Workspace
                     ? PostgresLibrary.Parse(address.Text ?? "")
                     : PostgresLibrary.WithPassword(address.Text ?? "", password.Text);
                 connect.IsEnabled = address.IsEnabled = password.IsEnabled = false;
-                if (!warned && await connection.NeedsWarningAsync(lookup.Token))
+                if ((!warnedLibrary || warnedLibraryAt != address.Text) &&
+                    await connection.NeedsWarningAsync(lookup.Token))
                 {
                     if (!dialog.IsVisible) return;
-                    warned = true;
+                    warnedLibrary = true;
+                    warnedLibraryAt = address.Text;
                     message.Text = Labels.Translate("ui.PostgresLibraryMenu.public_warning", "This server is outside the local network. Its TLS certificate will not be verified. Your password and project data may be exposed.");
                     connect.Content = Labels.Translate("ui.PostgresLibraryMenu.continue", "Connect anyway");
                     return;
@@ -101,24 +182,129 @@ internal sealed partial class Workspace
                 return;
             }
             finally { connect.IsEnabled = address.IsEnabled = password.IsEnabled = true; }
-            if (!dialog.IsVisible) return;
+            // Clearing the fields re-triggers the edit handlers, which reset
+            // the remembered state; capture it first.
+            bool store = remember.IsChecked == true;
+            bool restored = saved;
             var bookmark = address.Text ?? "";
             var secret = password.Text ?? "";
-            bool store = remember.IsChecked == true;
-            bool forget = saved && !store;
             password.Text = "";
             address.Text = "";
-            dialog.Close();
-            var target = new LibraryTarget(connection);
-            await ConnectRemote(target);
-            if (targetLibrary != target || App.Smoke || (!store && !forget)) return;
+            await ConnectAndRemember(bookmark, secret, store, restored, connection, serviceMode: false);
+        }
+        async Task TryConnectService()
+        {
+            await loading;
+            if (!dialog.IsVisible) return;
+            string serviceAddress, username, secret;
             try
             {
-                if (forget || (store && (secret.Length != 0 || saved)))
-                    await PostgresPasswords.Save(bookmark, forget ? "" : secret);
+                serviceAddress = RemoteLibraryService.NormalizeAddress(service.Text ?? "");
+                username = (user.Text ?? "").Trim();
+                secret = servicePassword.Text ?? "";
+                if (username.Length == 0) throw new ArgumentException("Username required");
+                if ((!warnedInsecure || warnedInsecureAt != serviceAddress) &&
+                    await RemoteLibraryService.NeedsInsecureWarningAsync(serviceAddress, lookup.Token))
+                {
+                    if (!dialog.IsVisible) return;
+                    warnedInsecure = true;
+                    warnedInsecureAt = serviceAddress;
+                    message.Text = Labels.Translate("ui.PostgresLibraryMenu.http_public_warning", "This service is outside the local network and the connection does not use TLS. Your password and project data may be exposed.");
+                    connect.Content = Labels.Translate("ui.PostgresLibraryMenu.continue", "Connect anyway");
+                    return;
+                }
+            }
+            catch (OperationCanceledException) when (!dialog.IsVisible) { return; }
+            catch (Exception error) when (error is ArgumentException or System.Net.Sockets.SocketException)
+            {
+                message.Text = (user.Text ?? "").Trim().Length == 0
+                    ? Labels.Translate("ui.PostgresLibraryMenu.enter_a_username", "Enter the username.")
+                    : Labels.Translate("ui.PostgresLibraryMenu.enter_a_valid_service_address", "Enter a valid service address (http or https).");
+                return;
+            }
+            string location;
+            try
+            {
+                connect.IsEnabled = service.IsEnabled = user.IsEnabled = servicePassword.IsEnabled = false;
+                using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false })
+                    { Timeout = TimeSpan.FromSeconds(20) };
+                location = await RemoteLibraryService.FetchConnectionStringAsync(http, serviceAddress, username, secret, lookup.Token);
+            }
+            catch (OperationCanceledException) when (!dialog.IsVisible) { return; }
+            catch (RemoteLibraryException error)
+            {
+                message.Text = ServiceMessage(error.Kind);
+                return;
+            }
+            catch (Exception)
+            {
+                message.Text = Labels.Translate("ui.PostgresLibraryMenu.service_failed", "Could not reach the service. Check the address and network.");
+                return;
+            }
+            finally { connect.IsEnabled = service.IsEnabled = user.IsEnabled = servicePassword.IsEnabled = true; }
+            if (!dialog.IsVisible) return;
+            // The service answer names the library; the entered password is
+            // reused for the direct database connection.
+            PostgresLibrary connection;
+            try
+            {
+                connection = PostgresLibrary.WithPassword(location, secret);
+                if ((!warnedLibrary || warnedLibraryAt != location) && await connection.NeedsWarningAsync(lookup.Token))
+                {
+                    if (!dialog.IsVisible) return;
+                    warnedLibrary = true;
+                    warnedLibraryAt = location;
+                    message.Text = Labels.Translate("ui.PostgresLibraryMenu.public_warning", "This server is outside the local network. Its TLS certificate will not be verified. Your password and project data may be exposed.");
+                    connect.Content = Labels.Translate("ui.PostgresLibraryMenu.continue", "Connect anyway");
+                    return;
+                }
+            }
+            catch (OperationCanceledException) when (!dialog.IsVisible) { return; }
+            catch (Exception error) when (error is ArgumentException or System.Net.Sockets.SocketException)
+            {
+                message.Text = Labels.Translate("ui.PostgresLibraryMenu.unexpected_response", "The service returned an unexpected response.");
+                return;
+            }
+            finally { connect.IsEnabled = service.IsEnabled = user.IsEnabled = servicePassword.IsEnabled = true; }
+            if (!dialog.IsVisible) return;
+            // Capture the remembered state before clearing the fields; the
+            // edits re-trigger ServiceEdited, which would reset it first.
+            bool store = serviceRemember.IsChecked == true;
+            bool restored = serviceSaved;
+            var name = username;
+            servicePassword.Text = "";
+            user.Text = "";
+            service.Text = "";
+            await ConnectAndRemember(serviceAddress, secret, store, restored, connection,
+                serviceMode: true, name);
+        }
+        string ServiceMessage(RemoteLibraryFailure kind) => kind switch
+        {
+            RemoteLibraryFailure.Unauthorized => Labels.Translate("ui.PostgresLibraryMenu.invalid_credentials", "The username or password was rejected. Check the account and try again."),
+            RemoteLibraryFailure.Unavailable => Labels.Translate("ui.PostgresLibraryMenu.service_unavailable", "The service is temporarily unavailable. Try again later."),
+            RemoteLibraryFailure.Redirected => Labels.Translate("ui.PostgresLibraryMenu.redirect_refused", "The service tried to redirect to another address. The connection was refused."),
+            RemoteLibraryFailure.InvalidResponse => Labels.Translate("ui.PostgresLibraryMenu.unexpected_response", "The service returned an unexpected response."),
+            RemoteLibraryFailure.Rejected => Labels.Translate("ui.PostgresLibraryMenu.service_rejected", "The service refused the request."),
+            _ => Labels.Translate("ui.PostgresLibraryMenu.service_failed", "Could not reach the service. Check the address and network."),
+        };
+        async Task ConnectAndRemember(string bookmark, string secret, bool store, bool restored,
+            PostgresLibrary connection, bool serviceMode, string name = "")
+        {
+            var target = new LibraryTarget(connection);
+            dialog.Close();
+            await ConnectRemote(target);
+            if (targetLibrary != target || App.Smoke || (!store && !restored)) return;
+            try
+            {
+                if (!store || secret.Length != 0 || restored)
+                    await (serviceMode
+                        ? PostgresPasswords.SaveService(bookmark, name, store ? secret : "")
+                        : PostgresPasswords.Save(bookmark, store ? secret : ""));
                 if (store)
                 {
-                    var next = preferences with { PostgresBookmark = bookmark };
+                    var next = serviceMode
+                        ? preferences with { LibraryService = bookmark, LibraryUser = name }
+                        : preferences with { PostgresBookmark = bookmark };
                     next.Save(SettingsFile);
                     preferences = App.Defaults = next;
                 }
@@ -129,8 +315,8 @@ internal sealed partial class Workspace
             }
         }
         _ = dialog.ShowDialog(this);
-        loading = RestorePassword();
-        if (string.IsNullOrEmpty(address.Text)) address.Focus(); else password.Focus();
+        loading = RestoreServicePassword();
+        if (string.IsNullOrEmpty(service.Text)) service.Focus(); else user.Focus();
     }
 
     private async Task ConnectRemote(LibraryTarget target)

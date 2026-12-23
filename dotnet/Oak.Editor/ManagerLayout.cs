@@ -90,7 +90,7 @@ internal sealed partial class Workspace
             Link(Labels.Translate("ui.ManagerLayout.open_library", "Open library…"), FolderIcon, () => Pick(Operation.Library), "Ctrl+L"),
             Link(Labels.Translate("ui.ManagerLayout.use_default_library", "Use default library"), "M1,10 L10,1 19,10 V19 H12 V12 H8 V19 H1 Z", () => opening = RestoreLibrary(true)),
             PriorLibraryLink(),
-            Link(Labels.Translate("ui.ManagerLayout.connect_postgresql", "Connect PostgreSQL…"), "M0,1 H20 V9 H0 Z M3,4 V6 H6 V4 Z M0,11 H20 V19 H0 Z M3,14 V16 H6 V14 Z", ConnectPostgres),
+            Link(Labels.Translate("ui.ManagerLayout.connect_remote_library", "Connect remote project library…"), "M0,1 H20 V9 H0 Z M3,4 V6 H6 V4 Z M0,11 H20 V19 H0 Z M3,14 V16 H6 V14 Z", ConnectRemoteLibrary),
             managerAccessories,
             Section(Labels.Translate("ui.ManagerLayout.files", "Files")),
             Link(Labels.Translate("ui.ManagerLayout.open_project_copy", "Open project copy…"), "M2,1 H12 L18,7 V19 H2 Z M4,3 V17 H16 V9 H10 V3 Z", () => Pick(Operation.Open), Labels.Open + "   Ctrl+O"),

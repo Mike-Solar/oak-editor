@@ -22,6 +22,22 @@ public static class PostgresPasswords
     // An empty value deletes a previously saved password.
     public static Task Save(string address, string password) => Task.Run(() => Access(Key(address), password));
 
+    // Service logins are bound to the management service address and username
+    // only, never to the library address the service returns.
+    internal static string ServiceKey(string service, string username)
+    {
+        if (string.IsNullOrEmpty(username) || username.Any(char.IsControl))
+            throw new ArgumentException("Username required", nameof(username));
+        return RemoteLibraryService.NormalizeAddress(service) + "\n" + username;
+    }
+
+    public static Task<string?> ReadService(string service, string username) =>
+        Task.Run(() => Access(ServiceKey(service, username), null));
+
+    // An empty value deletes a previously saved password.
+    public static Task SaveService(string service, string username, string password) =>
+        Task.Run(() => Access(ServiceKey(service, username), password));
+
     private static string? Access(string key, string? value)
     {
         if (OperatingSystem.IsMacOS()) return Keychain(key, value);

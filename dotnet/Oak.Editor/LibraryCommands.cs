@@ -84,6 +84,10 @@ internal sealed partial class Workspace
             return 0;
         }
         catch (LibraryExitException exit) { return exit.ExitCode; }
+        // The worker never migrates. Hand the read-only schema validation
+        // failure back through a dedicated exit code instead of stderr text.
+        catch (LibraryOperationException schema) when (LibrarySchemaFeedback.IsSchemaFailure(schema))
+        { return LibrarySchemaFeedback.SchemaExitCode; }
         catch (Exception error) { Console.Error.WriteLine(error.Message); return 1; }
     }
 
@@ -186,6 +190,10 @@ internal sealed partial class Workspace
         }
         if (action == "delete" && LibraryDeleteFeedback.MessageForExitCode(process.ExitCode, Local) is { } deleteFeedback)
             throw new IOException(deleteFeedback);
+        if (process.ExitCode == LibrarySchemaFeedback.SchemaExitCode)
+            throw new IOException(Labels.Translate("ui.LibraryCommands.remote_library_schema_incompatible",
+                Local("远程项目库尚未初始化或表结构不兼容，请联系管理员初始化或升级。",
+                    "The remote project library is not initialized or its schema is incompatible. Contact your administrator to initialize or upgrade it.")));
         if (target.Remote && process.ExitCode != 0)
             throw new IOException(Labels.Translate("ui.LibraryCommands.postgresql_operation_failed_check_the_connection", "PostgreSQL operation failed. Check the connection, permissions and project version."));
         if (reading && process.ExitCode == 0 && id == "0") return id;

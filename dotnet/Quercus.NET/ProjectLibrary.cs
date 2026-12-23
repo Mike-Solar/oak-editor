@@ -84,7 +84,9 @@ public sealed unsafe partial class EditorSession
             int size;
             fixed (byte* root = uri, output = buffer)
                 size = Native.storage_library_list_json(root, (nuint)uri.Length, output, (nuint)buffer.Length);
-            if (size < 0) throw new IOException($"Cannot list projects ({size})");
+            // A negative size is a QUERCUSSTORAGE_E_* code, e.g. the read-only
+            // schema validation failure on a PostgreSQL connection.
+            if (size < 0) throw new LibraryOperationException(size, $"Cannot list projects ({size})");
             if (size >= buffer.Length)
             {
                 buffer = new byte[checked(size + 1)];
