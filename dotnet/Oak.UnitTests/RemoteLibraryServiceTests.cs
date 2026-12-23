@@ -1,4 +1,5 @@
 using System.Net;
+using System.Text.Json;
 using Oak.Application;
 using Xunit;
 
@@ -25,7 +26,7 @@ public class RemoteLibraryServiceTests
     {
         var handler = new StubHandler { Status = status, Response = body };
         var ex = await Assert.ThrowsAsync<RemoteLibraryException>(() =>
-            RemoteLibraryService.FetchConnectionStringAsync(new HttpClient(handler), "https://svc.example.com",
+            RemoteLibraryService.FetchLibrariesAsync(new HttpClient(handler), "https://svc.example.com",
                 "alice", "s3cret", default));
         Assert.DoesNotContain("s3cret", ex.Message);
         return ex;
@@ -65,14 +66,18 @@ public class RemoteLibraryServiceTests
     {
         var handler = new StubHandler
         {
-            Response = """{"connection_string":"postgresql://alice@db.internal:5432/projects"}""",
+            Response = """{"databases":[{"database":"projects","connection_string":"postgresql://alice@db.internal:5432/projects","username":"alice","password":"db-strong-secret","schema_version":1}]}""",
         };
-        string result = await RemoteLibraryService.FetchConnectionStringAsync(new HttpClient(handler),
+        var result = await RemoteLibraryService.FetchLibrariesAsync(new HttpClient(handler),
             "https://svc.example.com/base/", "alice", "s3cret", default);
-        Assert.Equal("postgresql://alice@db.internal:5432/projects", result);
+        var library = Assert.Single(result);
+        Assert.Equal("projects", library.Database);
+        Assert.Equal("postgresql://alice@db.internal:5432/projects", library.ConnectionString);
+        Assert.Equal("db-strong-secret", library.Password);
+        Assert.Equal(1, library.SchemaVersion);
         Assert.NotNull(handler.Request);
         Assert.Equal(HttpMethod.Post, handler.Request!.Method);
-        Assert.Equal("https://svc.example.com/base/api/v1/connect", handler.Request.RequestUri!.ToString());
+        Assert.Equal("https://svc.example.com/base/api/v2/connect", handler.Request.RequestUri!.ToString());
         Assert.Equal("application/json", handler.Request.Content!.Headers.ContentType!.MediaType);
         using var body = System.Text.Json.JsonDocument.Parse(handler.Body!);
         Assert.Equal("alice", body.RootElement.GetProperty("username").GetString());
@@ -81,15 +86,29 @@ public class RemoteLibraryServiceTests
     }
 
     [Fact]
-    public async Task ReturnedAddressConnectsDirectlyWithEnteredPassword()
+    public async Task MultipleLibrariesAreReturnedInServerOrder()
     {
         var handler = new StubHandler
         {
-            Response = """{"connection_string":"postgresql://alice@db.internal/projects?sslmode=verify-full"}""",
+            Response = """{"databases":[{"database":"alpha","connection_string":"postgresql://alice@db.internal/alpha","username":"alice","password":"db-secret","schema_version":1},{"database":"beta","connection_string":"postgresql://alice@db.internal/beta","username":"alice","password":"db-secret","schema_version":1}]}""",
         };
-        string location = await RemoteLibraryService.FetchConnectionStringAsync(new HttpClient(handler),
-            "https://svc.example.com", "alice", "p@ss:word", default);
-        var connection = PostgresLibrary.WithPassword(location, "p@ss:word");
+        var result = await RemoteLibraryService.FetchLibrariesAsync(new HttpClient(handler),
+            "https://svc.example.com", "alice", "management-secret", default);
+        Assert.Equal(new[] { "alpha", "beta" }, result.Select(library => library.Database));
+        Assert.All(result, library => Assert.Equal("db-secret", library.Password));
+    }
+
+    [Fact]
+    public async Task ReturnedAddressConnectsDirectlyWithServiceIssuedDatabasePassword()
+    {
+        var handler = new StubHandler
+        {
+            Response = """{"databases":[{"database":"projects","connection_string":"postgresql://alice@db.internal/projects?sslmode=verify-full","username":"alice","password":"db-p%40ss:word","schema_version":1}]}""",
+        };
+        var result = await RemoteLibraryService.FetchLibrariesAsync(new HttpClient(handler),
+            "https://svc.example.com", "alice", "management-password", default);
+        var library = Assert.Single(result);
+        var connection = PostgresLibrary.WithPassword(library.ConnectionString, library.Password);
         Assert.Equal("db.internal:5432/projects", connection.Destination);
         using var target = new LibraryTarget(connection);
         using var stream = new MemoryStream();
@@ -98,8 +117,9 @@ public class RemoteLibraryServiceTests
             target.WriteLocation(writer);
             stream.Position = 0;
             using var reader = new BinaryReader(stream);
-            Assert.Equal("quercusdb+pg://alice:p%40ss%3Aword@db.internal:5432/projects?sslmode=verify-full",
-                reader.ReadString());
+            string location = reader.ReadString();
+            Assert.Contains("db-p%2540ss%3Aword", location);
+            Assert.DoesNotContain("management-password", location);
         }
     }
 
@@ -131,27 +151,39 @@ public class RemoteLibraryServiceTests
     [Theory]
     [InlineData("not json")]
     [InlineData("""{"other":1}""")]
-    [InlineData("""{"connection_string":123}""")]
-    [InlineData("""{"connection_string":null}""")]
-    [InlineData("""{"connection_string":""}""")]
+    [InlineData("""{"databases":{}}""")]
+    [InlineData("""{"databases":null}""")]
+    [InlineData("""{"databases":[{"database":"db"}]}""")]
+    [InlineData("""{"databases":[{"database":"db","connection_string":"postgresql://alice@h/db","username":"alice","schema_version":1}]}""")]
+    [InlineData("""{"databases":[{"database":"db","connection_string":"postgresql://alice@h/db","username":"alice","password":"","schema_version":1}]}""")]
     public async Task MalformedAnswersMapToInvalidResponse(string body) =>
         Assert.Equal(RemoteLibraryFailure.InvalidResponse,
             (await FetchFailsAsync(HttpStatusCode.OK, body)).Kind);
 
     [Theory]
-    [InlineData("""{"connection_string":"http://alice@h/db"}""")]
-    [InlineData("""{"connection_string":"https://alice@h/db"}""")]
-    [InlineData("""{"connection_string":"quercusdb+pg://alice@h/db"}""")]
-    [InlineData("""{"connection_string":"file:///tmp/db"}""")]
-    [InlineData("""{"connection_string":"postgresql://alice:s3cret@h/db"}""")]
-    [InlineData("""{"connection_string":"postgresql://alice%3As3cret@h/db"}""")]
-    [InlineData("""{"connection_string":"postgresql://alice:@h/db"}""")]
-    [InlineData("""{"connection_string":"postgresql://bob@h/db"}""")]
-    [InlineData("""{"connection_string":"postgresql://h/db"}""")]
-    [InlineData("""{"connection_string":"postgresql://alice@h/"}""")]
-    [InlineData("""{"connection_string":"postgresql://alice@h/db?project=secret"}""")]
-    public async Task UntrustedAnswersAreRefused(string body)
+    [InlineData("http://alice@h/db")]
+    [InlineData("https://alice@h/db")]
+    [InlineData("quercusdb+pg://alice@h/db")]
+    [InlineData("file:///tmp/db")]
+    [InlineData("postgresql://alice:s3cret@h/db")]
+    [InlineData("postgresql://alice%3As3cret@h/db")]
+    [InlineData("postgresql://alice:@h/db")]
+    [InlineData("postgresql://bob@h/db")]
+    [InlineData("postgresql://h/db")]
+    [InlineData("postgresql://alice@h/")]
+    [InlineData("postgresql://alice@h/db?project=secret")]
+    [InlineData("postgresql://alice@h/other")]
+    public async Task UntrustedAnswersAreRefused(string connectionString)
     {
+        string body = $$"""{"databases":[{"database":"db","connection_string":{{JsonSerializer.Serialize(connectionString)}},"username":"alice","password":"database-secret","schema_version":1}]}""";
+        var ex = await FetchFailsAsync(HttpStatusCode.OK, body);
+        Assert.Equal(RemoteLibraryFailure.InvalidResponse, ex.Kind);
+    }
+
+    [Fact]
+    public async Task DuplicateDatabaseNamesAreRefused()
+    {
+        const string body = """{"databases":[{"database":"db","connection_string":"postgresql://alice@h/db","username":"alice","password":"database-secret","schema_version":1},{"database":"db","connection_string":"postgresql://alice@h/db","username":"alice","password":"database-secret","schema_version":1}]}""";
         var ex = await FetchFailsAsync(HttpStatusCode.OK, body);
         Assert.Equal(RemoteLibraryFailure.InvalidResponse, ex.Kind);
     }

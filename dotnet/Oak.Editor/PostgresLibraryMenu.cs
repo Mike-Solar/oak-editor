@@ -35,6 +35,10 @@ internal sealed partial class Workspace
         var servicePassword = new TextBox { Tag = "pg-service-password", PasswordChar = '●' };
         var serviceRemember = new CheckBox { Tag = "pg-service-remember",
             Content = Labels.Translate("ui.PostgresLibraryMenu.remember_service", "Remember service address and password") };
+        var serviceDatabases = new ComboBox { Tag = "pg-service-database", IsVisible = false };
+        var serviceDatabaseField = Field(Labels.Translate("ui.PostgresLibraryMenu.database", "Project database"), serviceDatabases);
+        serviceDatabaseField.IsVisible = false;
+        IReadOnlyList<RemoteLibrary> remoteLibraries = [];
         bool serviceSaved = false;
         int serviceRevision = 0;
         void ServiceEdited()
@@ -44,12 +48,17 @@ internal sealed partial class Workspace
             serviceSaved = false;
             serviceRemember.IsChecked = false;
             servicePassword.Text = "";
+            remoteLibraries = [];
+            serviceDatabases.IsVisible = false;
+            serviceDatabaseField.IsVisible = false;
+            serviceDatabases.ItemsSource = null;
             ResetWarning();
         }
         var servicePanel = new StackPanel { Spacing = 12, Children = {
             Field(Labels.Translate("ui.PostgresLibraryMenu.service_address", "Service address"), service),
             Field(Labels.Translate("ui.PostgresLibraryMenu.username", "Username"), user),
-            Field(Labels.Translate("ui.PostgresLibraryMenu.password", "Password"), servicePassword), serviceRemember } };
+            Field(Labels.Translate("ui.PostgresLibraryMenu.password", "Password"), servicePassword),
+            serviceDatabaseField, serviceRemember } };
         var manualPanel = new StackPanel { Spacing = 12, IsVisible = false, Children = {
             Field(Labels.Translate("ui.PostgresLibraryMenu.library_address", "Library address"), address), destination,
             Field(Labels.Translate("ui.PostgresLibraryMenu.password_optional", "Password (optional)"), password), remember } };
@@ -203,7 +212,7 @@ internal sealed partial class Workspace
                 username = (user.Text ?? "").Trim();
                 secret = servicePassword.Text ?? "";
                 if (username.Length == 0) throw new ArgumentException("Username required");
-                if ((!warnedInsecure || warnedInsecureAt != serviceAddress) &&
+                if (remoteLibraries.Count == 0 && (!warnedInsecure || warnedInsecureAt != serviceAddress) &&
                     await RemoteLibraryService.NeedsInsecureWarningAsync(serviceAddress, lookup.Token))
                 {
                     if (!dialog.IsVisible) return;
@@ -223,12 +232,28 @@ internal sealed partial class Workspace
                 return;
             }
             string location;
+            RemoteLibrary selected;
             try
             {
-                connect.IsEnabled = service.IsEnabled = user.IsEnabled = servicePassword.IsEnabled = false;
-                using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false })
-                    { Timeout = TimeSpan.FromSeconds(20) };
-                location = await RemoteLibraryService.FetchConnectionStringAsync(http, serviceAddress, username, secret, lookup.Token);
+                connect.IsEnabled = service.IsEnabled = user.IsEnabled = servicePassword.IsEnabled = serviceDatabases.IsEnabled = false;
+                if (remoteLibraries.Count == 0)
+                {
+                    using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false })
+                        { Timeout = TimeSpan.FromSeconds(20) };
+                    remoteLibraries = await RemoteLibraryService.FetchLibrariesAsync(http, serviceAddress, username, secret, lookup.Token);
+                    if (remoteLibraries.Count == 0) throw new RemoteLibraryException(RemoteLibraryFailure.InvalidResponse);
+                    if (remoteLibraries.Count > 1)
+                    {
+                        serviceDatabases.ItemsSource = remoteLibraries.Select(library => library.Database).ToArray();
+                        serviceDatabases.SelectedIndex = 0;
+                        serviceDatabases.IsVisible = true;
+                        serviceDatabaseField.IsVisible = true;
+                        message.Text = Labels.Translate("ui.PostgresLibraryMenu.choose_database", "Choose a project database, then connect. Oak will use the separate database password issued by the service.");
+                        return;
+                    }
+                }
+                selected = remoteLibraries[remoteLibraries.Count == 1 ? 0 : serviceDatabases.SelectedIndex];
+                location = selected.ConnectionString;
             }
             catch (OperationCanceledException) when (!dialog.IsVisible) { return; }
             catch (RemoteLibraryException error)
@@ -241,14 +266,14 @@ internal sealed partial class Workspace
                 message.Text = Labels.Translate("ui.PostgresLibraryMenu.service_failed", "Could not reach the service. Check the address and network.");
                 return;
             }
-            finally { connect.IsEnabled = service.IsEnabled = user.IsEnabled = servicePassword.IsEnabled = true; }
+            finally { connect.IsEnabled = service.IsEnabled = user.IsEnabled = servicePassword.IsEnabled = serviceDatabases.IsEnabled = true; }
             if (!dialog.IsVisible) return;
-            // The service answer names the library; the entered password is
-            // reused for the direct database connection.
+            // The service issues an independent database password. The
+            // management password is never reused for the direct connection.
             PostgresLibrary connection;
             try
             {
-                connection = PostgresLibrary.WithPassword(location, secret);
+                connection = PostgresLibrary.WithPassword(location, selected.Password);
                 if ((!warnedLibrary || warnedLibraryAt != location) && await connection.NeedsWarningAsync(lookup.Token))
                 {
                     if (!dialog.IsVisible) return;
@@ -265,7 +290,7 @@ internal sealed partial class Workspace
                 message.Text = Labels.Translate("ui.PostgresLibraryMenu.unexpected_response", "The service returned an unexpected response.");
                 return;
             }
-            finally { connect.IsEnabled = service.IsEnabled = user.IsEnabled = servicePassword.IsEnabled = true; }
+            finally { connect.IsEnabled = service.IsEnabled = user.IsEnabled = servicePassword.IsEnabled = serviceDatabases.IsEnabled = true; }
             if (!dialog.IsVisible) return;
             // Capture the remembered state before clearing the fields; the
             // edits re-trigger ServiceEdited, which would reset it first.
@@ -275,6 +300,9 @@ internal sealed partial class Workspace
             servicePassword.Text = "";
             user.Text = "";
             service.Text = "";
+            remoteLibraries = [];
+            serviceDatabases.ItemsSource = null;
+            serviceDatabases.IsVisible = serviceDatabaseField.IsVisible = false;
             await ConnectAndRemember(serviceAddress, secret, store, restored, connection,
                 serviceMode: true, name);
         }

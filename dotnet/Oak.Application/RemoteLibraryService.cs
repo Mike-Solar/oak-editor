@@ -10,24 +10,42 @@ public enum RemoteLibraryFailure
 
 /// <summary>The management service answer never becomes the login. Only a
 /// PostgreSQL address for the exact requested user, without an embedded
-/// password, is accepted, and the password the user typed is reused for the
-/// direct database connection.</summary>
+/// password, is accepted. The service-issued database password is kept
+/// separate from the management password.</summary>
 public sealed class RemoteLibraryException : Exception
 {
     public RemoteLibraryFailure Kind { get; }
     internal RemoteLibraryException(RemoteLibraryFailure kind) : base(kind.ToString()) => Kind = kind;
 }
 
+/// <summary>A validated project database and its service-issued direct-login
+/// credentials. This is a class rather than a record so diagnostic formatting
+/// never includes the database password.</summary>
+public sealed class RemoteLibrary
+{
+    public string Database { get; }
+    public string ConnectionString { get; }
+    public string Username { get; }
+    public string Password { get; }
+    public int SchemaVersion { get; }
+
+    internal RemoteLibrary(string database, string connectionString, string username, string password, int schemaVersion)
+    {
+        Database = database;
+        ConnectionString = connectionString;
+        Username = username;
+        Password = password;
+        SchemaVersion = schemaVersion;
+    }
+}
+
 /// <summary>Client half of the remote project library management service. The
-/// service only hands out a library address; Oak always connects to the
-/// database directly with <see cref="PostgresLibrary"/>.</summary>
+/// service hands out accessible library addresses and database credentials;
+/// Oak always connects directly with <see cref="PostgresLibrary"/>.</summary>
 public static class RemoteLibraryService
 {
-    public const string Route = "/api/v1/connect";
+    public const string Route = "/api/v2/connect";
 
-    /// <summary>Normalize the service base address. Only an http(s) origin
-    /// without userinfo, query or fragment is accepted, so the login POST can
-    /// only ever reach the typed host.</summary>
     public static string NormalizeAddress(string address)
     {
         static ArgumentException Invalid() => new("Invalid service address", nameof(address));
@@ -47,8 +65,6 @@ public static class RemoteLibraryService
 
     public static Uri ConnectUri(string address) => new(NormalizeAddress(address) + Route);
 
-    /// <summary>Plain http needs an explicit warning outside the local
-    /// network; https always verifies the service certificate.</summary>
     public static Task<bool> NeedsInsecureWarningAsync(string address, CancellationToken token) =>
         NeedsInsecureWarningAsync(address, Dns.GetHostAddressesAsync, token);
 
@@ -62,12 +78,10 @@ public static class RemoteLibraryService
         return addresses.Any(a => !PostgresLibrary.IsLocal(a));
     }
 
-    /// <summary>POSTs the login to <see cref="Route"/> and returns the
-    /// validated, password-free library address. The caller keeps the entered
-    /// password and must build the connection with
-    /// <see cref="PostgresLibrary.WithPassword"/>. Redirects are never
-    /// followed: any 3xx is refused so the login body cannot cross hosts.</summary>
-    public static async Task<string> FetchConnectionStringAsync(HttpClient http, string address,
+    /// <summary>POSTs the management login and returns every validated
+    /// accessible library. Redirects are never followed so credentials cannot
+    /// cross hosts. No returned password is written to a connection string.</summary>
+    public static async Task<IReadOnlyList<RemoteLibrary>> FetchLibrariesAsync(HttpClient http, string address,
         string username, string password, CancellationToken token)
     {
         string service = NormalizeAddress(address);
@@ -103,18 +117,16 @@ public static class RemoteLibraryService
                 throw new RemoteLibraryException(RemoteLibraryFailure.Unavailable);
             if (code is >= 300 and < 400) throw new RemoteLibraryException(RemoteLibraryFailure.Redirected);
             if (code != 200) throw new RemoteLibraryException(RemoteLibraryFailure.Rejected);
-            string? connectionString = await ReadConnectionString(response, token).ConfigureAwait(false);
-            if (connectionString == null) throw new RemoteLibraryException(RemoteLibraryFailure.InvalidResponse);
-            try { return ValidateConnectionString(connectionString, username); }
-            catch (ArgumentException) { throw new RemoteLibraryException(RemoteLibraryFailure.InvalidResponse); }
+            return await ReadLibraries(response, username, token).ConfigureAwait(false);
         }
     }
 
-    private static async Task<string?> ReadConnectionString(HttpResponseMessage response, CancellationToken token)
+    private static async Task<IReadOnlyList<RemoteLibrary>> ReadLibraries(HttpResponseMessage response,
+        string username, CancellationToken token)
     {
-        // The answer is a tiny JSON document; never read an unbounded body.
-        if (response.Content.Headers.ContentLength is > 8192)
-            return null;
+        const int maximumBytes = 1024 * 1024;
+        if (response.Content.Headers.ContentLength is > maximumBytes)
+            throw new RemoteLibraryException(RemoteLibraryFailure.InvalidResponse);
         byte[] bytes;
         try
         {
@@ -125,17 +137,45 @@ public static class RemoteLibraryService
         {
             throw new RemoteLibraryException(RemoteLibraryFailure.Network);
         }
-        if (bytes.Length > 8192) return null;
+        if (bytes.Length > maximumBytes) throw new RemoteLibraryException(RemoteLibraryFailure.InvalidResponse);
         try
         {
             using var json = JsonDocument.Parse(bytes);
             var root = json.RootElement;
             if (root.ValueKind != JsonValueKind.Object ||
-                !root.TryGetProperty("connection_string", out var field) ||
-                field.ValueKind != JsonValueKind.String) return null;
-            return field.GetString();
+                !root.TryGetProperty("databases", out var items) || items.ValueKind != JsonValueKind.Array)
+                throw new RemoteLibraryException(RemoteLibraryFailure.InvalidResponse);
+            var libraries = new List<RemoteLibrary>();
+            var names = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var item in items.EnumerateArray())
+            {
+                if (item.ValueKind != JsonValueKind.Object ||
+                    !item.TryGetProperty("database", out var databaseField) || databaseField.ValueKind != JsonValueKind.String ||
+                    !item.TryGetProperty("connection_string", out var connectionField) || connectionField.ValueKind != JsonValueKind.String ||
+                    !item.TryGetProperty("username", out var usernameField) || usernameField.ValueKind != JsonValueKind.String ||
+                    !item.TryGetProperty("password", out var passwordField) || passwordField.ValueKind != JsonValueKind.String ||
+                    !item.TryGetProperty("schema_version", out var versionField) || !versionField.TryGetInt32(out int version) || version <= 0)
+                    throw new RemoteLibraryException(RemoteLibraryFailure.InvalidResponse);
+                string? database = databaseField.GetString();
+                string? connectionString = connectionField.GetString();
+                string? returnedUsername = usernameField.GetString();
+                string? databasePassword = passwordField.GetString();
+                if (string.IsNullOrEmpty(database) || database.Length > 63 || database.Any(char.IsControl) ||
+                    string.IsNullOrEmpty(connectionString) || returnedUsername != username ||
+                    string.IsNullOrEmpty(databasePassword) || databasePassword.Length > 512 || databasePassword.Any(char.IsControl) ||
+                    !names.Add(database)) throw new RemoteLibraryException(RemoteLibraryFailure.InvalidResponse);
+                connectionString = ValidateConnectionString(connectionString, username);
+                var uri = new Uri(PostgresLibrary.Parse(connectionString).EngineUri);
+                if (Uri.UnescapeDataString(uri.AbsolutePath) != "/" + database)
+                    throw new RemoteLibraryException(RemoteLibraryFailure.InvalidResponse);
+                libraries.Add(new RemoteLibrary(database, connectionString, username, databasePassword, version));
+            }
+            return libraries;
         }
-        catch (JsonException) { return null; }
+        catch (Exception error) when (error is JsonException or ArgumentException)
+        {
+            throw new RemoteLibraryException(RemoteLibraryFailure.InvalidResponse);
+        }
     }
 
     /// <summary>Accept only the PostgreSQL schemes a server may hand out, a
