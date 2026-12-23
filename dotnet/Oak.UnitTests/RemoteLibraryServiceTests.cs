@@ -277,4 +277,27 @@ public class RemoteLibraryServiceTests
         }
         finally { directory.Delete(true); }
     }
+
+    [Fact]
+    public void LibraryStartupModeAndDatabaseRoundTrip()
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        try
+        {
+            string file = Path.Combine(directory.FullName, "settings.json");
+            var remote = new EditorPreferences(StartWithPostgres: true, LibraryService: "https://svc.example.com",
+                LibraryUser: "alice", LibraryDatabase: "oak_feature", LibraryUseService: true);
+            remote.Save(file);
+            var restored = EditorPreferences.Read(file);
+            Assert.True(restored.StartWithPostgres);
+            Assert.True(restored.LibraryUseService);
+            Assert.Equal("oak_feature", restored.LibraryDatabase);
+            (restored with { StartWithPostgres = false }).Save(file);
+            restored = EditorPreferences.Read(file);
+            Assert.False(restored.StartWithPostgres);
+            Assert.Equal("oak_feature", restored.LibraryDatabase);
+            Assert.Throws<ArgumentException>(() => (remote with { LibraryDatabase = "bad/name" }).Save(file));
+        }
+        finally { directory.Delete(true); }
+    }
 }

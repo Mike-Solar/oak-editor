@@ -54,16 +54,17 @@ internal sealed partial class Workspace
             serviceDatabases.ItemsSource = null;
             ResetWarning();
         }
-        var servicePanel = new StackPanel { Spacing = 12, Children = {
+        var servicePanel = new StackPanel { Spacing = 12, IsVisible = preferences.LibraryUseService, Children = {
             Field(Labels.Translate("ui.PostgresLibraryMenu.service_address", "Service address"), service),
             Field(Labels.Translate("ui.PostgresLibraryMenu.username", "Username"), user),
             Field(Labels.Translate("ui.PostgresLibraryMenu.password", "Password"), servicePassword),
             serviceDatabaseField, serviceRemember } };
-        var manualPanel = new StackPanel { Spacing = 12, IsVisible = false, Children = {
+        var manualPanel = new StackPanel { Spacing = 12, IsVisible = !preferences.LibraryUseService, Children = {
             Field(Labels.Translate("ui.PostgresLibraryMenu.library_address", "Library address"), address), destination,
             Field(Labels.Translate("ui.PostgresLibraryMenu.password_optional", "Password (optional)"), password), remember } };
         var switchMode = new Button { Tag = "pg-mode",
-            Content = Labels.Translate("ui.PostgresLibraryMenu.use_connection_string", "Use a PostgreSQL connection string instead") };
+            Content = Labels.Translate(preferences.LibraryUseService ? "ui.PostgresLibraryMenu.use_connection_string" : "ui.PostgresLibraryMenu.use_service",
+                preferences.LibraryUseService ? "Use a PostgreSQL connection string instead" : "Use a management service address instead") };
         // Each unverified external destination needs its own explicit warning.
         // A warning only ever confirms the exact address it was shown for.
         bool warnedInsecure = false;
@@ -250,11 +251,20 @@ internal sealed partial class Workspace
                     if (remoteLibraries.Count > 1)
                     {
                         serviceDatabases.ItemsSource = remoteLibraries.Select(library => library.Database).ToArray();
-                        serviceDatabases.SelectedIndex = 0;
-                        serviceDatabases.IsVisible = true;
-                        serviceDatabaseField.IsVisible = true;
-                        message.Text = Labels.Translate("ui.PostgresLibraryMenu.choose_database", "Choose a project database, then connect. Oak will use the separate database password issued by the service.");
-                        return;
+                        int remembered = remoteLibraries.Select(library => library.Database).ToList()
+                            .FindIndex(name => name == preferences.LibraryDatabase);
+                        if (remembered >= 0)
+                        {
+                            serviceDatabases.SelectedIndex = remembered;
+                        }
+                        else
+                        {
+                            serviceDatabases.SelectedIndex = 0;
+                            serviceDatabases.IsVisible = true;
+                            serviceDatabaseField.IsVisible = true;
+                            message.Text = Labels.Translate("ui.PostgresLibraryMenu.choose_database", "Choose a project database, then connect. Oak will use the separate database password issued by the service.");
+                            return;
+                        }
                     }
                 }
                 selected = remoteLibraries[remoteLibraries.Count == 1 ? 0 : serviceDatabases.SelectedIndex];
@@ -309,7 +319,7 @@ internal sealed partial class Workspace
             serviceDatabases.ItemsSource = null;
             serviceDatabases.IsVisible = serviceDatabaseField.IsVisible = false;
             await ConnectAndRemember(serviceAddress, secret, store, restored, connection,
-                serviceMode: true, name);
+                serviceMode: true, name, selected.Database);
         }
         string ServiceMessage(RemoteLibraryFailure kind) => kind switch
         {
@@ -321,35 +331,47 @@ internal sealed partial class Workspace
             _ => Labels.Translate("ui.PostgresLibraryMenu.service_failed", "Could not reach the service. Check the address and network."),
         };
         async Task ConnectAndRemember(string bookmark, string secret, bool store, bool restored,
-            PostgresLibrary connection, bool serviceMode, string name = "")
+            PostgresLibrary connection, bool serviceMode, string name = "", string database = "")
         {
             var target = new LibraryTarget(connection);
             dialog.Close();
             await ConnectRemote(target);
-            if (targetLibrary != target || App.Smoke || (!store && !restored)) return;
+            if (targetLibrary != target || App.Smoke) return;
             try
             {
+                var next = serviceMode
+                    ? preferences with { StartWithPostgres = true, LibraryUseService = true,
+                        LibraryService = bookmark, LibraryUser = name, LibraryDatabase = database }
+                    : preferences with { StartWithPostgres = true, LibraryUseService = false, PostgresBookmark = bookmark };
+                next.Save(SettingsFile);
+                preferences = App.Defaults = next;
+                if (!store && !restored) return;
                 if (!store || secret.Length != 0 || restored)
                     await (serviceMode
                         ? PostgresPasswords.SaveService(bookmark, name, store ? secret : "")
                         : PostgresPasswords.Save(bookmark, store ? secret : ""));
-                if (store)
-                {
-                    var next = serviceMode
-                        ? preferences with { LibraryService = bookmark, LibraryUser = name }
-                        : preferences with { PostgresBookmark = bookmark };
-                    next.Save(SettingsFile);
-                    preferences = App.Defaults = next;
-                }
             }
             catch (Exception)
             {
                 status.Text = Labels.Translate("ui.PostgresLibraryMenu.store_failed", "Connected, but the saved login could not be updated. Check the system keyring.");
             }
         }
+        async Task AutoConnectRestored()
+        {
+            await loading;
+            if (!dialog.IsVisible || (manualPanel.IsVisible ? !saved : !serviceSaved)) return;
+            if (manualPanel.IsVisible ? string.IsNullOrEmpty(password.Text) : string.IsNullOrEmpty(servicePassword.Text)) return;
+            opening = manualPanel.IsVisible ? TryConnectManual() : TryConnectService();
+            await opening;
+        }
         _ = dialog.ShowDialog(this);
-        loading = RestoreServicePassword();
-        if (string.IsNullOrEmpty(service.Text)) service.Focus(); else user.Focus();
+        loading = manualPanel.IsVisible ? RestorePassword() : RestoreServicePassword();
+        _ = AutoConnectRestored();
+        if (manualPanel.IsVisible)
+        {
+            if (string.IsNullOrEmpty(address.Text)) address.Focus(); else password.Focus();
+        }
+        else if (string.IsNullOrEmpty(service.Text)) service.Focus(); else user.Focus();
     }
 
     private async Task ConnectRemote(LibraryTarget target)

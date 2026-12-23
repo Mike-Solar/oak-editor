@@ -993,7 +993,13 @@ internal sealed partial class Workspace : Window
             status.Text = result.Projects.Count == 0 ? Labels.Empty : string.Empty;
             if (remember)
             {
-                try { RememberLibrary(path); }
+                try
+                {
+                    var next = preferences with { StartWithPostgres = false };
+                    next.Save(SettingsFile);
+                    preferences = App.Defaults = next;
+                    RememberLibrary(path);
+                }
                 catch (Exception error) when (error is IOException or UnauthorizedAccessException)
                 { status.Text = error.Message; }
             }
