@@ -6,13 +6,16 @@ using Quercus;
 
 internal sealed partial class Workspace
 {
-    // Never persist or echo a connection string. PostgreSQL credentials live
-    // only in this process and private stdin channels to its child workers.
+    // Only the password-free address may be written to preferences.
     private void ConnectPostgres()
     {
         if (picking || document != null) return;
         var password = new TextBox { Tag = "pg-password", PasswordChar = '●' };
-        var address = new TextBox { Tag = "pg-address", Text = preferences.PostgresBookmark, PasswordChar = '●', PlaceholderText = "postgresql://user@host/database" };
+        var address = new TextBox { Tag = "pg-address", Text = preferences.PostgresBookmark, PlaceholderText = "postgresql://user@host/database" };
+        var remember = new CheckBox { Tag = "pg-remember", Content = Labels.Translate("ui.PostgresLibraryMenu.remember", "Remember address and password") };
+        bool saved = false;
+        Task loading = Task.CompletedTask;
+        int revision = 0;
         var destination = new TextBlock { Tag = "pg-destination", TextWrapping = TextWrapping.Wrap };
         void UpdateDestination()
         {
@@ -22,7 +25,7 @@ internal sealed partial class Workspace
         UpdateDestination();
         var connect = new Button { Content = Labels.Translate("ui.PostgresLibraryMenu.connect", "Connect"), IsDefault = true };
         var cancel = new Button { Content = Labels.Translate("ui.CameraWizard.cancel", "Cancel"), IsCancel = true };
-        string hint = Labels.Translate("ui.PostgresLibraryMenu.connection_hint", "TLS is preferred. Add ?sslmode=verify-full to verify the server. Connecting may initialize tables. Input is not saved.");
+        string hint = Labels.Translate("ui.PostgresLibraryMenu.connection_hint", "TLS is preferred. Add ?sslmode=verify-full to verify the server. Connecting may initialize tables.");
         var message = new TextBlock { TextWrapping = TextWrapping.Wrap, Text = hint };
         bool warned = false;
         address.PropertyChanged += (_, change) =>
@@ -30,7 +33,17 @@ internal sealed partial class Workspace
             if (change.Property != TextBox.TextProperty) return;
             // A password entered for one server must not follow an edit
             // to the destination, even before a queued TextChanged event.
+            revision++;
+            saved = false;
+            remember.IsChecked = false;
             password.Text = "";
+            var split = PostgresLibrary.SplitPassword(address.Text ?? "");
+            if (split.Password != null)
+            {
+                address.Text = split.Address;
+                password.Text = split.Password;
+                return;
+            }
             UpdateDestination();
             warned = false;
             message.Text = hint;
@@ -40,13 +53,31 @@ internal sealed partial class Workspace
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
             Content = new ScrollViewer { Content = new StackPanel { Spacing = 12, Margin = new Thickness(18), Children = {
                 Field(Labels.Translate("ui.PostgresLibraryMenu.library_address", "Library address"), address), destination,
-                Field(Labels.Translate("ui.PostgresLibraryMenu.password_optional", "Password (optional)"), password), message, Row(connect, cancel) } } } };
+                Field(Labels.Translate("ui.PostgresLibraryMenu.password_optional", "Password (optional)"), password), remember, message, Row(connect, cancel) } } } };
+        async Task RestorePassword()
+        {
+            if (App.Smoke || saved || !string.IsNullOrEmpty(password.Text) || string.IsNullOrEmpty(address.Text)) return;
+            int current = ++revision;
+            try
+            {
+                string? secret = await PostgresPasswords.Read(address.Text);
+                if (current != revision || !dialog.IsVisible || string.IsNullOrEmpty(secret) || !string.IsNullOrEmpty(password.Text)) return;
+                password.Text = secret;
+                saved = true;
+                remember.IsChecked = true;
+            }
+            catch (ArgumentException) { } // Incomplete address or missing username.
+            catch (Exception) { } // A locked or missing keyring must not prevent manual entry.
+        }
+        address.LostFocus += (_, _) => loading = RestorePassword();
         cancel.Click += (_, _) => dialog.Close();
         var lookup = new CancellationTokenSource();
         dialog.Closed += (_, _) => { lookup.Cancel(); lookup.Dispose(); };
         connect.Click += (_, _) => opening = TryConnect();
         async Task TryConnect()
         {
+            await loading;
+            if (!dialog.IsVisible || !connect.IsEnabled) return;
             PostgresLibrary connection;
             try
             {
@@ -71,12 +102,34 @@ internal sealed partial class Workspace
             }
             finally { connect.IsEnabled = address.IsEnabled = password.IsEnabled = true; }
             if (!dialog.IsVisible) return;
+            var bookmark = address.Text ?? "";
+            var secret = password.Text ?? "";
+            bool store = remember.IsChecked == true;
+            bool forget = saved && !store;
             password.Text = "";
             address.Text = "";
             dialog.Close();
-            await ConnectRemote(new LibraryTarget(connection));
+            var target = new LibraryTarget(connection);
+            await ConnectRemote(target);
+            if (targetLibrary != target || App.Smoke || (!store && !forget)) return;
+            try
+            {
+                if (forget || (store && (secret.Length != 0 || saved)))
+                    await PostgresPasswords.Save(bookmark, forget ? "" : secret);
+                if (store)
+                {
+                    var next = preferences with { PostgresBookmark = bookmark };
+                    next.Save(SettingsFile);
+                    preferences = App.Defaults = next;
+                }
+            }
+            catch (Exception)
+            {
+                status.Text = Labels.Translate("ui.PostgresLibraryMenu.store_failed", "Connected, but the saved login could not be updated. Check the system keyring.");
+            }
         }
         _ = dialog.ShowDialog(this);
+        loading = RestorePassword();
         if (string.IsNullOrEmpty(address.Text)) address.Focus(); else password.Focus();
     }
 

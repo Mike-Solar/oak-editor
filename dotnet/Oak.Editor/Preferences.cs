@@ -102,7 +102,7 @@ internal sealed partial class Workspace
             Content = new StackPanel { Margin = new Thickness(12), Spacing = 10, Children = {
                 Field(T("preferences.storage.backend", "项目库后端", "Library storage backend"), backend),
                 Field(T("preferences.storage.pg_url", "PostgreSQL 地址", "PostgreSQL address"), bookmark),
-                new TextBlock { TextWrapping = Avalonia.Media.TextWrapping.Wrap, Text = Labels.Translate("ui.Preferences.applies_at_next_launch_optionally_save", "Applies at next launch. Optionally save an address without a password. Enter the password when connecting.") },
+                new TextBlock { TextWrapping = Avalonia.Media.TextWrapping.Wrap, Text = Labels.Translate("ui.Preferences.applies_at_next_launch_optionally_save", "Applies at next launch. Optionally save an address without a password.") },
                 Field(T("preferences.transition.default", "默认转场时长（秒）", "Default transition length in seconds"), transition),
                 Field(T("preferences.snapshot.interval", "项目库快照间隔（秒）", "Library snapshot interval in seconds"), snapshot),
                 new TextBlock { TextWrapping = Avalonia.Media.TextWrapping.Wrap, Text = Labels.Translate("ui.Preferences.zero_takes_a_snapshot_on_every", "Zero takes a snapshot on every changed library save. Autosave still runs every 20 seconds.") }

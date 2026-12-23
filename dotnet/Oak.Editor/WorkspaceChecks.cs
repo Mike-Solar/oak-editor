@@ -5393,7 +5393,7 @@ internal sealed partial class Workspace
         if (field.Text != preferences.PostgresBookmark ||
             dialog.GetVisualDescendants().OfType<TextBox>().Single(t => Equals(t.Tag, "pg-password")).PasswordChar == '\0')
             throw new Exception("PostgreSQL startup preference");
-        if (field.PasswordChar == '\0') throw new Exception("Unmasked server address");
+        if (field.PasswordChar != '\0') throw new Exception("Masked server address");
         var secret = dialog.GetVisualDescendants().OfType<TextBox>().Single(t => Equals(t.Tag, "pg-password"));
         secret.Text = "test-only";
         field.Text = "invalid";

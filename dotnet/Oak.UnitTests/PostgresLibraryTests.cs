@@ -122,6 +122,19 @@ public class PostgresLibraryTests
     }
 
     [Fact]
+    public void PasswordIsSeparateAndBoundToDestination()
+    {
+        var (address, password) = PostgresLibrary.SplitPassword("postgres://oak:p%40ss%3A@[::1]/db");
+        Assert.Equal("postgres://oak@[::1]/db", address);
+        Assert.Equal("p@ss:", password);
+        var key = PostgresPasswords.Key(address);
+        Assert.Equal(key, PostgresPasswords.Key("postgresql://oak@[::1]:5432/db?sslmode=prefer"));
+        foreach (var other in new[] { "user@[::1]/db", "oak@[::2]/db", "oak@[::1]:5433/db", "oak@[::1]/db2", "oak@[::1]/db?sslmode=disable" })
+            Assert.NotEqual(key, PostgresPasswords.Key("postgres://" + other));
+        Assert.Throws<ArgumentException>(() => PostgresPasswords.Key("postgres://oak:secret@localhost/db"));
+    }
+
+    [Fact]
     public void SessionPasswordIsEscapedExactlyOnce()
     {
         const string location = "postgres://user@[::1]/db";

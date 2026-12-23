@@ -55,6 +55,17 @@ public sealed class PostgresLibrary
             throw new ArgumentException("Do not save passwords in the library address", nameof(address));
     }
 
+    public static (string Address, string? Password) SplitPassword(string address)
+    {
+        int start = address.IndexOf("://", StringComparison.Ordinal) + 3;
+        if (start < 3) return (address, null);
+        int at = address.IndexOf('@', start);
+        if (at < 0 || at > address.IndexOf('/', start)) return (address, null);
+        int colon = address.IndexOf(':', start, at - start);
+        if (colon < 0) return (address, null);
+        return (address.Remove(colon, at - colon), Uri.UnescapeDataString(address[(colon + 1)..at]));
+    }
+
     public static PostgresLibrary WithPassword(string address, string password)
     {
         ValidateBookmark(address);

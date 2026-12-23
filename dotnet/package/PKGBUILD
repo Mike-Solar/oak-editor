@@ -12,7 +12,7 @@ options=('!debug' '!strip')
 depends=('glibc' 'libgcc' 'libstdc++' 'alsa-lib' 'libpipewire' 'libx11'
          'sndio' 'bzip2' 'numactl' 'libva' 'libvdpau' 'libdrm' 'libplacebo'
          'libxkbcommon' 'libglvnd' 'vulkan-icd-loader' 'wayland' 'icu'
-         'fontconfig' 'freetype2' 'xz' 'zlib' 'dbus')
+         'fontconfig' 'freetype2' 'xz' 'zlib' 'dbus' 'libsecret')
 optdepends=('ffmpeg: proxy creation' 'xdg-desktop-portal: file selection')
 if [[ -f payload/usr/lib/oak-editor/libquercus_speech.so ]]; then
     depends+=(ggml)
