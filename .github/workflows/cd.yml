@@ -203,7 +203,7 @@ jobs:
       - name: Build FFmpeg
         if: matrix.platform != 'windows'
         shell: bash
-        run: tooling/ffmpeg/build-ffmpeg.sh --shared
+        run: tooling/ffmpeg/build-ffmpeg.sh
 
       - name: Build static FFmpeg (Windows)
         if: matrix.platform == 'windows'
