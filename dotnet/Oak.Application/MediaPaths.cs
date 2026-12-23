@@ -89,4 +89,4 @@ public static class MediaPaths
 }
 
 [JsonSerializable(typeof(MediaPathMapping[]))]
-internal partial class MediaPathJson : JsonSerializerContext;
+public partial class MediaPathJson : JsonSerializerContext;
