@@ -226,7 +226,8 @@ jobs:
               required="CONFIG_VAAPI CONFIG_LIBVPL"
               ;;
             macos)
-              required="CONFIG_VIDEOTOOLBOX"
+              required=""
+              .cache/ffmpeg/bin/ffmpeg -hide_banner -hwaccels | grep -q '^videotoolbox$'
               ;;
             windows)
               required="CONFIG_D3D11VA CONFIG_DXVA2 CONFIG_MEDIAFOUNDATION CONFIG_LIBVPL"
