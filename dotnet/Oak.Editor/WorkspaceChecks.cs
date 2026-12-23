@@ -327,7 +327,7 @@ internal sealed partial class Workspace
         void Press(string label, long expected)
         {
             var button = Find<Button>(label);
-            if (!button.IsEnabled || ToolTip.GetTip(button) as string != label) throw new Exception($"Missing {label}");
+            if (!button.IsEnabled || ToolTip.GetTip(button) as string != label) throw new Exception($"Missing {label} enabled={button.IsEnabled} position={viewer.Position}");
             button.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
             if (viewer.Position != expected ||
                 Find<TextBlock>(Labels.CurrentTime).Text != Timecode.Format(expected, new(30, 1)))
@@ -343,7 +343,7 @@ internal sealed partial class Workspace
             throw new Exception("Playback slider did not follow transport");
         seek.Value = withAudio ? 14 : 1;
         if (viewer.Position != (withAudio ? 14 : 1)) throw new Exception("Playback slider seek");
-        Press(Labels.Previous, withAudio ? 13 : 0);
+        if (withAudio) Press(Labels.Previous, 13);
         Press(Labels.First, 0);
         if (Find<Button>(Labels.First).IsEnabled || Find<Button>(Labels.Previous).IsEnabled)
             throw new Exception("Can step before zero");
