@@ -505,6 +505,15 @@ pub enum AudioBusEdit {
 	SetParam(usize, &'static str, f64),
 }
 
+/// One sequence audio track available as an explicit Ducking sidechain source.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SidechainTrackOption {
+	/// Engine track node identity (non-zero).
+	pub track_id: u64,
+	/// Human-readable label shown in the picker (e.g. `"A1"` or `"A1 · Dialogue"`).
+	pub label: String,
+}
+
 /// Staged per-clip edits from the Audio Properties dialog.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ClipAudioCommit {
@@ -518,6 +527,9 @@ pub struct ClipAudioCommit {
 	pub fade: Option<(f64, f64)>,
 	/// `(index, params)` parameter updates for existing effects.
 	pub updates: Vec<(usize, Vec<(String, f64)>)>,
+	/// `(index, sidechain_track)` routing updates for existing effects (`None`
+	/// clears routing back to the legacy sequence-accumulator fallback).
+	pub sidechain_updates: Vec<(usize, Option<u64>)>,
 	/// Existing effect indices to re-enable.
 	pub enable_indices: Vec<usize>,
 	/// Existing effect indices to remove (ascending; applied in reverse).
@@ -526,6 +538,9 @@ pub struct ClipAudioCommit {
 	pub final_len: usize,
 	/// `(type_id, params)` effects to append.
 	pub additions: Vec<(String, Vec<(String, f64)>)>,
+	/// `(addition_offset, sidechain_track)` routing to set on newly appended
+	/// effects (lands at chain index `final_len + addition_offset`).
+	pub addition_sidechains: Vec<(usize, u64)>,
 }
 
 impl ClipAudioCommit {
@@ -535,9 +550,11 @@ impl ClipAudioCommit {
 			&& self.pan.is_none()
 			&& self.fade.is_none()
 			&& self.updates.is_empty()
+			&& self.sidechain_updates.is_empty()
 			&& self.enable_indices.is_empty()
 			&& self.removals.is_empty()
 			&& self.additions.is_empty()
+			&& self.addition_sidechains.is_empty()
 	}
 }
 
@@ -1449,6 +1466,9 @@ pub trait AppEngine:
 					self.set_clip_audio_effect_param(clip.clip, *index, input, *value, cx)?;
 				}
 			}
+			for &(index, sidechain_track) in &clip.sidechain_updates {
+				self.set_clip_audio_effect_sidechain_track(clip.clip, index, sidechain_track, cx)?;
+			}
 			for index in &clip.enable_indices {
 				self.set_clip_audio_effect_enabled(clip.clip, *index, true, cx)?;
 			}
@@ -1466,6 +1486,17 @@ pub trait AppEngine:
 						cx,
 					)?;
 				}
+			}
+			for &(offset, sidechain_track) in &clip.addition_sidechains {
+				if offset >= clip.additions.len() {
+					return Err("invalid sidechain effect index".into());
+				}
+				self.set_clip_audio_effect_sidechain_track(
+					clip.clip,
+					clip.final_len + offset,
+					Some(sidechain_track),
+					cx,
+				)?;
 			}
 		}
 		if !bus_edits.is_empty() {
@@ -1494,6 +1525,13 @@ pub trait AppEngine:
 	}
 	fn clip_audio(&self, _clip: u64) -> Option<quercus_engine_rs::editor::ClipAudioState> {
 		None
+	}
+
+	/// Lists sequence audio tracks that are valid explicit Ducking sidechain
+	/// sources for `clip` (excluding `clip`'s own track, which the engine
+	/// rejects as self-sidechain).
+	fn clip_sidechain_track_options(&self, _clip: u64) -> Vec<SidechainTrackOption> {
+		Vec::new()
 	}
 
 	/// Applies a subtitle style to one Text clip.
@@ -1617,6 +1655,22 @@ pub trait AppEngine:
 		&mut self,
 		_clips: &[u64],
 		_type_id: &str,
+		_cx: &mut Context<Self>,
+	) -> Result<(), String> {
+		Err("clip audio is not supported".into())
+	}
+
+	/// Sets or clears the explicit sidechain source audio track of one entry in
+	/// a clip's audio effect chain.
+	///
+	/// `None` clears the routing back to the legacy sequence-accumulator
+	/// fallback. `Some(track_id)` requires the effect to be `Ducking` and
+	/// `track_id` to name a different audio track in the same sequence.
+	fn set_clip_audio_effect_sidechain_track(
+		&mut self,
+		_clip: u64,
+		_index: usize,
+		_sidechain_track: Option<u64>,
 		_cx: &mut Context<Self>,
 	) -> Result<(), String> {
 		Err("clip audio is not supported".into())

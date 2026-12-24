@@ -82,8 +82,8 @@ use quercus_engine_rs::types::{Rational, TimeRange};
 
 use super::engine::{
 	AppEngine, AudioBusEdit, ClipAudioCommit, EngineGateway, ExportSession, LibraryProject,
-	Monitor, MulticamState, Project, ScopeData, Sequence, SequenceParameters, VideoFormat,
-	WizardFootage, WizardSyncOffset,
+	Monitor, MulticamState, Project, ScopeData, Sequence, SequenceParameters, SidechainTrackOption,
+	VideoFormat, WizardFootage, WizardSyncOffset,
 };
 use super::frames::{f32_rgba_to_bgra_image, synthetic_frame_samples};
 use super::graphops::{self, ProjectRef};
@@ -6558,6 +6558,37 @@ impl AppEngine for RealEngine {
 		session.clip_audio(quercus_engine_rs::node::NodeId::from_raw(clip))
 	}
 
+	fn clip_sidechain_track_options(&self, clip: u64) -> Vec<SidechainTrackOption> {
+		let Some(own_track) = self
+			.tracks
+			.iter()
+			.find_map(|t| t.clips.iter().any(|c| c.id.0 == clip).then_some(t.track))
+		else {
+			return Vec::new();
+		};
+		self.tracks
+			.iter()
+			.filter(|t| t.kind == TrackKind::Audio && t.track != own_track)
+			.map(|t| {
+				let custom = self
+					.project
+					.as_ref()
+					.map(|p| p.node_label(t.track))
+					.unwrap_or_default();
+				let custom = custom.trim();
+				let label = if custom.is_empty() || custom == t.name.as_ref() {
+					t.name.to_string()
+				} else {
+					format!("{} · {}", t.name, custom)
+				};
+				SidechainTrackOption {
+					track_id: t.track.raw(),
+					label,
+				}
+			})
+			.collect()
+	}
+
 	fn measure_loudness(&mut self) -> Option<quercus_engine_rs::editor::LoudnessMeasurement> {
 		let session = self.editor_session()?;
 		let frames = self.sequence_length().0 as f64;
@@ -6707,6 +6738,34 @@ impl AppEngine for RealEngine {
 			return Err("failed to set audio effect parameter".into());
 		}
 		self.apply_edit(Ok(()), "clip audio effect", cx);
+		Ok(())
+	}
+
+	fn set_clip_audio_effect_sidechain_track(
+		&mut self,
+		clip: u64,
+		index: usize,
+		sidechain_track: Option<u64>,
+		cx: &mut Context<Self>,
+	) -> Result<(), String> {
+		let clips = &[clip];
+		if clips.iter().any(|&id| {
+			self.clip_block(ClipId(id))
+				.is_none_or(|node| self.clip_track_locked(node))
+		}) {
+			return Err("Missing or locked audio clip".into());
+		}
+		let Some(session) = self.editor_session() else {
+			return Err("no project open".into());
+		};
+		if !session.set_clip_audio_effect_sidechain_track(
+			NodeId::from_raw(clip),
+			index,
+			sidechain_track.map(NodeId::from_raw),
+		) {
+			return Err("failed to set audio effect sidechain track".into());
+		}
+		self.apply_edit(Ok(()), "clip audio effect sidechain", cx);
 		Ok(())
 	}
 
@@ -8985,6 +9044,15 @@ fn apply_clip_audio_commit(session: &EditorSession, clip: &ClipAudioCommit) -> R
 			}
 		}
 	}
+	for &(index, sidechain_track) in &clip.sidechain_updates {
+		if !session.set_clip_audio_effect_sidechain_track(
+			id,
+			index,
+			sidechain_track.map(NodeId::from_raw),
+		) {
+			return Err("failed to set audio effect sidechain track".into());
+		}
+	}
 	for index in &clip.enable_indices {
 		if !session.set_clip_audio_effect_enabled(id, *index, true) {
 			return Err("failed to set audio effect enabled".into());
@@ -9003,6 +9071,18 @@ fn apply_clip_audio_commit(session: &EditorSession, clip: &ClipAudioCommit) -> R
 			if !session.set_clip_audio_effect_param(id, clip.final_len + offset, input, *value) {
 				return Err("failed to set audio effect parameter".into());
 			}
+		}
+	}
+	for &(offset, sidechain_track) in &clip.addition_sidechains {
+		if offset >= clip.additions.len() {
+			return Err("invalid sidechain effect index".into());
+		}
+		if !session.set_clip_audio_effect_sidechain_track(
+			id,
+			clip.final_len + offset,
+			Some(NodeId::from_raw(sidechain_track)),
+		) {
+			return Err("failed to set audio effect sidechain track".into());
 		}
 	}
 	Ok(())
@@ -9483,6 +9563,7 @@ mod session_smoke_tests {
 					removals: Vec::new(),
 					final_len: 1,
 					additions: Vec::new(),
+					..Default::default()
 				};
 				let bus_edits = [
 					AudioBusEdit::SetEnabled(0, false),
@@ -9611,6 +9692,236 @@ mod session_smoke_tests {
 					"old audio worker sender must be detached after combined rollback reset"
 				);
 
+				engine.close_project(cx);
+			});
+		});
+	}
+
+	#[gpui_kit::test]
+	async fn ducking_sidechain_track_commit_undo_redo_and_rejection_rollback(
+		cx: &mut TestAppContext,
+	) {
+		struct UndoClearGuard;
+		impl Drop for UndoClearGuard {
+			fn drop(&mut self) {
+				quercus_engine_rs::node::undo_clear();
+			}
+		}
+
+		let _lock = crate::oakui::graphops::test_lock();
+		let _undo_guard = UndoClearGuard;
+		let dir = tempfile::tempdir().unwrap();
+		let wav = dir.path().join("sidechain_tone.wav");
+		write_tone_wav(&wav);
+		let engine = cx.update(|cx| {
+			gpui_kit::init(cx);
+			cx.init_colors();
+			cx.new(RealEngine::create)
+		});
+		cx.update(|cx| {
+			engine.update(cx, |engine, cx| {
+				engine.new_project(cx);
+				engine.audio_monitor = Some(Monitor::Program);
+				engine.add_track(TrackKind::Audio, cx);
+
+				let audio_tracks: Vec<(usize, NodeId)> = engine
+					.tracks
+					.iter()
+					.enumerate()
+					.filter(|(_, t)| t.kind == TrackKind::Audio)
+					.map(|(idx, t)| (idx, t.track))
+					.collect();
+				assert_eq!(audio_tracks.len(), 3, "expected 3 audio tracks (A1..A3)");
+				let (a1_display, a1_id) = audio_tracks[0];
+				let (a2_display, a2_id) = audio_tracks[1];
+				let (_a3_display, a3_id) = audio_tracks[2];
+				let v1_id = engine
+					.tracks
+					.iter()
+					.find(|t| t.kind == TrackKind::Video)
+					.expect("video track V1")
+					.track;
+
+				// Give A2 a custom label to verify `"A2 · Dialogue"` formatting.
+				let project = engine.project.clone().unwrap();
+				assert!(project.node_set_label(a2_id, "Dialogue"));
+
+				engine.import_footage(wav.clone(), cx).unwrap();
+				let footage_id = engine
+					.roots()
+					.into_iter()
+					.find(|item| item.name.as_ref() == "sidechain_tone.wav")
+					.expect("imported wav")
+					.id;
+				engine.drop_footage(footage_id, TrackKind::Audio, a1_display, Frame::ZERO, cx);
+				engine.drop_footage(footage_id, TrackKind::Audio, a2_display, Frame::ZERO, cx);
+
+				let clip_a1 = engine.track(a1_display).unwrap().clips()[0].id().0;
+				let clip_a2 = engine.track(a2_display).unwrap().clips()[0].id().0;
+				let initial_clip_a2 = engine.clip_audio(clip_a2).unwrap();
+
+				// Options for clip_a1 exclude V1 and self (A1), preserving A2/A3 order and label.
+				let options = engine.clip_sidechain_track_options(clip_a1);
+				assert_eq!(
+					options,
+					vec![
+						SidechainTrackOption {
+							track_id: a2_id.raw(),
+							label: "A2 · Dialogue".into(),
+						},
+						SidechainTrackOption {
+							track_id: a3_id.raw(),
+							label: "A3".into(),
+						},
+					]
+				);
+
+				// Seed an untouched bypassed Volume effect before adding Ducking.
+				engine
+					.add_clip_audio_effect(&[clip_a1], "org.olivevideoeditor.Olive.volume", cx)
+					.unwrap();
+				engine
+					.set_clip_audio_effect_param(clip_a1, 0, "volume_in", 0.5, cx)
+					.unwrap();
+				engine
+					.set_clip_audio_effect_enabled(clip_a1, 0, false, cx)
+					.unwrap();
+
+				let before_add = engine.clip_audio(clip_a1).unwrap();
+				let history_before_add = engine.history_index();
+
+				// 1. Add Ducking + params + explicit sidechain A2 atomically.
+				let add_duck = ClipAudioCommit {
+					clip: clip_a1,
+					gain: Some(1.5),
+					final_len: 1,
+					additions: vec![(
+						"org.olivevideoeditor.Olive.ducking".into(),
+						vec![
+							("threshold_db".into(), -28.0),
+							("amount_db".into(), -14.0),
+							("attack_ms".into(), 25.0),
+							("release_ms".into(), 250.0),
+						],
+					)],
+					addition_sidechains: vec![(0, a2_id.raw())],
+					..Default::default()
+				};
+				engine
+					.commit_audio_properties(Some(&add_duck), &[], cx)
+					.unwrap();
+				let after_add = engine.clip_audio(clip_a1).unwrap();
+				assert_eq!(after_add.gain, 1.5);
+				assert_eq!(after_add.effects.len(), 2);
+				assert!(!after_add.effects[0].enabled);
+				assert_eq!(after_add.effects[0].volume, Some(0.5));
+				assert_eq!(
+					after_add.effects[1].type_id,
+					"org.olivevideoeditor.Olive.ducking"
+				);
+				assert_eq!(after_add.effects[1].sidechain_track, Some(a2_id));
+				assert_eq!(engine.clip_audio(clip_a2), Some(initial_clip_a2.clone()));
+				assert_eq!(engine.history_index(), history_before_add + 1);
+
+				engine.undo(cx);
+				assert_eq!(engine.clip_audio(clip_a1), Some(before_add));
+				assert_eq!(engine.history_index(), history_before_add);
+
+				engine.redo(cx);
+				assert_eq!(engine.clip_audio(clip_a1), Some(after_add.clone()));
+				assert_eq!(engine.history_index(), history_before_add + 1);
+
+				// 2. Switch explicit sidechain from A2 to A3, then clear back to None (Auto).
+				let switch_commit = ClipAudioCommit {
+					clip: clip_a1,
+					sidechain_updates: vec![(1, Some(a3_id.raw()))],
+					final_len: 2,
+					..Default::default()
+				};
+				engine
+					.commit_audio_properties(Some(&switch_commit), &[], cx)
+					.unwrap();
+				let after_switch = engine.clip_audio(clip_a1).unwrap();
+				assert_eq!(after_switch.effects[1].sidechain_track, Some(a3_id));
+
+				let history_before_clear = engine.history_index();
+				let clear_commit = ClipAudioCommit {
+					clip: clip_a1,
+					sidechain_updates: vec![(1, None)],
+					final_len: 2,
+					..Default::default()
+				};
+				engine
+					.commit_audio_properties(Some(&clear_commit), &[], cx)
+					.unwrap();
+				let after_clear = engine.clip_audio(clip_a1).unwrap();
+				assert_eq!(after_clear.effects[1].sidechain_track, None);
+				assert_eq!(engine.history_index(), history_before_clear + 1);
+
+				engine.undo(cx);
+				assert_eq!(
+					engine.clip_audio(clip_a1).unwrap().effects[1].sidechain_track,
+					Some(a3_id)
+				);
+				engine.redo(cx);
+				assert_eq!(
+					engine.clip_audio(clip_a1).unwrap().effects[1].sidechain_track,
+					None
+				);
+
+				// 3. Invalid targets (self A1, video track V1, unknown track, 0, non-Ducking index 0)
+				//    must fail, roll back concurrent gain + bus edits, keep history intact, and
+				//    discard queued in-flight playback audio.
+				let stable_clip = engine.clip_audio(clip_a1).unwrap();
+				let stable_history = engine.history_index();
+				let sample = |value: f32| super::super::renderops::RenderedAudio {
+					data: vec![value; 16],
+					sample_rate: 48_000,
+					channel_count: 2,
+				};
+				for (index, bad_target, label) in [
+					(1, a1_id.raw(), "self-sidechain A1"),
+					(1, v1_id.raw(), "video track V1"),
+					(1, 999_999, "nonexistent track"),
+					(1, 0, "zero track id"),
+					(0, a2_id.raw(), "non-ducking Volume effect"),
+				] {
+					let stale_tx = engine.audio_tx.lock().unwrap().clone();
+					stale_tx.send((10, sample(0.5))).unwrap();
+					let bad_commit = ClipAudioCommit {
+						clip: clip_a1,
+						gain: Some(2.25),
+						sidechain_updates: vec![(index, Some(bad_target))],
+						final_len: 2,
+						..Default::default()
+					};
+					let res = engine.commit_audio_properties(
+						Some(&bad_commit),
+						&[AudioBusEdit::Add("org.olivevideoeditor.Olive.volume")],
+						cx,
+					);
+					assert!(res.is_err(), "{label} must be rejected");
+					assert_eq!(
+						engine.clip_audio(clip_a1),
+						Some(stable_clip.clone()),
+						"{label} must roll back clip gain"
+					);
+					assert!(
+						engine.audio_bus_effects().is_empty(),
+						"{label} must roll back master bus edits"
+					);
+					assert_eq!(engine.history_index(), stable_history);
+					assert!(
+						engine.audio_rx.lock().unwrap().try_recv().is_err(),
+						"{label} must discard queued in-flight audio"
+					);
+					assert!(
+						stale_tx.send((11, sample(0.25))).is_err(),
+						"{label} must detach old audio worker sender"
+					);
+				}
+
+				assert_eq!(engine.clip_audio(clip_a2), Some(initial_clip_a2));
 				engine.close_project(cx);
 			});
 		});

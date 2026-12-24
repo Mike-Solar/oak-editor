@@ -584,9 +584,17 @@ impl<E: AppEngine> OakApp<E> {
 		};
 		let audio = self.engine.read(cx).clip_audio(clip).unwrap_or_default();
 		let bus = self.engine.read(cx).audio_bus_effects();
+		let sidechain_tracks = self.engine.read(cx).clip_sidechain_track_options(clip);
 		self.spawn_modal(cx, move |window, app| {
-			let content =
-				app.new(|cx| crate::dialogs::AudioPropertiesContent::new(&audio, &bus, window, cx));
+			let content = app.new(|cx| {
+				crate::dialogs::AudioPropertiesContent::new(
+					&audio,
+					&bus,
+					&sidechain_tracks,
+					window,
+					cx,
+				)
+			});
 			let modal = app.new(|cx| {
 				Modal::new(
 					modal_ids::AUDIO_PROPERTIES,
@@ -605,7 +613,11 @@ impl<E: AppEngine> OakApp<E> {
 				)
 				.with_content(content.clone())
 			});
-			ModalState::AudioProperties { modal, content }
+			ModalState::AudioProperties {
+				modal,
+				content,
+				clip,
+			}
 		});
 	}
 
