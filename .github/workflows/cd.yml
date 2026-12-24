@@ -188,7 +188,7 @@ jobs:
         if: matrix.distro == 'arch'
         shell: bash
         run: |
-          pacman -Syu --noconfirm cmake base-devel whisper-cpp ggml ggml-vulkan desktop-file-utils
+          pacman -Syu --noconfirm cmake base-devel whisper-cpp ggml ggml-vulkan desktop-file-utils libva libvpl
           eval "$(dotnet/package/prepare-speech.sh . target/speech /usr)"
           echo "OAK_SPEECH=$PWD/target/speech/stage/lib" >> "$GITHUB_ENV"
 
