@@ -189,7 +189,10 @@ jobs:
         shell: bash
         run: |
           pacman -Syu --noconfirm cmake base-devel whisper-cpp ggml ggml-vulkan desktop-file-utils libva libvpl
-          eval "$(dotnet/package/prepare-speech.sh . target/speech /usr)"
+          dotnet/package/prepare-speech.sh quercus-engine target/speech /usr
+          test -x target/speech/stage/lib/libquercus_speech.so
+          test -x target/speech/stage/lib/libwhisper.so.1
+          test -r target/speech/stage/lib/whisper.LICENSE
           echo "OAK_SPEECH=$PWD/target/speech/stage/lib" >> "$GITHUB_ENV"
 
       - name: Install pkg-config (Windows)
@@ -242,7 +245,7 @@ jobs:
               ;;
           esac
           for flag in $required; do
-            grep -q "^${flag}=1" "$config" || {
+            grep -q "^${flag}=yes" "$config" || {
               echo "missing required hardware codec flag: $flag"
               exit 1
             }

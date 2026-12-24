@@ -12,5 +12,9 @@ cmake --build "$build"
 ctest --test-dir "$build" --output-on-failure
 cmake --install "$build" --prefix "$build/stage"
 install -m755 "$prefix/lib/libwhisper.so.1" "$build/stage/lib/"
-install -m644 "$prefix/share/licenses/whisper-cpp/LICENSE" "$build/stage/lib/whisper.LICENSE"
+license="$prefix/share/licenses/whisper-cpp/LICENSE"
+if [[ ! -f "$license" ]]; then
+    license="$prefix/share/licenses/whisper.cpp/LICENSE"
+fi
+install -m644 "$license" "$build/stage/lib/whisper.LICENSE"
 echo "QUERCUS_SPEECH_LIB=$build/stage/lib"
