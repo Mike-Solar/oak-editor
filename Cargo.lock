@@ -6941,6 +6941,7 @@ version = "0.8.0-beta-rc1"
 dependencies = [
  "quercus-captions",
  "quercus-engine",
+ "serde_json",
  "thiserror 2.0.21",
 ]
 
@@ -7024,6 +7025,7 @@ dependencies = [
 name = "quercus-task"
 version = "0.8.0-beta-rc1"
 dependencies = [
+ "libc",
  "quercus-codec",
  "quercus-core",
  "quercus-node",
@@ -7032,6 +7034,7 @@ dependencies = [
  "quercus-render",
  "quercus-undo",
  "thiserror 2.0.21",
+ "url",
 ]
 
 [[package]]
@@ -8592,6 +8595,7 @@ dependencies = [
  "memchr",
  "percent-encoding",
  "rust_decimal",
+ "rustls",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -8603,6 +8607,7 @@ dependencies = [
  "tracing",
  "url",
  "uuid",
+ "webpki-roots",
 ]
 
 [[package]]
