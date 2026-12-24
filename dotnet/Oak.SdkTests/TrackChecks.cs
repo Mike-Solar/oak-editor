@@ -94,9 +94,49 @@ internal static class TrackChecks
         Console.WriteLine("SEQUENCE_MARKS_OK");
     }
 
+    public static void PasteTargets(string path)
+    {
+        using var session = EditorSession.Create();
+        ulong source = session.Import(path);
+        ulong seq = session.CreateSequence("Paste targets", 64, 32, new(30, 1));
+        session.PlaceLinked(source, 0, 10);
+        TimelineTrack Track(TrackMedia media, int index) =>
+            session.Tracks(seq).Single(t => t.Media == media && t.Index == index);
+        ulong original = Track(TrackMedia.Video, 0).Blocks.Single().Id;
+        session.CopyTimeline(seq, [original]);
+
+        session.AddTrack(TrackMedia.Video);
+        ulong videoTarget = Track(TrackMedia.Video, 1).Id;
+        session.PasteTimeline(seq, 20, true, videoTarget);
+        if (Track(TrackMedia.Video, 1).Blocks.Count != 1 ||
+            Track(TrackMedia.Video, 0).Blocks.Count != 1 ||
+            Track(TrackMedia.Audio, 0).Blocks.Count != 2)
+            throw new Exception($"Insert paste ignored the selected video track: target={Track(TrackMedia.Video, 1).Id}/{videoTarget}, " +
+                $"target clips={Track(TrackMedia.Video, 1).Blocks.Count}, V1={Track(TrackMedia.Video, 0).Blocks.Count}, A1={Track(TrackMedia.Audio, 0).Blocks.Count}");
+        EditHistory.Undo();
+
+        ulong audioTarget = Track(TrackMedia.Audio, 1).Id;
+        session.PasteTimeline(seq, 20, false, audioTarget);
+        if (Track(TrackMedia.Audio, 1).Blocks.Count != 1 ||
+            Track(TrackMedia.Audio, 0).Blocks.Count != 1 ||
+            Track(TrackMedia.Video, 0).Blocks.Count != 2)
+            throw new Exception("Paste ignored the selected audio track");
+        EditHistory.Undo();
+
+        var captions = session.ReadCaptions(seq);
+        session.ReplaceCaptions(seq, captions, captions.AddTrack("Captions"));
+        ulong subtitleTarget = session.Tracks(seq).Single(t => t.Media == TrackMedia.Subtitle).Id;
+        session.PasteTimeline(seq, 20, false, subtitleTarget);
+        if (Track(TrackMedia.Video, 0).Blocks.Count != 2 || Track(TrackMedia.Audio, 0).Blocks.Count != 2)
+            throw new Exception("A subtitle selection blocked the original media paste target");
+        EditHistory.Undo();
+        Console.WriteLine("PASTE_TARGET_TRACK_OK");
+    }
+
     public static void Run(string path)
     {
         SequenceMarks();
+        PasteTargets(path);
         TransitionChecks.Run(path);
         using var session = EditorSession.Create();
         Peaks(path);
