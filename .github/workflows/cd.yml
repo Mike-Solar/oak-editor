@@ -437,6 +437,7 @@ jobs:
           bsdtar -tf "$package" | grep -qx 'usr/lib/libquercus_speech.so'
           bsdtar -tf "$package" | grep -qx 'usr/lib/libwhisper.so.1'
           bsdtar -tf "$package" | grep -qx 'usr/share/licenses/oak-editor/whisper.LICENSE'
+          bsdtar -xOf "$package" .PKGINFO | grep -qx 'depend = ggml'
 
       - name: Upload artifact
         uses: actions/upload-artifact@v7

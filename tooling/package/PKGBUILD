@@ -32,6 +32,9 @@ depends=('glibc' 'gcc-libs' 'alsa-lib' 'libpipewire' 'libx11' 'libxcb'
          'sndio' 'bzip2' 'numactl' 'libva' 'libvdpau' 'libdrm'
          'libxkbcommon' 'libxkbcommon-x11' 'libglvnd' 'vulkan-icd-loader'
          'fontconfig' 'freetype2')
+if [[ -n ${OAK_SPEECH:-} ]]; then
+    depends+=('ggml')
+fi
 
 package() {
     install -Dm755 "$OAK_BIN/oak-editor" "$pkgdir/usr/bin/oak-editor"
