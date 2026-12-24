@@ -55,14 +55,14 @@ jobs:
             triplet: x64-linux
             artifact: linux-fedora
             container: '{"image":"fedora:43","options":"--shm-size=8g"}'
-          # - name: Arch
-          #   platform: linux
-          #   distro: arch
-          #   arch: x64
-          #   runner: ubuntu-24.04
-          #   triplet: x64-linux
-          #   artifact: linux-arch
-          #   container: '{"image":"archlinux:latest","options":"--shm-size=8g"}'
+          - name: Arch
+            platform: linux
+            distro: arch
+            arch: x64
+            runner: ubuntu-24.04
+            triplet: x64-linux
+            artifact: linux-arch
+            container: '{"image":"archlinux:latest","options":"--shm-size=8g"}'
           - name: openKylin x64
             platform: linux
             distro: openkylin
@@ -183,6 +183,14 @@ jobs:
         run: |
           export PATH="/c/msys64/usr/bin:$PATH"
           tooling/install-deps.sh
+
+      - name: Build and test the speech backend (Arch)
+        if: matrix.distro == 'arch'
+        shell: bash
+        run: |
+          pacman -Syu --noconfirm cmake base-devel whisper-cpp ggml ggml-vulkan desktop-file-utils makepkg
+          eval "$(dotnet/package/prepare-speech.sh . target/speech /usr)"
+          echo "OAK_SPEECH=$PWD/target/speech/stage/lib" >> "$GITHUB_ENV"
 
       - name: Install pkg-config (Windows)
         if: matrix.platform == 'windows'
@@ -420,6 +428,15 @@ jobs:
           New-Item -ItemType Directory -Force dist | Out-Null
           Copy-Item target/release/*-setup.exe dist/
           Get-ChildItem dist
+
+      - name: Verify speech backend in Arch package
+        if: matrix.distro == 'arch'
+        shell: bash
+        run: |
+          package=$(ls target/release/*.pkg.tar.zst | head -1)
+          bsdtar -tf "$package" | grep -qx 'usr/lib/libquercus_speech.so'
+          bsdtar -tf "$package" | grep -qx 'usr/lib/libwhisper.so.1'
+          bsdtar -tf "$package" | grep -qx 'usr/share/licenses/oak-editor/whisper.LICENSE'
 
       - name: Upload artifact
         uses: actions/upload-artifact@v7

@@ -20,6 +20,11 @@ bsdtar -xf "$package" -C "$root"
 app=oak-editor
 bin="$root/usr/lib/$app"
 test -f "$root/usr/share/icons/hicolor/512x512/apps/oak.png"
+if [[ ${OAK_REQUIRE_SPEECH:-0} == 1 ]]; then
+    test -x "$bin/libquercus_speech.so"
+    test -x "$bin/libwhisper.so.1"
+    test -f "$root/usr/share/licenses/oak-editor/whisper.LICENSE"
+fi
 desktop="$root/usr/share/applications/oak.desktop"
 grep -qx "Exec=$app" "$desktop"
 grep -qx "Icon=oak" "$desktop"

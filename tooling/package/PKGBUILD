@@ -45,6 +45,11 @@ package() {
     for f in "$OAK_ROOT"/assets/i18n/*.yaml; do
         install -Dm644 "$f" "$pkgdir/usr/share/oak/i18n/$(basename "$f")"
     done
+    if [[ -n ${OAK_SPEECH:-} ]]; then
+        install -Dm755 "$OAK_SPEECH/libquercus_speech.so" "$pkgdir/usr/lib/libquercus_speech.so"
+        install -Dm755 "$OAK_SPEECH/libwhisper.so.1" "$pkgdir/usr/lib/libwhisper.so.1"
+        install -Dm644 "$OAK_SPEECH/whisper.LICENSE" "$pkgdir/usr/share/licenses/oak-editor/whisper.LICENSE"
+    fi
     # The theme-aware UI glyphs (resolved at runtime from
     # /usr/share/oak/icons; see crates/oak-app/src/oakui/icons.rs).
     for d in "$OAK_ROOT"/assets/icons/*/; do
