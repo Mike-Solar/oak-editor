@@ -262,7 +262,6 @@ fn real_media(editor: &EditorSession, seq: NodeId) {
 	let original = Path::new(&base).with_extension("original.y4m");
 	write(&original, 25);
 	let original = original.to_str().unwrap().to_owned();
-	let proxy = write("proxy", 26);
 	let p = editor.project();
 	let footage = p.import_footage(&original).unwrap();
 	let host = editor
@@ -322,9 +321,10 @@ fn real_media(editor: &EditorSession, seq: NodeId) {
 		.generate_proxy(footage, &cache)
 		.expect("generate proxy");
 	assert!(task.wait(), "proxy generation failed: {}", task.error());
-	editor
-		.complete_proxy(footage, &task, true)
-		.expect("associate generated proxy");
+	assert!(
+		editor.complete_proxy(footage, &task, true),
+		"associate generated proxy"
+	);
 	let proxy = editor.proxy_path(footage).expect("proxy path");
 	write(Path::new(&proxy), 26);
 	let reopened = Project::from_xml_bytes(&p.to_xml_bytes().unwrap())
