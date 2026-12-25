@@ -249,9 +249,8 @@ fn real_media(editor: &EditorSession, seq: NodeId) {
 		.set_bool("UseProxyMedia", true)
 		.expect("enable proxy decoding for this test");
 	let base = std::env::var("OAK_TEST_PROJECT").unwrap();
-	let write = |name: &str, bright: usize| {
-		let path = Path::new(&base).with_extension(format!("{name}.y4m"));
-		let mut file = std::fs::File::create(&path).unwrap();
+	let write = |path: &Path, bright: usize| {
+		let mut file = std::fs::File::create(path).unwrap();
 		writeln!(file, "YUV4MPEG2 W64 H36 F25:1 Ip A1:1 C420jpeg").unwrap();
 		for f in 0..48 {
 			writeln!(file, "FRAME").unwrap();
@@ -259,9 +258,10 @@ fn real_media(editor: &EditorSession, seq: NodeId) {
 				.unwrap();
 			file.write_all(&[128; 64 * 18]).unwrap();
 		}
-		path.to_str().unwrap().to_owned()
 	};
-	let original = write("original", 25);
+	let original = Path::new(&base).with_extension("original.y4m");
+	write(&original, 25);
+	let original = original.to_str().unwrap().to_owned();
 	let proxy = write("proxy", 26);
 	let p = editor.project();
 	let footage = p.import_footage(&original).unwrap();
@@ -313,20 +313,24 @@ fn real_media(editor: &EditorSession, seq: NodeId) {
 		);
 	};
 	sample(&p, seq, [1., 0.5, 0.]);
-	let xml = String::from_utf8(p.to_xml_bytes().unwrap())
+	let cache = Path::new(&base)
+		.parent()
 		.unwrap()
-		.replacen(
-			"</filename>",
-			&format!(
-				r#"</filename><proxy enabled="1" state="ready" stream="0" preset="1">{proxy}</proxy>"#
-			),
-			1,
-		);
-	assert!(
-		xml.contains(r#"<proxy enabled="1""#),
-		"proxy definition was not inserted"
-	);
-	let reopened = Project::from_xml_bytes(xml.as_bytes()).unwrap().0.unwrap();
+		.to_string_lossy()
+		.into_owned();
+	let task = editor
+		.generate_proxy(footage, &cache)
+		.expect("generate proxy");
+	assert!(task.wait(), "proxy generation failed: {}", task.error());
+	editor
+		.complete_proxy(footage, &task, true)
+		.expect("associate generated proxy");
+	let proxy = editor.proxy_path(footage).expect("proxy path");
+	write(Path::new(&proxy), 26);
+	let reopened = Project::from_xml_bytes(&p.to_xml_bytes().unwrap())
+		.unwrap()
+		.0
+		.unwrap();
 	let viewer = reopened
 		.node_ids()
 		.into_iter()
