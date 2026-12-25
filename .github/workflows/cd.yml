@@ -115,6 +115,11 @@ jobs:
         shell: bash
         run: tooling/install-deps.sh
 
+      - name: Allow build-time SHA-1 strong-name signing (Fedora)
+        if: matrix.distro == 'fedora'
+        shell: bash
+        run: echo "OPENSSL_ENABLE_SHA1_SIGNATURES=1" >> "$GITHUB_ENV"
+
       - name: Install installer tools (Windows)
         if: matrix.platform == 'windows'
         shell: pwsh
@@ -217,7 +222,7 @@ jobs:
         shell: bash
         run: |
           export QUERCUS_LIB="$PWD/quercus-engine/target/release"
-          dotnet/Oak.Editor/publish.sh
+          bash -x dotnet/Oak.Editor/publish.sh
 
       - name: Publish NativeAOT editor (macOS and Windows)
         if: matrix.platform != 'linux'
