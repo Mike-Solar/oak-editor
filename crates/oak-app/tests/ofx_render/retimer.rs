@@ -309,12 +309,19 @@ fn real_media(editor: &EditorSession, seq: NodeId) {
 		);
 	};
 	sample(&p, seq, [1., 0.5, 0.]);
-	let xml = String::from_utf8(p.to_xml_bytes().unwrap()).unwrap().replacen(
-		"</filename>",
-		&format!(r#"</filename><proxy enabled="1" state="ready" stream="0" preset="1">{proxy}</proxy>"#),
-		1,
+	let xml = String::from_utf8(p.to_xml_bytes().unwrap())
+		.unwrap()
+		.replacen(
+			"</filename>",
+			&format!(
+				r#"</filename><proxy enabled="1" state="ready" stream="0" preset="1">{proxy}</proxy>"#
+			),
+			1,
+		);
+	assert!(
+		xml.contains(r#"<proxy enabled="1""#),
+		"proxy definition was not inserted"
 	);
-	assert!(xml.contains(r#"<proxy enabled="1""#), "proxy definition was not inserted");
 	let reopened = Project::from_xml_bytes(xml.as_bytes()).unwrap().0.unwrap();
 	let viewer = reopened
 		.node_ids()
