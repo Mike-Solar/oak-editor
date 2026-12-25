@@ -83,7 +83,16 @@ jobs:
           case "${{ matrix.distro }}" in
             fedora) dnf install -y --setopt=install_weak_deps=False --setopt=max_parallel_downloads=16 git curl wget which ;;
             arch) pacman -Syu --noconfirm git curl wget which ;;
-            debian|openkylin) apt-get update && apt-get install -y git curl ca-certificates wget ;;
+            debian|openkylin)
+              for attempt in 1 2 3 4 5; do
+                if apt-get update -o Acquire::Retries=10 &&
+                  apt-get install -y -o Acquire::Retries=10 git curl ca-certificates wget; then
+                  break
+                fi
+                sleep $((attempt * 15))
+              done
+              dpkg -s git curl ca-certificates wget >/dev/null
+              ;;
           esac
 
       - name: Checkout

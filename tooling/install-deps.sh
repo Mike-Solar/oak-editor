@@ -122,7 +122,15 @@ case "$(uname -s)" in
 		# A single unavailable package (e.g. pkgconf on openKylin, which
 		# ships pkg-config under its classic name) must not kill the whole
 		# install: degrade to installing the rest individually.
-		if ! run "${SUDO[@]}" apt-get install -y "${PKGS[@]}"; then
+		installed=false
+			for attempt in 1 2 3 4 5; do
+				if run "${SUDO[@]}" apt-get install -y -o Acquire::Retries=10 "${PKGS[@]}"; then
+					installed=true
+					break
+				fi
+				sleep $((attempt * 10))
+			done
+			if ! "$installed"; then
 			echo "Some packages are unavailable here; installing the rest individually" >&2
 			for pkg in "${PKGS[@]}"; do
 				"${SUDO[@]}" apt-get install -y "$pkg" >/dev/null 2>&1 ||
