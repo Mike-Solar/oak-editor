@@ -21,6 +21,7 @@ use quercus_engine_rs::node::{NodeKind, Project, redo, undo};
 use quercus_engine_rs::{
 	editor::KeyframeInterpolation,
 	node::{NodeId, NodeValue},
+	state::Config,
 	types::PixelFormat,
 };
 const RETIMER: &str = "ofx:retimer:org.oak.test-plugin.retime";
@@ -244,6 +245,9 @@ pub(super) fn check(editor: &EditorSession, seq: NodeId, host: NodeId, worker: b
 // frames 24 and 25 lie in media frames 25 and 26, past the first slip.
 fn real_media(editor: &EditorSession, seq: NodeId) {
 	use std::io::Write;
+	Config::global()
+		.set_bool("UseProxyMedia", true)
+		.expect("enable proxy decoding for this test");
 	let base = std::env::var("OAK_TEST_PROJECT").unwrap();
 	let write = |name: &str, bright: usize| {
 		let path = Path::new(&base).with_extension(format!("{name}.y4m"));
