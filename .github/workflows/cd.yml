@@ -63,7 +63,7 @@ jobs:
           - name: macOS
             platform: macos
             distro: macos
-            runner: warp-macos-26-arm64-8x
+            runner: warp-macos-26-arm64-12x
             rid: osx-arm64
             artifact: macos
             container: ''
