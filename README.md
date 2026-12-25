@@ -1,4 +1,4 @@
-# Oak Video Editor [![CI](https://github.com/OakVideoEditorCommunity/oak-editor/actions/workflows/ci.yml/badge.svg?branch=main&event=push)](https://github.com/OakVideoEditorCommunity/oak-editor/actions/workflows/ci.yml)
+# Oak Video Editor [![CI](https://github.com/OakVideoEditorCommunity/oak-editor/actions/workflows/managed.yml/badge.svg?branch=main&event=push)](https://github.com/OakVideoEditorCommunity/oak-editor/actions/workflows/managed.yml)
 
  [中文](docs/zh/README.md)
 
@@ -80,19 +80,11 @@ Personal packs override system and bundled packs. On Linux the default personal 
 
 ## Build Instructions
 
-**C# / NativeAOT** — [Build the C# editor from a clean checkout (中文)](docs/zh/build-csharp.md). The instructions below cover the Rust frontend.
+**C# / NativeAOT** — see the [Build Guide](docs/build.md) or [从干净检出构建 C# 编辑器](docs/zh/build-csharp.md).
 
-The editor consumes Quercus as a git submodule (`quercus-engine/`), with every
-consumer declaring both the pinned version and the submodule path
-(`quercus-engine-rs = { version = "=0.6.1", path = "../../quercus-engine/crates/quercus-engine-rs" }`).
-Clone with `git clone --recurse-submodules` (or run `git submodule update --init --recursive`)
-before building. **The project FFmpeg build is mandatory**: run
-`tooling/install-deps.sh` and `tooling/ffmpeg/build-ffmpeg.sh` before the first
-`cargo build`, and do not point `FFMPEG_DIR` at a system/Homebrew/distro
-FFmpeg — that produces link errors or loads the wrong libraries.
+The editor consumes the Quercus native engine through the `quercus-engine` submodule. Clone with `git clone --recurse-submodules` (or run `git submodule update --init --recursive`) before building. The project FFmpeg build is mandatory for engine builds: run `tooling/install-deps.sh` and `tooling/ffmpeg/build-ffmpeg.sh` on Linux or macOS.
 
-See the [Build Guide](docs/build.md) and the
-[Quercus engine repository](https://github.com/OakVideoEditorCommunity/quercus-engine).
+See the [Quercus engine repository](https://github.com/OakVideoEditorCommunity/quercus-engine) for the native C ABI and worker.
 
 ## Roadmap
 

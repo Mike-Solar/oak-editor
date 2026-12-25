@@ -26,8 +26,8 @@ License:        GPL-3.0-or-later
 URL:            https://github.com/OakVideoEditorCommunity/oak
 
 %description
-Oak is a non-linear video editor written in Rust (OpenFX plug-in host,
-proxy editing, multicam, hardware decoding).
+Oak is a NativeAOT non-linear video editor with an OpenFX plug-in host,
+proxy editing, multicam and hardware decoding.
 
 %install
 # The caller staged the payload in %{_oak_stage} (build-rpm.sh); rpm
@@ -38,11 +38,12 @@ cp -a %{_oak_stage}/usr %{buildroot}/
 
 %files
 /usr/bin/oak-editor
-/usr/bin/oak-cli
 /usr/bin/quercus-worker
+/usr/lib/oak-editor/
 /usr/share/applications/oak.desktop
 /usr/share/icons/hicolor/512x512/apps/oak.png
 /usr/share/icons/hicolor/scalable/apps/oak.svg
+/usr/share/licenses/oak-editor/
 /usr/share/oak/i18n/
 /usr/share/oak/icons/
 
