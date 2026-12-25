@@ -126,9 +126,14 @@ static struct gpu_plane *open_plane(struct wl_display *display, struct wl_surfac
     if (p->half && !verify_half()) goto fail;
     fprintf(stderr, "transfer_bits=%d\n", p->half ? 16 : 32);
     p->renderer = pl_renderer_create(p->log, p->vk->gpu);
-    p->swap = pl_vulkan_create_swapchain(p->vk, pl_vulkan_swapchain_params(
-        .surface = p->surface, .present_mode = VK_PRESENT_MODE_FIFO_KHR, .color_bits = prefer_sdr ? 8 : 10,
-        .disable_10bit_sdr = prefer_sdr));
+    struct pl_vulkan_swapchain_params swapchain = {
+        .surface = p->surface, .present_mode = VK_PRESENT_MODE_FIFO_KHR,
+        .disable_10bit_sdr = prefer_sdr,
+    };
+#if PL_API_VER >= 359
+    swapchain.color_bits = prefer_sdr ? 8 : 10;
+#endif
+    p->swap = pl_vulkan_create_swapchain(p->vk, &swapchain);
     if (!p->renderer || !p->swap) goto fail;
     p->srgb = editor;
     pl_swapchain_colorspace_hint(p->swap, (editor || prefer_sdr) ? &pl_color_space_srgb : &pl_color_space_hdr10);
