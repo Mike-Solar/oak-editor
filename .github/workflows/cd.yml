@@ -186,7 +186,7 @@ jobs:
         shell: bash
         run: |
           if [[ "${{ matrix.platform }}" == "windows" ]]; then
-            ffmpeg=$(find target/package/ff -mindepth 1 -maxdepth 1 -type d | head -1)
+            ffmpeg=$(find "$PWD/target/package/ff" -mindepth 1 -maxdepth 1 -type d | head -1)
             echo "FFMPEG_DIR=$ffmpeg" >> "$GITHUB_ENV"
             echo "PKG_CONFIG_PATH=$ffmpeg/lib/pkgconfig" >> "$GITHUB_ENV"
             echo "OCIO_RS_ENABLE_REAL=1" >> "$GITHUB_ENV"
