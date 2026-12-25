@@ -27,20 +27,20 @@ jobs:
             platform: linux
             distro: ubuntu
             arch: x64
-            runner: ubuntu-24.04
+            runner: warp-ubuntu-latest-x64-4x
             triplet: x64-linux
           - name: macOS
             platform: macos
             distro: macos
             arch: arm64
-            runner: macos-26
+            runner: warp-macos-26-arm64-4x
             triplet: arm64-osx
             container: ''
           - name: Windows
             platform: windows
             distro: windows
             arch: x64
-            runner: windows-2025-vs2026
+            runner: warp-windows-2025-vs2026-x64-4x
             triplet: x64-windows
             container: ''
 
