@@ -114,6 +114,7 @@ case "$(uname -s)" in
 			libgl-dev libglvnd-dev libgl1-mesa-dev libgl1-mesa-dri
 			mesa-vulkan-drivers libvulkan-dev
 			libxkbcommon-dev libxkbcommon-x11-dev
+				wayland-protocols libwayland-dev libwayland-bin libplacebo-dev
 			xvfb gdb file fonts-dejavu-core icc-profiles-free
 			libicu-dev dpkg-dev librsvg2-bin patchelf
 			libva-dev libdrm-dev libvpl-dev
@@ -158,6 +159,7 @@ case "$(uname -s)" in
 				mesa-libGL-devel mesa-vulkan-drivers
 				vulkan-headers vulkan-loader-devel
 				libxkbcommon-devel libxkbcommon-x11-devel
+					wayland-protocols-devel wayland-devel libplacebo-devel
 				xorg-x11-server-Xvfb xorg-x11-xauth gdb file dejavu-sans-fonts
 				rpm-build librsvg2-tools
 				libva-devel libdrm-devel libvpl-devel
@@ -176,7 +178,7 @@ case "$(uname -s)" in
 				autoconf autoconf-archive automake libtool gperf \
 				pipewire jack2 alsa-lib libpulse libsndfile \
 				mesa vulkan-headers vulkan-icd-loader \
-				libxkbcommon libxkbcommon-x11 \
+				libxkbcommon libxkbcommon-x11 wayland-protocols wayland libplacebo \
 				xorg-server-xvfb xorg-xauth gdb file ttf-dejavu \
 				librsvg \
 				ffnvcodec-headers libva libdrm libvpl

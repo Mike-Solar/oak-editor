@@ -11,7 +11,7 @@ dotnet publish -c Release -r linux-x64 -o artifacts/aot \
     -p:RestoreLockedMode=true -p:Src="$src"
 install -m 755 "$lib" artifacts/aot/libquercus_engine.so
 install -m 755 "$QUERCUS_LIB/quercus-worker" artifacts/aot/quercus-worker
-../Oak.WaylandProbe/build-gpu.sh
+sh -x ../Oak.WaylandProbe/build-gpu.sh
 install -m 755 ../Oak.WaylandProbe/artifacts/aot/liboakgpu.so artifacts/aot/liboakgpu.so
 if [[ -n ${OAK_OPP_READER:-} ]]; then
     install -m 755 "$OAK_OPP_READER" artifacts/aot/oak-opp-reader
