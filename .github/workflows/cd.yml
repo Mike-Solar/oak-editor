@@ -115,12 +115,12 @@ jobs:
         shell: bash
         run: tooling/install-deps.sh
 
-      - name: Install dependencies (Windows)
+      - name: Install installer tools (Windows)
         if: matrix.platform == 'windows'
-        shell: bash
+        shell: pwsh
         run: |
-          export PATH="/c/msys64/usr/bin:$PATH"
-          tooling/install-deps.sh
+          choco install nsis -y --no-progress
+          "MAKENSIS=makensis" >> $env:GITHUB_ENV
 
       - name: Build and test the speech backend (Arch)
         if: matrix.distro == 'arch'
