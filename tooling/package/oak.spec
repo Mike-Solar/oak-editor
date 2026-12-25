@@ -20,6 +20,7 @@
 Name:           oak-editor
 Version:        %{_version}
 Release:        1%{?dist}
+Recommends:     ggml-vulkan
 Summary:        Oak Video Editor — a free, open-source non-linear video editor
 License:        GPL-3.0-or-later
 URL:            https://github.com/OakVideoEditorCommunity/oak

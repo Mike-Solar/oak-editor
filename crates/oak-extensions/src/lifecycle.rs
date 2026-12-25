@@ -192,7 +192,26 @@ struct StateCell {
 	failure: Option<FailureReason>,
 }
 
+/// Optional editor-side reader. Only explicitly negotiated calls are forwarded.
+pub type EditorReader = Arc<dyn Fn(&Request) -> Response + Send + Sync>;
+
+fn editor_capability(method: &str) -> Option<&'static str> {
+	match method {
+		"project.get_info" => Some("project.read"),
+		"timeline.get_structure" => Some("timeline.read"),
+		"media.list_footage" => Some("media.read"),
+		"edit.begin"
+		| "edit.commit"
+		| "edit.abort"
+		| "timeline.add_track"
+		| "timeline.split_clip" => Some("timeline.edit"),
+		_ => None,
+	}
+}
+
 struct Inner {
+	allow_edits: bool,
+	reader: Option<EditorReader>,
 	manifest: Manifest,
 	plugin_dir: PathBuf,
 	env_base: Vec<(String, String)>,
@@ -249,10 +268,34 @@ impl PluginHost {
 		plugin_dir: impl Into<PathBuf>,
 		config: LifecycleConfig,
 	) -> Result<PluginHost, StartError> {
+		Self::start_with_reader(manifest, plugin_dir, config, None)
+	}
+
+	/// Restrict the handshake to the editor's read-only surface when a
+	/// reader is supplied. The supervisor serializes calls across restarts.
+	pub fn start_with_reader(
+		manifest: Manifest,
+		plugin_dir: impl Into<PathBuf>,
+		config: LifecycleConfig,
+		reader: Option<EditorReader>,
+	) -> Result<PluginHost, StartError> {
+		Self::start_with_editor(manifest, plugin_dir, config, reader, false)
+	}
+
+	/// Only the trusted editor launcher can opt into transactional timeline calls.
+	pub fn start_with_editor(
+		manifest: Manifest,
+		plugin_dir: impl Into<PathBuf>,
+		config: LifecycleConfig,
+		reader: Option<EditorReader>,
+		allow_edits: bool,
+	) -> Result<PluginHost, StartError> {
 		manifest
 			.validate()
 			.map_err(|e| StartError::Manifest(e.to_string()))?;
 		let inner = Arc::new(Inner {
+			allow_edits,
+			reader,
 			manifest,
 			plugin_dir: plugin_dir.into(),
 			env_base: env::vars().collect(),
@@ -414,7 +457,7 @@ enum First {
 }
 
 enum Attempt {
-	Ready,
+	Ready(Vec<String>),
 	HandshakeFailed(FailureReason),
 	Stopped(String),
 }
@@ -489,7 +532,7 @@ fn supervise(inner: Arc<Inner>, ev_rx: Receiver<Ev>, ctrl_rx: Receiver<Ctrl>, ev
 										inner.session.subscribe(ev);
 									}
 									transition(&inner, PluginState::Ready, None);
-									Attempt::Ready
+									Attempt::Ready(hello.capabilities)
 								}
 								Err(e) => Attempt::HandshakeFailed(FailureReason::Io(e)),
 							},
@@ -516,8 +559,8 @@ fn supervise(inner: Arc<Inner>, ev_rx: Receiver<Ev>, ctrl_rx: Receiver<Ctrl>, ev
 			}
 		};
 
-		match outcome {
-			Attempt::Ready => {}
+		let granted = match outcome {
+			Attempt::Ready(granted) => granted,
 			Attempt::HandshakeFailed(reason) => {
 				reap_or_kill(&inner, &mut child, readers);
 				inner.session.abort_all(RpcError::PluginDead);
@@ -538,10 +581,10 @@ fn supervise(inner: Arc<Inner>, ev_rx: Receiver<Ev>, ctrl_rx: Receiver<Ctrl>, ev
 				}
 				break 'outer;
 			}
-		}
+		};
 
 		// ---- Ready: heartbeat + bidirectional pump ----
-		match ready_loop(&inner, &ev_rx, &ctrl_rx) {
+		match ready_loop(&inner, &ev_rx, &ctrl_rx, &granted) {
 			ReadyExit::Crashed(reason) => {
 				transition(&inner, PluginState::Crashed, Some(reason));
 				reap_or_kill(&inner, &mut child, readers);
@@ -675,7 +718,7 @@ fn validate_hello(
 	inner: &Inner,
 	req: &Request,
 ) -> Result<(Response, HelloParams), (Response, FailureReason)> {
-	let params: HelloParams = match serde_json::from_value(req.params.clone()) {
+	let mut params: HelloParams = match serde_json::from_value(req.params.clone()) {
 		Ok(p) => p,
 		Err(e) => {
 			return Err((
@@ -729,6 +772,13 @@ fn validate_hello(
 			FailureReason::HandshakeRejected("panels differ from manifest".into()),
 		));
 	}
+	if inner.reader.is_some() {
+		params.capabilities.retain(|c| {
+			matches!(c.as_str(), "project.read" | "timeline.read" | "media.read")
+				|| (inner.allow_edits && c == "timeline.edit")
+		});
+		params.subscribe.clear();
+	}
 	let result = HelloResult {
 		api: API_VERSION,
 		oak_version: inner.config.oak_version.clone(),
@@ -745,7 +795,12 @@ fn validate_hello(
 
 /// Ready-state pump: pairs responses, dispatches plugin requests under the
 /// gate, runs the 2 s/5 s/3 heartbeat, and watches control + stdout.
-fn ready_loop(inner: &Arc<Inner>, ev_rx: &Receiver<Ev>, ctrl_rx: &Receiver<Ctrl>) -> ReadyExit {
+fn ready_loop(
+	inner: &Arc<Inner>,
+	ev_rx: &Receiver<Ev>,
+	ctrl_rx: &Receiver<Ctrl>,
+	granted: &[String],
+) -> ReadyExit {
 	let cfg = &inner.config;
 	let mut next_ping = Instant::now() + cfg.heartbeat_interval;
 	let mut awaiting: Option<(MsgId, Instant)> = None;
@@ -778,7 +833,31 @@ fn ready_loop(inner: &Arc<Inner>, ev_rx: &Receiver<Ev>, ctrl_rx: &Receiver<Ctrl>
 					.dispatch_gate
 					.lock()
 					.unwrap_or_else(|p| p.into_inner());
-				let resp = handle_host_request(&inner.session, &req);
+				let resp = match (&inner.reader, editor_capability(&req.method)) {
+					(Some(read), Some(cap)) if granted.iter().any(|c| c == cap) => read(&req),
+					(Some(_), Some(_)) => Response::failure(
+						req.id.clone(),
+						crate::protocol::CAPABILITY_DENIED,
+						"capability not granted",
+					),
+					(Some(_), None) if req.method == "events.subscribe" => {
+						match req.params.get("events").and_then(Value::as_array) {
+							Some(events) if events.is_empty() => {
+								Response::success(req.id.clone(), json!({"granted":[]}))
+							}
+							Some(events) if events[0].is_string() => Response::failure_data(
+								req.id.clone(),
+								crate::protocol::CAPABILITY_DENIED,
+								"events unavailable on read-only connection",
+								json!({"event":events[0]}),
+							),
+							_ => {
+								Response::failure(req.id.clone(), INVALID_PARAMS, "expected events")
+							}
+						}
+					}
+					_ => handle_host_request(&inner.session, &req),
+				};
 				if let Err(e) = send_to_child(inner, &resp) {
 					return ReadyExit::Crashed(FailureReason::Io(e));
 				}

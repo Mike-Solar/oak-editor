@@ -1,5 +1,7 @@
 # Build Guide
 
+**C# / NativeAOT** — [Build the C# editor from a clean checkout (中文)](zh/build-csharp.md). The instructions below cover the Rust frontend.
+
 This document describes how to build the Oak Video Editor from source on
 macOS, Linux, and Windows. For the Chinese version see
 [`zh/build.md`](zh/build.md).

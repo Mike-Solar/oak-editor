@@ -55,14 +55,14 @@ jobs:
             triplet: x64-linux
             artifact: linux-fedora
             container: '{"image":"fedora:43","options":"--shm-size=8g"}'
-          # - name: Arch
-          #   platform: linux
-          #   distro: arch
-          #   arch: x64
-          #   runner: ubuntu-24.04
-          #   triplet: x64-linux
-          #   artifact: linux-arch
-          #   container: '{"image":"archlinux:latest","options":"--shm-size=8g"}'
+          - name: Arch
+            platform: linux
+            distro: arch
+            arch: x64
+            runner: ubuntu-24.04
+            triplet: x64-linux
+            artifact: linux-arch
+            container: '{"image":"archlinux:latest","options":"--shm-size=8g"}'
           - name: openKylin x64
             platform: linux
             distro: openkylin
@@ -83,7 +83,7 @@ jobs:
             platform: macos
             distro: macos
             arch: arm64
-            runner: macos-26
+            runner: macos-15
             triplet: arm64-osx
             artifact: macos
             container: ''
@@ -184,6 +184,17 @@ jobs:
           export PATH="/c/msys64/usr/bin:$PATH"
           tooling/install-deps.sh
 
+      - name: Build and test the speech backend (Arch)
+        if: matrix.distro == 'arch'
+        shell: bash
+        run: |
+          pacman -Syu --noconfirm cmake base-devel whisper-cpp ggml ggml-vulkan desktop-file-utils libva libvpl
+          dotnet/package/prepare-speech.sh quercus-engine target/speech /usr
+          test -x target/speech/stage/lib/libquercus_speech.so
+          test -x target/speech/stage/lib/libwhisper.so.1
+          test -r target/speech/stage/lib/whisper.LICENSE
+          echo "OAK_SPEECH=$PWD/target/speech/stage/lib" >> "$GITHUB_ENV"
+
       - name: Install pkg-config (Windows)
         if: matrix.platform == 'windows'
         shell: pwsh
@@ -203,7 +214,7 @@ jobs:
       - name: Build FFmpeg
         if: matrix.platform != 'windows'
         shell: bash
-        run: tooling/ffmpeg/build-ffmpeg.sh --shared
+        run: tooling/ffmpeg/build-ffmpeg.sh
 
       - name: Build static FFmpeg (Windows)
         if: matrix.platform == 'windows'
@@ -220,20 +231,21 @@ jobs:
       - name: Verify hardware codec support
         shell: bash
         run: |
-          config=".cache/ffmpeg/ffbuild/config.mak"
+          config=".cache/ffmpeg-src/ffbuild/config.mak"
           case "${{ matrix.platform }}" in
             linux)
               required="CONFIG_VAAPI CONFIG_LIBVPL"
               ;;
             macos)
-              required="CONFIG_VIDEOTOOLBOX"
+              required=""
+              .cache/ffmpeg/bin/ffmpeg -hide_banner -hwaccels | grep -q '^videotoolbox$'
               ;;
             windows)
               required="CONFIG_D3D11VA CONFIG_DXVA2 CONFIG_MEDIAFOUNDATION CONFIG_LIBVPL"
               ;;
           esac
           for flag in $required; do
-            grep -q "^${flag}=1" "$config" || {
+            grep -q "^${flag}=yes" "$config" || {
               echo "missing required hardware codec flag: $flag"
               exit 1
             }
@@ -419,6 +431,16 @@ jobs:
           New-Item -ItemType Directory -Force dist | Out-Null
           Copy-Item target/release/*-setup.exe dist/
           Get-ChildItem dist
+
+      - name: Verify speech backend in Arch package
+        if: matrix.distro == 'arch'
+        shell: bash
+        run: |
+          package=$(ls target/release/*.pkg.tar.zst | head -1)
+          bsdtar -tf "$package" | grep -qx 'usr/lib/libquercus_speech.so'
+          bsdtar -tf "$package" | grep -qx 'usr/lib/libwhisper.so.1'
+          bsdtar -tf "$package" | grep -qx 'usr/share/licenses/oak-editor/whisper.LICENSE'
+          bsdtar -xOf "$package" .PKGINFO | grep -qx 'depend = ggml'
 
       - name: Upload artifact
         uses: actions/upload-artifact@v7

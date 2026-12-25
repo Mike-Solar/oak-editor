@@ -86,7 +86,9 @@ fn now_unix() -> i64 {
 /// The demo library rows the project manager opens with (M13 D4): three
 /// projects with plausible stats, most recently modified first.
 fn demo_library() -> Vec<LibraryProject> {
-	let now = now_unix();
+	// Reopening a mock database must not change the timestamps of its seed rows.
+	static SEED_TIME: std::sync::OnceLock<i64> = std::sync::OnceLock::new();
+	let now = *SEED_TIME.get_or_init(now_unix);
 	vec![
 		LibraryProject {
 			uuid: "mock-1".into(),

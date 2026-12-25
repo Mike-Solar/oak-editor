@@ -27,10 +27,14 @@ pkgdesc="Oak Video Editor — a free, open-source non-linear video editor"
 arch=('x86_64')
 url="https://github.com/OakVideoEditorCommunity/oak-editor"
 license=('GPL-3.0-or-later')
+optdepends=("ggml-vulkan: Vulkan acceleration for Whisper transcription")
 depends=('glibc' 'gcc-libs' 'alsa-lib' 'libpipewire' 'libx11' 'libxcb'
          'sndio' 'bzip2' 'numactl' 'libva' 'libvdpau' 'libdrm'
          'libxkbcommon' 'libxkbcommon-x11' 'libglvnd' 'vulkan-icd-loader'
          'fontconfig' 'freetype2')
+if [[ -n ${OAK_SPEECH:-} ]]; then
+    depends+=('ggml')
+fi
 
 package() {
     install -Dm755 "$OAK_BIN/oak-editor" "$pkgdir/usr/bin/oak-editor"
@@ -44,6 +48,11 @@ package() {
     for f in "$OAK_ROOT"/assets/i18n/*.yaml; do
         install -Dm644 "$f" "$pkgdir/usr/share/oak/i18n/$(basename "$f")"
     done
+    if [[ -n ${OAK_SPEECH:-} ]]; then
+        install -Dm755 "$OAK_SPEECH/libquercus_speech.so" "$pkgdir/usr/lib/libquercus_speech.so"
+        install -Dm755 "$OAK_SPEECH/libwhisper.so.1" "$pkgdir/usr/lib/libwhisper.so.1"
+        install -Dm644 "$OAK_SPEECH/whisper.LICENSE" "$pkgdir/usr/share/licenses/oak-editor/whisper.LICENSE"
+    fi
     # The theme-aware UI glyphs (resolved at runtime from
     # /usr/share/oak/icons; see crates/oak-app/src/oakui/icons.rs).
     for d in "$OAK_ROOT"/assets/icons/*/; do

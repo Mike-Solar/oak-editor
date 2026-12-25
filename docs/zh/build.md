@@ -1,5 +1,7 @@
 # 构建指南
 
+**C# 分支** 请看[从干净仓库构建 Oak C# 分支](build-csharp.md)。下文仅适用于 Rust 前端。
+
 本文档介绍如何在 macOS、Linux 和 Windows 上从源码构建 Oak 视频编辑器。
 英文版见 [`../build.md`](../build.md)。
 
