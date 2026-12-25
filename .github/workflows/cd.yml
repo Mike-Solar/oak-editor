@@ -28,49 +28,49 @@ jobs:
           - name: Debian
             platform: linux
             distro: debian
-            runner: ubuntu-24.04
+            runner: warp-ubuntu-latest-x64-8x
             rid: linux-x64
             artifact: linux-debian
             container: '{"image":"debian:13","options":"--shm-size=8g"}'
           - name: Fedora
             platform: linux
             distro: fedora
-            runner: ubuntu-24.04
+            runner: warp-ubuntu-latest-x64-8x
             rid: linux-x64
             artifact: linux-fedora
             container: '{"image":"fedora:43","options":"--shm-size=8g"}'
           - name: Arch
             platform: linux
             distro: arch
-            runner: ubuntu-24.04
+            runner: warp-ubuntu-latest-x64-8x
             rid: linux-x64
             artifact: linux-arch
             container: '{"image":"archlinux:latest","options":"--shm-size=8g"}'
           - name: openKylin x64
             platform: linux
             distro: openkylin
-            runner: ubuntu-24.04
+            runner: warp-ubuntu-latest-x64-8x
             rid: linux-x64
             artifact: linux-openkylin-x64
             container: '{"image":"openkylin/openkylin:latest","options":"--shm-size=8g"}'
           - name: openKylin arm64
             platform: linux
             distro: openkylin
-            runner: ubuntu-24.04-arm
+            runner: warp-ubuntu-latest-arm64-8x
             rid: linux-arm64
             artifact: linux-openkylin-arm64
             container: '{"image":"openkylin/openkylin:latest","options":"--shm-size=8g"}'
           - name: macOS
             platform: macos
             distro: macos
-            runner: macos-15
+            runner: warp-macos-26-arm64-8x
             rid: osx-arm64
             artifact: macos
             container: ''
           - name: Windows
             platform: windows
             distro: windows
-            runner: windows-2025-vs2026
+            runner: warp-windows-2025-vs2026-x64-8x
             rid: win-x64
             artifact: windows
             container: ''
@@ -83,7 +83,16 @@ jobs:
           case "${{ matrix.distro }}" in
             fedora) dnf install -y --setopt=install_weak_deps=False --setopt=max_parallel_downloads=16 git curl wget which ;;
             arch) pacman -Syu --noconfirm git curl wget which ;;
-            debian|openkylin) apt-get update && apt-get install -y git curl ca-certificates wget ;;
+            debian|openkylin)
+              for attempt in 1 2 3 4 5; do
+                if apt-get update -o Acquire::Retries=10 &&
+                  apt-get install -y -o Acquire::Retries=10 git curl ca-certificates wget; then
+                  break
+                fi
+                sleep $((attempt * 15))
+              done
+              dpkg -s git curl ca-certificates wget >/dev/null
+              ;;
           esac
 
       - name: Checkout
@@ -138,10 +147,25 @@ jobs:
           test -r target/speech/stage/lib/whisper.LICENSE
           echo "QUERCUS_SPEECH_LIB=$PWD/target/speech/stage/lib" >> "$GITHUB_ENV"
 
-      - name: Build FFmpeg
+      - name: Restore FFmpeg
         if: matrix.platform != 'windows'
+        id: ffmpeg-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: .cache/ffmpeg
+          key: oak-cd-ffmpeg-${{ matrix.distro }}-${{ matrix.rid }}-${{ hashFiles('tooling/ffmpeg/**') }}
+
+      - name: Build FFmpeg
+        if: matrix.platform != 'windows' && steps.ffmpeg-cache.outputs.cache-hit != 'true'
         shell: bash
         run: tooling/ffmpeg/build-ffmpeg.sh
+
+      - name: Save FFmpeg
+        if: matrix.platform != 'windows' && steps.ffmpeg-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: .cache/ffmpeg
+          key: ${{ steps.ffmpeg-cache.outputs.cache-primary-key }}
 
       - name: Install prebuilt FFmpeg (Windows)
         if: matrix.platform == 'windows'
@@ -187,6 +211,7 @@ jobs:
         run: |
           if [[ "${{ matrix.platform }}" == "windows" ]]; then
             ffmpeg=$(find "$PWD/target/package/ff" -mindepth 1 -maxdepth 1 -type d | head -1)
+            ffmpeg=$(cygpath -w "$ffmpeg")
             echo "FFMPEG_DIR=$ffmpeg" >> "$GITHUB_ENV"
             echo "PKG_CONFIG_PATH=$ffmpeg/lib/pkgconfig" >> "$GITHUB_ENV"
             echo "OCIO_RS_ENABLE_REAL=1" >> "$GITHUB_ENV"
@@ -206,6 +231,13 @@ jobs:
             fi
             echo "$ffmpeg/bin" >> "$GITHUB_PATH"
           fi
+
+      - name: Cache Quercus engine artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: quercus-engine
+          shared-key: oak-cd-engine-${{ matrix.distro }}-${{ matrix.rid }}
+          cache-on-failure: true
 
       - name: Build matching C ABI and worker
         shell: bash
@@ -319,7 +351,7 @@ jobs:
     name: Publish GitHub release
     needs: [package]
     if: startsWith(github.ref, 'refs/tags/v')
-    runs-on: ubuntu-24.04
+    runs-on: warp-ubuntu-latest-x64-8x
     steps:
       - name: Download all artifacts
         uses: actions/download-artifact@v8
