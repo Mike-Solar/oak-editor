@@ -27,7 +27,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: [ubuntu-24.04, windows-2025, macos-15]
+        runner: [warp-ubuntu-latest-x64-4x, warp-windows-2025-vs2026-x64-4x, warp-macos-26-arm64-4x]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 15
     defaults:
@@ -52,8 +52,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { platform: windows, rid: win-x64, runner: windows-2025 }
-          - { platform: macos, rid: osx-arm64, runner: macos-15 }
+          - { platform: windows, rid: win-x64, runner: warp-windows-2025-vs2026-x64-4x }
+          - { platform: macos, rid: osx-arm64, runner: warp-macos-26-arm64-4x }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 120
     defaults:
@@ -171,6 +171,13 @@ jobs:
             echo "DYLD_LIBRARY_PATH=$ffmpeg/lib" >> "$GITHUB_ENV"
             bash tooling/ocio-env.sh >> "$GITHUB_ENV"
           fi
+
+      - name: Cache Quercus engine artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: engine
+          shared-key: oak-managed-engine-${{ matrix.rid }}
+          cache-on-failure: true
 
       - name: Build matching C ABI and worker
         run: cargo build --locked -p quercus-engine
