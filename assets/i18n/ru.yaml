@@ -1721,7 +1721,7 @@
 "preferences.ai.login": "Продолжить с ChatGPT"
 "preferences.ai.logout": "Выйти из ChatGPT"
 "preferences.ai.frame_limit": "Изображений на запрос (включая предыдущие кадры)"
-"preferences.ai.image_budget": "Объём изображений на запрос (МиБ после кодирования Base64)"
+"preferences.ai.request_budget": "Размер запроса (МиБ, включая изображения и текст)"
 "preferences.ai.tool_limit": "Других операций за один ход (0 без ограничений)"
 "preferences.ai.protocol": "Протокол и авторизация"
 "preferences.ai.plan": "Используется тариф ChatGPT. После входа выберите модель."

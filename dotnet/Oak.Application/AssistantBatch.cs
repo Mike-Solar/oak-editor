@@ -5,7 +5,9 @@ namespace Oak.Application;
 
 public sealed partial class Assistant
 {
-    private readonly int imageBudget = AiSettings.DefaultImageMiB * 1024 * 1024;
+    private readonly int requestBudget = AiSettings.DefaultRequestMiB * 1024 * 1024;
+    // Payload() already limits text and schemas to 512 KiB. Reserve their space before capturing images.
+    private int ImageAllowance => requestBudget - 512 * 1024;
     private readonly int frameLimit = AiSettings.DefaultFrames;
     private readonly int toolLimit;
 

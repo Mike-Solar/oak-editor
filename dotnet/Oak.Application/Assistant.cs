@@ -62,7 +62,7 @@ public sealed partial class Assistant : IDisposable
         : this((settings ?? throw new ArgumentNullException(nameof(settings))).Endpoint, settings.EffectiveModel,
             settings.CredentialFor(settings.Endpoint), transport, settings.UseChatGpt)
     {
-        imageBudget = Math.Clamp(settings.ImageBudgetMiB, 1, AiSettings.MaxImageMiB) * 1024 * 1024;
+        requestBudget = Math.Clamp(settings.RequestBudgetMiB, 1, AiSettings.MaxRequestMiB) * 1024 * 1024;
         frameLimit = Math.Clamp(settings.FrameLimit, 1, AiSettings.MaxFrames);
         toolLimit = Math.Max(0, settings.ToolLimit);
     }
@@ -213,9 +213,9 @@ public sealed partial class Assistant : IDisposable
                     throw new InvalidDataException("Context too large");
                 Text(frame.Timecode);
                 var url = "data:image/png;base64," + Convert.ToBase64String(frame.Png);
-                if (imageBytes + url.Length > imageBudget)
+                if (imageBytes + url.Length > ImageAllowance)
                 {
-                    Text("Image omitted to stay within the configured image budget.");
+                    Text("Image omitted to stay within the configured request budget.");
                     continue;
                 }
                 imageBytes += url.Length;
@@ -371,7 +371,7 @@ public sealed partial class Assistant : IDisposable
         }
         async Task<string> Inspect(JsonObject args, JsonArray images, int count)
         {
-            var target = reader!.ResolvePreview(args) with { BatchSize = count, ImageBudgetMiB = imageBudget / (1024 * 1024) };
+            var target = reader!.ResolvePreview(args) with { BatchSize = count, RequestBudgetMiB = requestBudget / (1024 * 1024) };
             var frame = await preview!(target, cancel);
             cancel.ThrowIfCancellationRequested();
             reader.CheckCurrent();
@@ -379,12 +379,12 @@ public sealed partial class Assistant : IDisposable
             var url = "data:image/png;base64," + Convert.ToBase64String(frame.Png);
             // Age out images already delivered to the model. Keep their
             // labels and tool receipts, and never drop this round's frames.
-            if (imageBytes + url.Length > imageBudget)
+            if (imageBytes + url.Length > ImageAllowance)
             {
                 foreach (var old in messages)
                 {
                     if (old?["content"] is not JsonArray parts) continue;
-                    for (int i = 0; i < parts.Count && imageBytes + url.Length > imageBudget; i++)
+                    for (int i = 0; i < parts.Count && imageBytes + url.Length > ImageAllowance; i++)
                     {
                         if (parts[i]?["image_url"]?["url"] is not JsonValue data) continue;
                         imageBytes -= data.GetValue<string>().Length;
@@ -392,7 +392,7 @@ public sealed partial class Assistant : IDisposable
                     }
                 }
             }
-            if (imageBytes + url.Length > imageBudget)
+            if (imageBytes + url.Length > ImageAllowance)
                 return """{"isError":true,"error":"Image batch full. Request this frame in the next round."}""";
             imageBytes += url.Length;
             string output = new JsonObject { [args.ContainsKey("footage") ? "footage" : "sequence"] =

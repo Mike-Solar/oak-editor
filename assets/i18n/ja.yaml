@@ -1721,7 +1721,7 @@
 "preferences.ai.login": "ChatGPT で続行"
 "preferences.ai.logout": "ChatGPT からログアウト"
 "preferences.ai.frame_limit": "リクエストごとの画像上限（過去のフレームを含む）"
-"preferences.ai.image_budget": "リクエストごとの画像合計（Base64 エンコード後の MiB）"
+"preferences.ai.request_budget": "リクエスト本文の上限（MiB、画像とテキストを含む）"
 "preferences.ai.tool_limit": "各ターンの他のツールの操作上限（0 で無制限）"
 "preferences.ai.protocol": "プロトコルと認証"
 "preferences.ai.plan": "ChatGPT プランを使用します。ログイン後にモデルを選択してください。"

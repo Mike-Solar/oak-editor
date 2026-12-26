@@ -113,7 +113,7 @@ internal sealed partial class Workspace
             try
             {
                 frames.Add(await CaptureAssistantFrame(new AssistantPreview(seq.Id, index, seq.FrameRate, seq.Width, seq.Height)
-                    { BatchSize = samplesToSend.Length, ImageBudgetMiB = settings.ImageBudgetMiB }, token, limit));
+                    { BatchSize = samplesToSend.Length, RequestBudgetMiB = settings.RequestBudgetMiB }, token, limit));
             }
             catch (InvalidOperationException) when (autonomous && document == project &&
                 selectionStamp == selectionRevision && project.Revision != revision)
@@ -136,10 +136,10 @@ internal sealed partial class Workspace
         long revision = project.Revision, selectionStamp = selectionRevision;
         double scale = Math.Min(1, (double)limit / Math.Max(target.Width, target.Height));
         // Reserve enough space for PNG overhead and base64 even on noisy frames.
-        if (target.ImageBudgetMiB is int mib)
+        if (target.RequestBudgetMiB is int mib)
         {
             // RGBA pixels need four bytes before Base64 expansion. Leave room for PNG metadata.
-            double pngBudget = Math.Min(2_000_000, mib * 1024d * 1024 * 0.75 / target.BatchSize);
+            double pngBudget = Math.Min(2_000_000, (mib - 0.5) * 1024d * 1024 * 0.75 / target.BatchSize);
             scale = Math.Min(scale, Math.Sqrt(pngBudget * 0.92 / 4 / target.Width / target.Height));
         }
         int Size(int n) => Math.Max(2, (int)Math.Round(n * scale / 2) * 2);

@@ -165,9 +165,9 @@ public sealed class AiSettingsTests : IDisposable
     [InlineData(true)]
     public void BatchLimitsSurviveRestart(bool plan)
     {
-        AiSettingsStore.Save(File, new AiSettings { FrameLimit = 65, ImageBudgetMiB = 77, ToolLimit = 42, UseChatGpt = plan });
+        AiSettingsStore.Save(File, new AiSettings { FrameLimit = 65, RequestBudgetMiB = 77, ToolLimit = 42, UseChatGpt = plan });
         var restored = AiSettingsStore.Resolve(File, k => k == "OAK_AI_API_KEY" ? "fixture" : null);
-        Assert.Equal(77, restored.ImageBudgetMiB);
+        Assert.Equal(77, restored.RequestBudgetMiB);
         Assert.Equal(65, restored.FrameLimit);
         Assert.Equal(42, restored.ToolLimit);
         Assert.Equal(plan, restored.UseChatGpt);

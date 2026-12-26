@@ -548,7 +548,7 @@ public sealed class AssistantTests
     /// <summary>Exercise the previous eight MiB threshold and a smaller user-defined limit.</summary>
     [Theory]
     [InlineData(null, 5)]
-    [InlineData(8, 4)]
+    [InlineData(8, 3)] // Reserve 512 KiB for text and tool schemas.
     [InlineData(1, 0)]
     public async Task EncodedImagesShareOneBudget(int? budget, int expected)
     {
@@ -558,8 +558,8 @@ public sealed class AssistantTests
             "OAK_AI_BASE_URL" => "https://example.invalid/v1/",
             _ => "fixture"
         });
-        Assert.Equal(128, settings.ImageBudgetMiB);
-        if (budget.HasValue) settings = settings with { ImageBudgetMiB = budget.Value };
+        Assert.Equal(48, settings.RequestBudgetMiB);
+        if (budget.HasValue) settings = settings with { RequestBudgetMiB = budget.Value };
         using var client = new Assistant(settings, new Stub(body =>
         {
             var parts = body["messages"]![0]!["content"]!.AsArray();

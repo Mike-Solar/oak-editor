@@ -57,10 +57,10 @@ internal sealed partial class Workspace
             Tag = "ai-frame-limit", Minimum = 1, Maximum = AiSettings.MaxFrames,
             Value = initial.FrameLimit, Increment = 1, FormatString = "0", Width = 150
         };
-        var imageBudget = new NumericUpDown
+        var requestBudget = new NumericUpDown
         {
-            Tag = "ai-image-budget", Minimum = 1, Maximum = AiSettings.MaxImageMiB,
-            Value = initial.ImageBudgetMiB, Increment = 1, FormatString = "0", Width = 150
+            Tag = "ai-request-budget", Minimum = 1, Maximum = AiSettings.MaxRequestMiB,
+            Value = initial.RequestBudgetMiB, Increment = 1, FormatString = "0", Width = 150
         };
         var toolLimit = new NumericUpDown
         {
@@ -78,7 +78,7 @@ internal sealed partial class Workspace
                 Field(T("preferences.ai.scanned_models", "扫描到的模型", "Scanned models"), scanned),
                 scan, note,
                 Field(T("preferences.ai.frame_limit", "每次请求图片上限（含历史帧）", "Images per request (including previous frames)"), frameLimit),
-                Field(T("preferences.ai.image_budget", "每次请求图片总量（Base64 编码后，MiB）", "Total images per request (MiB after Base64 encoding)"), imageBudget),
+                Field(T("preferences.ai.request_budget", "单次请求体上限（MiB，含图片和文字）", "Request body limit (MiB, including images and text)"), requestBudget),
                 Field(T("preferences.ai.tool_limit", "每轮其他工具操作上限（0 为不限）", "Other tool operations per round (0 for unlimited)"), toolLimit),
                 explanation
             }
@@ -231,11 +231,11 @@ internal sealed partial class Workspace
         AiSettings Draft()
         {
             if (frameLimit.Value is not decimal frames || decimal.Truncate(frames) != frames ||
-                imageBudget.Value is not decimal mib || decimal.Truncate(mib) != mib ||
+                requestBudget.Value is not decimal mib || decimal.Truncate(mib) != mib ||
                 toolLimit.Value is not decimal tools || decimal.Truncate(tools) != tools)
                 throw new ArgumentException(Labels.Translate("ui.Preferences.enter_whole_numbers", "Enter whole numbers"));
             if (plan) return new AiSettings(ChatGptLogin.Endpoint.AbsoluteUri, model.Text)
-                { UseChatGpt = true, FrameLimit = (int)frames, ImageBudgetMiB = (int)mib, ToolLimit = (int)tools };
+                { UseChatGpt = true, FrameLimit = (int)frames, RequestBudgetMiB = (int)mib, ToolLimit = (int)tools };
             string url = endpoint.Text ?? "";
             if (protocol.SelectedIndex == 1)
             {
@@ -249,7 +249,7 @@ internal sealed partial class Workspace
             bool fromEnvironment = key.Length == 0 && initial.ApiKeyFromEnvironment;
             if (fromEnvironment) key = initial.CredentialFor(resolved);
             return new(url, model.Text, key, key.Length == 0 ? "" : resolved.AbsoluteUri, fromEnvironment)
-                { FrameLimit = (int)frames, ImageBudgetMiB = (int)mib, ToolLimit = (int)tools };
+                { FrameLimit = (int)frames, RequestBudgetMiB = (int)mib, ToolLimit = (int)tools };
         }
 
         void Validate()
