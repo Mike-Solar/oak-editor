@@ -8,12 +8,27 @@ public sealed partial class Assistant
     /// <summary>Recent evidence for one open chat. Never serialize frames into the history file.</summary>
     public sealed class Continuation
     {
-        private sealed record Entry(AssistantGrants Grants, string Receipt, int Bytes, string? Image);
+        internal sealed record Entry(AssistantGrants Grants, string Receipt, int Bytes, string? Image)
+        {
+            // Only the background writer computes the digest. Reuse it across frequent checkpoints.
+            internal string? Digest { get; set; }
+        }
         private readonly LinkedList<Entry> entries = new();
         private int textBytes, imageBytes, images;
 
+        // Strings are immutable. A checkpoint only needs a snapshot of the references.
+        internal Entry[] Snapshot()
+        {
+            lock (entries) return entries.ToArray();
+        }
+
         // Commit each operation independently so stopping halfway through a batch preserves its prefix.
         internal void Remember(AssistantGrants grants, string receipt, string? image, int count, int budget)
+        {
+            lock (entries) Add(grants, receipt, image, count, budget);
+        }
+
+        private void Add(AssistantGrants grants, string receipt, string? image, int count, int budget)
         {
             receipt = Excerpt(receipt, 32768);
             int bytes = Encoding.UTF8.GetByteCount(receipt);

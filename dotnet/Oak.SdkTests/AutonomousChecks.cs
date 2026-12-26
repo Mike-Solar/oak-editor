@@ -424,6 +424,17 @@ internal static class AutonomousChecks
             throw new Exception("Expected interruption");
         }
         catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+        // Reopen from disk as a new application process would, with no shared memory.
+        var folder = Directory.CreateTempSubdirectory("oak-preview-chat-");
+        try
+        {
+            AssistantHistory Store() => new(folder.FullName, "preview", settings.Endpoint.AbsoluteUri);
+            var turn = new AssistantTurn("Inspect", "", ["preview_frame"], (int)AssistantGrants.AnyFrame, "paused");
+            var thread = Store().Append(null, turn);
+            Store().Checkpoint(thread.Id, "paused", turn, memory);
+            memory = Store().LoadContinuation(thread.Id, settings);
+        }
+        finally { folder.Delete(true); }
         using var resumed = new Assistant(settings, new ResumeFrame(source));
         if (resumed.AskAsync("Continue", true, false, doc.AssistantRead, default,
             nodes: true, extended: true, autonomous: tools, preview: Preview, continuation: memory)
