@@ -72,13 +72,17 @@ public sealed partial class Assistant : IDisposable
         if (!chatGpt) key = ValidateKey(key);
         client = new HttpClient(transport ?? new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false })
         {
-            Timeout = TimeSpan.FromSeconds(90), MaxResponseContentBufferSize = 1024 * 1024
+            Timeout = Timeout.InfiniteTimeSpan, MaxResponseContentBufferSize = 1024 * 1024
         };
         if (!chatGpt) client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", key);
     }
 
     public async Task<IReadOnlyList<string>> ScanModelsAsync(CancellationToken cancel)
     {
+        // Catalog discovery remains a bounded, non-streaming operation.
+        using var scan = CancellationTokenSource.CreateLinkedTokenSource(cancel);
+        scan.CancelAfter(TimeSpan.FromSeconds(90));
+        cancel = scan.Token;
         using var request = new HttpRequestMessage(HttpMethod.Get, ModelsEndpoint);
         await AuthorizeAsync(request, cancel).ConfigureAwait(false);
         using var response = await client.SendAsync(request, cancel).ConfigureAwait(false);
