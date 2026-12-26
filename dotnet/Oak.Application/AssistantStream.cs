@@ -81,6 +81,7 @@ public sealed partial class Assistant
             {
                 Content = new StringContent(payload, Encoding.UTF8, "application/json")
             };
+            await AuthorizeAsync(request, token).ConfigureAwait(false);
             var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token)
                 .ConfigureAwait(false);
             if (response.StatusCode == HttpStatusCode.TooManyRequests && attempt < RateLimitRetries)
@@ -119,6 +120,7 @@ public sealed partial class Assistant
         var token = timeout.Token;
         try
         {
+            if (Responses) payload = ResponsesPayload(JsonNode.Parse(payload)!.AsObject(), chatGpt).ToJsonString();
             using var response = await SendWithRetryAsync(payload, token).ConfigureAwait(false);
             await using var stream = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
 
@@ -138,6 +140,7 @@ public sealed partial class Assistant
             bool hasEventData = false;
             bool sawEventData = false;
             bool done = false;
+            JsonObject? completed = null;
 
             void EmitReasoning(JsonObject source)
             {
@@ -172,6 +175,33 @@ public sealed partial class Assistant
                 if (JsonNode.Parse(data) is not JsonObject chunk)
                     throw new JsonException("Missing assistant delta");
                 if (chunk["error"] is { } error && IsContextError(error.ToJsonString())) throw new ContextRejected();
+                if (Responses)
+                {
+                    switch ((string?)chunk["type"])
+                    {
+                        case "response.output_text.delta":
+                        case "response.refusal.delta":
+                            string part = (string?)chunk["delta"] ?? "";
+                            Charge(part.Length);
+                            delta?.Invoke(part);
+                            break;
+                        case "response.reasoning_summary_text.delta":
+                            string summary = (string?)chunk["delta"] ?? "";
+                            Charge(summary.Length);
+                            ReasoningReceived?.Invoke(summary);
+                            break;
+                        case "response.completed":
+                            completed = ResponsesMessage(chunk["response"]);
+                            done = true;
+                            break;
+                        case "response.failed":
+                        case "response.incomplete":
+                        case "error":
+                            if (IsContextError(data)) throw new ContextRejected();
+                            throw new JsonException("Responses request failed");
+                    }
+                    return;
+                }
                 JsonObject? change = null;
                 if (chunk["choices"] is { } choicesNode)
                 {
@@ -314,9 +344,11 @@ public sealed partial class Assistant
                 else if (body.Length > CompletionResponseLimit)
                     throw new InvalidDataException("Response too large");
             }
+            if (done && Responses) return completed ?? throw new JsonException("Incomplete Responses stream");
             if (done) return Message();
             if (sawEventData) throw new JsonException("Incomplete assistant stream");
-            var message = CompletionMessage(JsonNode.Parse(body.GetBuffer().AsSpan(0, (int)body.Length)));
+            var document = JsonNode.Parse(body.GetBuffer().AsSpan(0, (int)body.Length));
+            var message = Responses ? ResponsesMessage(document) : CompletionMessage(document);
             EmitReasoning(message);
             foreach (string field in ReasoningFields) message.Remove(field);
             return message;

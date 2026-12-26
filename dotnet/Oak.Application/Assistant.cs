@@ -20,6 +20,10 @@ public sealed partial class Assistant : IDisposable
     };
     private readonly HttpClient client;
     private readonly string model;
+    private readonly bool chatGpt;
+    private readonly Dictionary<string, string> modelLabels = new(StringComparer.Ordinal);
+    public IReadOnlyDictionary<string, string> ModelLabels => modelLabels;
+    private bool Responses => Endpoint.AbsolutePath.EndsWith("/responses", StringComparison.Ordinal);
     public Uri Endpoint { get; }
     public Uri ModelsEndpoint => ResolveModelsEndpoint(Endpoint.AbsoluteUri);
 
@@ -30,13 +34,14 @@ public sealed partial class Assistant : IDisposable
             uri.Query != "" || uri.Fragment != "" ||
             !(uri.Scheme == "https" || uri.Scheme == "http" && uri.IsLoopback))
             throw new ArgumentException("OAK_AI_BASE_URL");
-        return new Uri(url.EndsWith(ChatCompletions, StringComparison.Ordinal) ? url : url + ChatCompletions);
+        return new Uri(url.EndsWith("/responses", StringComparison.Ordinal) || url.EndsWith(ChatCompletions, StringComparison.Ordinal) ? url : url + ChatCompletions);
     }
 
     public static Uri ResolveModelsEndpoint(string? configured)
     {
         string endpoint = ResolveEndpoint(configured).AbsoluteUri;
-        return new Uri(endpoint[..^"chat/completions".Length] + "models");
+        string suffix = endpoint.EndsWith("/responses", StringComparison.Ordinal) ? "/responses" : ChatCompletions;
+        return new Uri(endpoint[..^suffix.Length] + "/models");
     }
 
     private static string Value(Func<string, string?> setting, string key, string fallback) =>
@@ -55,35 +60,43 @@ public sealed partial class Assistant : IDisposable
 
     public Assistant(AiSettings settings, HttpMessageHandler? transport = null)
         : this((settings ?? throw new ArgumentNullException(nameof(settings))).Endpoint, settings.EffectiveModel,
-            settings.CredentialFor(settings.Endpoint), transport) { }
+            settings.CredentialFor(settings.Endpoint), transport, settings.UseChatGpt) { }
 
-    private Assistant(Uri endpoint, string model, string key, HttpMessageHandler? transport)
+    private Assistant(Uri endpoint, string model, string key, HttpMessageHandler? transport, bool chatGpt = false)
     {
         Endpoint = endpoint;
         this.model = model;
-        key = ValidateKey(key);
+        this.chatGpt = chatGpt;
+        if (!chatGpt) key = ValidateKey(key);
         client = new HttpClient(transport ?? new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false })
         {
             Timeout = TimeSpan.FromSeconds(90), MaxResponseContentBufferSize = 1024 * 1024
         };
-        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", key);
+        if (!chatGpt) client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", key);
     }
 
     public async Task<IReadOnlyList<string>> ScanModelsAsync(CancellationToken cancel)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, ModelsEndpoint);
+        await AuthorizeAsync(request, cancel).ConfigureAwait(false);
         using var response = await client.SendAsync(request, cancel).ConfigureAwait(false);
         if (!response.IsSuccessStatusCode) throw new HttpRequestException($"HTTP {(int)response.StatusCode}");
         var json = JsonNode.Parse(await response.Content.ReadAsByteArrayAsync(cancel).ConfigureAwait(false));
-        if (json?["data"] is not JsonArray data) throw new JsonException("Missing model list");
+        if ((json?[chatGpt ? "models" : "data"]) is not JsonArray data) throw new JsonException("Missing model list");
+        modelLabels.Clear();
         var models = new HashSet<string>(StringComparer.Ordinal);
         foreach (var item in data)
         {
             cancel.ThrowIfCancellationRequested();
-            if (item?["id"]?.GetValue<string>() is not { } id) continue;
+            if (chatGpt && (string?)item?["visibility"] != "list") continue;
+            if (item?[chatGpt ? "slug" : "id"]?.GetValue<string>() is not { } id) continue;
             id = id.Trim();
-            if (id.Length is > 0 and <= 256 && !id.Any(char.IsControl)) models.Add(id);
+            if (id.Length is 0 or > 256 || id.Any(char.IsControl)) continue;
+            models.Add(id);
+            if (chatGpt && (string?)item?["display_name"] is { Length: > 0 and <= 256 } label && !label.Any(char.IsControl))
+                modelLabels[id] = label;
         }
+        if (chatGpt) return models.Take(512).ToArray();
         return models.OrderBy(id => id, StringComparer.OrdinalIgnoreCase)
             .ThenBy(id => id, StringComparer.Ordinal).Take(512).ToArray();
     }
@@ -424,6 +437,7 @@ public sealed partial class Assistant : IDisposable
                 return started ? transcript.ToString() : throw new JsonException("Missing answer");
             var reply = new JsonObject { ["role"] = "assistant", ["tool_calls"] = calls.DeepClone() };
             if (message["content"] is JsonValue content) reply["content"] = content.DeepClone();
+            if (message["opaque"] is JsonArray opaque) reply["opaque"] = opaque.DeepClone();
             messages.Add((JsonNode)reply);
             var images = new JsonArray();
             var callIds = new HashSet<string>();
