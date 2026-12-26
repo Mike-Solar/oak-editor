@@ -22,6 +22,10 @@ public sealed record AiSettings
     public string ApiKeyEndpoint { get; init; }
     public bool ApiKeyFromEnvironment { get; init; }
     public string EffectiveModel => string.IsNullOrWhiteSpace(Model) ? Assistant.DefaultModel : Model.Trim();
+    public const int DefaultFrames = 32;
+    public const int MaxFrames = 1500;
+    public int FrameLimit { get; init; } = DefaultFrames;
+    public int ToolLimit { get; init; }
     public bool UseChatGpt { get; init; }
     public Uri Endpoint => UseChatGpt ? ChatGptLogin.Endpoint : Assistant.ResolveEndpoint(BaseUrl);
     public Uri ModelsEndpoint => Assistant.ResolveModelsEndpoint(Endpoint.AbsoluteUri);
@@ -34,9 +38,9 @@ public sealed record AiSettings
 
     public AiSettings ChangeEndpoint(string? baseUrl)
     {
-        var next = new AiSettings(baseUrl, Model);
+        var next = new AiSettings(baseUrl, Model) { FrameLimit = FrameLimit, ToolLimit = ToolLimit };
         if (next.Endpoint.AbsoluteUri != Endpoint.AbsoluteUri) return next;
-        return new(next.BaseUrl, Model, ApiKey, ApiKeyEndpoint, ApiKeyFromEnvironment);
+        return this with { BaseUrl = next.BaseUrl };
     }
 
     public override string ToString() => nameof(AiSettings);
@@ -72,8 +76,13 @@ public static class AiSettingsStore
             if (JsonNode.Parse(stream) is not JsonObject json || ((int?)json["version"] ?? 1) != 1)
                 throw new InvalidDataException("Invalid AI settings");
             var settings = new AiSettings((string?)json["baseUrl"] ?? "", (string?)json["model"],
-                (string?)json["apiKey"] ?? "", (string?)json["apiKeyEndpoint"] ?? "");
-            if ((bool?)json["chatGpt"] == true) return new AiSettings(ChatGptLogin.Endpoint.AbsoluteUri, settings.Model) { UseChatGpt = true };
+                (string?)json["apiKey"] ?? "", (string?)json["apiKeyEndpoint"] ?? "")
+            {
+                FrameLimit = Math.Clamp((int?)json["frameLimit"] ?? AiSettings.DefaultFrames, 1, AiSettings.MaxFrames),
+                ToolLimit = Math.Max(0, (int?)json["toolLimit"] ?? 0)
+            };
+            if ((bool?)json["chatGpt"] == true) return settings with
+                { BaseUrl = ChatGptLogin.Endpoint.AbsoluteUri, UseChatGpt = true, ApiKey = "", ApiKeyEndpoint = "" };
             return WithoutMismatchedCredential(settings);
         }
         // Oversized, foreign-version or malformed files fall back to defaults so
@@ -100,8 +109,7 @@ public static class AiSettingsStore
         try { environmentEndpoint = Assistant.ResolveEndpoint(environment("OAK_AI_BASE_URL")); }
         catch (ArgumentException) { return settings; }
         if (environmentEndpoint.AbsoluteUri != settings.Endpoint.AbsoluteUri) return settings;
-        return new(settings.BaseUrl, settings.Model, key, settings.Endpoint.AbsoluteUri,
-            apiKeyFromEnvironment: true);
+        return settings with { ApiKey = key, ApiKeyEndpoint = settings.Endpoint.AbsoluteUri, ApiKeyFromEnvironment = true };
     }
 
     public static void Save(string file, AiSettings settings)
@@ -119,6 +127,8 @@ public static class AiSettingsStore
         var json = new JsonObject
         {
             ["version"] = 1,
+            ["frameLimit"] = settings.FrameLimit,
+            ["toolLimit"] = settings.ToolLimit,
             ["chatGpt"] = settings.UseChatGpt,
             ["baseUrl"] = settings.UseChatGpt ? endpoint.AbsoluteUri : settings.BaseUrl ?? "",
             ["model"] = settings.Model,
@@ -155,6 +165,6 @@ public static class AiSettingsStore
     private static AiSettings WithoutMismatchedCredential(AiSettings settings)
     {
         if (settings.CredentialFor(settings.Endpoint).Length != 0) return settings;
-        return new(settings.BaseUrl, settings.Model);
+        return settings with { ApiKey = "", ApiKeyEndpoint = "", ApiKeyFromEnvironment = false };
     }
 }

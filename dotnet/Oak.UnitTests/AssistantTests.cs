@@ -513,4 +513,35 @@ public sealed class AssistantTests
         Assert.Equal("回复", await service.AskAsync("test", true, false, _ => "{}", default, extended: true));
         Assert.Equal(2, rounds);
     }
+
+    /// <summary>Each batch item counts, including across multiple calls in the same response.</summary>
+    [Fact]
+    public async Task ConfiguredBatchLimitsReachSchemaAndExecution()
+    {
+        var settings = AiSettings.FromEnvironment(k => k switch
+        {
+            "OAK_AI_API_KEY" => "local-fixture",
+            "OAK_AI_BASE_URL" => "https://example.invalid/v1/",
+            _ => "fixture"
+        }) with { ToolLimit = 2, FrameLimit = 12 };
+        int round = 0, executed = 0;
+        using var client = new Assistant(settings, new Stub(body =>
+        {
+            var messages = body["messages"]!.AsArray();
+            var batch = body["tools"]![0]!["function"]!["parameters"]!["properties"]!["batch"]!;
+            Assert.Equal(2, (int)batch["maxItems"]!);
+            if (++round == 1)
+            {
+                Assert.Equal(12, messages[0]!["content"]!.AsArray().Count(item => item!["image_url"] != null));
+                return Calls("project_get_overview", """{"batch":[{},{}]}""", 2);
+            }
+            Assert.Equal(2, JsonNode.Parse((string)messages[^2]!["content"]!)!["results"]!.AsArray().Count);
+            Assert.True((bool)JsonNode.Parse((string)messages[^1]!["content"]!)!["isError"]!);
+            return Text;
+        }));
+        var frames = Enumerable.Range(0, 15).Select(i => new AssistantFrame(i.ToString(), [(byte)i])).ToArray();
+        Assert.Equal("回复", await client.AskAsync("test", true, false, _ => "{}", default,
+            frames: frames, toolStatus: (_, success) => { if (success == true) executed++; }));
+        Assert.Equal(2, executed);
+    }
 }

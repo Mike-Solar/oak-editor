@@ -52,6 +52,16 @@ internal sealed partial class Workspace
         var account = new WrapPanel { Children = { login, logout } };
         var address = Field(T("preferences.ai.endpoint", "服务地址", "Service URL"), endpoint);
         var secret = Field(T("preferences.ai.api_key", "API 密钥", "API key"), apiKey);
+        var frameLimit = new NumericUpDown
+        {
+            Tag = "ai-frame-limit", Minimum = 1, Maximum = AiSettings.MaxFrames,
+            Value = initial.FrameLimit, Increment = 1, FormatString = "0", Width = 150
+        };
+        var toolLimit = new NumericUpDown
+        {
+            Tag = "ai-tool-limit", Minimum = 0, Maximum = int.MaxValue,
+            Value = initial.ToolLimit, Increment = 1, FormatString = "0", Width = 150
+        };
         var conversation = new StackPanel
         {
             Spacing = 10, Margin = new Thickness(12),
@@ -61,7 +71,10 @@ internal sealed partial class Workspace
                 address, secret, account,
                 Field(T("preferences.ai.manual_model", "手动输入模型", "Manual model"), model),
                 Field(T("preferences.ai.scanned_models", "扫描到的模型", "Scanned models"), scanned),
-                scan, note, explanation
+                scan, note,
+                Field(T("preferences.ai.frame_limit", "每次请求图片上限（含历史帧）", "Images per request (including previous frames)"), frameLimit),
+                Field(T("preferences.ai.tool_limit", "每轮其他工具操作上限（0 为不限）", "Other tool operations per round (0 for unlimited)"), toolLimit),
+                explanation
             }
         };
         Control content = conversation;
@@ -211,7 +224,11 @@ internal sealed partial class Workspace
 
         AiSettings Draft()
         {
-            if (plan) return new AiSettings(ChatGptLogin.Endpoint.AbsoluteUri, model.Text) { UseChatGpt = true };
+            if (frameLimit.Value is not decimal frames || decimal.Truncate(frames) != frames ||
+                toolLimit.Value is not decimal tools || decimal.Truncate(tools) != tools)
+                throw new ArgumentException(Labels.Translate("ui.Preferences.enter_whole_numbers", "Enter whole numbers"));
+            if (plan) return new AiSettings(ChatGptLogin.Endpoint.AbsoluteUri, model.Text)
+                { UseChatGpt = true, FrameLimit = (int)frames, ToolLimit = (int)tools };
             string url = endpoint.Text ?? "";
             if (protocol.SelectedIndex == 1)
             {
@@ -224,7 +241,8 @@ internal sealed partial class Workspace
             string key = apiKey.Text?.Trim() ?? "";
             bool fromEnvironment = key.Length == 0 && initial.ApiKeyFromEnvironment;
             if (fromEnvironment) key = initial.CredentialFor(resolved);
-            return new(url, model.Text, key, key.Length == 0 ? "" : resolved.AbsoluteUri, fromEnvironment);
+            return new(url, model.Text, key, key.Length == 0 ? "" : resolved.AbsoluteUri, fromEnvironment)
+                { FrameLimit = (int)frames, ToolLimit = (int)tools };
         }
 
         void Validate()

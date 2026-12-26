@@ -1720,6 +1720,8 @@
 "preferences.ai.endpoint": "URL del servicio"
 "preferences.ai.login": "Continuar con ChatGPT"
 "preferences.ai.logout": "Cerrar sesión en ChatGPT"
+"preferences.ai.frame_limit": "Imágenes por solicitud (incluidos fotogramas anteriores)"
+"preferences.ai.tool_limit": "Otras operaciones de herramientas por turno (0 sin límite)"
 "preferences.ai.protocol": "Protocolo y autenticación"
 "preferences.ai.plan": "Usa tu plan de ChatGPT. Elige un modelo al iniciar sesión."
 "preferences.ai.responses": "Introduce la URL base o la URL completa de /responses."

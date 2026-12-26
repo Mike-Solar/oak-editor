@@ -26,7 +26,7 @@ internal static class AutonomousChecks
             if (entry["id"]!.GetValue<string>() != source || entry.ContainsKey("path") ||
                 tools.Call("media_list", new() { ["offset"] = 1, ["limit"] = 1 })["footages"]!.AsArray().Count != 0)
                 throw new Exception("Unplaced bin media missing, duplicated or path exposed");
-            CheckFrames(doc, tools, item, source, 10);
+            CheckFrames(doc, tools, item, source, 12);
             foreach (var kind in new[] { "audio", "video" })
                 tools.Call("track_add", new() { ["kind"] = kind });
             tools.Call("clip_place_linked", new() { ["footage"] = source, ["start"] = 0, ["end"] = .8 });
@@ -400,7 +400,8 @@ internal static class AutonomousChecks
     private static void CheckFrames(ProjectDocument doc, AutonomousTools tools, ulong viewer, string? source, int count)
     {
         var mock = new FrameConversation(source, count);
-        using var service = new Assistant(k => k == "OAK_AI_BASE_URL" ? "https://example.invalid/v1" : "fixture", mock);
+        var settings = AiSettings.FromEnvironment(k => k == "OAK_AI_BASE_URL" ? "https://example.invalid/v1" : "fixture");
+        using var service = new Assistant(settings with { FrameLimit = count }, mock);
         int seen = 0;
         Task<AssistantFrame> Preview(AssistantPreview frame, CancellationToken token)
         {
@@ -440,6 +441,8 @@ internal static class AutonomousChecks
             {
                 var receipt = JsonNode.Parse(messages[^2]!["content"]!.GetValue<string>())!;
                 var parts = messages[^1]!["content"]!.AsArray();
+                if (messages.Sum(m => (m!["content"] as JsonArray)?.Count(p => p!["image_url"] != null) ?? 0) != count)
+                    throw new Exception("Old previews exceeded the configured image limit");
                 if (parts.Count != count * 2 || receipt["results"]!.AsArray().Count != count)
                     throw new Exception("Incomplete frame batch");
                 for (int i = 0; i < count; i++)
@@ -473,7 +476,7 @@ internal static class AutonomousChecks
                 if (round == count + 2 || round == count + 3)
                 {
                     var batch = new JsonArray();
-                    for (int i = 0; i < (round == count + 2 ? count : 11); i++)
+                    for (int i = 0; i < (round == count + 2 ? count : count + 1); i++)
                     {
                         var item = i == 0 ? new JsonObject { ["time"] = 0 } : new JsonObject { ["frame"] = i };
                         if (source != null) item["footage"] = source;

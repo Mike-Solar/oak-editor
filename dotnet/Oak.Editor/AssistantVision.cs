@@ -71,7 +71,7 @@ internal sealed partial class Workspace
     // Render from the same sequence graph as the viewer, without seeking it,
     // taking a screen capture, or persisting frames to the user's filesystem.
     private async Task<(List<AssistantFrame> Frames, List<string> Notices)> AssistantFrames(
-        AssistantGrants grants, long playhead, CancellationToken token, bool autonomous)
+        AssistantGrants grants, long playhead, CancellationToken token, bool autonomous, int frameLimit)
     {
         var frames = new List<AssistantFrame>();
         var notices = new List<string>();
@@ -105,7 +105,7 @@ internal sealed partial class Workspace
                 notices.Add(Labels.Translate("ui.AssistantVision.out_of_range_shot_samples_skipped", "Out-of-range shot samples skipped."));
             indices.AddRange(valid);
         }
-        foreach (var index in indices.Distinct())
+        foreach (var index in indices.Distinct().Take(frameLimit))
         {
             token.ThrowIfCancellationRequested();
             int limit = index == playhead && grants.HasFlag(AssistantGrants.Frame) ? 768 : 448;

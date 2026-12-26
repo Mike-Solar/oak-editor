@@ -1084,7 +1084,7 @@ internal sealed partial class Workspace
                     Checkpoint();
                     return true;
                 }
-                var (frames, frameNotices) = await AssistantFrames(grants, position, stop.Token, direct);
+                var (frames, frameNotices) = await AssistantFrames(grants, position, stop.Token, direct, settings.FrameLimit);
                 if (!Current()) return;
                 if (frameNotices.Count != 0)
                 {
