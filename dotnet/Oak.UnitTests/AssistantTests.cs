@@ -78,6 +78,65 @@ public sealed class AssistantTests
     }
 
     [Fact]
+    public async Task StopRetainsCompletedOperationsWithoutRerunningThem()
+    {
+        var memory = new Assistant.Continuation();
+        using var stop = new CancellationTokenSource();
+        using var first = Open(new Stub(_ => Calls("project_get_overview")));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => first.AskAsync("inspect", true, false,
+            _ => "project-result", stop.Token, toolStatus: (_, done) => { if (done == true) stop.Cancel(); },
+            continuation: memory));
+        using var next = Open(new Stub(data =>
+        {
+            string wire = data["messages"]!.ToJsonString();
+            Assert.Contains("project_get_overview", wire);
+            Assert.Contains("project-result", wire);
+            Assert.DoesNotContain("tool_calls", wire);
+            return Text;
+        }));
+        await next.AskAsync("continue", true, false, _ => "new-snapshot", default, continuation: memory);
+        using var restricted = Open(new Stub(data =>
+        {
+            Assert.DoesNotContain("project-result", data.ToJsonString());
+            return Text;
+        }));
+        await restricted.AskAsync("continue", false, false, _ => "", default, continuation: memory);
+    }
+
+    [Fact]
+    public async Task RecentImagesRespectBudgetAndProviderRetryPreservesPrompt()
+    {
+        var memory = new Assistant.Continuation();
+        memory.Remember(AssistantGrants.AnyFrame, "frame 1", "old-pixels", 1, 100);
+        memory.Remember(AssistantGrants.AnyFrame, "frame 2", "new-pixels", 1, 100);
+        int attempts = 0;
+        using var service = Open(new Stub(data =>
+        {
+            string wire = data["messages"]!.ToJsonString();
+            Assert.Contains("continue", wire);
+            Assert.DoesNotContain("old-pixels", wire);
+            if (++attempts == 1)
+            {
+                Assert.Contains("frame 1", wire);
+                Assert.Contains("frame 2", wire);
+                Assert.Contains("new-pixels", wire);
+                return """{"error":{"code":"context_length_exceeded"}}""";
+            }
+            if (attempts == 2)
+            {
+                Assert.DoesNotContain("frame 1", wire);
+                Assert.Contains("new-pixels", wire);
+                return """{"error":{"code":"context_length_exceeded"}}""";
+            }
+            Assert.DoesNotContain("new-pixels", wire);
+            return Text;
+        }));
+        await service.AskAsync("continue", false, false, _ => "", default, continuation: memory,
+            permissions: new AssistantPermissions(AssistantGrants.AnyFrame, (_, _) => Task.FromResult(false), null));
+        Assert.Equal(3, attempts);
+    }
+
+    [Fact]
     public async Task ImageEscapingDoesNotConsumeTextBudgetAndHistoryIsComplete()
     {
         var image = Enumerable.Repeat((byte)251, 800000).ToArray();

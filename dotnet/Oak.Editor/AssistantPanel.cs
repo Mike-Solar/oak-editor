@@ -117,6 +117,8 @@ internal sealed partial class Workspace
     private string? assistantDisplayedEndpoint;
     private string? assistantSessionModel;
     private AiSettings? assistantSessionSettings;
+    // Never share historical frames between chats.
+    private Assistant.Continuation assistantContinuation = new();
     private CancellationTokenSource? assistantCancel;
     private Func<string, string?> assistantSetting = Environment.GetEnvironmentVariable;
     private Func<HttpMessageHandler?> assistantTransport = () => null;
@@ -694,6 +696,7 @@ internal sealed partial class Workspace
     {
         if (assistantCancel != null) return;
         activeChat = null;
+        assistantContinuation = new();
         newChatScope = null;
         conversation.Children.Clear();
         assistantFollow = true;
@@ -932,6 +935,8 @@ internal sealed partial class Workspace
         var reasoningTimer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(125) };
         int access = (int)grants;
         var prior = activeChat?.Turns ?? [];
+        if (activeChat == null) assistantContinuation = new();
+        var continuation = assistantContinuation;
         string pending = Guid.NewGuid().ToString("N");
         string? id = activeChat?.Id;
         bool completed = false;
@@ -1101,7 +1106,8 @@ internal sealed partial class Workspace
                 var text = await TypeAnswer(delta => service.AskAsync(requestPrompt, overview, media, project.AssistantRead,
                     stop.Token, resolve, nodes, extended: true, delta: delta, frames: frames,
                     autonomous: direct ? host : null, preview: active != null ? Inspect : null,
-                    history: prior, toolStatus: ReportTool, permissions: permissions, environment: environment), answerBlock, Current, stop.Token, Checkpoint);
+                    history: prior, toolStatus: ReportTool, permissions: permissions, environment: environment,
+                    continuation: continuation), answerBlock, Current, stop.Token, Checkpoint);
                 if (!Current()) return;
                 if (accessGranted && !stop.IsCancellationRequested)
                 {

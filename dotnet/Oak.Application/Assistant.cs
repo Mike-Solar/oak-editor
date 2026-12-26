@@ -174,7 +174,7 @@ public sealed partial class Assistant : IDisposable
         Action<string>? delta = null, IReadOnlyList<AssistantFrame>? frames = null, AutonomousTools? autonomous = null,
         Func<AssistantPreview, CancellationToken, Task<AssistantFrame>>? preview = null,
         IReadOnlyList<AssistantTurn>? history = null, Action<string, bool?>? toolStatus = null,
-        AssistantPermissions? permissions = null, string? environment = null)
+        AssistantPermissions? permissions = null, string? environment = null, Continuation? continuation = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(prompt);
         if (prompt.Length > 8192) throw new ArgumentException("Prompt too long");
@@ -223,6 +223,16 @@ public sealed partial class Assistant : IDisposable
             }
             messages[0]!["content"] = parts;
         }
+        var currentRequest = messages[0]!.AsObject();
+        int restored = continuation?.Restore(currentRequest, grants, frameLimit, ImageAllowance, ref imageBytes) ?? 0;
+        // Save automatic samples only after restoring the previous turn; never replay them
+        // under a narrower current-frame-only grant.
+        if (continuation != null && grants.HasFlag(AssistantGrants.AnyFrame) && frames is { Count: > 0 } &&
+            currentRequest["content"] is JsonArray sampleParts)
+            for (int i = restored + 2; i < sampleParts.Count; i++)
+                if (sampleParts[i]?["image_url"]?["url"] is JsonValue sample)
+                    continuation.Remember(AssistantGrants.AnyFrame, "Sequence sample " + sampleParts[i - 1]!["text"]!.GetValue<string>(),
+                        sample.GetValue<string>(), frameLimit, ImageAllowance);
         PrependConversation(messages, history);
         var tools = new JsonArray();
         var allowed = new HashSet<string>();
@@ -398,10 +408,13 @@ public sealed partial class Assistant : IDisposable
             string output = new JsonObject { [args.ContainsKey("footage") ? "footage" : "sequence"] =
                 target.Viewer.ToString(System.Globalization.CultureInfo.InvariantCulture),
                 ["frame"] = target.Index, ["timecode"] = frame.Timecode }.ToJsonString();
+            continuation?.Remember(AssistantGrants.AnyFrame, "preview_frame " + args.ToJsonString(WireJson) + " => " + output,
+                url, frameLimit, ImageAllowance);
             images.Add((JsonNode)new JsonObject { ["type"] = "text", ["text"] = "Preview " + output });
             images.Add((JsonNode)new JsonObject { ["type"] = "image_url", ["image_url"] = new JsonObject { ["url"] = url } });
             return output;
         }
+        bool reducedEvidence = false;
         int firstRound = messages.Count;
         int reductions = 0;
         while (true)
@@ -431,6 +444,26 @@ public sealed partial class Assistant : IDisposable
             catch (ContextRejected)
             {
                 // Retry only the rejected model request, never replay tools or streamed text.
+                // A smaller provider context can reject even a locally valid request.
+                // Shed historical evidence before sacrificing the current prompt or live tool results.
+                if (!started && restored > 0 && currentRequest["content"] is JsonArray parts)
+                {
+                    int remove = restored;
+                    if (!reducedEvidence && restored > 4)
+                    {
+                        remove = restored / 2;
+                        if (parts[remove]?["image_url"] != null) remove++;
+                        reducedEvidence = true;
+                    }
+                    int start = remove == restored ? 0 : 1;
+                    for (int i = remove - 1; i >= start; i--)
+                    {
+                        if (parts[i]?["image_url"]?["url"] is JsonValue old) imageBytes -= old.GetValue<string>().Length;
+                        parts.RemoveAt(i);
+                    }
+                    restored -= remove - start;
+                    continue;
+                }
                 if (started || reductions >= 3 ||
                     !ReduceContext(messages, ref firstRound, ref imageBytes, reductions++))
                     throw new InvalidDataException("Context too large");
@@ -610,6 +643,9 @@ public sealed partial class Assistant : IDisposable
                         }.ToJsonString();
                     }
                     else throw new InvalidDataException("Tool unavailable");
+                    if (requested != null && requested != RequestAccess && !previewCall)
+                        continuation?.Remember(grants, requested + " " + args.ToJsonString(WireJson) + " => " + output,
+                            null, frameLimit, ImageAllowance);
                     if (batch != null && output.StartsWith("{\"isError\":true", StringComparison.Ordinal)) failed = true;
                     if (requested != null)
                         toolStatus?.Invoke(requested, !failed && !output.StartsWith("{\"isError\":true", StringComparison.Ordinal));

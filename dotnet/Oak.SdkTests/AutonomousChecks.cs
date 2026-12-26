@@ -412,9 +412,41 @@ internal static class AutonomousChecks
             seen++;
             return Task.FromResult(new AssistantFrame($"frame {frame.Index}", ImagePayload(seen, source != null && seen <= count)));
         }
+        // Stop after a real preview and resume on a fresh client without capturing it again.
+        var memory = new Assistant.Continuation();
+        using var stop = new CancellationTokenSource();
+        using var interrupted = new Assistant(settings, new FrameConversation(source, count));
+        try
+        {
+            interrupted.AskAsync("Inspect", true, false, doc.AssistantRead, stop.Token,
+                nodes: true, extended: true, autonomous: tools, preview: Preview, continuation: memory,
+                toolStatus: (_, done) => { if (done == true) stop.Cancel(); }).GetAwaiter().GetResult();
+            throw new Exception("Expected interruption");
+        }
+        catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+        using var resumed = new Assistant(settings, new ResumeFrame(source));
+        if (resumed.AskAsync("Continue", true, false, doc.AssistantRead, default,
+            nodes: true, extended: true, autonomous: tools, preview: Preview, continuation: memory)
+            .GetAwaiter().GetResult() != "Resumed" || seen != 1)
+            throw new Exception("Resume recaptured the frame");
+        seen = 0;
         var answer = service.AskAsync("Inspect", true, false, doc.AssistantRead, default,
             nodes: true, extended: true, autonomous: tools, preview: Preview).GetAwaiter().GetResult();
         if (answer != "Checked" || seen != 2 * count) throw new Exception("Incomplete preview conversation");
+    }
+
+    private sealed class ResumeFrame(string? source) : HttpMessageHandler
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            var payload = JsonNode.Parse(await request.Content!.ReadAsStringAsync(token))!;
+            var parts = payload["messages"]!.AsArray()[^1]!["content"]!.AsArray();
+            string expected = "data:image/png;base64," + Convert.ToBase64String(ImagePayload(1, source != null));
+            if (!parts.Any(p => (string?)p!["image_url"]?["url"] == expected) ||
+                !parts.Any(p => (string?)p!["text"] is string text && text.Contains("preview_frame") && text.Contains("frame 0")))
+                throw new Exception("Interrupted frame or its location was lost");
+            return new HttpResponseMessage { Content = new StringContent("""{"choices":[{"message":{"content":"Resumed"}}]}""") };
+        }
     }
 
     // Request one distinct frame per model turn. Each response must carry
