@@ -22,6 +22,9 @@ public sealed record AiSettings
     public string ApiKeyEndpoint { get; init; }
     public bool ApiKeyFromEnvironment { get; init; }
     public string EffectiveModel => string.IsNullOrWhiteSpace(Model) ? Assistant.DefaultModel : Model.Trim();
+    public const int DefaultImageMiB = 128;
+    public const int MaxImageMiB = 512;
+    public int ImageBudgetMiB { get; init; } = DefaultImageMiB;
     public const int DefaultFrames = 32;
     public const int MaxFrames = 1500;
     public int FrameLimit { get; init; } = DefaultFrames;
@@ -38,7 +41,7 @@ public sealed record AiSettings
 
     public AiSettings ChangeEndpoint(string? baseUrl)
     {
-        var next = new AiSettings(baseUrl, Model) { FrameLimit = FrameLimit, ToolLimit = ToolLimit };
+        var next = new AiSettings(baseUrl, Model) { ImageBudgetMiB = ImageBudgetMiB, FrameLimit = FrameLimit, ToolLimit = ToolLimit };
         if (next.Endpoint.AbsoluteUri != Endpoint.AbsoluteUri) return next;
         return this with { BaseUrl = next.BaseUrl };
     }
@@ -78,6 +81,7 @@ public static class AiSettingsStore
             var settings = new AiSettings((string?)json["baseUrl"] ?? "", (string?)json["model"],
                 (string?)json["apiKey"] ?? "", (string?)json["apiKeyEndpoint"] ?? "")
             {
+                ImageBudgetMiB = Math.Clamp((int?)json["imageBudgetMiB"] ?? AiSettings.DefaultImageMiB, 1, AiSettings.MaxImageMiB),
                 FrameLimit = Math.Clamp((int?)json["frameLimit"] ?? AiSettings.DefaultFrames, 1, AiSettings.MaxFrames),
                 ToolLimit = Math.Max(0, (int?)json["toolLimit"] ?? 0)
             };
@@ -127,6 +131,7 @@ public static class AiSettingsStore
         var json = new JsonObject
         {
             ["version"] = 1,
+            ["imageBudgetMiB"] = settings.ImageBudgetMiB,
             ["frameLimit"] = settings.FrameLimit,
             ["toolLimit"] = settings.ToolLimit,
             ["chatGpt"] = settings.UseChatGpt,

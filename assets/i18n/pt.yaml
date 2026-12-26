@@ -1721,6 +1721,7 @@
 "preferences.ai.login": "Continuar com o ChatGPT"
 "preferences.ai.logout": "Sair do ChatGPT"
 "preferences.ai.frame_limit": "Imagens por solicitação (incluindo quadros anteriores)"
+"preferences.ai.image_budget": "Tamanho total das imagens por solicitação (MiB em Base64)"
 "preferences.ai.tool_limit": "Outras operações de ferramentas por rodada (0 para ilimitadas)"
 "preferences.ai.protocol": "Protocolo e autenticação"
 "preferences.ai.plan": "Use seu plano do ChatGPT. Selecione um modelo após entrar."

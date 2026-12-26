@@ -1721,6 +1721,7 @@
 "preferences.ai.login": "Mit ChatGPT fortfahren"
 "preferences.ai.logout": "Von ChatGPT abmelden"
 "preferences.ai.frame_limit": "Bilder pro Anfrage (inklusive früherer Frames)"
+"preferences.ai.image_budget": "Bilddaten pro Anfrage (MiB nach Base64-Kodierung)"
 "preferences.ai.tool_limit": "Andere Werkzeugaktionen pro Runde (0 für unbegrenzt)"
 "preferences.ai.protocol": "Protokoll und Anmeldung"
 "preferences.ai.plan": "ChatGPT-Tarif verwenden. Nach der Anmeldung ein Modell auswählen."

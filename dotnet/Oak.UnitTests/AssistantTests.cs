@@ -544,4 +544,29 @@ public sealed class AssistantTests
             frames: frames, toolStatus: (_, success) => { if (success == true) executed++; }));
         Assert.Equal(2, executed);
     }
+
+    /// <summary>Exercise the previous eight MiB threshold and a smaller user-defined limit.</summary>
+    [Theory]
+    [InlineData(null, 5)]
+    [InlineData(8, 4)]
+    [InlineData(1, 0)]
+    public async Task EncodedImagesShareOneBudget(int? budget, int expected)
+    {
+        var settings = AiSettings.FromEnvironment(k => k switch
+        {
+            "OAK_AI_API_KEY" => "local-fixture",
+            "OAK_AI_BASE_URL" => "https://example.invalid/v1/",
+            _ => "fixture"
+        });
+        Assert.Equal(128, settings.ImageBudgetMiB);
+        if (budget.HasValue) settings = settings with { ImageBudgetMiB = budget.Value };
+        using var client = new Assistant(settings, new Stub(body =>
+        {
+            var parts = body["messages"]![0]!["content"]!.AsArray();
+            Assert.Equal(expected, parts.Count(p => p!["image_url"] != null));
+            return Text;
+        }));
+        var frames = Enumerable.Repeat(new AssistantFrame("frame", new byte[1_500_000]), 5).ToArray();
+        Assert.Equal("回复", await client.AskAsync("test", false, false, _ => "", default, frames: frames));
+    }
 }

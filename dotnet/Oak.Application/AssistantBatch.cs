@@ -5,6 +5,7 @@ namespace Oak.Application;
 
 public sealed partial class Assistant
 {
+    private readonly int imageBudget = AiSettings.DefaultImageMiB * 1024 * 1024;
     private readonly int frameLimit = AiSettings.DefaultFrames;
     private readonly int toolLimit;
 

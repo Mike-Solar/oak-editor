@@ -401,7 +401,7 @@ internal static class AutonomousChecks
     {
         var mock = new FrameConversation(source, count);
         var settings = AiSettings.FromEnvironment(k => k == "OAK_AI_BASE_URL" ? "https://example.invalid/v1" : "fixture");
-        using var service = new Assistant(settings with { FrameLimit = count }, mock);
+        using var service = new Assistant(settings with { FrameLimit = count, ImageBudgetMiB = 8 }, mock);
         int seen = 0;
         Task<AssistantFrame> Preview(AssistantPreview frame, CancellationToken token)
         {
