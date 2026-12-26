@@ -9,6 +9,7 @@ using System.Text.Json;
 
 internal sealed partial class Workspace
 {
+    /// <summary>Edit project options after stopping interactive playback.</summary>
     private void EditProjectSettings()
     {
         EnsureApplied();
@@ -21,7 +22,9 @@ internal sealed partial class Workspace
         var sequences = document.Sequences;
         var settings = new PropertyDetails { Margin = new Thickness(14) };
         var error = new TextBlock { TextWrapping = TextWrapping.Wrap, Foreground = Brushes.Orange };
+        // Add a labeled setting to the form.
         void Add(string label, Control control) => settings.Children.Add(Field(label, control));
+        // Build a choice editor for the current value.
         ComboBox Choice(string name, string label, string[] values, string value)
         {
             var box = new ComboBox { Name = name, ItemsSource = values, SelectedIndex = Array.IndexOf(values, value),
@@ -29,6 +32,7 @@ internal sealed partial class Workspace
             Add(label, box);
             return box;
         }
+        // Prefer the source filename in the mapping list.
         string SourceLabel(Footage source)
         {
             string name = Path.GetFileName(source.Path);
@@ -171,6 +175,7 @@ internal sealed partial class Workspace
         {
             try
             {
+                // Resolve selection in the current settings list.
                 static string Selected(ComboBox box) => box.SelectedItem as string ?? throw new InvalidOperationException(Labels.Select);
                 var next = new ProjectSettings("acescg", Selected(gamut), Selected(transfer),
                     config.Text?.Trim() ?? "", cache.SelectedIndex, cache.SelectedIndex == 2 ? path.Text?.Trim() ?? "" : "");
@@ -187,11 +192,13 @@ internal sealed partial class Workspace
         _ = dialog.ShowDialog(this);
     }
 
+    /// <summary>Propagate project path mappings to media resolution.</summary>
     private static void ApplyPathMappings()
     {
         EditorSession.SetPathMappings(JsonSerializer.Serialize(MediaPaths.Load(), MediaPathJson.Default.MediaPathMappingArray));
     }
 
+    /// <summary>Locate a replacement for missing footage.</summary>
     private async Task LocateMedia()
     {
         var sources = document.Sources;

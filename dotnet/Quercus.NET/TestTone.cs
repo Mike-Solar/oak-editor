@@ -44,6 +44,7 @@ public sealed partial class EditorSession
     public static bool SupportsTestTone(Rational rate) =>
         rate.Denominator > 0 && (Int128)rate.Numerator * 10 >= rate.Denominator;
 
+    /// <summary>Write a deterministic tone file for placement as ordinary audio media.</summary>
     internal static void WriteTestTone(string path, int frames)
     {
         if (frames is < 1 or > 480000) throw new ArgumentOutOfRangeException(nameof(frames));

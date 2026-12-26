@@ -28,6 +28,7 @@ internal sealed partial class Workspace
         (autoEdit.IsChecked == true ? AssistantGrants.Autonomous : 0) |
         (shareSpeech.IsChecked == true ? AssistantGrants.Speech : 0);
 
+    /// <summary>Restore context permissions associated with the active service.</summary>
     private void LoadGrants(string? endpoint)
     {
         loadingGrants = true;
@@ -60,6 +61,7 @@ internal sealed partial class Workspace
         }
     }
 
+    /// <summary>Persist current context choices for the service that owns them.</summary>
     private void SaveGrants()
     {
         UpdateAssistantContextSummary();
@@ -70,6 +72,7 @@ internal sealed partial class Workspace
 
     // Render from the same sequence graph as the viewer, without seeking it,
     // taking a screen capture, or persisting frames to the user's filesystem.
+    /// <summary>Gather selected playhead and shot samples for the request.</summary>
     private async Task<(List<AssistantFrame> Frames, List<string> Notices)> AssistantFrames(
         AssistantGrants grants, long playhead, CancellationToken token, bool autonomous)
     {
@@ -128,6 +131,7 @@ internal sealed partial class Workspace
         return (frames, notices);
     }
 
+    /// <summary>Render one requested frame for model inspection.</summary>
     private async Task<AssistantFrame> CaptureAssistantFrame(AssistantPreview target, CancellationToken token, int limit = 768)
     {
         var project = document;
@@ -136,6 +140,7 @@ internal sealed partial class Workspace
         // Reserve enough space for PNG overhead and base64 even on noisy frames.
         if (target.BatchSize > 1)
             scale = Math.Min(scale, Math.Sqrt(1_450_000d / target.BatchSize / target.Width / target.Height));
+        // Choose preview dimensions that preserve the source aspect ratio.
         int Size(int n) => Math.Max(2, (int)Math.Round(n * scale / 2) * 2);
         var time = new Rational(checked(target.Index * target.Rate.Denominator), target.Rate.Numerator);
         var frame = await project.RenderAsync(target.Viewer, time, Size(target.Width), Size(target.Height), token);
@@ -151,10 +156,12 @@ internal sealed partial class Workspace
 
     // Network reads may complete off the dispatcher. Coalesce into UI ticks
     // and accelerate long bursts without splitting a UTF-16 surrogate pair.
+    /// <summary>Reveal the response progressively while keeping the UI responsive.</summary>
     private async Task<string> TypeAnswer(Func<Action<string>, Task<string>> send,
         SelectableTextBlock block, Func<bool> current, CancellationToken token, Action? checkpoint = null)
     {
         var received = new StringBuilder();
+        // Add the next visible fragment to this reply.
         void Append(string part) { lock (received) received.Append(part); }
         var request = send(Append);
         int shown = 0;

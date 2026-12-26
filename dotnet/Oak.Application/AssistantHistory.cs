@@ -23,6 +23,8 @@ public sealed class AssistantHistory(string root, string projectKey, string endp
     private readonly string root = Path.GetFullPath(root ?? throw new ArgumentNullException(nameof(root)));
     private readonly string directory = Path.Combine(Path.GetFullPath(root), Scope(projectKey, endpoint));
 
+    /// <summary>List readable conversations in recency order while isolating broken history
+    /// entries.</summary>
     public AssistantThread[] List()
     {
         try
@@ -42,6 +44,8 @@ public sealed class AssistantHistory(string root, string projectKey, string endp
         }
     }
 
+    /// <summary>Append a completed turn to the selected thread or initialize a thread when no ID was
+    /// supplied.</summary>
     public AssistantThread Append(string? id, AssistantTurn turn)
     {
         ArgumentNullException.ThrowIfNull(turn);
@@ -75,6 +79,7 @@ public sealed class AssistantHistory(string root, string projectKey, string endp
         return Save(thread);
     }
 
+    /// <summary>Update the user-chosen title independently of automatic summaries.</summary>
     public AssistantThread Rename(string id, string title)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(title);
@@ -86,6 +91,8 @@ public sealed class AssistantHistory(string root, string projectKey, string endp
 
     // Replace only our own in-flight turn. Never overwrite a subsequent send
     // or resurrect a thread a user has deleted in another window.
+    /// <summary>Persist a partial turn while checking that another writer has not advanced the
+    /// thread.</summary>
     public AssistantThread Checkpoint(string id, string pending, AssistantTurn turn)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(pending);
@@ -97,6 +104,7 @@ public sealed class AssistantHistory(string root, string projectKey, string endp
         return Save(thread with { Updated = DateTimeOffset.UtcNow });
     }
 
+    /// <summary>Validate the complete thread before replacing its on-disk image.</summary>
     private AssistantThread Save(AssistantThread thread)
     {
         string threadId = thread.Id;
@@ -107,6 +115,7 @@ public sealed class AssistantHistory(string root, string projectKey, string endp
         return thread;
     }
 
+    /// <summary>Remove only the hashed file for the requested conversation.</summary>
     public void Delete(string id)
     {
         string file = Location(ValidId(id));
@@ -115,6 +124,7 @@ public sealed class AssistantHistory(string root, string projectKey, string endp
         catch (DirectoryNotFoundException) { }
     }
 
+    /// <summary>Skip unreadable entries during browsing without overwriting their contents.</summary>
     private AssistantThread? ReadOrDefault(string file)
     {
         try
@@ -130,6 +140,7 @@ public sealed class AssistantHistory(string root, string projectKey, string endp
         }
     }
 
+    /// <summary>Load a bounded history document and validate its structure before use.</summary>
     private static AssistantThread Read(string file)
     {
         using var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read);
@@ -140,6 +151,7 @@ public sealed class AssistantHistory(string root, string projectKey, string endp
         return thread;
     }
 
+    /// <summary>Check thread identity and validate every stored turn.</summary>
     private static void ValidateThread(AssistantThread? thread)
     {
         if (thread is null) throw new InvalidDataException("Missing assistant thread.");
@@ -150,6 +162,7 @@ public sealed class AssistantHistory(string root, string projectKey, string endp
         foreach (var turn in thread.Turns) ValidateTurn(turn);
     }
 
+    /// <summary>Check the text and tool history that will be restored into a conversation.</summary>
     private static void ValidateTurn(AssistantTurn? turn)
     {
         if (turn is null) throw new InvalidDataException("Missing assistant turn.");
@@ -165,6 +178,7 @@ public sealed class AssistantHistory(string root, string projectKey, string endp
         if (turn.Grants < 0) throw new ArgumentOutOfRangeException(nameof(turn.Grants));
     }
 
+    /// <summary>Validate an opaque conversation ID before using it for lookup.</summary>
     private static string ValidId(string? id)
     {
         ValidateText(id, MaxIdBytes, nameof(id));
@@ -172,6 +186,7 @@ public sealed class AssistantHistory(string root, string projectKey, string endp
         return id;
     }
 
+    /// <summary>Apply the history limit to encoded text and reject invalid values.</summary>
     private static void ValidateText(string? value, int maximum, string name)
     {
         if (value is null) throw new ArgumentNullException(name);
@@ -186,9 +201,13 @@ public sealed class AssistantHistory(string root, string projectKey, string endp
         }
     }
 
+    /// <summary>Locate a thread under the active project and service scope.</summary>
     private string Location(string id) => Path.Combine(directory, FileName(id));
+    /// <summary>Hash the opaque ID so path characters never affect the directory structure.</summary>
     private static string FileName(string id) => Hash(id) + ".json";
 
+    /// <summary>Isolate histories by both project and server without exposing either in directory
+    /// names.</summary>
     private static string Scope(string project, string server)
     {
         ValidateText(project, MaxKeyBytes, nameof(project));
@@ -196,8 +215,10 @@ public sealed class AssistantHistory(string root, string projectKey, string endp
         return Hash(Hash(project) + "-" + Hash(server));
     }
 
+    /// <summary>Produce a stable filesystem key from the encoded identifier.</summary>
     private static string Hash(string value) => Convert.ToHexString(SHA256.HashData(Utf8.GetBytes(value)));
 
+    /// <summary>Create missing history directories with private storage permissions.</summary>
     private void EnsureDirectory()
     {
         bool newRoot = !Directory.Exists(root);
@@ -208,6 +229,8 @@ public sealed class AssistantHistory(string root, string projectKey, string endp
         File.SetUnixFileMode(directory, privateDirectory);
     }
 
+    /// <summary>Stage serialized history in the same directory before replacing the previous
+    /// checkpoint.</summary>
     private static void Write(string target, byte[] json)
     {
         string temporary = Path.Combine(Path.GetDirectoryName(target)!, "." + Guid.NewGuid().ToString("N") + ".tmp");

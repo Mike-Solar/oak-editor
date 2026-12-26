@@ -9,6 +9,8 @@ public sealed partial class Assistant
 
     // Keep one provider call id per batch. The original contract still
     // describes each element and single calls stay wire compatible.
+    /// <summary>Extend individual tool schemas with a batch form while retaining single-call
+    /// compatibility.</summary>
     private static void EnableBatches(JsonArray tools)
     {
         foreach (var tool in tools)
@@ -26,6 +28,7 @@ public sealed partial class Assistant
         }
     }
 
+    /// <summary>Summarize individual outcomes against the requested batch size.</summary>
     private static string BatchReceipt(List<string> results, int total)
     {
         var items = new JsonArray();

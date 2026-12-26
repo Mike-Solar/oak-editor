@@ -6,6 +6,7 @@ public sealed partial class ProjectDocument
 {
     // A drop may import, create a sequence, and place linked A/V.
     // Keep all of it in one journal entry, including rollback on probe failure.
+    /// <summary>Create a sequence from a drop with optional source format matching.</summary>
     public ulong CreateFromMedia(bool match,
         Footage[] sources, string[] paths, ulong? folder,
         Func<ulong, Rational, long, (long Offset, long Length)?>? selection = null)
@@ -39,6 +40,7 @@ public sealed partial class ProjectDocument
         return result;
     }
 
+    /// <summary>Derive a sequence name from the source filename.</summary>
     private string DropName(Footage source)
     {
         var stem = Path.GetFileNameWithoutExtension(source.Path);

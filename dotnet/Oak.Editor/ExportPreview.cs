@@ -11,6 +11,7 @@ internal sealed partial class Workspace
 {
     // This monitor reads the sequence directly. It never seeks the editor's
     // viewer, changes its proxy choice, or opens a second audio transport.
+    /// <summary>Prepare a preview surface for export settings.</summary>
     private Control ExportPreview(Window dialog, Sequence seq, ComboBox format, CheckBox captions)
     {
         var project = document;
@@ -79,6 +80,7 @@ internal sealed partial class Workspace
 
         bool opened = false;
         CancellationTokenSource? request = null;
+        // Swap preview resources when a newer frame arrives.
         void Replace(WriteableBitmap? next)
         {
             var previous = image.Source as WriteableBitmap;
@@ -86,6 +88,7 @@ internal sealed partial class Workspace
             previous?.Dispose();
         }
 
+        // Coalesce preview seeks and ignore superseded results.
         async Task Draw(long frame, CancellationTokenSource current)
         {
             using (current)
@@ -114,16 +117,19 @@ internal sealed partial class Workspace
                         Console.Error.WriteLine(error.Message);
                     }
                 }
+                // A newer seek can already own the cancellation slot when this draw finishes.
                 finally { if (request == current) request = null; }
             }
         }
 
+        // Explain how the SDR preview relates to caption burn-in.
         void Describe()
         {
             note.Text = captions.IsChecked == true
                 ? Labels.Translate("ui.ExportPreview.sdr_preview_visible_captions_will_be", "SDR preview · Visible captions will be burned in")
                 : Labels.Translate("ui.ExportPreview.sdr_sequence_preview_captions_shown_here", "SDR sequence preview · Captions shown here will not be burned into the output");
         }
+        // Request an updated preview for the current settings.
         void RefreshPreview()
         {
             if (!opened) return;

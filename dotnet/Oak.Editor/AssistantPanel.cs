@@ -28,6 +28,7 @@ internal sealed partial class Workspace
     private static readonly SolidColorBrush assistantSendBrush = AssistantBrush("#FF36536B", "#FF4A90D9");
     private static readonly SolidColorBrush assistantComposerBrush = AssistantBrush("#FF111419", "#FFFFFFFF");
 
+    /// <summary>Choose a theme-aware brush for assistant content.</summary>
     private static SolidColorBrush AssistantBrush(string dark, string light)
     {
         var brush = new SolidColorBrush(Color.Parse(dark));
@@ -35,6 +36,7 @@ internal sealed partial class Workspace
         return brush;
     }
 
+    /// <summary>Refresh the assistant palette when the editor theme changes.</summary>
     private static void ApplyAssistantTheme(bool light)
     {
         foreach (var entry in assistantBrushes) entry.Brush.Color = light ? entry.Light : entry.Dark;
@@ -131,6 +133,7 @@ internal sealed partial class Workspace
     private long assistantRunGeneration;
     private static string AiSettingsFile => AiSettingsStore.DefaultFile;
 
+    /// <summary>Resolve saved service preferences for the active panel.</summary>
     private AiSettings ReadAssistantSettings()
     {
         if (assistantSessionSettings != null) return assistantSessionSettings;
@@ -138,6 +141,8 @@ internal sealed partial class Workspace
             AiSettingsStore.Resolve(AiSettingsFile, assistantSetting);
     }
 
+    /// <summary>Assemble the chat history, context controls and composer in separate layout
+    /// regions.</summary>
     private Control BuildAssistant()
     {
         if (assistantPanel != null) return assistantPanel;
@@ -438,6 +443,7 @@ internal sealed partial class Workspace
         Grid.SetRow(composer, 6);
         layout.Children.Add(composer);
         assistantPanel = layout;
+        // Update controls created while constructing the assistant view.
         void ApplyTheme() => ApplyAssistantTheme(layout.ActualThemeVariant == ThemeVariant.Light);
         layout.ActualThemeVariantChanged += (_, _) => ApplyTheme();
         ApplyTheme();
@@ -449,6 +455,7 @@ internal sealed partial class Workspace
         return layout;
     }
 
+    /// <summary>Create a starter prompt that populates the composer.</summary>
     private Button AssistantExampleButton(string text)
     {
         var button = new Button
@@ -471,6 +478,7 @@ internal sealed partial class Workspace
         return button;
     }
 
+    /// <summary>Reconcile endpoint, model and permissions after preferences change.</summary>
     private void RefreshAssistantConfiguration()
     {
         try
@@ -497,6 +505,7 @@ internal sealed partial class Workspace
         UpdateAssistantActions();
     }
 
+    /// <summary>Rebuild model choices without losing the active model.</summary>
     private void UpdateAssistantModelChoices(string? selected = null)
     {
         if (assistantModelChoices == null) return;
@@ -514,18 +523,21 @@ internal sealed partial class Workspace
         assistantModelsRefreshing = false;
     }
 
+    /// <summary>Identify the service independently of the displayed model.</summary>
     private static string AssistantServiceIdentity(Uri endpoint)
     {
         string host = endpoint.IdnHost.Contains(':') ? $"[{endpoint.IdnHost}]" : endpoint.IdnHost;
         return endpoint.IsDefaultPort ? host : $"{host}:{endpoint.Port}";
     }
 
+    /// <summary>Create selectable, wrapping message text for the conversation.</summary>
     private static SelectableTextBlock AssistantMessageText(string? text = null) => new()
     {
         Text = text, TextWrapping = TextWrapping.Wrap, Foreground = assistantTextBrush,
         FontSize = 12, LineHeight = 19
     };
 
+    /// <summary>Group one speaker’s content into a distinct message surface.</summary>
     private Border AssistantBubble(bool user, Control body)
     {
         var card = new StackPanel
@@ -553,6 +565,7 @@ internal sealed partial class Workspace
         };
     }
 
+    /// <summary>Show suggestions only while the conversation has no messages.</summary>
     private void UpdateAssistantEmptyState()
     {
         if (assistantEmpty is null || assistantEmptyScroll is null || clearChat is null || conversationScroll is null) return;
@@ -563,9 +576,12 @@ internal sealed partial class Workspace
         clearChat.IsEnabled = !empty && assistantCancel == null;
     }
 
+    /// <summary>Measure how far the viewport is from the newest message.</summary>
     private double AssistantScrollGap() =>
         Math.Max(0, conversationScroll.Extent.Height - conversationScroll.Viewport.Height - conversationScroll.Offset.Y);
 
+    /// <summary>Distinguish viewport changes from new content when deciding whether to follow
+    /// output.</summary>
     private void OnConversationScrollPropertyChanged(object? sender, AvaloniaPropertyChangedEventArgs e)
     {
         // Offset changes are synchronous and atomic with user gestures, unlike ScrollChanged
@@ -576,6 +592,7 @@ internal sealed partial class Workspace
         assistantFollow = AssistantScrollGap() <= 1;
     }
 
+    /// <summary>Preserve a reader’s scroll position when they move away from the latest reply.</summary>
     private void OnConversationScrollChanged(object? sender, ScrollChangedEventArgs e)
     {
         if (!ReferenceEquals(sender, conversationScroll) ||
@@ -583,6 +600,7 @@ internal sealed partial class Workspace
         if (assistantFollow) ScrollAssistantToEnd();
     }
 
+    /// <summary>Follow the newest message only when automatic scrolling is appropriate.</summary>
     private void ScrollAssistantToEnd()
     {
         if (!assistantFollow || assistantScrollPending) return;
@@ -595,6 +613,7 @@ internal sealed partial class Workspace
         }, DispatcherPriority.Background);
     }
 
+    /// <summary>Summarize the context currently available to the model.</summary>
     private string AssistantContextSummary()
     {
         var selected = new List<string>();
@@ -610,6 +629,7 @@ internal sealed partial class Workspace
         return selected.Count == 0 ? Labels.Translate("ui.AssistantPanel.off", "Off") : string.Join(" · ", selected);
     }
 
+    /// <summary>Refresh the collapsed context header after a permission change.</summary>
     private void UpdateAssistantContextSummary()
     {
         if (contextToggle is null || contextOptions is null) return;
@@ -621,6 +641,7 @@ internal sealed partial class Workspace
         ToolTip.SetTip(contextToggle, $"{label} · {summary}");
     }
 
+    /// <summary>Resolve a failure category into localized text.</summary>
     private static string AssistantFailureText(AssistantFailureKind kind) => kind switch
     {
         AssistantFailureKind.Stopped => Labels.AiStopped,
@@ -634,6 +655,7 @@ internal sealed partial class Workspace
         _ => Labels.AiErrorUnknown
     };
 
+    /// <summary>Combine the failure description with available diagnostic detail.</summary>
     private static string AssistantFailureMessage(AssistantFailure failure) =>
         failure.Kind == AssistantFailureKind.Generation ? GenerationError(failure.Detail) :
         failure is { Kind: AssistantFailureKind.TooLarge, Detail: "Context too large" }
@@ -641,6 +663,7 @@ internal sealed partial class Workspace
             : AssistantChat.ComposeStatus(AssistantFailureText(failure.Kind), failure.Detail,
                 null, false, null, null) ?? AssistantFailureText(failure.Kind);
 
+    /// <summary>Select the status shown above the conversation.</summary>
     private void UpdateAssistantStatus()
     {
         if (assistantStrip is null) return;
@@ -655,6 +678,7 @@ internal sealed partial class Workspace
             : busy ? assistantTextBrush : assistantMutedBrush;
     }
 
+    /// <summary>Synchronize available actions with the current run and pending confirmations.</summary>
     private void UpdateAssistantActions()
     {
         if (retryAssistant is null || clearChat is null) return;
@@ -663,6 +687,7 @@ internal sealed partial class Workspace
         clearChat.IsEnabled = conversation.Children.Count != 0 && assistantCancel == null;
     }
 
+    /// <summary>Offer stop during a reply and submission when another prompt is ready.</summary>
     private void UpdateAssistantSendButton(bool busy)
     {
         if (sendQuestion is null) return;
@@ -680,6 +705,7 @@ internal sealed partial class Workspace
         UpdateAssistantActions();
     }
 
+    /// <summary>Handle plain Enter separately from multiline input and confirmation actions.</summary>
     private void OnAssistantQuestionKeyDown(object? sender, KeyEventArgs e)
     {
         if (e.Key == Key.ImeProcessed || e.Handled) return;
@@ -690,6 +716,7 @@ internal sealed partial class Workspace
         _ = AskAssistant();
     }
 
+    /// <summary>Reset the visible conversation and its associated run state.</summary>
     private void ClearAssistantChat()
     {
         if (assistantCancel != null) return;
@@ -709,12 +736,14 @@ internal sealed partial class Workspace
         question.Focus();
     }
 
+    /// <summary>Place a suggested prompt into the editable composer.</summary>
     private void UseAssistantExample(string text)
     {
         question.Text = text;
         question.Focus();
     }
 
+    /// <summary>Cancel the active request without closing the assistant panel.</summary>
     private void StopAssistant()
     {
         if (assistantCancel is not { } stop || stop.IsCancellationRequested) return;
@@ -728,6 +757,7 @@ internal sealed partial class Workspace
         UpdateAssistantSendButton(busy: true);
     }
 
+    /// <summary>Resubmit the last prompt through the normal conversation path.</summary>
     private void RetryAssistantLast()
     {
         if (assistantLastPrompt is string prompt) StartAssistantLine(prompt, false);
@@ -735,19 +765,23 @@ internal sealed partial class Workspace
 
     // External resets (project switch, history replay, window shutdown) must not
     // wake up a queued line against a document that is being replaced.
+    /// <summary>Invalidate callbacks from a conversation being replaced.</summary>
     private void CancelAssistantForReset()
     {
         assistantQueuedPrompts.Clear();
         assistantCancel?.Cancel();
     }
 
+    /// <summary>Present a proposed edit for inspection before applying it.</summary>
     private void ShowSuggestion(EditProposal plan, long revision, long selectionAtSend) =>
         ShowSuggestion([plan], revision, selectionAtSend);
 
+    /// <summary>Bind the suggestion to its originating sequence and selection.</summary>
     private void ShowSuggestion(IReadOnlyList<EditProposal> plans, long revision, long selectionAtSend)
     {
         if (plans.Count == 0) return;
         var sequence = plans[0].Sequence;
+        // Check that the selection still matches the proposal’s target.
         bool Current() => selectionAtSend == selectionRevision && selected?.Id == sequence.Id && document.Revision == revision;
         if (!Current()) { status.Text = Labels.AiStale; return; }
         if (YoloEnabled)
@@ -755,6 +789,7 @@ internal sealed partial class Workspace
             Change(() => document.ApplyProposals(plans, revision));
             return;
         }
+        // Summarize the proposed track and editing action.
         static string Describe(EditProposal plan)
         {
             string track = (plan.Media == TrackMedia.Video ? "V" : "A") + (plan.Index + 1);
@@ -793,12 +828,14 @@ internal sealed partial class Workspace
         suggestion.Children.Add(reject);
     }
 
+    /// <summary>Submit the trimmed draft through the shared chat entry point.</summary>
     private Task AskAssistant()
     {
         StartAssistantLine(question.Text?.Trim() ?? string.Empty, false);
         return Task.CompletedTask;
     }
 
+    /// <summary>Queue follow-up text during an active run or start a new turn when idle.</summary>
     private void StartAssistantLine(string text, bool alreadyShown)
     {
         if (assistantCancel != null || suggestion.Children.Count != 0)
@@ -823,6 +860,7 @@ internal sealed partial class Workspace
         _ = RunAssistantQueueAsync(text, null, alreadyShown);
     }
 
+    /// <summary>Resume pending input once the previous operation yields the composer.</summary>
     private void ResumeAssistantQueue()
     {
         if (windowClosed || assistantCancel != null || suggestion.Children.Count != 0 ||
@@ -846,6 +884,7 @@ internal sealed partial class Workspace
         _ = RunAssistantQueueAsync(prompt, queued, true);
     }
 
+    /// <summary>Drain queued user fragments together at the next turn boundary.</summary>
     private async Task RunAssistantQueueAsync(string prompt, QueuedBatch? queued, bool alreadyShown)
     {
         if (windowClosed) return;
@@ -858,6 +897,7 @@ internal sealed partial class Workspace
         ResumeAssistantQueue();
     }
 
+    /// <summary>Translate an edit operation for the assistant’s visible activity log.</summary>
     private static string EditLabel(string name) => name switch
     {
         "track_add" => Labels.Translate("ui.AssistantPanel.add_track", "Add track"),
@@ -892,6 +932,8 @@ internal sealed partial class Workspace
         _ => name
     };
 
+    /// <summary>Coordinate context collection, tool execution, streamed updates and history for a single
+    /// turn.</summary>
     private async Task RunAssistantOnceAsync(string prompt, QueuedBatch? queued, bool alreadyShown)
     {
         var scope = ChatScope();
@@ -915,6 +957,7 @@ internal sealed partial class Workspace
         autoEdit.IsEnabled = false;
         using var stop = new CancellationTokenSource();
         long generation = ++assistantRunGeneration;
+        // Ignore callbacks after this run has been superseded.
         bool Current() => !windowClosed && assistantRunGeneration == generation;
         assistantCancel = stop;
         assistantFailure = null;
@@ -937,6 +980,7 @@ internal sealed partial class Workspace
         bool completed = false;
         Task<AssistantThread>? saving = null;
         long nextSave = Environment.TickCount64 + 1500;
+        // Persist the visible state without waiting for the model to finish.
         void Checkpoint()
         {
             if (saving is not { IsCompletedSuccessfully: true } || Environment.TickCount64 < nextSave) return;
@@ -946,9 +990,11 @@ internal sealed partial class Workspace
                 calls.ToArray(), access, pending, reasoning.Snapshot(), queued?.Parts);
             saving = Task.Run(() => ChatStore(scope).Checkpoint(savedId, pending, update));
         }
+        // Include the in-progress reply in the saved conversation.
         string WithPartial(string notice) => answerBlock.Text is { Length: > 0 } partial &&
             partial != Labels.AiBusy && partial != Labels.AiStopped
             ? partial + "\n\n" + notice : notice;
+        // Update the tool activity display as individual calls finish.
         void ReportTool(string name, bool? ok)
         {
             if (!Current()) return;
@@ -1071,6 +1117,7 @@ internal sealed partial class Workspace
                     resolve = (name, args) => plans.Add(EditProposal.Resolve(active.Value, tracks, name, args, plans));
                 }
                 bool accessGranted = false;
+                // Ask for missing context access and return the user’s decision to the tool loop.
                 async Task<bool> RequestAccess(AssistantGrants requested, CancellationToken token)
                 {
                     requested = AssistantAccessScope(requested);
@@ -1094,6 +1141,7 @@ internal sealed partial class Workspace
                     ScrollAssistantToEnd();
                 }
                 if (assistantDisplayedEndpoint != settings.Endpoint.AbsoluteUri) { answerBlock.Text = Labels.AiConfig; return; }
+                // Fetch requested preview data under the current run’s access settings.
                 Task<AssistantFrame> Inspect(AssistantPreview target, CancellationToken token) => CaptureAssistantFrame(target, token);
                 var permissions = new AssistantPermissions(grants, RequestAccess, direct ? null : host, YoloEnabled);
                 var environment = AssistantEnvironment.Describe(project, active, position, grants);

@@ -9,11 +9,15 @@ public sealed unsafe partial class EditorSession
 {
     private readonly record struct PrecisionTime(BigInteger Numerator, BigInteger Denominator)
     {
+        /// <summary>Combine edit times without converting them to floating point.</summary>
         public static PrecisionTime operator +(PrecisionTime a, PrecisionTime b) =>
             new(a.Numerator * b.Denominator + b.Numerator * a.Denominator, a.Denominator * b.Denominator);
+        /// <summary>Reverse the displacement while keeping its exact denominator.</summary>
         public static PrecisionTime operator -(PrecisionTime a) => new(-a.Numerator, a.Denominator);
+        /// <summary>Scale a rational edit duration without rounding intermediate frames.</summary>
         public static PrecisionTime operator *(PrecisionTime a, PrecisionTime b) =>
             new(a.Numerator * b.Numerator, a.Denominator * b.Denominator);
+        /// <summary>Compare rational boundaries by cross multiplication.</summary>
         public int CompareTo(PrecisionTime other) =>
             (Numerator * other.Denominator).CompareTo(other.Numerator * Denominator);
     }
@@ -32,6 +36,7 @@ public sealed unsafe partial class EditorSession
         CommitPrecision(sequence, tool, head, [(selection, delta)]);
     }
 
+    /// <summary>Apply the selected precision operation to the requested edge at a common frame.</summary>
     public void PrecisionAt(ulong sequence, ulong[] clips, bool roll, bool head, long frame)
     {
         var done = new HashSet<ulong>();
@@ -55,6 +60,7 @@ public sealed unsafe partial class EditorSession
             CommitPrecision(sequence, roll ? PrecisionTool.Roll : PrecisionTool.Ripple, head, groups);
     }
 
+    /// <summary>Validate the participating intervals and commit the precision change.</summary>
     private void CommitPrecision(ulong sequence, PrecisionTool tool, bool head,
         IReadOnlyList<(ClipMove Plan, long Delta)> groups)
     {
@@ -63,15 +69,18 @@ public sealed unsafe partial class EditorSession
         var moving = groups.SelectMany(g => g.Plan.Moving.Select(b => b.Id)).ToHashSet();
         var spans = ClipMove.MoveSpans(tracks, rate, moving);
         var commands = new List<(int Index, Action[] Edits)>();
+        // Reject an unsatisfied precision-edit constraint before mutation.
         void Require(bool ok)
         {
             if (!ok) throw new InvalidOperationException("Edit exceeds the source or an adjacent clip");
         }
+        // Lift a native rational into the wider arithmetic used during planning.
         static PrecisionTime Time(Rational value)
         {
             if (value.Denominator <= 0) throw new InvalidOperationException("Invalid source time");
             return new(value.Numerator, value.Denominator);
         }
+        // Represent a positive finite playback rate for exact source calculations.
         static PrecisionTime Speed(double value)
         {
             if (!double.IsFinite(value) || value <= 0)
@@ -88,10 +97,13 @@ public sealed unsafe partial class EditorSession
             }
             return shift >= 0 ? new(mantissa << shift, BigInteger.One) : new(mantissa, BigInteger.One << -shift);
         }
+        // Convert a sequence frame interval to rational elapsed time.
         PrecisionTime Length(long start, long end) =>
             new(((BigInteger)end - start) * rate.Denominator, rate.Numerator);
+        // Measure a block using its timeline endpoints.
         PrecisionTime LengthOf(ClipMove.Span b) => b.Exact is { } exact
             ? Time(exact.End) + -Time(exact.Start) : Length(b.Start, b.End);
+        // Read the media offset and playback properties for the selected block.
         PrecisionSource Source(ClipMove.Span b)
         {
             var offset = Time(Native.block_media_in(project, b.Id));
@@ -105,18 +117,21 @@ public sealed unsafe partial class EditorSession
                 ? Native.footage_video_stream_length(project, footage, 0) : Native.footage_duration(project, footage);
             return new(offset, still ? default : Time(duration), speed, reversed, false, still);
         }
+        // Translate timeline movement into a source displacement for the chosen tool.
         PrecisionTime MovedOffset(PrecisionSource source, long delta, bool slip)
         {
             var amount = Length(0, delta) * source.Speed;
             if (source.Reversed) amount = slip ? -amount : Length(0, delta) + -amount;
             return source.Offset + amount;
         }
+        // Project precise media time onto the sequence grid.
         long MediaFrame(PrecisionTime time)
         {
             var frames = time * new PrecisionTime(rate.Numerator, rate.Denominator);
             Require(frames.Numerator % frames.Denominator == 0);
             return checked((long)(frames.Numerator / frames.Denominator));
         }
+        // Check the resulting source window against available media.
         void CheckSource(PrecisionSource source, PrecisionTime media, PrecisionTime length)
         {
             Require(length.Numerator > 0 && media.Denominator > 0 && source.Duration.Denominator > 0 &&
@@ -127,6 +142,7 @@ public sealed unsafe partial class EditorSession
             Require((first.CompareTo(second) <= 0 ? first : second).CompareTo(zero) >= 0);
             Require((first.CompareTo(second) >= 0 ? first : second).CompareTo(source.Duration) <= 0);
         }
+        // Validate timeline and source bounds together for one proposed block.
         void Check(ClipMove.Span b, long start, long end, PrecisionTime media)
         {
             Require(b.Exact == null && start >= 0 && end > start && end <= long.MaxValue / rate.Denominator);

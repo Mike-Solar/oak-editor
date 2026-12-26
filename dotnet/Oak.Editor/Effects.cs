@@ -39,6 +39,7 @@ internal sealed partial class Workspace
     private Button? outputButton;
     private ulong? outputNode;
 
+    /// <summary>Apply workspace colors to the node graph.</summary>
     private void ApplyGraphTheme()
     {
         nodeCanvas.Background = Panels.GraphCanvas;
@@ -48,6 +49,7 @@ internal sealed partial class Workspace
         RefreshGraph(keepOverlay: true);
     }
 
+    /// <summary>End color sampling and clear stale effect selection when changing clips.</summary>
     private void Inspect(ulong? id)
     {
         EndEyedropper(false);
@@ -64,6 +66,7 @@ internal sealed partial class Workspace
         }
     }
 
+    /// <summary>Remove the chosen mixer and refresh graph state.</summary>
     private Button RemoveMixer(EffectGraph view, GraphNode node)
     {
         bool wired = view.IsConnected(node.Id);
@@ -74,6 +77,7 @@ internal sealed partial class Workspace
         return remove;
     }
 
+    /// <summary>Reconcile the graph and inspector with the current clip.</summary>
     private void RefreshGraph(bool keepOverlay = false)
     {
         if (!keepOverlay) sequenceViewer.EndOverlay();
@@ -155,6 +159,7 @@ internal sealed partial class Workspace
             effectStack.Children.Add(fields);
             AddParameters(view, node, fields);
             ExpandEffect(id);
+            // Reveal the requested effect in the parameter stack.
             void ExpandEffect(ulong key)
             {
                 fields.IsVisible = !collapsedEffects.Contains(key);
@@ -178,9 +183,11 @@ internal sealed partial class Workspace
         DrawGraph(view, nodes);
     }
 
+    /// <summary>Build actions scoped to one effect instance.</summary>
     private StackPanel EffectActions(EffectGraph view, GraphNode node)
     {
         int index = view.Effects.ToList().IndexOf(node.Id);
+        // Bind the action to this row before the stack can change.
         Button Action(string glyph, string hint, EditOperation op, int destination = 0)
         {
             var b = ActionButton(glyph, () => ChangeVideoEffect(() =>
@@ -216,6 +223,7 @@ internal sealed partial class Workspace
 
     private sealed class OpenFxGroup
     {
+        /// <summary>Build the group header and derive indentation from its parent.</summary>
         internal OpenFxGroup(string label, OpenFxGroup? parent)
         {
             Label = label;
@@ -234,9 +242,11 @@ internal sealed partial class Workspace
         internal List<Button> Items { get; } = [];
     }
 
+    /// <summary>Read the current fold state for this group.</summary>
     private bool EffectGroupFolded(Button header, bool available) =>
         foldedGroups.Contains(header) || !expandedGroups.Contains(header) && !available;
 
+    /// <summary>Toggle visibility without changing effect enablement.</summary>
     private void ToggleEffectGroup(Button header, bool available)
     {
         bool folded = EffectGroupFolded(header, available);
@@ -247,12 +257,15 @@ internal sealed partial class Workspace
         FilterEffects();
     }
 
+    /// <summary>Enumerate plug-ins available to the current host.</summary>
     private bool AvailableOpenFx(OpenFxGroup group) =>
         graph is { Locked: false } && (group.Items.Count > 0 || group.Children.Values.Any(AvailableOpenFx));
 
+    /// <summary>Filter library entries against category and search text.</summary>
     private void FilterEffects()
     {
         string query = effectSearch.Text?.Trim() ?? "";
+        // Match an entry against the active query.
         bool Match(string name) => name.Contains(query, StringComparison.OrdinalIgnoreCase);
         int kind = effectKind.SelectedIndex;
         if (pluginPrompt != null) pluginPrompt.IsVisible = kind is 0 or 4;
@@ -287,6 +300,7 @@ internal sealed partial class Workspace
         if (openFxRoot is { } root) FilterOpenFx(root, false, kind is 0 or 1 or 4);
         videoTitle.IsVisible = videoGroups.Any(group => group.Header.IsVisible) || openFxRoot?.Header.IsVisible == true;
 
+        // Apply the library filter to plug-in entries.
         bool FilterOpenFx(OpenFxGroup group, bool parentMatch, bool parentVisible)
         {
             bool match = parentMatch || Match(group.Label);
@@ -309,6 +323,7 @@ internal sealed partial class Workspace
         }
     }
 
+    /// <summary>Apply a motion preset to the editing target.</summary>
     private void ApplyMotion(CaptionMotion motion)
     {
         if (CanApplyTitleMotion)
@@ -325,6 +340,7 @@ internal sealed partial class Workspace
     }
 
     private Button launchPlugins = null!;
+    /// <summary>Create an entry bound to a specific plug-in identifier.</summary>
     private Button PluginButton()
     {
         var button = ActionButton(Labels.TrustPlugins, () =>
@@ -353,6 +369,7 @@ internal sealed partial class Workspace
         return button;
     }
 
+    /// <summary>Keep filtering controls outside the scrolling effect list.</summary>
     private DockPanel EffectLibrary()
     {
         Avalonia.Automation.AutomationProperties.SetName(effectSearch, Labels.Effects);
@@ -369,6 +386,7 @@ internal sealed partial class Workspace
         return new DockPanel { Children = { header, effectLibraryScroll } };
     }
 
+    /// <summary>Rebuild categorized entries and discard references to old buttons.</summary>
     private void BuildEffectItems()
     {
         effectLibrary.Children.Clear();
@@ -443,6 +461,7 @@ internal sealed partial class Workspace
         }
         FilterEffects();
 
+        // Collect related effects under one heading.
         void AddGroup(string name, List<Button> buttons)
         {
             var header = new Button { HorizontalAlignment = HorizontalAlignment.Stretch };
@@ -451,6 +470,7 @@ internal sealed partial class Workspace
             videoGroups.Add((header, name, buttons));
         }
 
+        // Build the nested OpenFX category tree.
         void AddOpenFxGroups(IEnumerable<EffectType> types)
         {
             var root = new OpenFxGroup("OpenFX", null);
@@ -481,6 +501,7 @@ internal sealed partial class Workspace
             AddOpenFxNode(root);
         }
 
+        // Render one branch of the plug-in hierarchy.
         void AddOpenFxNode(OpenFxGroup group)
         {
             effectLibrary.Children.Add(group.Header);
@@ -489,13 +510,16 @@ internal sealed partial class Workspace
                 .ThenBy(g => g.Label, StringComparer.Ordinal)) AddOpenFxNode(child);
         }
 
+        // Bind disclosure state to the group header.
         void WireOpenFxGroup(OpenFxGroup group)
         {
             group.Header.Click += (_, _) => ToggleEffectGroup(group.Header, AvailableOpenFx(group));
         }
 
+        // Register one entry in its group.
         Button Add(EffectType type, bool audio, bool attach = true)
         {
+            // Dispatch the insertion to the audio chain or video graph.
             void Insert()
             {
                 if (audio)
@@ -520,6 +544,7 @@ internal sealed partial class Workspace
         }
     }
 
+    /// <summary>Change the highlighted entry without applying it.</summary>
     private void SelectEffectItem(Button button)
     {
         if (!ReferenceEquals(selectedEffectItem, button))
@@ -530,6 +555,7 @@ internal sealed partial class Workspace
         ApplyMediaButtonStyle(button, true);
     }
 
+    /// <summary>Separate selection from activation on double click.</summary>
     private Button EffectItemButton(string label, Action apply, string? shortcut = null)
     {
         var button = new Button { Content = label };
@@ -583,9 +609,11 @@ internal sealed partial class Workspace
     private static readonly DataFormat<EffectDrag> EffectFormat =
         DataFormat.CreateInProcessFormat<EffectDrag>("oak-effect");
 
+    /// <summary>Associate a draggable effect with its application callback.</summary>
     private void WireEffectDrag(Button button, Action apply, bool caption = false) =>
         WireDrag(button, () => DataTransferItem.Create(EffectFormat, new EffectDrag(this, apply, caption)));
 
+    /// <summary>Begin a transfer only after the pointer leaves the click threshold.</summary>
     private void WireDrag(Button button, Func<DataTransferItem> create)
     {
         (PointerPressedEventArgs Event, Point Position)? press = null;
@@ -613,6 +641,7 @@ internal sealed partial class Workspace
         }, RoutingStrategies.Tunnel);
     }
 
+    /// <summary>Route the transferred effect to its drop target.</summary>
     private bool HandleEffect(IDataTransfer data, bool captionsOnly, bool drop)
     {
         var effect = data.TryGetValue(EffectFormat);
@@ -623,9 +652,11 @@ internal sealed partial class Workspace
         return true;
     }
 
+    /// <summary>Install drag and drop handling on an eligible control.</summary>
     private void AcceptEffects(Control panel, bool captionsOnly = false)
     {
         DragDrop.SetAllowDrop(panel, true);
+        // Resolve the effect payload for this drag event.
         void Handle(DragEventArgs e, bool drop)
         {
             bool valid = (e.DragEffects & DragDropEffects.Copy) != 0 &&

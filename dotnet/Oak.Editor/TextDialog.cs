@@ -7,6 +7,7 @@ internal sealed partial class Workspace
 {
     private Button addTitle = null!;
 
+    /// <summary>Open the editor for the targeted title.</summary>
     private bool OpenTitle(ulong clip)
     {
         if (selected is not { } seq || !document.Tracks(seq.Id).Any(t =>
@@ -24,6 +25,7 @@ internal sealed partial class Workspace
         return opened;
     }
 
+    /// <summary>Translate a generator kind for display.</summary>
     private string GeneratorLabel(VideoGenerator kind) => kind switch
     {
         VideoGenerator.Adjustment => Labels.Translate("timeline.context.add_adjustment_layer", Local("添加调整图层", "Add Adjustment Layer")),
@@ -35,6 +37,7 @@ internal sealed partial class Workspace
     };
 
     // Titles and video generators share track selection and frame validation.
+    /// <summary>Edit text content and style for a title clip.</summary>
     private void TextDialog(EffectGraph? view, string original, VideoGenerator? generator = null, ulong? target = null, long? at = null)
     {
         if (selected is not { } seq) return;
@@ -96,6 +99,7 @@ internal sealed partial class Workspace
         _ = dialog.ShowDialog(this);
     }
 
+    /// <summary>Collect settings for title conversion.</summary>
     private void ConvertTitleDialog()
     {
         if (selected is not { } seq) return;

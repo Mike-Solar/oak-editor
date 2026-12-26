@@ -4,6 +4,8 @@ namespace Oak.Application;
 
 public sealed partial class ProjectDocument
 {
+    /// <summary>Place the marked source range in insert or overwrite mode, allowing an untrimmed still to
+    /// extend past its default duration.</summary>
     public void EditSource(Sequence seq, Footage item, ulong? video, ulong? audio, long start, long length,
         long offset, bool insert)
     {
@@ -18,6 +20,8 @@ public sealed partial class ProjectDocument
 
     // One import gesture is one undo entry and one autosave snapshot. Never
     // publish a partially imported batch if probing or track placement fails.
+    /// <summary>Import files into the requested bin with optional placement in the same edit
+    /// group.</summary>
     public Footage[] ImportFiles(string[] paths, ulong? folder, Sequence? sequence = null,
         ulong? destination = null, long start = 0)
     {
@@ -42,6 +46,8 @@ public sealed partial class ProjectDocument
         return imported;
     }
 
+    /// <summary>Move newly imported IDs into the destination folder and return their footage records in
+    /// input order.</summary>
     private Footage[] ImportCore(IEnumerable<string> files, ulong? folder)
     {
         var ids = files.Select(session.Import).ToArray();
@@ -51,12 +57,14 @@ public sealed partial class ProjectDocument
         return ids.Select(id => sources[id]).ToArray();
     }
 
+    /// <summary>Place the supplied source ranges consecutively from the drop position.</summary>
     public void PlaceMedia(Sequence seq, ulong destination, long start,
         IReadOnlyList<(Footage Item, long Offset, long Length)> items) =>
         MediaGroup("Place media", () => PlaceMediaCore(seq, destination, start, items));
 
     // A rejected batch has no visible edits. Advance the revision only after
     // successful commit so a failed drop cannot invalidate a pending edit.
+    /// <summary>Group dependent media commands so a failed placement can roll back earlier edits.</summary>
     private void MediaGroup(string label, Action edits)
     {
         EnsureChangeAllowed();
@@ -71,6 +79,7 @@ public sealed partial class ProjectDocument
         Change(() => session.FinishEditGroup(true));
     }
 
+    /// <summary>Validate the complete placement plan before clearing any destination intervals.</summary>
     private void PlaceMediaCore(Sequence seq, ulong destination, long start,
         IReadOnlyList<(Footage Item, long Offset, long Length)> items)
     {
@@ -89,6 +98,8 @@ public sealed partial class ProjectDocument
                     FrameTime.SourceLength(item.Length, item.Rate) : item.Length, seq.FrameRate))
                 throw new InvalidOperationException("Invalid media range");
             long first = start, end = checked(start + length);
+            // Prefer the corresponding lane index, falling back to the first lane of that media kind if
+            // absent.
             nuint Lane(TrackMedia media)
             {
                 var lane = tracks.FirstOrDefault(t => t.Media == media && t.Index == target.Index)
@@ -109,6 +120,8 @@ public sealed partial class ProjectDocument
             start = end;
         }
         session.SelectSequence(seq.Id);
+        // Every lane has now passed validation. Clear all destinations before inserting
+        // the first linked pair so later clears cannot cut through newly placed material.
         session.ClearOverwrites(seq.Id, destinations);
         foreach (var edit in edits) edit();
     }

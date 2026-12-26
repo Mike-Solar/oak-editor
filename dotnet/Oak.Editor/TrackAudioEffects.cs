@@ -23,8 +23,10 @@ internal sealed class TrackAudioEffectsDialog : Window
     private int active;
     private bool rendering;
 
+    /// <summary>Translate track mixer labels.</summary>
     internal static string Text(string key, string zh, string en) => Labels.Translate(key, Labels.Chinese ? zh : en);
 
+    /// <summary>Edit the effect chain of a selected audio track.</summary>
     internal TrackAudioEffectsDialog(IEnumerable<TimelineTrack> tracks, IEnumerable<TrackAudioChain> audioChains,
         ulong preferredTrack, Action<IReadOnlyList<TrackAudioChanges>> commit)
     {
@@ -90,6 +92,7 @@ internal sealed class TrackAudioEffectsDialog : Window
         RenderEffects();
     }
 
+    /// <summary>Describe the destination lane.</summary>
     private string TrackLabel(TrackAudioChain chain)
     {
         var track = sequenceTracks.Single(t => t.Id == chain.Track);
@@ -97,6 +100,7 @@ internal sealed class TrackAudioEffectsDialog : Window
         return chain.Locked ? $"{label} ({Text("track_audio.locked_badge", "已锁定", "Locked")})" : label;
     }
 
+    /// <summary>Resolve an effect name for display.</summary>
     private static string EffectName(string type) => type.Split('.').Last() switch
     {
         "eq" => Text("track_audio.effect.eq", "三段均衡器", "3-Band EQ"),
@@ -106,6 +110,7 @@ internal sealed class TrackAudioEffectsDialog : Window
         _ => Labels.AudioName(type)
     };
 
+    /// <summary>Build an editor for a mixer parameter.</summary>
     private static Grid Field(string label, Control control)
     {
         var text = new TextBlock { Text = label, VerticalAlignment = VerticalAlignment.Center };
@@ -116,6 +121,7 @@ internal sealed class TrackAudioEffectsDialog : Window
         return row;
     }
 
+    /// <summary>Change the chain being inspected.</summary>
     private void SelectTrack()
     {
         if (rendering || trackPicker.SelectedIndex < 0 || trackPicker.SelectedIndex == active) return;
@@ -133,6 +139,7 @@ internal sealed class TrackAudioEffectsDialog : Window
         RenderEffects();
     }
 
+    /// <summary>Rebuild the ordered effect list.</summary>
     private void RenderEffects()
     {
         rendering = true;
@@ -161,6 +168,7 @@ internal sealed class TrackAudioEffectsDialog : Window
         finally { rendering = false; }
     }
 
+    /// <summary>Render controls for one track effect.</summary>
     private void RenderEffect(TrackAudioDraft draft, int index)
     {
         var row = draft.Rows[index];
@@ -229,10 +237,12 @@ internal sealed class TrackAudioEffectsDialog : Window
         });
     }
 
+    /// <summary>Show available sidechain inputs.</summary>
     private void RenderSidechain(TrackAudioDraft draft, int index, StackPanel body)
     {
         var row = draft.Rows[index];
         var options = draft.SidechainOptions(index);
+        // Label one parameter option.
         string OptionLabel(TrackAudioSidechainOption option)
         {
             if (!option.Track.HasValue) return Text("track_audio.sidechain_auto", "自动（兼容模式）", "Auto (Legacy)");
@@ -254,6 +264,7 @@ internal sealed class TrackAudioEffectsDialog : Window
         body.Children.Add(Field(Text("track_audio.sidechain_source", "侧链源轨道", "Sidechain Source"), picker));
     }
 
+    /// <summary>Commit a single pending field.</summary>
     private void CommitInput(int index)
     {
         if (index < 0 || index >= inputs.Count) return;
@@ -261,6 +272,7 @@ internal sealed class TrackAudioEffectsDialog : Window
         CommitInput(drafts[active], row, id, box);
     }
 
+    /// <summary>Apply the pending value to the effect input.</summary>
     private void CommitInput(TrackAudioDraft owner, int row, string id, TextBox box)
     {
         if (!ReferenceEquals(owner, drafts[active]) || inputs.All(input => !ReferenceEquals(input.Box, box))) return;
@@ -269,11 +281,13 @@ internal sealed class TrackAudioEffectsDialog : Window
         error.Text = "";
     }
 
+    /// <summary>Flush editor values before changing selection.</summary>
     private void CommitInputs()
     {
         for (int i = 0; i < inputs.Count; i++) CommitInput(i);
     }
 
+    /// <summary>Close only after pending values have been handled.</summary>
     private void CommitAndClose()
     {
         RunUi(() =>
@@ -290,6 +304,7 @@ internal sealed class TrackAudioEffectsDialog : Window
         });
     }
 
+    /// <summary>Report mixer action failures in the UI.</summary>
     private void RunUi(Action action)
     {
         try { action(); }
@@ -299,6 +314,7 @@ internal sealed class TrackAudioEffectsDialog : Window
 
 internal sealed partial class Workspace
 {
+    /// <summary>Open the mixer for the chosen track.</summary>
     internal TrackAudioEffectsDialog? OpenTrackAudioEffects(ulong preferredTrack)
     {
         var sequence = ActiveSequence;

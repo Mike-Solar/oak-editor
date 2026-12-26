@@ -7,6 +7,7 @@ using Quercus;
 
 internal sealed partial class Workspace
 {
+    /// <summary>Open styling for the relevant cue or track.</summary>
     private Button StyleButton(Sequence sequence, Captions before, int track, Guid? cue)
     {
         var button = ActionButton(Labels.CaptionStyle, () =>
@@ -26,6 +27,7 @@ internal sealed partial class Workspace
         return button;
     }
 
+    /// <summary>Edit type and decoration settings in display units.</summary>
     private static Window CaptionStyleDialog(CaptionStyle current, int height, bool local, Action<CaptionStyle?> commit)
     {
         var language = Labels.StyleFields;
@@ -36,6 +38,7 @@ internal sealed partial class Workspace
             WindowStartupLocation = WindowStartupLocation.CenterOwner
         };
         var error = new TextBlock { Foreground = Brushes.OrangeRed, TextWrapping = TextWrapping.Wrap };
+        // Construct a labelled style field from its current value.
         TextBox Box(string value, string id) => new() { Text = value, Tag = id, Width = 182 };
         const double strokeEmRatio = 1;
         const double glowEmRatio = 1;
@@ -55,6 +58,7 @@ internal sealed partial class Workspace
         var size = Box(CaptionTypography.Points(current.Size, height, sizeCulture), "size");
         Avalonia.Automation.AutomationProperties.SetName(font, fontLabel);
         Avalonia.Automation.AutomationProperties.SetName(size, sizeLabel);
+        // Convert displayed point size to the stored relative size.
         double ReadSize()
         {
             if (CaptionTypography.TryFraction(size.Text, current.Size, height, sizeCulture, out double fraction))
@@ -77,6 +81,7 @@ internal sealed partial class Workspace
             glowEmRatio, sizeCulture), "glow");
         Avalonia.Automation.AutomationProperties.SetName(stroke, strokeLabel);
         Avalonia.Automation.AutomationProperties.SetName(glow, glowLabel);
+        // Convert a pixel decoration width to the style’s native units.
         double ReadEffect(TextBox value, double original, double emRatio, double fontSize)
         {
             if (CaptionTypography.TryEffect(value.Text, original, fontSize, height, emRatio,
@@ -91,6 +96,7 @@ internal sealed partial class Workspace
         var unit = new ComboBox { ItemsSource = Labels.Units, SelectedIndex = (int)current.Unit, Width = 182 };
         var duration = Box(current.Duration.ToString(culture), "duration");
         var reverse = new CheckBox { Content = language[13], IsChecked = current.Reverse };
+        // Validate all style fields together before applying them.
         Button Submit(string title, Func<CaptionStyle?> read)
         {
             var button = new Button { Content = title };

@@ -8,6 +8,7 @@ internal sealed partial class Workspace
 {
     // A linked selection often starts with the picture. Resolve audio by track
     // membership, and never choose an arbitrary clip from a multi-selection.
+    /// <summary>Resolve the clip used for loudness analysis.</summary>
     private static ulong? LoudnessClip(IReadOnlyList<TimelineTrack> tracks, ulong[] selection)
     {
         var ids = selection.ToHashSet();
@@ -25,6 +26,7 @@ internal sealed partial class Workspace
         return result;
     }
 
+    /// <summary>Configure loudness measurement and normalization for the chosen scope.</summary>
     private void LoudnessDialog()
     {
         if (selected is not { } seq) return;
@@ -36,7 +38,9 @@ internal sealed partial class Workspace
         var options = new LoudnessOptions(clip.HasValue);
         bool updating = false;
 
+        // Localize loudness controls.
         static string Text(string key, string zh, string en) => Labels.Translate(key, Local(zh, en));
+        // Describe a normalization target preset.
         static string PresetLabel(LoudnessPreset preset) => preset switch
         {
             LoudnessPreset.Streaming => Text("audio.normalize.preset.streaming", "流媒体 / YouTube（-14 LUFS）", "Streaming / YouTube (-14 LUFS)"),
@@ -111,13 +115,16 @@ internal sealed partial class Workspace
             WindowStartupLocation = WindowStartupLocation.CenterOwner
         };
 
+        // Dismiss validation feedback after input changes.
         void ClearError() => error.Text = "";
+        // Reveal values for custom targets.
         void ShowCustom()
         {
             updating = true;
             preset.SelectedIndex = (int)LoudnessPreset.Custom;
             updating = false;
         }
+        // Keep the selected preset consistent with numeric inputs.
         void SyncPreset()
         {
             updating = true;
@@ -127,6 +134,7 @@ internal sealed partial class Workspace
             peak.IsEnabled = options.TruePeakEnabled;
             updating = false;
         }
+        // Reject analysis that no longer describes the edited revision.
         void CheckRevision()
         {
             if (selected?.Id != seq.Id || document.Revision != revision)

@@ -6,6 +6,7 @@ namespace Oak.Application;
 
 public sealed record AiSettings
 {
+    /// <summary>Keep the selected model and its credential together with the service address.</summary>
     public AiSettings(string? baseUrl = "", string? model = null, string? apiKey = "",
         string? apiKeyEndpoint = "", bool apiKeyFromEnvironment = false)
     {
@@ -25,12 +26,15 @@ public sealed record AiSettings
     public Uri Endpoint => Assistant.ResolveEndpoint(BaseUrl);
     public Uri ModelsEndpoint => Assistant.ResolveModelsEndpoint(BaseUrl);
 
+    /// <summary>Return the key only for the service it was configured to authenticate.</summary>
     public string CredentialFor(Uri endpoint)
     {
         ArgumentNullException.ThrowIfNull(endpoint);
         return ApiKey.Length != 0 && ApiKeyEndpoint == endpoint.AbsoluteUri ? ApiKey : "";
     }
 
+    /// <summary>Carry settings across an endpoint change without forwarding another service’s
+    /// key.</summary>
     public AiSettings ChangeEndpoint(string? baseUrl)
     {
         var next = new AiSettings(baseUrl, Model);
@@ -38,8 +42,10 @@ public sealed record AiSettings
         return new(next.BaseUrl, Model, ApiKey, ApiKeyEndpoint, ApiKeyFromEnvironment);
     }
 
+    /// <summary>Exclude credentials and connection details from diagnostic formatting.</summary>
     public override string ToString() => nameof(AiSettings);
 
+    /// <summary>Read process overrides through an injectable lookup without writing them to disk.</summary>
     public static AiSettings FromEnvironment(Func<string, string?> setting)
     {
         ArgumentNullException.ThrowIfNull(setting);
@@ -62,6 +68,7 @@ public static class AiSettingsStore
     public const string FileName = "ai-settings.json";
     public static string DefaultFile => Path.Combine(OakPaths.Current.Config, FileName);
 
+    /// <summary>Read the persisted settings under the file size and schema constraints.</summary>
     public static AiSettings Read(string file)
     {
         try
@@ -82,9 +89,12 @@ public static class AiSettingsStore
         { return new AiSettings(); }
     }
 
+    /// <summary>Resolve a saved configuration with environment fallback for unavailable settings.</summary>
     public static AiSettings Resolve(string file, Func<string, string?> environment) =>
         File.Exists(file) ? Resolve(Read(file), environment) : AiSettings.FromEnvironment(environment);
 
+    /// <summary>Combine explicit preferences and environment defaults while respecting credential
+    /// scope.</summary>
     public static AiSettings Resolve(AiSettings settings, Func<string, string?> environment)
     {
         ArgumentNullException.ThrowIfNull(settings);
@@ -101,6 +111,8 @@ public static class AiSettingsStore
             apiKeyFromEnvironment: true);
     }
 
+    /// <summary>Persist the checked settings by replacing the file rather than exposing a partial
+    /// write.</summary>
     public static void Save(string file, AiSettings settings)
     {
         ArgumentNullException.ThrowIfNull(settings);
@@ -142,6 +154,7 @@ public static class AiSettingsStore
         finally { File.Delete(temporary); }
     }
 
+    /// <summary>Discard a credential that still belongs to an earlier endpoint.</summary>
     private static AiSettings WithoutMismatchedCredential(AiSettings settings)
     {
         if (settings.CredentialFor(settings.Endpoint).Length != 0) return settings;

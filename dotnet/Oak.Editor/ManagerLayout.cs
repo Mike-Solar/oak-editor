@@ -12,16 +12,19 @@ internal sealed partial class Workspace
     private readonly Button managerImport = new();
     private Control columnLabels = null!;
     private readonly StackPanel managerAccessories = new() { Spacing = 6 };
+    /// <summary>Choose foreground colors for the project manager.</summary>
     private static IBrush HubInk(string dark, string light) => Brush.Parse(App.Defaults.Light ? light : dark);
     private static IBrush HubMuted => HubInk("#A7B0BD", "#515E72");
     private static IBrush HubLine => HubInk("#363B44", "#D3D9E2");
     private static IBrush HubBlue => HubInk("#85BDFF", "#175CA3");
+    /// <summary>Format a manager label with the current palette.</summary>
     private static TextBlock HubLabel(string value, double size = 12) => new()
     {
         Text = value, FontSize = size, VerticalAlignment = VerticalAlignment.Center,
         TextTrimming = TextTrimming.CharacterEllipsis
     };
 
+    /// <summary>Lay out related actions in a horizontal group.</summary>
     private static Grid HubLineup(string columns, params Control[] controls)
     {
         var panel = new Grid { ColumnDefinitions = new(columns), ColumnSpacing = 10 };
@@ -33,6 +36,7 @@ internal sealed partial class Workspace
         return panel;
     }
 
+    /// <summary>Create the manager icon at the requested size.</summary>
     private static PathIcon HubIcon(string geometry, int size = 15) =>
         new() { Data = StreamGeometry.Parse(geometry), Width = size, Height = size };
 
@@ -40,6 +44,7 @@ internal sealed partial class Workspace
     private const string FilmIcon = "M0,1 H20 V19 H0 Z M4,4 V16 H16 V4 Z M1,4 V6 H3 V4 Z M1,9 V11 H3 V9 Z M1,14 V16 H3 V14 Z M17,4 V6 H19 V4 Z M17,9 V11 H19 V9 Z M17,14 V16 H19 V14 Z M8,7 L13,10 8,13 Z";
     private const string PlusIcon = "M8,1 H10 V8 H17 V10 H10 V17 H8 V10 H1 V8 H8 Z";
 
+    /// <summary>Bind a manager action to a themed button.</summary>
     private static Button HubButton(Button button, string icon, string label, bool primary = false)
     {
         AutomationProperties.SetName(button, label);
@@ -56,6 +61,7 @@ internal sealed partial class Workspace
         return button;
     }
 
+    /// <summary>Arrange project navigation and library contents.</summary>
     private Control ManagerLayout()
     {
         using var image = typeof(Workspace).Assembly.GetManifestResourceStream("Oak.Manager.Icon")!;
@@ -64,11 +70,13 @@ internal sealed partial class Workspace
         var logo = new Image { Source = new Bitmap(image), Width = 31, Height = 31 };
         var identity = HubLineup("Auto,*", logo, brand);
         identity.Margin = new Thickness(9, 4, 0, 18);
+        // Group related manager commands.
         TextBlock Section(string text) => new()
         {
             Text = text, Foreground = HubMuted, FontSize = 11, FontWeight = FontWeight.SemiBold,
             Margin = new Thickness(10, 13, 0, 4)
         };
+        // Create a navigation entry.
         Button Link(string text, string icon, Action action, string? tip = null)
         {
             var button = HubButton(ActionButton(text, action), icon, text);
@@ -76,6 +84,7 @@ internal sealed partial class Workspace
             ToolTip.SetTip(button, tip ?? text);
             return button;
         }
+        // Represent a recently used library in the sidebar.
         Control PriorLibraryLink()
         {
             if (Oak.Application.OakPaths.Current.PriorLibrary is not { } path) return new Border { IsVisible = false };
@@ -152,6 +161,7 @@ internal sealed partial class Workspace
 
     private Expander recoverySection = null!;
 
+    /// <summary>Lay out project list columns.</summary>
     private Control ManagerColumns()
     {
         var labels = HubLineup("*,150,24", HubLabel(ManagerText("col.name", Local("名称", "Name"))),
@@ -161,6 +171,7 @@ internal sealed partial class Workspace
         return new Border { Child = labels, BorderBrush = HubLine, BorderThickness = new(0, 0, 0, 1) };
     }
 
+    /// <summary>Render the project row for the active display mode.</summary>
     private void RenderProject(ProjectHubRow row)
     {
         var button = row.Button;

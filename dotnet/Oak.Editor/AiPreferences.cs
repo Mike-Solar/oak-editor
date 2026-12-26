@@ -8,6 +8,7 @@ internal sealed partial class Workspace
     private (TabItem Tab, Func<AiSettings> Draft, Action<AiSettings> Save, Action Cancel, Action Validate) AiPreferences(
         Window? dialog = null, Button? save = null, TextBlock? error = null)
     {
+        // Resolve an AI preference label through the active language pack.
         string T(string key, string zh, string en) => Labels.Translate(key, Local(zh, en));
         var initial = ReadAssistantSettings();
         var endpoint = new TextBox
@@ -95,6 +96,7 @@ internal sealed partial class Workspace
         catch (ArgumentException) { /* Let the user correct an invalid environment URL. */ }
         CancellationTokenSource? scanCancel = null;
 
+        // Discard discovery results tied to a previous service configuration.
         void InvalidateScan()
         {
             scanCancel?.Cancel();
@@ -113,9 +115,11 @@ internal sealed partial class Workspace
             if (scanned.SelectedItem is string selected) model.Text = selected;
         };
 
+        // Collect image and video profiles without committing either form.
         GenerationSettings? GenerationDraft() => image == null || video == null
             ? null : new GenerationSettings(image.Draft(), video.Draft());
 
+        // Resolve the entered service and credentials for model discovery or saving.
         AiSettings Draft()
         {
             string url = endpoint.Text ?? "";
@@ -126,11 +130,13 @@ internal sealed partial class Workspace
             return new(url, model.Text, key, key.Length == 0 ? "" : resolved.AbsoluteUri, fromEnvironment);
         }
 
+        // Check the draft before making it active.
         void Validate()
         {
             if (GenerationDraft() is { } generation && generation != initialGeneration) GenerationStore.Validate(generation);
         }
 
+        // Discover models without allowing a superseded request to replace current choices.
         async void Scan()
         {
             if (scanCancel != null) { scanCancel.Cancel(); return; }
@@ -183,6 +189,7 @@ internal sealed partial class Workspace
 
         scan.Click += (_, _) => Scan();
         AutomationProperties.SetName(scan, scan.Content as string ?? "");
+        // Commit validated settings and refresh the assistant’s service bindings.
         void Save(AiSettings next)
         {
             Validate();

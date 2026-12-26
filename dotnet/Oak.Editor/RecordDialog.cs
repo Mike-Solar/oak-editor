@@ -8,6 +8,7 @@ internal sealed partial class Workspace
 {
     // Selecting R or opening this modal never starts an input stream. The
     // explicit start button and a new local destination are both required.
+    /// <summary>Configure capture and recording from the workspace.</summary>
     private void RecordDialog(ulong track, long at)
     {
         EnsureApplied();

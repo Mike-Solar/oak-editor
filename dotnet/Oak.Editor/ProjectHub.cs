@@ -36,9 +36,11 @@ internal sealed partial class Workspace
     private Button projectGridMode = null!;
     private bool projectGridLayout;
 
+    /// <summary>Resolve project manager text in its own resource namespace.</summary>
     private static string ManagerText(string key, string fallback) =>
         Labels.Translate("manager." + key, fallback);
 
+    /// <summary>Bind an action to the selected project.</summary>
     private Button ProjectActionButton(string key, string zh, string en, string tag, Action action)
     {
         string text = ManagerText(key, Local(zh, en));
@@ -48,6 +50,7 @@ internal sealed partial class Workspace
         return button;
     }
 
+    /// <summary>Construct the library landing page.</summary>
     private void BuildProjectHub()
     {
         string search = ManagerText("search", Local("搜索项目名称", "Search projects"));
@@ -111,6 +114,7 @@ internal sealed partial class Workspace
         projectSort.SelectionChanged += (_, _) => Try(ApplyProjectView);
     }
 
+    /// <summary>Begin populating a fresh project list.</summary>
     private void BeginProjectHub(Control header, string path)
     {
         projectHeader = header;
@@ -125,6 +129,7 @@ internal sealed partial class Workspace
         projectHub.IsVisible = true;
     }
 
+    /// <summary>Describe the library without exposing credentials.</summary>
     private static string SafeLibraryDisplay(string path)
     {
         if (string.IsNullOrWhiteSpace(path)) return "";
@@ -145,8 +150,10 @@ internal sealed partial class Workspace
         return Regex.Replace(safe, @"(?i)(://[^/@\s]+):[^@\s]+@", "$1:***@");
     }
 
+    /// <summary>Attach a supplementary control to the hub.</summary>
     private void AddProjectHubAccessory(Control accessory) => managerAccessories.Children.Add(accessory);
 
+    /// <summary>Register a project row and its actions.</summary>
     private void AddProjectHubRow(Button button, LibraryEntry entry, long? modified)
     {
         var row = new ProjectHubRow(button, entry.Name, entry.Uuid, modified);
@@ -178,8 +185,10 @@ internal sealed partial class Workspace
         button.AddHandler(KeyDownEvent, (_, e) => { if (e.Source == button) Try(() => ProjectRowKeyDown(row, e)); }, RoutingStrategies.Tunnel);
     }
 
+    /// <summary>Finish layout after collecting project rows.</summary>
     private void CompleteProjectHub() => ApplyProjectView();
 
+    /// <summary>Drop references to previous library rows.</summary>
     private void ClearProjectHub()
     {
         projectRows.Clear();
@@ -199,6 +208,7 @@ internal sealed partial class Workspace
         UpdateProjectSelection();
     }
 
+    /// <summary>Switch between list and tile arrangements.</summary>
     private void SetProjectLayout(bool grid)
     {
         if (projectGridLayout == grid) return;
@@ -207,6 +217,7 @@ internal sealed partial class Workspace
         ApplyProjectView();
     }
 
+    /// <summary>Apply the current view to existing entries.</summary>
     private void ApplyProjectView()
     {
         if (!projectHub.IsVisible || projectHeader == null) return;
@@ -241,6 +252,7 @@ internal sealed partial class Workspace
             : $"{visibleProjectRows.Count} / {projectRows.Count}";
     }
 
+    /// <summary>Change the selected project without opening it.</summary>
     private void SelectProject(ProjectHubRow row)
     {
         if (!projectRows.Contains(row) || !projects.Children.Contains(row.Button)) return;
@@ -248,6 +260,7 @@ internal sealed partial class Workspace
         UpdateProjectSelection();
     }
 
+    /// <summary>Repaint selection and update command availability.</summary>
     private void UpdateProjectSelection()
     {
         foreach (var row in projectRows)
@@ -271,6 +284,7 @@ internal sealed partial class Workspace
         projectGridMode.Background = projectGridLayout ? Panels.Accent : Brushes.Transparent;
     }
 
+    /// <summary>Activate the chosen library entry.</summary>
     private void OpenProject(ProjectHubRow? row)
     {
         if (row == null || !projects.Children.Contains(row.Button)) return;
@@ -278,11 +292,13 @@ internal sealed partial class Workspace
         row.Button.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
     }
 
+    /// <summary>Dispatch a command using the current selection.</summary>
     private void InvokeSelectedProjectAction(int action)
     {
         if (selectedProject != null) InvokeProjectAction(selectedProject, action);
     }
 
+    /// <summary>Invoke an action scoped to one project.</summary>
     private void InvokeProjectAction(ProjectHubRow row, int action)
     {
         if (!projects.Children.Contains(row.Button)) return;
@@ -292,9 +308,11 @@ internal sealed partial class Workspace
             item.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(MenuItem.ClickEvent));
     }
 
+    /// <summary>Look up a row command by identity.</summary>
     private static MenuItem? FindProjectActionItem(ProjectHubRow row, int action) =>
         row.Button.ContextMenu?.Items.OfType<MenuItem>().SingleOrDefault(item => Equals(item.Tag, action));
 
+    /// <summary>Translate row keyboard activation into project actions.</summary>
     private void ProjectRowKeyDown(ProjectHubRow row, KeyEventArgs e)
     {
         if (e.KeyModifiers != KeyModifiers.None) return;
@@ -347,6 +365,7 @@ internal sealed class ProjectHubPanel : Panel
     internal int LeadingRows { get; set; } = 1;
     internal int Columns { get; private set; } = 1;
 
+    /// <summary>Invalidate measurement when switching between grid and list.</summary>
     internal void SetGrid(bool value)
     {
         if (grid == value) return;
@@ -354,6 +373,7 @@ internal sealed class ProjectHubPanel : Panel
         InvalidateMeasure();
     }
 
+    /// <summary>Compute space for project entries at the available width.</summary>
     protected override Size MeasureOverride(Size availableSize)
     {
         double width = double.IsFinite(availableSize.Width) ? Math.Max(0, availableSize.Width) : 900;
@@ -393,6 +413,7 @@ internal sealed class ProjectHubPanel : Panel
         return new Size(width, height);
     }
 
+    /// <summary>Place entries in rows using the final width.</summary>
     protected override Size ArrangeOverride(Size finalSize)
     {
         double width = Math.Max(0, finalSize.Width);

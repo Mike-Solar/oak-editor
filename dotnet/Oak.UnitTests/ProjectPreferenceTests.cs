@@ -4,6 +4,7 @@ using Xunit;
 
 public sealed class ProjectPreferenceTests
 {
+    /// <summary>Round transition timing in sequence frame units.</summary>
     [Theory]
     [InlineData(30, 1, 500, 8)]
     [InlineData(30000, 1001, 500, 7)]
@@ -16,6 +17,7 @@ public sealed class ProjectPreferenceTests
         Assert.Equal((frames * (long)d, (long)n), (half.Numerator, half.Denominator));
     }
 
+    /// <summary>Validate timing before submitting native commands.</summary>
     [Fact]
     public void BadRatesAndDurationsDoNotReachNativeEdits()
     {
@@ -32,6 +34,7 @@ public sealed class ProjectPreferenceTests
         }
     }
 
+    /// <summary>Keep older preference files compatible with project timing fields.</summary>
     [Fact]
     public void ProjectTimesPersistAndOldPreferencesKeepTheirDefaults()
     {

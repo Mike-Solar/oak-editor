@@ -8,6 +8,7 @@ internal sealed partial class Workspace
 {
     // The preview is the actual document committed on acceptance. A second
     // parse would generate different cue IDs and could disagree with the UI.
+    /// <summary>Choose subtitle import settings and destination.</summary>
     private async Task<(Captions Document, string[] Warnings)?> ImportDialog(
         Sequence seq, Captions before, byte[] bytes, string extension, long frame,
         CancellationToken cancellation)
@@ -33,6 +34,7 @@ internal sealed partial class Workspace
         };
         var existing = before.Tracks.SelectMany(t => t.Cues).Select(c => c.Id).ToHashSet();
         (Captions Document, string[] Warnings)? preview = null;
+        // Present the parsed cues for review.
         void Present((Captions Document, string[] Warnings) plan)
         {
             var added = plan.Document.Tracks.SelectMany((track, i) => track.Cues
@@ -51,6 +53,7 @@ internal sealed partial class Workspace
         // including errors, when the user changes the target mid-parse.
         int version = 0;
         bool busy = false, closed = false;
+        // Refresh the preview after an import option changes.
         async void RefreshPreview()
         {
             if (closed) return;

@@ -6,17 +6,21 @@ public sealed class AssistantHistoryTests : IDisposable
 {
     private readonly string root = Path.Combine(Path.GetTempPath(), "oak-history-tests-" + Guid.NewGuid().ToString("N"));
 
+    /// <summary>Remove the isolated history store.</summary>
     public void Dispose()
     {
         if (Directory.Exists(root)) Directory.Delete(root, true);
     }
 
+    /// <summary>Create history scoped to the test identity.</summary>
     private AssistantHistory History(string project = "project", string endpoint = "https://example.invalid/v1") =>
         new(root, project, endpoint);
 
+    /// <summary>Construct a conversation entry for persistence.</summary>
     private static AssistantTurn Turn(string prompt = "prompt", string answer = "answer") =>
         new(prompt, answer, ["timeline.split_clip"], 1);
 
+    /// <summary>Restore turns in order and list active threads first.</summary>
     [Fact]
     public void AppendsTurnsAndListsThreadsNewestFirst()
     {
@@ -37,6 +41,7 @@ public sealed class AssistantHistoryTests : IDisposable
         Assert.True(updated.Updated >= first.Updated);
     }
 
+    /// <summary>Protect manual titles from delayed checkpoints.</summary>
     [Fact]
     public void CheckpointsPreserveCustomTitleAndRejectStaleWriters()
     {
@@ -56,6 +61,7 @@ public sealed class AssistantHistoryTests : IDisposable
         Assert.Equal("完成", History().List().Single().Turns.Single().Answer);
     }
 
+    /// <summary>Keep service and project identities out of history files.</summary>
     [Fact]
     public void IsolatesProjectsAndEndpointsWithoutPersistingTheirKeys()
     {
@@ -74,6 +80,7 @@ public sealed class AssistantHistoryTests : IDisposable
         }
     }
 
+    /// <summary>Avoid destroying unreadable conversations.</summary>
     [Fact]
     public void IgnoresCorruptEntriesAndRefusesToOverwriteThem()
     {
@@ -86,6 +93,7 @@ public sealed class AssistantHistoryTests : IDisposable
         Assert.ThrowsAny<JsonException>(() => history.Append(thread.Id, Turn("next")));
     }
 
+    /// <summary>Treat conversation IDs as opaque data during file operations.</summary>
     [Fact]
     public void HashesIdsForLookupAndDeletion()
     {
@@ -105,6 +113,7 @@ public sealed class AssistantHistoryTests : IDisposable
         Assert.Equal("keep", File.ReadAllText(outside));
     }
 
+    /// <summary>Verify atomic and private history replacement.</summary>
     [Fact]
     public void WritesAtomicallyWithOwnerOnlyPermissions()
     {
@@ -124,6 +133,7 @@ public sealed class AssistantHistoryTests : IDisposable
         }
     }
 
+    /// <summary>Apply the storage budget to encoded text.</summary>
     [Fact]
     public void EnforcesUtf8ByteLimitsAndValidText()
     {

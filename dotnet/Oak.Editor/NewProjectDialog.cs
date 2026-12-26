@@ -12,6 +12,7 @@ internal sealed partial class Workspace
     internal sealed record NewProjectSetup(string Name, string SequenceName, int Width, int Height,
         Rational FrameRate, bool Interlaced);
 
+    /// <summary>Collect initial project and sequence settings.</summary>
     private Task<NewProjectSetup?> ShowNewProjectDialog(LibraryTarget target)
     {
         var dialog = new Window
@@ -78,6 +79,7 @@ internal sealed partial class Workspace
         height.TextChanging += (_, _) => MatchResolutionPreset();
         numerator.TextChanging += (_, _) => MatchFrameRatePreset();
         denominator.TextChanging += (_, _) => MatchFrameRatePreset();
+        // Match dimensions to a preset without recursively firing updates.
         void MatchResolutionPreset()
         {
             if (updating) return;
@@ -89,6 +91,7 @@ internal sealed partial class Workspace
             }
             finally { updating = false; }
         }
+        // Match the rational frame rate to its preset.
         void MatchFrameRatePreset()
         {
             if (updating) return;
@@ -101,6 +104,7 @@ internal sealed partial class Workspace
             catch (ArgumentOutOfRangeException) { frameRatePreset.SelectedIndex = 0; }
             finally { updating = false; }
         }
+        // Group related creation fields.
         TextBlock Section(string text) => new()
         {
             Text = text, FontWeight = FontWeight.SemiBold, Margin = new Thickness(0, 4, 0, 0)
@@ -159,6 +163,7 @@ internal sealed partial class Workspace
     // Seed the initial sequence chosen in the dialog. Runs only while the row
     // created above is still the open, leased document, so the edit lands in
     // the new project; a replaced or busy row is left untouched.
+    /// <summary>Apply the initial settings to the new project.</summary>
     private async Task ApplyNewProjectSetup(string id, NewProjectSetup setup)
     {
         if (document == null || !HasWriterLease || liveRevision.Uuid != id || windowClosed) return;

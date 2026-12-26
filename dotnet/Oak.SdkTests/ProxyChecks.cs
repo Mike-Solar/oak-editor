@@ -2,6 +2,7 @@ using Quercus;
 
 internal static class ProxyChecks
 {
+    /// <summary>Exercise proxy generation and selection.</summary>
     public static void Run(string path, string blue)
     {
         var dir = Directory.CreateTempSubdirectory("oak-proxy-");
@@ -20,6 +21,7 @@ internal static class ProxyChecks
             using var stop = new CancellationTokenSource();
             var pending = session.GenerateProxyAsync(source, dir.FullName, stop.Token);
             var audioClip = session.Tracks(seq).Single(t => t.Media == TrackMedia.Audio && t.Blocks.Count > 0).Blocks[0].Id;
+            // Check the clip audio chain independently of the video proxy.
             AudioChain Read() => session.AudioEffects(seq, audioClip);
             session.AppendAudio(Read(), "org.olivevideoeditor.Olive.volume");
             stop.Cancel();
@@ -48,6 +50,7 @@ internal static class ProxyChecks
             // A contrasting fixture distinguishes actual proxy decoding from
             // successful metadata changes while still decoding the original.
             File.Copy(blue, ready.Path, true);
+            // Compare proxy and original frame behavior.
             void CheckFrames(bool proxy, long frame)
             {
                 foreach (var id in new[] { source, seq })

@@ -12,6 +12,7 @@ public sealed unsafe partial class EditorSession
     // with exclusive audio edits, but never hold the gate while waiting on a task.
     private readonly object sessionGate = new();
 
+    /// <summary>Inspect source proxy state independently of timeline placement.</summary>
     public ProxyStatus Proxy(ulong footage)
     {
         CheckAccess();
@@ -32,12 +33,14 @@ public sealed unsafe partial class EditorSession
         return new((ProxyState)status.state, status.enabled != 0, status.can_generate != 0, path);
     }
 
+    /// <summary>Select proxy or original media for one source.</summary>
     public void EnableProxy(ulong footage, bool enabled)
     {
         if (Proxy(footage).State != ProxyState.Ready) throw new InvalidOperationException("Proxy not ready");
         RunEdit(EditOperation.SetProxyEnabled, new() { a = footage, enabled = enabled ? (byte)1 : (byte)0 }, "");
     }
 
+    /// <summary>Generate a cached proxy with cancellation while retaining the source context.</summary>
     public Task<bool> GenerateProxyAsync(ulong footage, string cache, CancellationToken cancel = default)
     {
         CheckAccess();

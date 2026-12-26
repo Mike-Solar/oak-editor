@@ -41,6 +41,7 @@ internal sealed partial class Workspace
     private IReadOnlyList<Footage> binSources = [];
     private sealed record Folder(ulong? Id, string Name)
     {
+        /// <summary>Use the entry name as its display label.</summary>
         public override string ToString() => Name;
     }
     private IReadOnlyList<EditorSession.BinEntry> entries = [];
@@ -53,8 +54,10 @@ internal sealed partial class Workspace
     private readonly List<(Footage Source, Image Image)> posters = [];
     private CancellationTokenSource? posterRequest;
 
+    /// <summary>Assemble project browsing controls and the media list.</summary>
     private Control BuildBrowser()
     {
+        // Build project actions for the browser context menu.
         ContextMenu ProjectMenu() => new() { Items = {
             Item(Labels.Translate("ui.MediaBrowser.rename_project", "Rename project"), RenameProject),
             Item(Labels.Translate("ui.MediaBrowser.project_properties", "Project properties"), EditProjectSettings),
@@ -100,6 +103,7 @@ internal sealed partial class Workspace
         return panel;
     }
 
+    /// <summary>Reconcile browser data after the document changes.</summary>
     private void ReloadBrowser(IReadOnlyList<Sequence> sequences, IReadOnlyList<Footage> sources)
     {
         var nextEntries = document.BinEntries;
@@ -132,12 +136,14 @@ internal sealed partial class Workspace
         DrawBrowser();
     }
 
+    /// <summary>Install the sequences and sources used for browsing.</summary>
     private void SetBrowser(bool grid)
     {
         gridMedia = grid;
         DrawBrowser();
     }
 
+    /// <summary>Render entries for the current folder, view and query.</summary>
     private void DrawBrowser()
     {
         StopBrowser();
@@ -179,6 +185,7 @@ internal sealed partial class Workspace
         if (chosenFolder is ulong selectedFolder && !folderButtons.ContainsKey(selectedFolder)) chosenFolder = null;
         foreach (var seq in binSequences.Where(s => Match(s.Id, s.Name)))
         {
+            // Commit pending edits before switching the active sequence.
             void OpenSequence()
             {
                 EnsureApplied();
@@ -249,6 +256,7 @@ internal sealed partial class Workspace
         drawnSequence = selection;
     }
 
+    /// <summary>Distinguish a selection click from opening a source.</summary>
     private void WireMediaActivation(Button entry, Action open)
     {
         // Buttons handle pointer events themselves. Observe the second click
@@ -281,6 +289,7 @@ internal sealed partial class Workspace
         }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
     }
 
+    /// <summary>Resolve hover and selection colors together.</summary>
     private static void ApplyMediaButtonStyle(Button button, bool selected)
     {
         IBrush background = selected ? Panels.Accent : Panels.Surface;
@@ -301,10 +310,12 @@ internal sealed partial class Workspace
         button.Resources["ButtonBorderBrushDisabled"] = Brushes.Transparent;
     }
 
+    /// <summary>Choose an icon color that contrasts with the row.</summary>
     private IBrush MediaSymbolBrush(bool selected) => selected && !gridMedia ? Panels.OnAccent : Panels.Icon;
 
     private const string BinFolderIcon = "M0,3 H7 L9,5 H20 V18 H0 Z";
 
+    /// <summary>Draw a folder independently of installed symbol fonts.</summary>
     private PathIcon FolderSymbol(bool selected = false) => new()
     {
         Data = StreamGeometry.Parse(BinFolderIcon),
@@ -315,6 +326,7 @@ internal sealed partial class Workspace
         VerticalAlignment = VerticalAlignment.Center
     };
 
+    /// <summary>Create a media button with a text glyph.</summary>
     private Button MediaEntry(string name, string icon, string info, Action select, out TextBlock symbol,
         Footage? source = null, bool selected = false)
     {
@@ -325,6 +337,7 @@ internal sealed partial class Workspace
         return MediaEntry(name, entrySymbol, info, select, source, selected);
     }
 
+    /// <summary>Arrange the supplied icon and metadata for the active view.</summary>
     private Button MediaEntry(string name, Control entrySymbol, string info, Action select,
         Footage? source = null, bool selected = false)
     {
@@ -363,22 +376,27 @@ internal sealed partial class Workspace
     private sealed record MediaDrag(Workspace Owner, ProjectDocument Document, Footage[] Sources);
     private static readonly DataFormat<MediaDrag> MediaFormat = DataFormat.CreateInProcessFormat<MediaDrag>("oak-media");
 
+    /// <summary>Resolve selected media IDs against current sources.</summary>
     private Footage[] SelectedSources() => binSources.Where(f => mediaSelection.Contains(f.Id)).ToArray();
 
+    /// <summary>Check whether the target accepts this media payload.</summary>
     private static bool CanDropMedia(TimelineTrack? track, IReadOnlyList<Footage> sources) =>
         track is { Locked: false, Media: not TrackMedia.Subtitle } && sources.Count > 0 &&
         sources.All(item => item.Width > 0 || item.HasAudio) &&
         sources.Any(item => track.Media == TrackMedia.Video ? item.Width > 0 : item.HasAudio);
 
+    /// <summary>Use the selection only when it contains the clicked row.</summary>
     private static ulong[] BrowserMediaTargets(ulong target, HashSet<ulong> selection, IEnumerable<ulong> order)
     {
         bool selected = selection.Contains(target);
         return order.Where(id => selected ? selection.Contains(id) : id == target).ToArray();
     }
 
+    /// <summary>Request removal from the project without touching source files.</summary>
     private void RequestMediaRemoval(ulong id) =>
         RequestRemoveEntries(BrowserMediaTargets(id, mediaSelection, binSources.Select(item => item.Id)));
 
+    /// <summary>Route Delete according to the current browser selection.</summary>
     private bool BrowserDelete(KeyEventArgs e)
     {
         if (e.Key != Key.Delete || e.KeyModifiers != KeyModifiers.None ||
@@ -398,8 +416,10 @@ internal sealed partial class Workspace
         return false;
     }
 
+    /// <summary>Make a source the current browser item.</summary>
     private void ChooseMedia(Footage item) => SelectMedia(item, KeyModifiers.None);
 
+    /// <summary>Apply modifier-based selection to the clicked source.</summary>
     private void SelectMedia(Footage item, KeyModifiers modifiers)
     {
         chosenSequence = null;
@@ -419,6 +439,7 @@ internal sealed partial class Workspace
         RefreshSelection();
     }
 
+    /// <summary>Select all eligible entries in the browser.</summary>
     private void SelectAllMedia(bool all)
     {
         mediaSelection.Clear();
@@ -428,6 +449,7 @@ internal sealed partial class Workspace
         RefreshSelection();
     }
 
+    /// <summary>Repaint selection without rebuilding the media list.</summary>
     private void RefreshSelection()
     {
         mediaCount.Text = mediaSelection.Count > 0 ? $"  {mediaSelection.Count}/{mediaButtons.Count}" : $"  {rows.Children.Count}";
@@ -469,12 +491,14 @@ internal sealed partial class Workspace
     // The last displayable frame precedes the exclusive end of a source
     // edit. Preserve the insertion boundary only until the next seek.
     private long? editBoundary;
+    /// <summary>Place source media using insert or overwrite semantics.</summary>
     private void EditSource(bool insert)
     {
         var seq = ActiveSequence;
         var item = document.Sources.FirstOrDefault(s => s.Id == sourceViewer.Id);
         if (item.Id == 0) throw new InvalidOperationException(Labels.Select);
         var tracks = document.Tracks(seq.Id);
+        // Find a destination by media kind and track order.
         ulong? Lane(TrackMedia media)
         {
             var rows = tracks.Where(t => t.Media == media).OrderBy(t => t.Index);
@@ -492,6 +516,7 @@ internal sealed partial class Workspace
         if (sequenceViewer.Position < start + length) editBoundary = start + length;
     }
 
+    /// <summary>Append the selected browser sources to the sequence.</summary>
     private void AppendSelectedMedia()
     {
         var items = SelectedSources();
@@ -502,6 +527,7 @@ internal sealed partial class Workspace
         PlaceSelection(items, first.Id, FrameTime.Count(document.Length(seq.Id), seq.FrameRate));
     }
 
+    /// <summary>Place selected sources at the requested timeline position.</summary>
     private void PlaceSelection(Footage[] items, ulong target, long start)
     {
         var seq = ActiveSequence;
@@ -519,6 +545,7 @@ internal sealed partial class Workspace
     private static readonly DataFormat<SequenceDrag> SequenceFormat =
         DataFormat.CreateInProcessFormat<SequenceDrag>("oak-sequence");
 
+    /// <summary>Insert a nested sequence at the drop point.</summary>
     private void DropSequence(ulong sourceId, TimelineTrack track, long start)
     {
         if (selected is not { } seq) throw new InvalidOperationException(Labels.Select);
@@ -531,6 +558,7 @@ internal sealed partial class Workspace
     private static readonly DataFormat<GeneratorDrag> GeneratorFormat =
         DataFormat.CreateInProcessFormat<GeneratorDrag>("oak-generator");
 
+    /// <summary>Create generated content on the destination video track.</summary>
     private void DropGenerator(VideoGenerator kind, ulong track, long start)
     {
         if (selected is not { } seq) throw new InvalidOperationException(Labels.Select);
@@ -540,6 +568,7 @@ internal sealed partial class Workspace
         Change(() => document.PlaceGenerator(seq.Id, track, start, end, kind));
     }
 
+    /// <summary>Import the selected paths into the project.</summary>
     private void ImportFiles(string[] paths, TimelineTrack? target = null, long start = 0)
     {
         if (paths.Length == 0) return;
@@ -549,6 +578,7 @@ internal sealed partial class Workspace
         status.Text = $"{Labels.Imported}   {items.Length}";
     }
 
+    /// <summary>Extract local files from the platform transfer.</summary>
     private void ExternalFiles(DragEventArgs e, bool drop, TimelineTrack? track = null, long frame = 0, bool onTimeline = false)
     {
         if (!e.DataTransfer.Contains(DataFormat.File)) return;
@@ -566,6 +596,7 @@ internal sealed partial class Workspace
         });
     }
 
+    /// <summary>Initialize a sequence when dropping onto an empty timeline.</summary>
     private void CreateOnDrop(Footage[] sources, string[] paths)
     {
         if (selected != null) throw new InvalidOperationException(Labels.Pending);
@@ -573,6 +604,7 @@ internal sealed partial class Workspace
             sources, paths, (bins.SelectedItem as Folder)?.Id, paths.Length == 0 ? sourceViewer.SourceSelection : null));
     }
 
+    /// <summary>Install media drop handling for this target.</summary>
     private void AcceptMedia()
     {
         timeline.MatchSource.Content = Labels.Translate("ui.MediaBrowser.match_source_resolution_and_frame_rate", "Match source resolution and frame rate");
@@ -590,6 +622,7 @@ internal sealed partial class Workspace
         DragDrop.AddDropHandler(timeline.EmptyDrop, (_, e) => Handle(e, true));
         DragDrop.SetAllowDrop(timeline.DropSurface, true);
         timeline.DropSurface.AddHandler(DragDrop.DragLeaveEvent, (_, _) => timeline.ShowTransitionTarget(null));
+        // Route the drop according to its payload kind.
         void Handle(DragEventArgs e, bool drop)
         {
             var data = e.DataTransfer.TryGetValue(MediaFormat);
@@ -650,6 +683,7 @@ internal sealed partial class Workspace
         DragDrop.AddDropHandler(timeline.DropSurface, (_, e) => Handle(e, true));
     }
 
+    /// <summary>Stop background browser work before changing projects.</summary>
     private void StopBrowser()
     {
         drawnDocument = null;
@@ -663,6 +697,7 @@ internal sealed partial class Workspace
         posters.Clear();
     }
 
+    /// <summary>Update posters for the current browser contents.</summary>
     private void RefreshPosters()
     {
         posterRequest?.Cancel();
@@ -671,6 +706,7 @@ internal sealed partial class Workspace
         _ = LoadPosters(posterRequest);
     }
 
+    /// <summary>Load thumbnails without applying stale results to replacement entries.</summary>
     private async Task LoadPosters(CancellationTokenSource owner)
     {
         var token = owner.Token;

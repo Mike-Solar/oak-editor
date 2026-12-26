@@ -5,9 +5,11 @@ using Avalonia.Media;
 
 internal sealed class StartupRecoveryWindow : Window
 {
+    /// <summary>Translate recovery window text.</summary>
     private static string Text(string key, string chinese, string english) =>
         Labels.Translate(key, Labels.Chinese ? chinese : english);
 
+    /// <summary>Offer alternative plug-in modes after a startup failure.</summary>
     internal StartupRecoveryWindow(bool workerFailed, string logDirectory, Action<bool> restart)
     {
         ArgumentNullException.ThrowIfNull(restart);
@@ -111,6 +113,7 @@ internal sealed class StartupRecoveryWindow : Window
                 "进程外模式启动失败，请使用安全模式。",
                 "Worker mode failed to start. Use safe mode instead."));
 
+        // Restart under the chosen diagnostic mode.
         void Restart(bool useSafeMode)
         {
             error.Text = "";
