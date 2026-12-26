@@ -11,6 +11,8 @@ internal sealed partial class Workspace
         public override string ToString() => Label;
     }
 
+    /// <summary>Edit chat, transcription and generation settings together before persisting the
+    /// draft.</summary>
     private (TabItem Tab, Func<AiSettings> Draft, Action<AiSettings> Save, Action Cancel, Action Validate) AiPreferences(
         Window? dialog = null, Button? save = null, TextBlock? error = null)
     {
@@ -322,6 +324,7 @@ internal sealed partial class Workspace
             assistantSessionModel = null;
             if (assistantPanel != null) RefreshAssistantConfiguration();
         }
+        // Dismiss the draft without applying the edited configuration.
         void Cancel() { signing?.Cancel(); scanCancel?.Cancel(); }
         return (tab, Draft, Save, Cancel, Validate);
     }

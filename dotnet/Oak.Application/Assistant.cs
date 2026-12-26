@@ -62,6 +62,8 @@ public sealed partial class Assistant : IDisposable
         : this((settings ?? throw new ArgumentNullException(nameof(settings))).Endpoint, settings.EffectiveModel,
             settings.CredentialFor(settings.Endpoint), transport, settings.UseChatGpt) { }
 
+    /// <summary>Bind requests to the selected service and configure the transport for this assistant’s
+    /// lifetime.</summary>
     private Assistant(Uri endpoint, string model, string key, HttpMessageHandler? transport, bool chatGpt = false)
     {
         Endpoint = endpoint;
