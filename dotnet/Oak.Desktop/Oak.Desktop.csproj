@@ -9,6 +9,8 @@
     <OutputType>Exe</OutputType>
     <DefineConstants>$(DefineConstants);OAK_DESKTOP</DefineConstants>
     <PublishAot>true</PublishAot>
+    <!-- Keep ordinary desktop builds RID-neutral. Publish supplies the target RID explicitly. -->
+    <UseDefaultPublishRuntimeIdentifier Condition="'$(_IsPublishing)' != 'true'">false</UseDefaultPublishRuntimeIdentifier>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>

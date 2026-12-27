@@ -243,3 +243,18 @@ public static class DialogNames
     public const string ExportAac = "export-aac";
     public const string ExportCaptions = "export-captions";
 }
+
+public sealed class RemoteLibraryModel
+{
+    public string Title => Labels.Translate("ui.PostgresLibraryMenu.window_title", "Remote project library");
+    public string ServiceLabel => Labels.Translate("ui.PostgresLibraryMenu.service_address", "Service address");
+    public string UserLabel => Labels.Translate("ui.PostgresLibraryMenu.username", "Username");
+    public string ServicePasswordLabel => Labels.Translate("ui.PostgresLibraryMenu.password", "Password");
+    public string DatabasesLabel => Labels.Translate("ui.PostgresLibraryMenu.database", "Project database");
+    public string RememberService => Labels.Translate("ui.PostgresLibraryMenu.remember_service", "Remember service address and password");
+    public string AddressLabel => Labels.Translate("ui.PostgresLibraryMenu.library_address", "Library address");
+    public string PasswordLabel => Labels.Translate("ui.PostgresLibraryMenu.password_optional", "Password (optional)");
+    public string Remember => Labels.Translate("ui.PostgresLibraryMenu.remember", "Remember address and password");
+    public string Connect => Labels.Translate("ui.PostgresLibraryMenu.connect", "Connect");
+    public string Cancel => Labels.Translate("ui.CameraWizard.cancel", "Cancel");
+}

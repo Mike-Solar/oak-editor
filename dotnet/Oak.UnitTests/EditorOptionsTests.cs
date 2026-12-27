@@ -73,6 +73,8 @@ public class EditorOptionsTests
     {
         Assert.Equal(OpenFxStartup.Required, EditorOptions.Parse(["--ofx"]).OpenFx);
         Assert.Equal(OpenFxStartup.Required, EditorOptions.Parse(["--smoke", "ofx"]).OpenFx);
+        Assert.Equal(EditorOptions.Parse([]).OpenFx, EditorOptions.Parse(["--smoke", "ofx-auto"]).OpenFx);
+        Assert.Equal(OpenFxStartup.Disabled, EditorOptions.Parse(["--smoke", "ofx-auto", "--safe-mode"]).OpenFx);
         Assert.Equal(OpenFxStartup.Disabled, EditorOptions.Parse(["--smoke", "welcome"]).OpenFx);
         var smoke = EditorOptions.Parse(["--smoke", "ofx", "--sdr-preview"]);
         Assert.Equal(OpenFxStartup.Required, smoke.OpenFx);

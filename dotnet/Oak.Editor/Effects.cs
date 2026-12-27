@@ -341,7 +341,7 @@ internal sealed partial class Workspace
 
     private Button launchPlugins = null!;
     /// <summary>Create the button that requests trust before enabling OpenFX plug-ins.</summary>
-    private Button PluginButton()
+    private Button RetryPluginButton()
     {
         var button = ActionButton(Labels.TrustPlugins, () =>
         {
@@ -354,7 +354,8 @@ internal sealed partial class Workspace
                     if (exports.Count > 0 || document != null && document.PreviewPending) throw new InvalidOperationException(Labels.Reading);
                     int count = App.EnablePlugins();
                     status.Text = $"OpenFX · {count}";
-                    if (document == null) { launchPlugins.IsEnabled = false; return; }
+                    launchPlugins.IsVisible = false;
+                    if (document == null) return;
                     StartPluginTimer();
                     pluginDuration = document.PublishOpenFxProject(selected?.Id);
                     BuildEffectItems();
@@ -394,8 +395,8 @@ internal sealed partial class Workspace
         expandedGroups.Clear();
         openFxRoot = null;
         pluginPrompt = null;
-        if (!EditorSession.OpenFxEnabled) pluginPrompt = App.NoOpenFx ? null : PluginButton();
-        else if (!EditorSession.VideoEffects().Any(t => t.OpenFx))
+        if (App.CanRetryOpenFx) pluginPrompt = RetryPluginButton();
+        else if (EditorSession.OpenFxEnabled && !EditorSession.VideoEffects().Any(t => t.OpenFx))
             pluginPrompt = new TextBlock { Text = Labels.EmptyPlugins, TextWrapping = TextWrapping.Wrap };
         if (pluginPrompt != null) effectLibrary.Children.Add(pluginPrompt);
         effectLibrary.Children.Add(captionTitle);

@@ -26,6 +26,7 @@ internal sealed class App : Avalonia.Application
     private static readonly System.Diagnostics.Stopwatch startup = System.Diagnostics.Stopwatch.StartNew();
     private static string? readManifest;
     private static string? openFxWarning;
+    internal static bool CanRetryOpenFx => openFxWarning != null && !NoOpenFx && !EditorSession.OpenFxEnabled;
     private static bool editExtension;
     internal static bool Smoke { get; private set; }
     internal static EditorPreferences Defaults = new();
@@ -286,7 +287,7 @@ internal sealed class App : Avalonia.Application
                     else if (media == "extension") await window.VerifyExtension();
                     else if (media == "exchange") await window.VerifyExchange();
                     else if (media == "export") await window.VerifyExport();
-                    else if (media == "ofx") await window.VerifyOpenFx();
+                    else if (media is "ofx" or "ofx-auto") await window.VerifyOpenFx();
                     else if (media == "input") await window.VerifyInput();
                     else if (media == "recover") window.VerifyRecovery();
                     else if (media == "postgres") await window.VerifyRemoteLibrary();

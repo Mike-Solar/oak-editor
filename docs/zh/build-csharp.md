@@ -22,7 +22,7 @@ dotnet --list-sdks
 dotnet --version
 ```
 
-已用 10.0.114 和 10.0.116 验证锁定还原。若之前创建过设置了 `rollForward: disable` 的本地 `global.json`，升级 SDK 后需要将它更新为可用版本，或在同一功能带使用 `latestPatch`。
+已用 10.0.114、10.0.116 和 10.0.405 验证锁定还原。若之前创建过设置了 `rollForward: disable` 的本地 `global.json`，升级 SDK 后需要将它更新为可用版本，或在同一功能带使用 `latestPatch`。
 
 下面的 Linux 命令沿用同一终端，工作目录为 `$OAK_ROOT/dotnet`。C# 前端无需初始化根目录的 Rust 子模块。
 

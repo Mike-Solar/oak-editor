@@ -11,14 +11,15 @@ internal sealed partial class Workspace
     private void ConnectRemoteLibrary()
     {
         if (picking || document != null) return;
-        // Manual mode: a raw PostgreSQL location.
-        var password = new TextBox { Tag = "pg-password", PasswordChar = '●' };
-        var address = new TextBox { Tag = "pg-address", Text = preferences.PostgresBookmark, PlaceholderText = "postgresql://user@host/database" };
-        var remember = new CheckBox { Tag = "pg-remember", Content = Labels.Translate("ui.PostgresLibraryMenu.remember", "Remember address and password") };
+        var dialog = new Oak.Views.PostgresLibraryView { DataContext = new Oak.Views.RemoteLibraryModel() };
+        var password = dialog.Password;
+        var address = dialog.Address;
+        address.Text = preferences.PostgresBookmark;
+        var remember = dialog.Remember;
         bool saved = false;
         Task loading = Task.CompletedTask;
         int revision = 0;
-        var destination = new TextBlock { Tag = "pg-destination", TextWrapping = TextWrapping.Wrap };
+        var destination = dialog.Destination;
         // Reflect the effective destination in the dialog.
         void UpdateDestination()
         {
@@ -26,20 +27,20 @@ internal sealed partial class Workspace
             catch (ArgumentException) { destination.Text = Labels.Translate("ui.PostgresLibraryMenu.enter_a_valid_library_address", "Enter a valid library address"); }
         }
         UpdateDestination();
-        var connect = new Button { Content = Labels.Translate("ui.PostgresLibraryMenu.connect", "Connect"), IsDefault = true };
-        var cancel = new Button { Content = Labels.Translate("ui.CameraWizard.cancel", "Cancel"), IsCancel = true };
+        var connect = dialog.Connect;
+        var cancel = dialog.Dismiss;
         string hint = Labels.Translate("ui.PostgresLibraryMenu.connection_hint", "TLS is preferred. Add ?sslmode=verify-full to verify the server. The library must already be initialized by the web management service; Oak never creates or migrates tables.");
         string serviceHint = Labels.Translate("ui.PostgresLibraryMenu.service_hint", "Sign in with the account of the web management service. Oak then connects directly to its project library.");
-        var message = new TextBlock { TextWrapping = TextWrapping.Wrap, Text = serviceHint };
-        // Default mode: the web management service hands out the library address.
-        var service = new TextBox { Tag = "pg-service", Text = preferences.LibraryService, PlaceholderText = "https://library.example.com" };
-        var user = new TextBox { Tag = "pg-user", Text = preferences.LibraryUser };
-        var servicePassword = new TextBox { Tag = "pg-service-password", PasswordChar = '●' };
-        var serviceRemember = new CheckBox { Tag = "pg-service-remember",
-            Content = Labels.Translate("ui.PostgresLibraryMenu.remember_service", "Remember service address and password") };
-        var serviceDatabases = new ComboBox { Tag = "pg-service-database", IsVisible = false };
-        var serviceDatabaseField = Field(Labels.Translate("ui.PostgresLibraryMenu.database", "Project database"), serviceDatabases);
-        serviceDatabaseField.IsVisible = false;
+        var message = dialog.Message;
+        message.Text = serviceHint;
+        var service = dialog.Service;
+        service.Text = preferences.LibraryService;
+        var user = dialog.User;
+        user.Text = preferences.LibraryUser;
+        var servicePassword = dialog.ServicePassword;
+        var serviceRemember = dialog.RememberService;
+        var serviceDatabases = dialog.Databases;
+        var serviceDatabaseField = dialog.DatabaseField;
         IReadOnlyList<RemoteLibrary> remoteLibraries = [];
         bool serviceSaved = false;
         int serviceRevision = 0;
@@ -57,17 +58,13 @@ internal sealed partial class Workspace
             serviceDatabases.ItemsSource = null;
             ResetWarning();
         }
-        var servicePanel = new StackPanel { Spacing = 12, IsVisible = preferences.LibraryUseService, Children = {
-            Field(Labels.Translate("ui.PostgresLibraryMenu.service_address", "Service address"), service),
-            Field(Labels.Translate("ui.PostgresLibraryMenu.username", "Username"), user),
-            Field(Labels.Translate("ui.PostgresLibraryMenu.password", "Password"), servicePassword),
-            serviceDatabaseField, serviceRemember } };
-        var manualPanel = new StackPanel { Spacing = 12, IsVisible = !preferences.LibraryUseService, Children = {
-            Field(Labels.Translate("ui.PostgresLibraryMenu.library_address", "Library address"), address), destination,
-            Field(Labels.Translate("ui.PostgresLibraryMenu.password_optional", "Password (optional)"), password), remember } };
-        var switchMode = new Button { Tag = "pg-mode",
-            Content = Labels.Translate(preferences.LibraryUseService ? "ui.PostgresLibraryMenu.use_connection_string" : "ui.PostgresLibraryMenu.use_service",
-                preferences.LibraryUseService ? "Use a PostgreSQL connection string instead" : "Use a management service address instead") };
+        var servicePanel = dialog.ServicePanel;
+        var manualPanel = dialog.ManualPanel;
+        servicePanel.IsVisible = preferences.LibraryUseService;
+        manualPanel.IsVisible = !preferences.LibraryUseService;
+        var switchMode = dialog.SwitchMode;
+        switchMode.Content = Labels.Translate(preferences.LibraryUseService ? "ui.PostgresLibraryMenu.use_connection_string" : "ui.PostgresLibraryMenu.use_service",
+            preferences.LibraryUseService ? "Use a PostgreSQL connection string instead" : "Use a management service address instead");
         // Each unverified external destination needs its own explicit warning.
         // A warning only ever confirms the exact address it was shown for.
         bool warnedInsecure = false;
@@ -116,12 +113,6 @@ internal sealed partial class Workspace
             var focus = manualPanel.IsVisible ? address : service;
             if (string.IsNullOrEmpty(focus.Text)) focus.Focus(); else (manualPanel.IsVisible ? password : user).Focus();
         };
-        var dialog = new Oak.Views.PostgresLibraryView { DataContext = new Oak.Views.DialogHeading(Labels.Translate("ui.PostgresLibraryMenu.window_title", "Remote project library")) };
-        dialog.Fields.Children.Insert(0, servicePanel);
-        dialog.Fields.Children.Insert(1, manualPanel);
-        dialog.Fields.Children.Insert(2, message);
-        dialog.Fields.Children.Insert(3, switchMode);
-        dialog.Fields.Children.Insert(4, Row(connect, cancel));
         // Restore credentials for the matching database identity.
         async Task RestorePassword()
         {

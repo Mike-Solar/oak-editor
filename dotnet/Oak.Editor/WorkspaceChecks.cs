@@ -2965,6 +2965,8 @@ internal sealed partial class Workspace
     internal async Task VerifyOpenFx()
     {
         Console.WriteLine($"UI_LANG={System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName}");
+        if (!EditorSession.OpenFxEnabled || launchPlugins != null)
+            throw new Exception("OpenFX was not registered before opening a project");
         Begin(EditorSession.Create());
         width.Text = "64";
         height.Text = "32";
