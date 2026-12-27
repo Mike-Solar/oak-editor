@@ -1591,6 +1591,8 @@
 "avalonia.EmptyPlugins": "Keine unterstützten OpenFX-Videoeffekte gefunden"
 "avalonia.EnableProxy": "Proxy aktivieren"
 "avalonia.ExchangeBusy": "Zeitleisten werden übertragen · Esc zum Abbrechen"
+"avalonia.ImportSequences": "Als Sequenzen importieren…"
+"avalonia.ImportSequencesFailed": "Sequenzen können nicht importiert werden. Bitte Datei und Zielordner prüfen."
 "avalonia.ExchangeNotice": "Nur einfache Schnitte. Speichern Sie eine OVE-Kopie, um das vollständige Projekt zu behalten."
 "avalonia.ExportBusy": "Auf den laufenden Export warten oder ihn abbrechen"
 "avalonia.ExportCaptions": "Untertitelspur exportieren"

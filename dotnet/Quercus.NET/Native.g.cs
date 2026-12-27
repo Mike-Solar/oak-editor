@@ -758,6 +758,8 @@ internal static unsafe partial class Native
     internal static partial void editor_release(nint session);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_editor_project")]
     internal static partial nint editor_project(SessionHandle session);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_editor_import_sequences")]
+    internal static partial ulong editor_import_sequences(SessionHandle session, SessionHandle source, ulong parent, byte* name, nuint name_len);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_editor_save_to_bytes")]
     internal static partial int editor_save_to_bytes(SessionHandle session, byte* buf, nuint cap);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_project_load_from_bytes")]

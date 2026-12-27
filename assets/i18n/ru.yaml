@@ -1591,6 +1591,8 @@
 "avalonia.EmptyPlugins": "Поддерживаемые видеоэффекты OpenFX не найдены"
 "avalonia.EnableProxy": "Включить прокси"
 "avalonia.ExchangeBusy": "Передача шкал времени · Esc для отмены"
+"avalonia.ImportSequences": "Импортировать как секвенции…"
+"avalonia.ImportSequencesFailed": "Не удалось импортировать секвенции. Проверьте файл и целевую папку."
 "avalonia.ExchangeNotice": "Только базовые склейки. Сохраните копию OVE, чтобы сохранить полный проект."
 "avalonia.ExportBusy": "Дождитесь текущего экспорта или отмените его"
 "avalonia.ExportCaptions": "Экспортировать дорожку субтитров"

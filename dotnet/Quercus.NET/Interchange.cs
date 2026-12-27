@@ -30,6 +30,16 @@ public sealed unsafe partial class EditorSession
 
     public static Task<ImportResult> ImportTimelineAsync(string source, CancellationToken cancel = default)
     {
+        if (Path.GetExtension(source).Equals(".ove", StringComparison.OrdinalIgnoreCase))
+        {
+            string file = Path.GetFullPath(source);
+            return Task.Run(() =>
+            {
+                using var input = Open(file);
+                cancel.ThrowIfCancellationRequested();
+                return new ImportResult(new ProjectHandle(Native.editor_project(input.session)));
+            }, cancel);
+        }
         string path = InterchangePath(source);
         return Task.Run(() =>
         {
@@ -41,6 +51,21 @@ public sealed unsafe partial class EditorSession
             cancel.ThrowIfCancellationRequested();
             return new ImportResult(new ProjectHandle(Native.editor_project(probe.session)));
         }, cancel);
+    }
+
+    // Consume only a detached loader result. The live project keeps its identity and history.
+    public ulong ImportSequences(ImportResult source, string name, ulong? parent = null)
+    {
+        CheckAccess();
+        using var input = source.Open();
+        var bytes = Utf8.GetBytes(name);
+        fixed (byte* p = bytes)
+        {
+            ulong folder = Native.editor_import_sequences(session, input.session,
+                parent ?? Native.project_root(project), p, (nuint)bytes.Length);
+            if (folder == uint.MaxValue) throw new InvalidDataException("Cannot import sequences into this folder.");
+            return folder;
+        }
     }
 
     public Task ExportTimelineAsync(string destination, CancellationToken cancel = default, ExportReplacement? replacement = null)
