@@ -74,30 +74,14 @@ internal sealed partial class Workspace
         // Confirm replacement before writing a shortcut file.
         async Task<bool> ConfirmOakOverwrite(string path)
         {
-            var prompt = new Window
-            {
-                Title = T("export_overwrite_title", "Overwrite existing file?"), Tag = "key-export-confirm",
-                Width = 480, SizeToContent = SizeToContent.Height,
-                WindowStartupLocation = WindowStartupLocation.CenterOwner
-            };
+            var prompt = new Oak.Views.KeyConflictView { DataContext = new Oak.Views.DialogHeading(T("export_overwrite_title", "Overwrite existing file?")), Tag = "key-export-confirm" };
             var cancel = new Button { Tag = "key-export-cancel", Content = T("cancel", "Cancel"), IsCancel = true };
             var replace = new Button { Tag = "key-export-replace", Content = T("replace", "Overwrite"), IsDefault = true };
             cancel.Click += (_, _) => prompt.Close(false);
             replace.Click += (_, _) => prompt.Close(true);
-            prompt.Content = new StackPanel
-            {
-                Margin = new Thickness(18), Spacing = 12,
-                Children =
-                {
-                    new TextBlock
-                    {
-                        TextWrapping = Avalonia.Media.TextWrapping.Wrap,
-                        Text = T("export_overwrite_confirm",
-                            "Export Oak shortcuts to {path}? The existing file will be replaced with Oak format.").Replace("{path}", path)
-                    },
-                    Row(cancel, replace)
-                }
-            };
+            prompt.Message2.Text = T("export_overwrite_confirm",
+                            "Export Oak shortcuts to {path}? The existing file will be replaced with Oak format.").Replace("{path}", path);
+            prompt.Fields.Children.Insert(1, Row(cancel, replace));
             return await prompt.ShowDialog<bool>((Window)TopLevel.GetTopLevel(export)!) && !windowClosed;
         }
         search.TextChanged += (_, _) => Filter();

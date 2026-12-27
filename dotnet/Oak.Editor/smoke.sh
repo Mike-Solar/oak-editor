@@ -88,6 +88,12 @@ mkdir "$runtime/proxy-tools"
 for tool in nice ffmpeg ffprobe; do ln -s "$(command -v "$tool")" "$runtime/proxy-tools/$tool"; done
 if [[ ${OAK_TEST_OVERLAY:-} == 1 ]]; then export QUERCUS_TEST_PEN_COMMIT=1; fi
 for input in "${cases[@]}"; do
+    # The effects case also edits a project. Keep its journal and library out of the recovery fixture.
+    export XDG_CONFIG_HOME="$runtime/config" XDG_DATA_HOME="$runtime/data" XDG_STATE_HOME="$runtime/state"
+    if [[ $input == effects ]]; then
+        export XDG_CONFIG_HOME="$runtime/fx-config" XDG_DATA_HOME="$runtime/fx-data" XDG_STATE_HOME="$runtime/fx-state"
+        mkdir -p "$XDG_DATA_HOME"
+    fi
     language=en_US.UTF-8
     if [[ $input == about-zh ]]; then language=zh_CN.UTF-8; input=about; fi
     if [[ $input == captions-zh ]]; then language=zh_CN.UTF-8; input=captions; fi

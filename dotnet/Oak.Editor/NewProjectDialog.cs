@@ -15,11 +15,7 @@ internal sealed partial class Workspace
     /// <summary>Collect initial project and sequence settings.</summary>
     private Task<NewProjectSetup?> ShowNewProjectDialog(LibraryTarget target)
     {
-        var dialog = new Window
-        {
-            Title = Labels.NewProject, Width = 460, MinWidth = 430, SizeToContent = SizeToContent.Height,
-            Background = Panels.Surface, WindowStartupLocation = WindowStartupLocation.CenterOwner
-        };
+        var dialog = new Oak.Views.NewProjectView { DataContext = new Oak.Views.DialogHeading(Labels.NewProject), Background = Panels.Surface };
         var name = new TextBox { Name = "project-name", Text = Labels.Translate("ui.NewProjectDialog.untitled_project", "Untitled project") };
         // The library row is a sanitized, read-only display: remote locations
         // and credential-bearing strings never reveal secrets.
@@ -136,7 +132,7 @@ internal sealed partial class Workspace
         content.Children.Add(error);
         content.Children.Add(buttons);
         dialog.MaxHeight = Math.Max(320, Bounds.Height - 40);
-        dialog.Content = new ScrollViewer { Content = content };
+        dialog.Scroller.Content = content;
         cancel.Click += (_, _) => dialog.Close(null);
         ok.Click += (_, _) =>
         {

@@ -144,13 +144,8 @@ internal sealed partial class Workspace
             TextWrapping = TextWrapping.Wrap, Foreground = assistantMutedBrush
         });
         body.Children.Add(Row(once, always, deny));
-        var dialog = new Window
-        {
-            Tag = "assistant-access", Title = Labels.Translate("ui.AssistantAccess.ai_access_request", "AI access request"),
-            Width = 500, MaxHeight = Math.Max(360, Bounds.Height - 40), SizeToContent = SizeToContent.Height,
-            Background = Panels.Surface, Content = new ScrollViewer { Content = body },
-            WindowStartupLocation = WindowStartupLocation.CenterOwner
-        };
+        var dialog = new Oak.Views.AssistantAccessView { DataContext = new Oak.Views.DialogHeading(Labels.Translate("ui.AssistantAccess.ai_access_request", "AI access request")), Tag = "assistant-access", MaxHeight = Math.Max(360, Bounds.Height - 40), Background = Panels.Surface };
+        dialog.Scroller.Content = body;
         once.Click += (_, _) => dialog.Close(AssistantAccessChoice.Once);
         always.Click += (_, _) => dialog.Close(AssistantAccessChoice.Always);
         deny.Click += (_, _) => dialog.Close(AssistantAccessChoice.Denied);

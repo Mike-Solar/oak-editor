@@ -450,24 +450,10 @@ internal sealed partial class Workspace
         AutomationProperties.SetName(format, Labels.Translate("ui.ExportDialogs.timeline_format", "Timeline format"));
         var apply = new Button { Content = Labels.Apply, IsDefault = true, Tag = "timeline-confirm" };
         var cancel = new Button { Content = Labels.Discard, IsCancel = true, Tag = "timeline-cancel" };
-        var dialog = new Window
-        {
-            Title = Labels.Translate("ui.ExportDialogs.export_timeline", "Export timeline"),
-            Width = 440,
-            SizeToContent = SizeToContent.Height,
-            WindowStartupLocation = WindowStartupLocation.CenterOwner,
-            Content = new StackPanel
-            {
-                Margin = new Thickness(16),
-                Spacing = 10,
-                Children =
-                {
-                    Field(Labels.Translate("ui.ExportDialogs.timeline_format", "Timeline format"), format),
-                    new TextBlock { Text = Labels.ExchangeNotice, TextWrapping = TextWrapping.Wrap },
-                    Row(apply, cancel),
-                },
-            },
-        };
+        var dialog = new Oak.Views.ExportOptionsView { DataContext = new Oak.Views.DialogHeading(Labels.Translate("ui.ExportDialogs.export_timeline", "Export timeline")) };
+        dialog.Fields.Children.Insert(0, Field(Labels.Translate("ui.ExportDialogs.timeline_format", "Timeline format"), format));
+        dialog.Message2.Text = Labels.ExchangeNotice;
+        dialog.Fields.Children.Insert(2, Row(apply, cancel));
         cancel.Click += (_, _) => dialog.Close();
         apply.Click += (_, _) =>
         {

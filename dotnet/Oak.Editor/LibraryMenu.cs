@@ -44,17 +44,11 @@ internal sealed partial class Workspace
             if (!Current() || windowClosed) return;
             var cancel = new Button { Content = Labels.Translate("ui.CameraWizard.cancel", "Cancel"), IsCancel = true, IsDefault = true };
             var remove = new Button { Content = Label("delete", "Delete") };
-            var prompt = new Window
-            {
-                Title = Label("delete.title", "Delete project"), Width = 460, MaxHeight = 480,
-                SizeToContent = SizeToContent.Height, WindowStartupLocation = WindowStartupLocation.CenterOwner,
-                Content = new ScrollViewer { Content = new StackPanel { Margin = new Thickness(16), Spacing = 12,
-                    Children = {
-                        new TextBlock { TextWrapping = TextWrapping.Wrap, Text = Label("delete.confirm",
-                            "Delete “{name}” from the library? This cannot be undone.").Replace("{name}", entry.Name) },
-                        new TextBlock { TextWrapping = TextWrapping.Wrap, Text = SafeLibraryDisplay(target.Path) },
-                        Row(cancel, remove) } } }
-            };
+            var prompt = new Oak.Views.RemoveLibraryView { DataContext = new Oak.Views.DialogHeading(Label("delete.title", "Delete project")) };
+            prompt.Message3.Text = Label("delete.confirm",
+                            "Delete “{name}” from the library? This cannot be undone.").Replace("{name}", entry.Name);
+            prompt.Message4.Text = SafeLibraryDisplay(target.Path);
+            prompt.Fields.Children.Insert(2, Row(cancel, remove));
             cancel.Click += (_, _) => prompt.Close();
             remove.Click += (_, _) =>
             {

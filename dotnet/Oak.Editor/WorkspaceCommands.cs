@@ -77,11 +77,10 @@ internal sealed partial class Workspace
     {
         var search = new TextBox { PlaceholderText = Labels.ActionSearch };
         var list = new StackPanel { Spacing = 2 };
-        var dialog = new Window { Title = Labels.ActionSearch, Width = 440, Height = 420,
-            WindowStartupLocation = WindowStartupLocation.CenterOwner };
+        var dialog = new Oak.Views.CommandPaletteView { DataContext = new Oak.Views.DialogHeading(Labels.ActionSearch) };
         DockPanel.SetDock(search, Dock.Top);
-        dialog.Content = new DockPanel { Margin = new Thickness(10), Children =
-            { search, new ScrollViewer { Content = list } } };
+        dialog.LayoutRoot.Children.Insert(0, search);
+        dialog.Scroller.Content = list;
         // Update matches after the query changes.
         void Filter()
         {

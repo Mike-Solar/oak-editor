@@ -32,13 +32,7 @@ internal sealed partial class Workspace
         var culture = CultureInfo.CurrentCulture;
         string inputName = Labels.Translate("ui.ChannelDialog.input", "Input");
         string outputName = Labels.Translate("ui.ChannelDialog.output", "Output");
-        var window = new Window
-        {
-            Title = $"{Labels.Translate("ui.ChannelDialog.channel_routing", "Channel routing")} · {System.IO.Path.GetFileName(item.Path)}",
-            Width = 720, Height = 650, MinWidth = 300, MinHeight = 280,
-            WindowStartupLocation = WindowStartupLocation.CenterOwner,
-            Background = Panels.Surface
-        };
+        var window = new Oak.Views.ChannelRoutingView { DataContext = new Oak.Views.DialogHeading($"{Labels.Translate("ui.ChannelDialog.channel_routing", "Channel routing")} · {System.IO.Path.GetFileName(item.Path)}"), Background = Panels.Surface };
         var error = new TextBlock { Foreground = Brushes.OrangeRed, TextWrapping = TextWrapping.Wrap };
         var inputCount = new TextBox { Text = current.Inputs.ToString(culture), Width = 72 };
         var outputCount = new TextBox { Text = current.Outputs.ToString(culture), Width = 72 };
@@ -258,25 +252,14 @@ internal sealed partial class Workspace
             BorderBrush = Panels.NodeBorder, BorderThickness = new Thickness(1),
             Background = Panels.NodeCard, Padding = new Thickness(8), Child = matrix
         };
-        window.Content = new ScrollViewer
-        {
-            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
-            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-            Content = new StackPanel
-            {
-                Spacing = 12, Margin = new Thickness(16),
-                Children =
-                {
-                    Text(Labels.Translate("ui.ChannelDialog.gains_are_arranged_by_output_row", "Gains are arranged by output row and input column. Signed gains support mute, reordering, and weighted mixes."), muted: true),
-                    Field(Labels.Translate("ui.ChannelDialog.preset", "Preset"), presets), counts,
-                    new WrapPanel { Children = { automatic, reset } },
-                    Text(Labels.Translate("ui.ChannelDialog.routing_applies_to_the_entire_source", "Routing applies to the entire source. Stereo preview and export mix multichannel audio down to left and right."), muted: true),
-                    new ScrollViewer { HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
-                        VerticalScrollBarVisibility = ScrollBarVisibility.Disabled, Content = matrixBorder }, error,
-                    Row(ok, cancel)
-                }
-            }
-        };
+        window.Fields.Children.Insert(0, Text(Labels.Translate("ui.ChannelDialog.gains_are_arranged_by_output_row", "Gains are arranged by output row and input column. Signed gains support mute, reordering, and weighted mixes."), muted: true));
+        window.Fields.Children.Insert(1, Field(Labels.Translate("ui.ChannelDialog.preset", "Preset"), presets));
+        window.Fields.Children.Insert(2, counts);
+        window.Fields.Children.Insert(3, new WrapPanel { Children = { automatic, reset } });
+        window.Fields.Children.Insert(4, Text(Labels.Translate("ui.ChannelDialog.routing_applies_to_the_entire_source", "Routing applies to the entire source. Stereo preview and export mix multichannel audio down to left and right."), muted: true));
+        window.Fields.Children.Insert(5, new ScrollViewer { HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled, Content = matrixBorder });
+        window.Fields.Children.Insert(6, error);
+        window.Fields.Children.Insert(7, Row(ok, cancel));
         Load(current);
         return window;
     }

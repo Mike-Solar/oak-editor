@@ -32,11 +32,7 @@ internal sealed partial class Workspace
     {
         var language = Labels.StyleFields;
         var culture = CultureInfo.InvariantCulture;
-        var window = new Window
-        {
-            Title = Labels.CaptionStyle, Width = 450, Height = 630, MinWidth = 430, MinHeight = 280,
-            WindowStartupLocation = WindowStartupLocation.CenterOwner
-        };
+        var window = new Oak.Views.CaptionStyleView { DataContext = new Oak.Views.DialogHeading(Labels.CaptionStyle) };
         var error = new TextBlock { Foreground = Brushes.OrangeRed, TextWrapping = TextWrapping.Wrap };
         // Construct a labelled style field from its current value.
         TextBox Box(string value, string id) => new() { Text = value, Tag = id, Width = 182 };
@@ -126,23 +122,15 @@ internal sealed partial class Workspace
         cancel.Click += (_, _) => window.Close();
         var actions = Row(apply, cancel);
         if (local) actions.Children.Add(Submit(Labels.Inherit, () => null));
-        window.Content = new ScrollViewer
-        {
-            Content = new StackPanel
-            {
-                Spacing = 10, Margin = new Thickness(16),
-                Children =
-                {
-                    Row(Field(fontLabel, font), Field(sizeLabel, size)),
-                    Row(Field(language[2], weight), italic, underline),
-                    Row(Field(language[5], color), Field(language[6], background)),
-                    Row(Field(strokeLabel, stroke), Field(language[8], strokeColor)),
-                    Row(Field(glowLabel, glow), bypass),
-                    Row(Field(language[10], motion), Field(language[11], unit)),
-                    Row(Field(language[12], duration), reverse), error, actions
-                }
-            }
-        };
+        window.Fields.Children.Insert(0, Row(Field(fontLabel, font), Field(sizeLabel, size)));
+        window.Fields.Children.Insert(1, Row(Field(language[2], weight), italic, underline));
+        window.Fields.Children.Insert(2, Row(Field(language[5], color), Field(language[6], background)));
+        window.Fields.Children.Insert(3, Row(Field(strokeLabel, stroke), Field(language[8], strokeColor)));
+        window.Fields.Children.Insert(4, Row(Field(glowLabel, glow), bypass));
+        window.Fields.Children.Insert(5, Row(Field(language[10], motion), Field(language[11], unit)));
+        window.Fields.Children.Insert(6, Row(Field(language[12], duration), reverse));
+        window.Fields.Children.Insert(7, error);
+        window.Fields.Children.Insert(8, actions);
         return window;
     }
 }

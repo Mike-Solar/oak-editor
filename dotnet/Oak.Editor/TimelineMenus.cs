@@ -133,9 +133,9 @@ internal sealed partial class Workspace
         var yes = new Button { Content = RemoveTrackLabel };
         var no = new Button { Content = Labels.Translate("ui.CameraWizard.cancel", "Cancel"), IsCancel = true };
         var prompt = new TextBlock { Text = Labels.Format("ui.TimelineMenus.delete_0_and_its_1_clips", "Delete {0} and its {1} clips?", name, count) };
-        var dialog = new Window { Title = RemoveTrackLabel, SizeToContent = SizeToContent.WidthAndHeight,
-            WindowStartupLocation = WindowStartupLocation.CenterOwner, Content = new StackPanel
-            { Margin = new Thickness(16), Spacing = 14, Children = { prompt, Row(no, yes) } } };
+        var dialog = new Oak.Views.TimelineConfirmationView { DataContext = new Oak.Views.DialogHeading(RemoveTrackLabel) };
+        dialog.Fields.Children.Insert(0, prompt);
+        dialog.Fields.Children.Insert(1, Row(no, yes));
         yes.Click += (_, _) => { dialog.Close(); Try(Remove); };
         no.Click += (_, _) => dialog.Close();
         _ = dialog.ShowDialog(this);

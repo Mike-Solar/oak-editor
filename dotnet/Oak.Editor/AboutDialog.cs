@@ -108,30 +108,14 @@ internal sealed partial class Workspace
             HorizontalAlignment = HorizontalAlignment.Right,
             Children = { close }
         };
-        var dialog = new Window
-        {
-            Title = title,
-            Width = 480,
-            CanResize = false,
-            SizeToContent = SizeToContent.Height,
-            WindowStartupLocation = WindowStartupLocation.CenterOwner,
-            Background = Panels.Surface,
-            Content = new StackPanel
-            {
-                Margin = new Thickness(24),
-                Spacing = 14,
-                Children =
-                {
-                    version,
-                    description,
-                    thanks,
-                    forkNotice,
-                    new Border { Height = 1, Background = Panels.Control, Opacity = .7 },
-                    links,
-                    footer
-                }
-            }
-        };
+        var dialog = new Oak.Views.AboutView { DataContext = new Oak.Views.DialogHeading(title), Background = Panels.Surface };
+        dialog.Fields.Children.Insert(0, version);
+        dialog.Fields.Children.Insert(1, description);
+        dialog.Fields.Children.Insert(2, thanks);
+        dialog.Fields.Children.Insert(3, forkNotice);
+        dialog.Fields.Children.Insert(4, new Border { Height = 1, Background = Panels.Control, Opacity = .7 });
+        dialog.Fields.Children.Insert(5, links);
+        dialog.Fields.Children.Insert(6, footer);
         close.Click += (_, _) => dialog.Close();
         dialog.Opened += (_, _) => close.Focus();
         _ = dialog.ShowDialog(this);

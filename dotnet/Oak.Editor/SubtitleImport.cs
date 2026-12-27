@@ -24,14 +24,13 @@ internal sealed partial class Workspace
         var rows = new ListBox { Height = 174 };
         var accept = new Button { IsEnabled = false, Content = Labels.Apply, IsDefault = true };
         var cancel = new Button { Content = Labels.Discard, IsCancel = true };
-        var dialog = new Window
-        {
-            Title = Labels.ImportCaptions, WindowStartupLocation = WindowStartupLocation.CenterOwner,
-            Width = 560, Height = 530, Content = new ScrollViewer { Content = new StackPanel {
-                Margin = new Thickness(16), Spacing = 10, Children = {
-                    destination, Field(Labels.CaptionLanguage, language), offset, summary, rows, Row(accept, cancel)
-                } } }
-        };
+        var dialog = new Oak.Views.SubtitleImportView { DataContext = new Oak.Views.DialogHeading(Labels.ImportCaptions) };
+        dialog.Fields.Children.Insert(0, destination);
+        dialog.Fields.Children.Insert(1, Field(Labels.CaptionLanguage, language));
+        dialog.Fields.Children.Insert(2, offset);
+        dialog.Fields.Children.Insert(3, summary);
+        dialog.Fields.Children.Insert(4, rows);
+        dialog.Fields.Children.Insert(5, Row(accept, cancel));
         var existing = before.Tracks.SelectMany(t => t.Cues).Select(c => c.Id).ToHashSet();
         (Captions Document, string[] Warnings)? preview = null;
         // Present the parsed cues for review.

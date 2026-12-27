@@ -37,25 +37,9 @@ internal sealed partial class Workspace
         {
             var close = new Button { Content = Labels.Translate("ui.Cameras.ok", "OK"), IsDefault = true, IsCancel = true,
                 HorizontalAlignment = HorizontalAlignment.Right };
-            var dialog = new Window
-            {
-                Title = Labels.CreateCameras,
-                Width = 440,
-                SizeToContent = SizeToContent.Height,
-                CanResize = false,
-                WindowStartupLocation = WindowStartupLocation.CenterOwner,
-                Content = new StackPanel
-                {
-                    Margin = new Thickness(20),
-                    Spacing = 16,
-                    Children =
-                    {
-                        new TextBlock { Text = Labels.Translate("ui.Cameras.select_at_least_two_videos_in", "Select at least two videos in Project, without audio-only files"),
-                            TextWrapping = TextWrapping.Wrap },
-                        close
-                    }
-                }
-            };
+            var dialog = new Oak.Views.CameraInfoView { DataContext = new Oak.Views.DialogHeading(Labels.CreateCameras) };
+            dialog.Message2.Text = Labels.Translate("ui.Cameras.select_at_least_two_videos_in", "Select at least two videos in Project, without audio-only files");
+            dialog.Fields.Children.Insert(1, close);
             close.Click += (_, _) => dialog.Close();
             dialog.Show(this);
             close.Focus();

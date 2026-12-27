@@ -345,12 +345,9 @@ internal sealed partial class Workspace
     {
         var button = ActionButton(Labels.TrustPlugins, () =>
         {
-            var dialog = new Window { Title = "OpenFX", Width = 440, Height = 176,
-                WindowStartupLocation = WindowStartupLocation.CenterOwner };
-            dialog.Content = new StackPanel { Margin = new Thickness(16), Spacing = 10, Children =
-            {
-                new TextBlock { Text = Labels.PluginNote, TextWrapping = TextWrapping.Wrap },
-                ActionButton(Labels.TrustPlugins, () =>
+            var dialog = new Oak.Views.EffectsWarningView { DataContext = new Oak.Views.DialogHeading("OpenFX") };
+            dialog.Message2.Text = Labels.PluginNote;
+            dialog.Fields.Children.Insert(1, ActionButton(Labels.TrustPlugins, () =>
                 {
                     dialog.Close();
                     transport.Stop();
@@ -361,8 +358,7 @@ internal sealed partial class Workspace
                     StartPluginTimer();
                     pluginDuration = document.PublishOpenFxProject(selected?.Id);
                     BuildEffectItems();
-                })
-            } };
+                }));
             _ = dialog.ShowDialog(this);
         });
         button.Content = new TextBlock { Text = Labels.TrustPlugins, TextWrapping = TextWrapping.Wrap };

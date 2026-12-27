@@ -1,0 +1,8 @@
+<Window xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:v="using:Oak.Views" x:Class="Oak.Views.PostgresLibraryView"
+        x:DataType="v:DialogHeading" Title="{Binding Title}"
+        Width="510" MaxHeight="560" SizeToContent="Height" WindowStartupLocation="CenterOwner">
+  <ScrollViewer x:Name="Scroller">
+    <StackPanel x:Name="Fields" Spacing="12" Margin="18"/>
+  </ScrollViewer>
+</Window>

@@ -66,28 +66,15 @@ internal sealed partial class Workspace
         // The save picker cannot cover typed paths or delayed queue entries.
         // Bind approval to the version that was present before opening the prompt.
         var candidate = new ExportReplacement(target);
-        var prompt = new Window
-        {
-            Title = Labels.Translate("ui.Export.replace_existing_file", "Replace existing file?"), Tag = "export-overwrite",
-            Width = 500, SizeToContent = SizeToContent.Height,
-            WindowStartupLocation = WindowStartupLocation.CenterOwner
-        };
+        var prompt = new Oak.Views.ReplaceExportView { DataContext = new Oak.Views.DialogHeading(Labels.Translate("ui.Export.replace_existing_file", "Replace existing file?")), Tag = "export-overwrite" };
         var cancel = ActionButton(Labels.Translate("ui.CameraWizard.cancel", "Cancel"), () => prompt.Close(false));
         cancel.Tag = "export-overwrite-cancel";
         cancel.IsCancel = cancel.IsDefault = true;
         var replace = ActionButton(Labels.Translate("ui.Export.replace", "Replace"), () => prompt.Close(true));
         replace.Tag = "export-overwrite-confirm";
-        prompt.Content = new StackPanel
-        {
-            Margin = new Avalonia.Thickness(18), Spacing = 12,
-            Children =
-            {
-                new TextBlock { Text = Labels.Translate("ui.Export.this_file_already_exists_replace_it", "This file already exists. Replace it?"),
-                    TextWrapping = Avalonia.Media.TextWrapping.Wrap },
-                new TextBlock { Text = target, TextWrapping = Avalonia.Media.TextWrapping.Wrap },
-                Row(cancel, replace)
-            }
-        };
+        prompt.Message2.Text = Labels.Translate("ui.Export.this_file_already_exists_replace_it", "This file already exists. Replace it?");
+        prompt.Message3.Text = target;
+        prompt.Fields.Children.Insert(2, Row(cancel, replace));
         if (!await prompt.ShowDialog<bool>(owner ?? this) || windowClosed) throw new OperationCanceledException();
         return candidate;
     }

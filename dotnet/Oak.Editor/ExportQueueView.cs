@@ -99,12 +99,7 @@ internal sealed partial class Workspace
             return;
         }
 
-        var window = new Window
-        {
-            Title = Labels.Translate("ui.ExportQueueView.export_queue", "Export queue"), Tag = "export-queue-window",
-            Background = Panels.Surface, Width = 960, Height = 660, MinWidth = 680, MinHeight = 420,
-            WindowStartupLocation = WindowStartupLocation.CenterOwner
-        };
+        var window = new Oak.Views.RenderQueueView { DataContext = new Oak.Views.DialogHeading(Labels.Translate("ui.ExportQueueView.export_queue", "Export queue")), Tag = "export-queue-window", Background = Panels.Surface };
         var list = new ListBox { Tag = "export-queue-list", Background = App.Defaults.Light ? Brushes.White : Panels.Header, BorderThickness = new Thickness(0) };
         ScrollViewer.SetHorizontalScrollBarVisibility(list, ScrollBarVisibility.Disabled);
         AutomationProperties.SetName(list, window.Title);
@@ -148,7 +143,8 @@ internal sealed partial class Workspace
         Grid.SetColumn(right, 1);
         Grid.SetColumnSpan(empty, 2);
         DockPanel.SetDock(top, Dock.Top);
-        window.Content = new DockPanel { Margin = new Thickness(20), Children = { top, body } };
+        window.LayoutRoot.Children.Insert(0, top);
+        window.LayoutRoot.Children.Insert(1, body);
 
         // Preserve list containers and text selection when the encoder posts progress.
         var rows = new List<(ExportJob Job, ListBoxItem Item, TextBlock Status, ProgressBar Progress, ExportState? State)>();

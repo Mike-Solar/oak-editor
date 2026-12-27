@@ -119,14 +119,13 @@ internal sealed partial class Workspace
         {
             var scope = ChatScope();
             var store = ChatStore(scope);
-            var dialog = new Window { Title = Labels.Translate("ui.AssistantSessions.chat_history", "Chat history"), Width = 510, Height = 450,
-                WindowStartupLocation = WindowStartupLocation.CenterOwner };
+            var dialog = new Oak.Views.AssistantSessionsView { DataContext = new Oak.Views.DialogHeading(Labels.Translate("ui.AssistantSessions.chat_history", "Chat history")) };
             var list = new StackPanel { Spacing = 8 };
             var note = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 12),
                 Text = Labels.Translate("ui.AssistantSessions.local_chats_for_this_project_and", "Local chats for this project and service. Open a chat to continue.") };
             DockPanel.SetDock(note, Dock.Top);
-            dialog.Content = new DockPanel { Margin = new Thickness(16),
-                Children = { note, new ScrollViewer { Content = list } } };
+            dialog.LayoutRoot.Children.Insert(0, note);
+            dialog.Scroller.Content = list;
             void Populate()
             {
                 list.Children.Clear();

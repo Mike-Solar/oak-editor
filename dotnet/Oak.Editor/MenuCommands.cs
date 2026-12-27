@@ -84,10 +84,10 @@ internal sealed partial class Workspace
         var apply = new Button { Content = Labels.Apply, IsDefault = true };
         var cancel = new Button { Content = Labels.Discard, IsCancel = true };
         var error = new TextBlock { TextWrapping = Avalonia.Media.TextWrapping.Wrap };
-        var dialog = new Window { Title = caption, Width = 380, SizeToContent = SizeToContent.Height,
-            WindowStartupLocation = WindowStartupLocation.CenterOwner,
-            Content = new StackPanel { Spacing = 8, Margin = new Thickness(12),
-                Children = { input, error, Row(apply, cancel) } } };
+        var dialog = new Oak.Views.RenameItemView { DataContext = new Oak.Views.DialogHeading(caption) };
+        dialog.Fields.Children.Insert(0, input);
+        dialog.Fields.Children.Insert(1, error);
+        dialog.Fields.Children.Insert(2, Row(apply, cancel));
         cancel.Click += (_, _) => dialog.Close();
         apply.Click += (_, _) =>
         {

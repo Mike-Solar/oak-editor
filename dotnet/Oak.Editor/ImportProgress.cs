@@ -32,12 +32,10 @@ internal sealed partial class Workspace
                 var bar = new ProgressBar { Height = 8, Minimum = 0, IsIndeterminate = tree };
                 var cancel = new Button { Content = Labels.Translate("ui.CameraWizard.cancel", "Cancel"),
                     HorizontalAlignment = HorizontalAlignment.Right, IsCancel = true };
-                dialog = new Window
-                {
-                    Title = Labels.Import, Width = 460, SizeToContent = SizeToContent.Height,
-                    WindowStartupLocation = WindowStartupLocation.CenterOwner, CanResize = false,
-                    Content = new StackPanel { Margin = new Thickness(20), Spacing = 14, Children = { file, bar, cancel } }
-                };
+                dialog = new Oak.Views.ImportProgressView { DataContext = new Oak.Views.DialogHeading(Labels.Import) };
+                ((Oak.Views.ImportProgressView)dialog).Fields.Children.Insert(0, file);
+                ((Oak.Views.ImportProgressView)dialog).Fields.Children.Insert(1, bar);
+                ((Oak.Views.ImportProgressView)dialog).Fields.Children.Insert(2, cancel);
                 cancel.Click += (_, _) => cancelled = true;
                 dialog.Closing += (_, e) => { if (!finished) { e.Cancel = true; cancelled = true; } };
                 _ = dialog.ShowDialog(this);

@@ -116,11 +116,12 @@ internal sealed partial class Workspace
             var focus = manualPanel.IsVisible ? address : service;
             if (string.IsNullOrEmpty(focus.Text)) focus.Focus(); else (manualPanel.IsVisible ? password : user).Focus();
         };
-        var dialog = new Window { Title = Labels.Translate("ui.PostgresLibraryMenu.window_title", "Remote project library"),
-            Width = 510, MaxHeight = 560, SizeToContent = SizeToContent.Height,
-            WindowStartupLocation = WindowStartupLocation.CenterOwner,
-            Content = new ScrollViewer { Content = new StackPanel { Spacing = 12, Margin = new Thickness(18), Children = {
-                servicePanel, manualPanel, message, switchMode, Row(connect, cancel) } } } };
+        var dialog = new Oak.Views.PostgresLibraryView { DataContext = new Oak.Views.DialogHeading(Labels.Translate("ui.PostgresLibraryMenu.window_title", "Remote project library")) };
+        dialog.Fields.Children.Insert(0, servicePanel);
+        dialog.Fields.Children.Insert(1, manualPanel);
+        dialog.Fields.Children.Insert(2, message);
+        dialog.Fields.Children.Insert(3, switchMode);
+        dialog.Fields.Children.Insert(4, Row(connect, cancel));
         // Restore credentials for the matching database identity.
         async Task RestorePassword()
         {

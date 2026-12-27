@@ -50,6 +50,12 @@ internal sealed partial class Workspace
             {
                 HostSave=copy=>Pick(Operation.Save,current:!copy),
                 HostHistory=HistoryStep,
+                HostChanged = () =>
+                {
+                    undoItem.IsEnabled = undo.IsEnabled = CanUndo;
+                    redoItem.IsEnabled = redo.IsEnabled = CanRedo;
+                    UpdateHistory();
+                },
                 QueueWindow=()=>ShowExportQueue(),
                 SelectedFootage=()=>chosenMedia,
                 Submit=(path,job)=>Export(0,path,ExportPreset.H264,false,null,composition:job)

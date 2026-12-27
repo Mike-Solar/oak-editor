@@ -173,12 +173,8 @@ internal sealed partial class Workspace
                 error, buttons
             }
         };
-        var dialog = new Window
-        {
-            Title = Labels.Create, Width = 480, MinWidth = 440, SizeToContent = SizeToContent.Height,
-            Background = Panels.Surface, WindowStartupLocation = WindowStartupLocation.CenterOwner,
-            Content = new ScrollViewer { Content = content }
-        };
+        var dialog = new Oak.Views.SequencePropertiesView { DataContext = new Oak.Views.DialogHeading(Labels.Create), Background = Panels.Surface };
+        dialog.Scroller.Content = content;
         dialog.MaxHeight = Math.Max(320, Bounds.Height - 40);
         cancel.Click += (_, _) => dialog.Close();
         ok.Click += (_, _) =>
@@ -226,14 +222,13 @@ internal sealed partial class Workspace
         var cancel = new Button { Content = Labels.Translate("ui.CameraWizard.cancel", "Cancel"), IsCancel = true };
         var buttons = Row(cancel, ok);
         buttons.HorizontalAlignment = HorizontalAlignment.Right;
-        var dialog = new Window { Title = Labels.Translate("ui.SequencePropertiesDialog.sequence_properties", "Sequence properties"), Width = 440, MinWidth = 410,
-            SizeToContent = SizeToContent.Height, Background = Panels.Surface,
-            WindowStartupLocation = WindowStartupLocation.CenterOwner,
-            Content = new StackPanel { Margin = new Thickness(20), Spacing = 12, Children = {
-                Field(Labels.Name, name),
-                Row(Field(Labels.Translate("ui.SequencePropertiesDialog.width", "Width"), w), Field(Labels.Translate("ui.SequencePropertiesDialog.height", "Height"), h)),
-                Row(Field(Labels.Translate("ui.SequencePropertiesDialog.fps_numerator", "FPS numerator"), n), Field(Labels.Translate("ui.SequencePropertiesDialog.fps_denominator", "FPS denominator"), d)),
-                fields, error, buttons } } };
+        var dialog = new Oak.Views.NewSequenceView { DataContext = new Oak.Views.DialogHeading(Labels.Translate("ui.SequencePropertiesDialog.sequence_properties", "Sequence properties")), Background = Panels.Surface };
+        dialog.Fields.Children.Insert(0, Field(Labels.Name, name));
+        dialog.Fields.Children.Insert(1, Row(Field(Labels.Translate("ui.SequencePropertiesDialog.width", "Width"), w), Field(Labels.Translate("ui.SequencePropertiesDialog.height", "Height"), h)));
+        dialog.Fields.Children.Insert(2, Row(Field(Labels.Translate("ui.SequencePropertiesDialog.fps_numerator", "FPS numerator"), n), Field(Labels.Translate("ui.SequencePropertiesDialog.fps_denominator", "FPS denominator"), d)));
+        dialog.Fields.Children.Insert(3, fields);
+        dialog.Fields.Children.Insert(4, error);
+        dialog.Fields.Children.Insert(5, buttons);
         cancel.Click += (_, _) => dialog.Close();
         ok.Click += (_, _) =>
         {

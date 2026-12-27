@@ -18,15 +18,14 @@ internal sealed partial class Workspace
         var revision = document.Revision;
         var device = preferences.InputDevice;
         var source = device.Length == 0 ? Labels.Translate("ui.AudioPreferences.input_disabled", "Input disabled") : device;
-        var dialog = new Window { Title = Labels.Translate("menu.tools.record", "Record"),
-            Width = 480, Height = 230, WindowStartupLocation = WindowStartupLocation.CenterOwner };
+        var dialog = new Oak.Views.RecordView { DataContext = new Oak.Views.DialogHeading(Labels.Translate("menu.tools.record", "Record")) };
         var start = new Button { Content = Labels.Translate("ui.RecordDialog.choose_file_and_start_recording", "Choose file and start recording") };
         var stop = new Button { Content = Labels.Translate("ui.RecordDialog.stop_and_insert", "Stop and insert"), IsEnabled = false };
         var discard = new Button { Content = Labels.Discard };
         var info = new TextBlock { TextWrapping = TextWrapping.Wrap };
-        dialog.Content = new ScrollViewer { Content = new StackPanel { Margin = new Thickness(16), Spacing = 12,
-            Children = { new TextBlock { Text = $"A{lane.Index + 1} · {Labels.StartFrame} {at} · {source}",
-                TextWrapping = TextWrapping.Wrap }, Row(start, stop, discard), info } } };
+        dialog.Message3.Text = $"A{lane.Index + 1} · {Labels.StartFrame} {at} · {source}";
+        dialog.Fields.Children.Insert(1, Row(start, stop, discard));
+        dialog.Fields.Children.Insert(2, info);
         start.Tag = "record-start";
         if (device.Length == 0)
         {

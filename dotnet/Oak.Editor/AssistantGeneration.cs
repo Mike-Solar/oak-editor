@@ -63,13 +63,8 @@ internal sealed partial class Workspace
         }
         Line(Labels.Translate("ui.AssistantGeneration.charges_may_apply_stopping_locally_may", "Charges may apply. Stopping locally may not cancel provider billing."));
         body.Children.Add(Row(submit, decline));
-        var dialog = new Window
-        {
-            Title = request.Video ? Labels.Translate("ui.AssistantGeneration.generate_video", "Generate video") : Labels.Translate("ui.AssistantGeneration.generate_image", "Generate image"),
-            Width = 480, MaxHeight = Math.Max(360, Bounds.Height - 40), SizeToContent = SizeToContent.Height,
-            Background = Panels.Surface, Content = new ScrollViewer { Content = body },
-            WindowStartupLocation = WindowStartupLocation.CenterOwner
-        };
+        var dialog = new Oak.Views.AssistantGenerationView { DataContext = new Oak.Views.DialogHeading(request.Video ? Labels.Translate("ui.AssistantGeneration.generate_video", "Generate video") : Labels.Translate("ui.AssistantGeneration.generate_image", "Generate image")), MaxHeight = Math.Max(360, Bounds.Height - 40), Background = Panels.Surface };
+        dialog.Scroller.Content = body;
         submit.Click += (_, _) => dialog.Close(true);
         decline.Click += (_, _) => dialog.Close(false);
         using var registration = token.Register(() => Dispatcher.UIThread.Post(() =>

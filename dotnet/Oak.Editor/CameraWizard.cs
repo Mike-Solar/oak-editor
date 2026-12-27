@@ -78,36 +78,14 @@ internal sealed partial class Workspace
         var error = new TextBlock { Foreground = Brushes.OrangeRed, TextWrapping = TextWrapping.Wrap };
         var create = new Button { Content = Labels.Translate("ui.CameraWizard.create", "Create"), IsDefault = true, IsEnabled = false };
         var cancel = new Button { Content = Labels.Translate("ui.CameraWizard.cancel", "Cancel"), IsCancel = true };
-        var dialog = new Window
-        {
-            Title = Labels.CreateCameras,
-            Width = 520,
-            SizeToContent = SizeToContent.Height,
-            MinWidth = 360,
-            MinHeight = 320,
-            WindowStartupLocation = WindowStartupLocation.CenterOwner,
-            Content = new StackPanel
-            {
-                Margin = new Thickness(16),
-                Spacing = 12,
-                Children =
-                {
-                    Field(Labels.Translate("ui.CameraWizard.name", "Name"), name),
-                    Field(Labels.Translate("ui.CameraWizard.sync_method", "Sync method"), sync),
-                    new TextBlock { Text = Labels.Translate("ui.CameraWizard.files_and_offsets_seconds", "Files and offsets (seconds)") },
-                    new ScrollViewer
-                    {
-                        MaxHeight = 205,
-                        HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
-                        VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-                        Content = files
-                    },
-                    progressPanel,
-                    error,
-                    Row(create, cancel)
-                }
-            }
-        };
+        var dialog = new Oak.Views.CameraWizardView { DataContext = new Oak.Views.DialogHeading(Labels.CreateCameras) };
+        dialog.Fields.Children.Insert(0, Field(Labels.Translate("ui.CameraWizard.name", "Name"), name));
+        dialog.Fields.Children.Insert(1, Field(Labels.Translate("ui.CameraWizard.sync_method", "Sync method"), sync));
+        dialog.Message2.Text = Labels.Translate("ui.CameraWizard.files_and_offsets_seconds", "Files and offsets (seconds)");
+        dialog.Fields.Children.Insert(3, new ScrollViewer { MaxHeight = 205, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = files });
+        dialog.Fields.Children.Insert(4, progressPanel);
+        dialog.Fields.Children.Insert(5, error);
+        dialog.Fields.Children.Insert(6, Row(create, cancel));
 
         var lifetime = new CancellationTokenSource();
         CancellationTokenSource? pending = null;

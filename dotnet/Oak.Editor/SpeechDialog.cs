@@ -67,12 +67,7 @@ internal sealed partial class Workspace
         var error = new TextBlock { Tag = "speech-error", Foreground = Brushes.Orange, TextWrapping = TextWrapping.Wrap };
         var search = new TextBox { Tag = "speech-search", PlaceholderText = Labels.Translate("ui.SpeechDialog.search_transcript_text_or_time", "Search transcript text or time") };
         var rows = new ListBox { Tag = "speech-results", Height = 230 };
-        var dialog = new Window
-        {
-            Tag = "speech-dialog", Title = Labels.Translate("ui.SpeechDialog.local_speech_transcription", "Local Speech Transcription"),
-            Width = 720, SizeToContent = SizeToContent.Height, MaxHeight = Math.Max(420, Bounds.Height - 40),
-            Background = Panels.Surface, WindowStartupLocation = WindowStartupLocation.CenterOwner
-        };
+        var dialog = new Oak.Views.SpeechView { DataContext = new Oak.Views.DialogHeading(Labels.Translate("ui.SpeechDialog.local_speech_transcription", "Local Speech Transcription")), Tag = "speech-dialog", MaxHeight = Math.Max(420, Bounds.Height - 40), Background = Panels.Surface };
 
         bool busy = false, closed = false;
         int runVersion = 0;
@@ -263,21 +258,15 @@ internal sealed partial class Workspace
         };
         close.Click += (_, _) => dialog.Close();
         dialog.Closed += (_, _) => { closed = true; operation?.Cancel(); };
-        dialog.Content = new ScrollViewer
-        {
-            Margin = new Thickness(16),
-            Content = new StackPanel
-            {
-                Spacing = 10,
-                Children =
-                {
-                    setup,
-                    Field(Labels.Translate("ui.SpeechDialog.language", "Language"), language),
-                    Field(Labels.Translate("ui.SpeechDialog.audio_source", "Audio source"), source),
-                    Row(transcribe, generate, cancelWork, close), bar, note, error, search, rows
-                }
-            }
-        };
+        dialog.Fields.Children.Insert(0, setup);
+        dialog.Fields.Children.Insert(1, Field(Labels.Translate("ui.SpeechDialog.language", "Language"), language));
+        dialog.Fields.Children.Insert(2, Field(Labels.Translate("ui.SpeechDialog.audio_source", "Audio source"), source));
+        dialog.Fields.Children.Insert(3, Row(transcribe, generate, cancelWork, close));
+        dialog.Fields.Children.Insert(4, bar);
+        dialog.Fields.Children.Insert(5, note);
+        dialog.Fields.Children.Insert(6, error);
+        dialog.Fields.Children.Insert(7, search);
+        dialog.Fields.Children.Insert(8, rows);
         Sync();
         _ = dialog.ShowDialog(this);
     }

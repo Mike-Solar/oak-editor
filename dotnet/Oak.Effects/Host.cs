@@ -22,6 +22,7 @@ public sealed partial class EffectsView
 {
     Window Owner => (Window)TopLevel.GetTopLevel(this)!;
     internal Action<bool> HostSave = null!, HostHistory = null!;
+    internal Action HostChanged = null!;
     internal Action QueueWindow = null!;
     internal Func<string, CompositionExport, Task> Submit = null!;
     internal Func<ulong?> SelectedFootage = null!;
@@ -94,6 +95,7 @@ public sealed partial class EffectsView
             vm.Status=ex.Message;
         }
         finally { syncing=false; }
+        HostChanged();
     }
 
     internal void ShowPage(bool color)

@@ -44,25 +44,15 @@ internal sealed partial class Workspace
     private async Task<bool> ConfirmExtension(EditProposal plan)
     {
         if (extensionApproved) return true;
-        var prompt = new Window
-        {
-            Title = Labels.ExtensionEdit, Width = 550, Height = 280,
-            WindowStartupLocation = WindowStartupLocation.CenterOwner
-        };
+        var prompt = new Oak.Views.ExtensionPermissionView { DataContext = new Oak.Views.DialogHeading(Labels.ExtensionEdit) };
         string track = (plan.Media == TrackMedia.Video ? "V" : "A") + (plan.Index + 1);
         string action = plan.Clip == null ? Labels.AiAppend : $"#{plan.Clip} · {Labels.AiCut} {plan.Frame}";
         var allow = ActionButton(Labels.AiApply, () => prompt.Close(true));
         var always = ActionButton(Labels.SessionAllow, () => { extensionApproved = true; prompt.Close(true); });
         var deny = ActionButton(Labels.Deny, () => prompt.Close(false));
-        prompt.Content = new ScrollViewer { Content = new StackPanel
-        {
-            Spacing = 12, Margin = new Thickness(16), Children =
-            {
-                new TextBlock { Text = $"{plan.Sequence.Name} · {track} · {action}", TextWrapping = TextWrapping.Wrap },
-                new TextBlock { Text = ExtensionManifest, TextWrapping = TextWrapping.Wrap },
-                Row(deny, allow, always)
-            }
-        }};
+        prompt.Message3.Text = $"{plan.Sequence.Name} · {track} · {action}";
+        prompt.Message4.Text = ExtensionManifest;
+        prompt.Fields.Children.Insert(2, Row(deny, allow, always));
         prompt.Opened += (_, _) => deny.Focus();
         editPrompt = prompt;
         try { return await prompt.ShowDialog<bool>(this); }
