@@ -180,13 +180,6 @@ internal sealed partial class Workspace
         if (chosenFolder is ulong selectedFolder && !folderButtons.ContainsKey(selectedFolder)) chosenFolder = null;
         foreach (var seq in binSequences.Where(s => Match(s.Id, s.Name)))
         {
-            void OpenSequence()
-            {
-                EnsureApplied();
-                Fill(seq);
-                DrawBrowser();
-                status.Text = $"{Labels.Editing}   {seq.Name}";
-            }
             var entry = MediaEntry(seq.Name, "▤", $"{seq.Width} × {seq.Height}", () =>
             {
                 mediaSelection.Clear();
@@ -194,7 +187,7 @@ internal sealed partial class Workspace
                 chosenSequence = seq.Id;
                 RefreshSelection();
             }, out var symbol);
-            WireMediaActivation(entry, OpenSequence);
+            WireMediaActivation(entry, () => OpenSequence(seq));
             WireDrag(entry, () => DataTransferItem.Create(SequenceFormat,
                 new SequenceDrag(this, document!, seq.Id)));
             ToolTip.SetTip(entry, $"{seq.Name} · {seq.FrameRate.Numerator}/{seq.FrameRate.Denominator} fps");
@@ -519,6 +512,21 @@ internal sealed partial class Workspace
     private sealed record SequenceDrag(Workspace Owner, ProjectDocument Document, ulong SourceId);
     private static readonly DataFormat<SequenceDrag> SequenceFormat =
         DataFormat.CreateInProcessFormat<SequenceDrag>("oak-sequence");
+
+    private void OpenSequence(Sequence sequence)
+    {
+        EnsureApplied();
+        Fill(sequence);
+        DrawBrowser();
+        status.Text = $"{Labels.Editing}   {sequence.Name}";
+    }
+
+    private bool OpenClip(ulong clip)
+    {
+        if (document.NestedSequence(clip) is not ulong nested) return OpenTitle(clip);
+        Try(() => OpenSequence(document.Sequences.Single(s => s.Id == nested)));
+        return true;
+    }
 
     private void DropSequence(ulong sourceId, TimelineTrack track, long start)
     {

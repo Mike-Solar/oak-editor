@@ -781,6 +781,8 @@ internal static unsafe partial class Native
     internal static partial ulong editor_current_sequence(SessionHandle session);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_editor_set_current_sequence")]
     internal static partial byte editor_set_current_sequence(SessionHandle session, ulong id);
+    [LibraryImport("quercus_engine", EntryPoint = "quercus_editor_multicam_connected_sequence")]
+    internal static partial ulong editor_multicam_connected_sequence(SessionHandle session, ulong clip);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_editor_captions_v1")]
     internal static partial int editor_captions_v1(SessionHandle session, ulong sequence, byte* buf, nuint buf_len);
     [LibraryImport("quercus_engine", EntryPoint = "quercus_editor_replace_captions_v1")]

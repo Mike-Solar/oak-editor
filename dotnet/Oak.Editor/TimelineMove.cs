@@ -24,7 +24,7 @@ internal sealed partial class TimelineView
     private ClipMove.Transfer? transfer;
     private readonly List<ulong> trackRows = [];
     internal event Action<ulong?>? Inspect;
-    internal event Func<ulong, bool>? EditTitle;
+    internal event Func<ulong, bool>? ActivateClip;
     internal event Action<ulong, ulong[], Guid[], bool>? DeleteClips;
     internal event Action<ClipMove, long, ClipMove.Transfer?>? CommitMove;
     internal event Action<ClipTrim, long>? CommitTrim;
@@ -187,7 +187,7 @@ internal sealed partial class TimelineView
                 return;
             bool additive = (e.KeyModifiers & (KeyModifiers.Control | KeyModifiers.Shift | KeyModifiers.Meta)) != 0;
 
-            if (!additive && e.ClickCount == 2 && EditTitle?.Invoke(id) == true)
+            if (!additive && e.ClickCount == 2 && ActivateClip?.Invoke(id) == true)
             {
                 e.Handled = true;
                 return;

@@ -102,6 +102,40 @@ internal static class ExchangeChecks
                     session.BinEntries().Any(b => b.Id == bin))
                     throw new Exception($"Incomplete import undo {ext}");
                 EditHistory.Redo();
+                var lane = session.Tracks(sequence).First(t => t.Media == TrackMedia.Video);
+                session.PlaceSequence(sequence, copy.Id, lane.Id, 30, 30);
+                var nested = session.Tracks(sequence).Single(t => t.Id == lane.Id).Blocks.Last();
+                if (session.NestedSequence(nested.Id) != copy.Id)
+                    throw new Exception($"Nested sequence missing {ext}");
+                session.PlanTrim(sequence, nested.Id, false).Apply(session, 55);
+                if (FrameTime.Count(session.SequenceLength(sequence), copy.FrameRate) != 55 ||
+                    FrameTime.Count(session.SequenceLength(copy.Id), copy.FrameRate) != 30)
+                    throw new Exception($"Trim changed source {ext}");
+                var outer = session.RenderAsync(sequence, new(3, 2), 64, 32).GetAwaiter().GetResult();
+                if (!outer.Pixels.Span.SequenceEqual(original.Pixels.Span))
+                    throw new Exception($"Missing nested picture {ext}");
+                if (session.MixAsync(sequence, 72000, 4800).Result.Max() < .01 ||
+                    session.MixAsync(sequence, 90000, 2000).Result.Any(x => x != 0))
+                    throw new Exception($"Missing or untrimmed nested audio {ext}");
+                var inner = session.Tracks(copy.Id).First(t => t.Media == TrackMedia.Video).Blocks.Single();
+                session.EditClips(copy.Id, [inner.Id], ClipAction.ToggleEnabled);
+                var changed = session.RenderAsync(sequence, new(3, 2), 64, 32).GetAwaiter().GetResult();
+                if (changed.Pixels.Span[0] > .01) throw new Exception($"Stale nested output {ext}");
+                EditHistory.Undo();
+                session.SelectSequence(sequence);
+                session.Save(destination + ext + ".nested.ove");
+                using (var saved = EditorSession.Open(destination + ext + ".nested.ove"))
+                {
+                    var host = saved.VideoSequences().Single(s => s.Name == "剪辑" &&
+                        FrameTime.Count(saved.SequenceLength(s.Id), s.FrameRate) == 55);
+                    var block = saved.Tracks(host.Id).First(t => t.Media == TrackMedia.Video).Blocks.Last();
+                    if (saved.NestedSequence(block.Id) == null ||
+                        saved.RenderAsync(host.Id, new(3, 2), 64, 32).Result.Pixels.Span[0] < .8 ||
+                        saved.MixAsync(host.Id, 72000, 4800).Result.Max() < .01)
+                        throw new Exception($"Nested sequence lost on reopen {ext}");
+                }
+                EditHistory.Undo();
+                EditHistory.Undo();
                 string merged = destination + ext + ".merged.ove";
                 session.Save(merged);
                 using var reopened = EditorSession.Open(merged);
