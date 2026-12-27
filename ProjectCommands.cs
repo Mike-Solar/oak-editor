@@ -107,9 +107,6 @@ public sealed partial class MainWindow
             case "Duplicate":
                 vm.Duplicate();
                 return;
-            case "Mask":
-                vm.AddMask();
-                return;
         }
         object source = command switch
         {

@@ -103,6 +103,8 @@ public sealed partial class Editor
     }
     public void SetComposition(string name, int width, int height, double seconds, double rate, string operation)
     {
+        if (Inside && operation is "Settings" or "Duplicate")
+            throw new InvalidOperationException(L.T("Return to the main composition first"));
         if (string.IsNullOrWhiteSpace(name) || !double.IsFinite(rate) || rate < 1 || rate > 240 || seconds <= 0 ||
             seconds * rate > int.MaxValue)
             throw new InvalidDataException("Check composition name, duration and frame rate");
@@ -214,16 +216,20 @@ public sealed partial class Editor
         item["name"] = LayerName + " copy";
         Edit(ls => ls.Insert(Index + 1, item));
     }
-    public void AddMask() => Edit(ls =>
+    public void AddMask(bool ellipse = false) => Edit(ls =>
     {
         var l = ls[Index]!;
         var size = (l["source"] as JsonObject)?.First().Value?["size"];
         double x = (size?[0]?.GetValue<int>() ?? Width) / 4.0, y = (size?[1]?.GetValue<int>() ?? Height) / 4.0;
         var masks = (l["masks"] ??= new JsonArray()).AsArray();
         double[] V(double a, double b) => [a, b, 0, 0, 0, 0];
+        double a = x * 0.5522847498, b = y * 0.5522847498;
+        double[][] vertices = ellipse
+            ? [[2 * x, y, -a, 0, a, 0], [3 * x, 2 * y, 0, -b, 0, b], [2 * x, 3 * y, a, 0, -a, 0], [x, 2 * y, 0, b, 0, -b]]
+            : [V(x, y), V(3 * x, y), V(3 * x, 3 * y), V(x, 3 * y)];
         masks.Add(Demo.Object(new
         {
-            keys = new[] { new { time = new[] { 0, 1 }, vertices = new[] { V(x, y), V(3 * x, y), V(3 * x, 3 * y), V(x, 3 * y) } } }
+            keys = new[] { new { time = new[] { 0, 1 }, vertices } }
         }));
     });
 }

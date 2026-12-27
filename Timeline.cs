@@ -13,7 +13,7 @@ public sealed class Timeline : Control
     const double Left = 218, Ruler = 30, Row = 32;
     static readonly IBrush Muted = Brush.Parse("#A1A8BC");
     static readonly IBrush CursorBrush = Brush.Parse("#F49BA7");
-    static readonly Pen GridPen = new(Brush.Parse("#323642"));
+    static readonly Pen GridPen = new(Brush.Parse("#393939"));
     readonly Typeface font = new(FontFamily.Default);
     double Span => Math.Max(1, Bounds.Width - Left - 18);
     record Lane(LayerRow Layer, ChannelSpec? Property);
@@ -40,7 +40,7 @@ public sealed class Timeline : Control
     {
         if (DataContext is not Editor e)
             return;
-        dc.FillRectangle(Brush.Parse("#181B22"), Bounds.WithX(0).WithY(0));
+        dc.FillRectangle(Brush.Parse("#222222"), Bounds.WithX(0).WithY(0));
         void Text(string text, double x, double y, IBrush color) =>
             dc.DrawText(new FormattedText(text, CultureInfo.InvariantCulture, FlowDirection.LeftToRight, font, 12, color), new Point(x, y));
         double At(double sec) => Left + Math.Clamp(sec / e.Duration, 0, 1) * Span;

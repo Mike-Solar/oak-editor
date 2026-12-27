@@ -1,7 +1,7 @@
 # Oak Effects
 
 Desktop motion graphics editor built with .NET 10, Avalonia XAML and Quercus.
-Open **OakEffects.sln** in Rider or Visual Studio. The 0.1 preview starts with a
+Open **OakEffects.sln** in Rider or Visual Studio. The 0.2 preview starts with a
 blank composition. **Project → Open sample** opens the optional example.
 
 ## Languages
@@ -67,6 +67,28 @@ required compute features. The UI receives the completed RGBA preview.
 - Export current scene JSON writes one Quercus v1 document for other hosts.
   It excludes media paths and frame rate. JSON opens at 30 fps.
 
+### Animation and compositing in 0.2
+
+- **Graph** switches the timeline to the selected scalar property's value
+  curve. Drag a square to change frame and value. Drag a round Bézier handle
+  to change the tangent. The graph previews edits during drag and commits
+  once on release. Hold, linear, single-ended quadratic and two-ended cubic
+  segments follow Quercus conventions. Expression-driven channels stay read-only.
+- **Rectangle mask** and **Ellipse mask** activate the canvas path overlay.
+  Select a mask to edit its vertices, feather (0–128 px) or inversion. Use
+  **Toggle path key** at another time to animate a static mask. Keys share
+  vertex topology. Removing the last key requires removing the mask.
+- **Transform parent** lists eligible layers. Apply preserves local transforms,
+  so assigning a parent can move the child in the viewer. Select None to detach.
+- **Precompose** takes the selected layer and the requested number of consecutive
+  layers including it, counting down the stack. Include dependent parents,
+  children and matte pairs. The group retains the current canvas and duration.
+  **Open precomp** edits that embedded instance in place. **Up one level**
+  returns to the previous selection and frame. Undo and redo restore the edit
+  context. Saving .oakfx inside a group saves the entire project. Reopening
+  starts at the top level. Preview, JSON and MP4 target the open composition.
+  Copies are independent. External blend interactions can change when grouped.
+
 ### Editing
 
 - Select layers in the stack or timeline. Use Up, Down, Copy and Delete.
@@ -126,7 +148,8 @@ Use disposable output paths and authorized local fixtures.
 
 - `--edit-check /tmp/edit.png` starts blank, edits bilingual text, drags a
   property key, checks interpolation and effect pixels, reopens the project,
-  checks language switching and captures the window.
+  checks language switching, moves a graph handle and key, animates a mask,
+  verifies parenting and nested edit history, then captures the window.
 - `--smoke /tmp/oak.png [optional.aep]` renders the sample and exercises path
   dragging, numeric edits, animation, masks, expressions, history, resolution
   switching and comparison. Writes additional inspector and path screenshots.

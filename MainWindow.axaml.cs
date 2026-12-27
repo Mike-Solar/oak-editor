@@ -47,7 +47,7 @@ public sealed partial class MainWindow : Window
             EditorSession.ResetColorConfig();
         }
         catch (InvalidOperationException ex) { vm.Status = ex.Message; }
-        vm.TimelineChanged += () => { Tracks.InvalidateMeasure(); Tracks.InvalidateVisual(); Paths.Refresh(); };
+        vm.TimelineChanged += () => { Curves.InvalidateVisual(); Tracks.InvalidateMeasure(); Tracks.InvalidateVisual(); Paths.Refresh(); };
         vm.PropertyChanged += (_, args) =>
         {
             if (args.PropertyName == nameof(Editor.ChannelIndex))

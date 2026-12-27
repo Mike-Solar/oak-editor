@@ -31,6 +31,24 @@ public sealed class PathCanvas : Control
             p += (Vector)At(v, h.Offset);
         return h.Shape.Transform.Transform(p);
     }
+    internal static JsonArray PointsAt(JsonArray keys, double local)
+    {
+        int next = 0;
+        while (next < keys.Count && Editor.Seconds(keys[next]!["time"]!) <= local)
+            next++;
+        var left = keys[Math.Max(0, next - 1)]!;
+        var right = keys[Math.Min(keys.Count - 1, next)]!;
+        var points = left["vertices"]!.DeepClone().AsArray();
+        if (left != right)
+        {
+            double t = Editor.Seconds(left["time"]!);
+            double f = (local - t) / (Editor.Seconds(right["time"]!) - t);
+            for (int i = 0; i < points.Count; i++)
+                for (int j = 0; j < 6; j++)
+                    points[i]![j] = (1 - f) * Number(points[i]![j]) + f * Number(right["vertices"]![i]![j]);
+        }
+        return points;
+    }
     public void Refresh()
     {
         active = null;
@@ -62,20 +80,7 @@ public sealed class PathCanvas : Control
                 if (!matrix.HasInverse)
                     return;
                 var keys = contour["keys"]!.AsArray();
-                int next = 0;
-                while (next < keys.Count && Editor.Seconds(keys[next]!["time"]!) <= local)
-                    next++;
-                var left = keys[Math.Max(0, next - 1)]!;
-                var right = keys[Math.Min(keys.Count - 1, next)]!;
-                var points = left["vertices"]!.DeepClone().AsArray();
-                if (left != right)
-                {
-                    double t = Editor.Seconds(left["time"]!);
-                    double f = (local - t) / (Editor.Seconds(right["time"]!) - t);
-                    for (int i = 0; i < points.Count; i++)
-                        for (int j = 0; j < 6; j++)
-                            points[i]![j] = (1 - f) * Number(points[i]![j]) + f * Number(right["vertices"]![i]![j]);
-                }
+                var points = PointsAt(keys, local);
                 outlines.Add(new(contour.AsObject(), points, matrix, contour["closed"]?.GetValue<bool>() ?? true, local));
             }
             if (layer["source"] is JsonObject source && source["vector"]?["shapes"] is JsonArray shapes)
@@ -86,8 +91,8 @@ public sealed class PathCanvas : Control
                         Add(contour!, tr * screen);
                 }
             if (layer["masks"] is JsonArray masks)
-                foreach (var mask in masks)
-                    Add(mask!, screen);
+                if (vm.MaskIndex >= 0 && vm.MaskIndex < masks.Count)
+                    Add(masks[vm.MaskIndex]!, screen);
         }
         catch (Exception ex) { outlines.Clear(); vm.Status = ex.Message; }
     }

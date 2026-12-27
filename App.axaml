@@ -2,30 +2,37 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              x:Class="OakEffects.App" RequestedThemeVariant="Dark">
   <Application.Resources>
-    <SolidColorBrush x:Key="PanelBrush">#1C1F27</SolidColorBrush>
-    <SolidColorBrush x:Key="LineBrush">#323641</SolidColorBrush>
-    <SolidColorBrush x:Key="QuietBrush">#A1A8BC</SolidColorBrush>
+    <SolidColorBrush x:Key="PanelBrush">#242424</SolidColorBrush>
+    <SolidColorBrush x:Key="LineBrush">#151515</SolidColorBrush>
+    <SolidColorBrush x:Key="QuietBrush">#B9B9BD</SolidColorBrush>
     <SolidColorBrush x:Key="AccentBrush">#B8A3FF</SolidColorBrush>
   </Application.Resources>
   <Application.Styles>
     <FluentTheme />
+    <Style Selector="Path.tool">
+      <Setter Property="Width" Value="16"/>
+      <Setter Property="Height" Value="16"/>
+      <Setter Property="Stroke" Value="#D2C6F9"/>
+      <Setter Property="StrokeThickness" Value="1.45"/>
+      <Setter Property="VerticalAlignment" Value="Center"/>
+    </Style>
     <Style Selector="Window">
-      <Setter Property="Background" Value="#101218"/>
+      <Setter Property="Background" Value="#151617"/>
       <Setter Property="Foreground" Value="#EDF0F7"/>
       <Setter Property="FontSize" Value="13"/>
     </Style>
     <Style Selector="Button">
-      <Setter Property="Padding" Value="12,6"/>
-      <Setter Property="Background" Value="#2B2F3A"/>
-      <Setter Property="CornerRadius" Value="5"/>
+      <Setter Property="Padding" Value="9,4"/>
+      <Setter Property="Background" Value="#333333"/>
+      <Setter Property="CornerRadius" Value="3"/>
       <Setter Property="BorderThickness" Value="0"/>
       <Setter Property="HorizontalContentAlignment" Value="Center"/>
       <Setter Property="VerticalContentAlignment" Value="Center"/>
-      <Setter Property="MinHeight" Value="30"/>
+      <Setter Property="MinHeight" Value="26"/>
     </Style>
     <Style Selector="Button.primary">
-      <Setter Property="Background" Value="{StaticResource AccentBrush}"/>
-      <Setter Property="Foreground" Value="#161023"/>
+      <Setter Property="Background" Value="#7354BB"/>
+      <Setter Property="Foreground" Value="White"/>
       <Setter Property="FontWeight" Value="SemiBold"/>
     </Style>
     <Style Selector="Button.flat">
@@ -44,21 +51,44 @@
     </Style>
     <Style Selector="TextBlock.heading">
       <Setter Property="FontWeight" Value="SemiBold"/>
-      <Setter Property="FontSize" Value="14"/>
+      <Setter Property="FontSize" Value="13"/>
     </Style>
     <Style Selector="Border.panel">
       <Setter Property="Background" Value="{StaticResource PanelBrush}"/>
     </Style>
+    <Style Selector="ComboBox, ToggleButton, AutoCompleteBox">
+      <Setter Property="MinHeight" Value="26"/>
+      <Setter Property="FontSize" Value="12"/>
+      <Setter Property="Padding" Value="7,3"/>
+      <Setter Property="Background" Value="#333333"/>
+      <Setter Property="BorderThickness" Value="0"/>
+    </Style>
+    <Style Selector="ToggleButton.motion:checked /template/ ContentPresenter">
+      <Setter Property="Background" Value="#63499B"/>
+      <Setter Property="Foreground" Value="White"/>
+    </Style>
+    <Style Selector="Button:pointerover /template/ ContentPresenter">
+      <Setter Property="Background" Value="#48464D"/>
+      <Setter Property="Foreground" Value="White"/>
+    </Style>
+    <Style Selector="Expander">
+      <Setter Property="Background" Value="#2E2E2E"/>
+      <Setter Property="Padding" Value="6"/>
+    </Style>
     <Style Selector="Border.bar">
+      <Setter Property="Background" Value="#2E2E2E"/>
       <Setter Property="BorderBrush" Value="{StaticResource LineBrush}"/>
       <Setter Property="BorderThickness" Value="0,0,0,1"/>
-      <Setter Property="Padding" Value="16,0"/>
+      <Setter Property="Padding" Value="11,0"/>
     </Style>
     <Style Selector="TextBox">
+      <Setter Property="Padding" Value="7,4"/>
+      <Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="BorderBrush" Value="#414141"/>
       <Setter Property="FontSize" Value="13"/>
-      <Setter Property="Background" Value="#14171E"/>
+      <Setter Property="Background" Value="#1B1B1B"/>
       <Setter Property="CornerRadius" Value="4"/>
-      <Setter Property="MinHeight" Value="30"/>
+      <Setter Property="MinHeight" Value="26"/>
     </Style>
   </Application.Styles>
 </Application>

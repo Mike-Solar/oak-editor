@@ -115,6 +115,18 @@ public sealed partial class Editor
         FilterRows = rows[9..];
         Notify(nameof(SelectedChannel), nameof(TransformRows), nameof(FilterRows), nameof(ModeName), nameof(OnKey), nameof(ModeIndex));
     }
+    static void ValidateValue(string id, double value)
+    {
+        if (!double.IsFinite(value) || id switch
+        {
+            "opacity" => value is < 0 or > 1,
+            "blur" => value is < 0 or > 128,
+            "exposure" => value is < -16 or > 16,
+            "saturation" => value is < 0 or > 8,
+            _ => false
+        })
+            throw new ArgumentOutOfRangeException(id);
+    }
     public void ChangeChannel(Channel channel, bool toggle)
     {
         if (!HasLayer)
@@ -129,15 +141,7 @@ public sealed partial class Editor
         var match = AtKey(spec.Id);
         int at = match == null ? -1 : existing!.IndexOf(match);
         double value = double.Parse(channel.Value, NumberStyles.Float, CultureInfo.InvariantCulture) / spec.Factor;
-        if (!double.IsFinite(value) || spec.Id switch
-        {
-            "opacity" => value is < 0 or > 1,
-            "blur" => value is < 0 or > 128,
-            "exposure" => value is < -16 or > 16,
-            "saturation" => value is < 0 or > 8,
-            _ => false
-        })
-            throw new ArgumentOutOfRangeException(spec.Id);
+        ValidateValue(spec.Id, value);
         Edit(ls =>
         {
             var curves = ls[Index]!["curves"] ??= new JsonObject();

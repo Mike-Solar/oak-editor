@@ -9,7 +9,14 @@ using Quercus;
 namespace OakEffects;
 
 public record LayerRow(int Index, string Name, string Kind, IBrush Color, IBrush Eye,
-    double Start, double End, double[] Keys);
+    double Start, double End, double[] Keys)
+{
+    public string? ParentName
+    {
+        get; init;
+    }
+    public string Detail => ParentName == null ? Kind : $"{Kind}   ↳  {ParentName}";
+}
 public record EffectRow(int Index, string Name, bool Enabled, EffectInput[] Inputs);
 public sealed class EffectInput(int effect, string key, string value)
 {
@@ -22,14 +29,14 @@ public sealed class EffectInput(int effect, string key, string value)
 public sealed partial class Editor : INotifyPropertyChanged, IDisposable
 {
     private static readonly string[] Colors = ["#BAA4FF", "#69CEBA", "#78A6EE", "#FFB76B", "#DB8FB9"];
-    private readonly Stack<(string Json, int Selected)> undo = new(), redo = new();
+    private readonly Stack<(string Json, int Selected, (int Index, int Frame)[] Scope)> undo = new(), redo = new();
     private readonly Dictionary<string, string> files = new();
     private readonly List<(string Name, JsonObject Doc, double Fps)> scenes = new();
     private int sceneIndex, selection, frame, quality;
     private string error = "", backend = "", status = "Ready";
     private bool playing, exporting;
     private JsonObject doc = Demo.Object(new { version = 1, root = new { size = new[] { 1920, 1080 }, duration = new[] { 10, 1 }, layers = Array.Empty<object>() } });
-    private JsonObject Root => doc["root"]!.AsObject();
+    private JsonObject Root => Resolve(doc);
     private JsonArray Layers => Root["layers"]!.AsArray();
     public JsonObject? Selected => selection >= 0 && selection < Layers.Count ? Layers[Layers.Count - 1 - selection]!.AsObject() : null;
     public event PropertyChangedEventHandler? PropertyChanged;
@@ -45,7 +52,7 @@ public sealed partial class Editor : INotifyPropertyChanged, IDisposable
 
     void UpdateDirty()
     {
-        if (baselines.TryGetValue(sceneIndex, out var saved) && saved != Json)
+        if (baselines.TryGetValue(sceneIndex, out var saved) && saved != doc.ToJsonString())
             dirty.Add(sceneIndex);
         else
             dirty.Remove(sceneIndex);
@@ -197,6 +204,7 @@ public sealed partial class Editor : INotifyPropertyChanged, IDisposable
                 return;
             if (sceneIndex >= 0 && sceneIndex < scenes.Count)
                 scenes[sceneIndex] = (DocumentName, doc, Fps);
+            scope.Clear();
             sceneIndex = value;
             (DocumentName, doc, Fps) = scenes[value];
             undo.Clear();
@@ -234,7 +242,10 @@ public sealed partial class Editor : INotifyPropertyChanged, IDisposable
         return new(i, string.IsNullOrWhiteSpace(name) ? $"Layer {l["id"]}" : name,
             L.T(CultureInfo.InvariantCulture.TextInfo.ToTitleCase(kind)), Brush.Parse(Colors[i % Colors.Length]),
             Brush.Parse(l["enabled"]?.GetValue<bool>() == false ? "#555963" : "#D4D9E7"), start,
-            l["end"] is { } end ? Seconds(end) : Duration, keys);
+            l["end"] is { } end ? Seconds(end) : Duration, keys)
+        {
+            ParentName = l["parent"] is { } parent ? Layers.FirstOrDefault(n => n!["id"]!.ToString() == parent.ToString())?["name"]?.ToString() : null
+        };
     }
     private void Reload()
     {
@@ -257,6 +268,7 @@ public sealed partial class Editor : INotifyPropertyChanged, IDisposable
         Caption = IsText ? Selected!["source"]!["text"]!["text"]!.ToString() : "";
         SampleChannels();
         TextFields();
+        StructureFields();
         Stack = Selected?["effects"]?.AsArray().Select((e, i) =>
         {
             var inputs = e!["params"]?.AsObject()
@@ -268,7 +280,7 @@ public sealed partial class Editor : INotifyPropertyChanged, IDisposable
         Notify(nameof(Empty), nameof(HasLayer), nameof(IsVector), nameof(IsText), nameof(IsMedia), nameof(LayerName), nameof(Caption),
                nameof(Stack));
     }
-    public string Json => doc.ToJsonString();
+    public string Json => Inside ? new JsonObject { ["version"] = 1, ["root"] = Root.DeepClone() }.ToJsonString() : doc.ToJsonString();
     public byte[] Bindings => JsonSerializer.SerializeToUtf8Bytes(files);
     public static CompositionPlayer Player(string json, byte[] bindings)
     {
@@ -322,11 +334,11 @@ public sealed partial class Editor : INotifyPropertyChanged, IDisposable
     public void Edit(Action<JsonArray> change, int? select = null)
     {
         var next = doc.DeepClone().AsObject();
-        change(next["root"]!["layers"]!.AsArray());
+        change(Resolve(next)["layers"]!.AsArray());
         using var check = Composition.Load(Encoding.UTF8.GetBytes(next.ToJsonString()));
-        var previous = Json;
+        var previous = doc.ToJsonString();
         baselines.TryAdd(sceneIndex, previous);
-        undo.Push((previous, selection));
+        undo.Push((previous, selection, scope.ToArray()));
         redo.Clear();
         doc = next;
         selection = select ?? selection;
@@ -337,7 +349,9 @@ public sealed partial class Editor : INotifyPropertyChanged, IDisposable
         var (src, dst) = back ? (undo, redo) : (redo, undo);
         if (!src.TryPop(out var previous))
             return;
-        dst.Push((Json, selection));
+        dst.Push((doc.ToJsonString(), selection, scope.ToArray()));
+        scope.Clear();
+        scope.AddRange(previous.Scope);
         doc = JsonNode.Parse(previous.Json)!.AsObject();
         selection = previous.Selected;
         Reload();

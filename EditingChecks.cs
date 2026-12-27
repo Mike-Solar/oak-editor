@@ -137,6 +137,110 @@ public sealed partial class MainWindow
             throw new Exception("Language switch failed");
         vm.LanguageIndex = lang;
         TrackScroll.Offset = default;
+        Click(GraphToggle);
+        if (!Curves.IsVisible)
+            throw new Exception("Graph toggle failed");
+        void DragCurve(double sec, double value, Point offset)
+        {
+            double x = 85 + sec / 5 * (Curves.Bounds.Width - 111);
+            double y = 36 + (368.8 - value) / 297.6 * (Curves.Bounds.Height - 64);
+            var p = Curves.TranslatePoint(new Point(x, y), this)!.Value;
+            this.MouseMove(p);
+            this.MouseDown(p, MouseButton.Left);
+            this.MouseMove(p + offset, RawInputModifiers.LeftMouseButton);
+            this.MouseUp(p + offset, MouseButton.Left);
+            Layout();
+        }
+        var old = vm.SelectedChannel.Value;
+        DragCurve(3 - 2.0 / 3, 340, new Point(32, 42));
+        if (old == vm.SelectedChannel.Value || vm.Json == before)
+            throw new Exception("Graph handle drag failed " + vm.Status + vm.KeysOf("x"));
+        var adjustedCurve = vm.Json;
+        DragCurve(3, 340, new Point(40, 12));
+        if (vm.Json == adjustedCurve || vm.Frame <= 90)
+            throw new Exception("Graph key drag failed");
+        vm.History(true);
+        vm.Frame = 60;
+        var clean = Render();
+        Click(OvalMask);
+        var masked = Render();
+        if (clean.SequenceEqual(masked))
+            throw new Exception("Oval mask failed");
+        vm.Feather = "12";
+        vm.Inverted = true;
+        vm.MaskAction("apply");
+        if (Render().SequenceEqual(masked))
+            throw new Exception("Mask invert failed");
+        vm.MaskAction("key");
+        if (vm.Selected!["masks"]![0]!["keys"]!.AsArray().Count != 2)
+            throw new Exception("Path key failed");
+        Paths.Refresh();
+        double sc = Math.Min(Paths.Bounds.Width / 960, Paths.Bounds.Height / 540);
+        var tip = new Point(Paths.Bounds.Width / 2 + (vm.TransformRows[0].Initial + 384 - 480) * sc, Paths.Bounds.Height / 2 + (240 + 67.5 - 270) * sc);
+        if (!Paths.Begin(tip, 0))
+            throw new Exception("Mask vertex not found");
+        Paths.Move(tip + new Point(16, 8));
+        Paths.Commit();
+        var pathKeys = vm.Selected!["masks"]![0]!["keys"]!;
+        if (pathKeys[0]!["vertices"]!.ToJsonString() == pathKeys[1]!["vertices"]!.ToJsonString())
+            throw new Exception("Path edit did not animate");
+        Click(PathToggle);
+        vm.AddMask();
+        vm.MaskIndex = 1;
+        vm.MaskAction("remove");
+        vm.MaskAction("remove");
+        if (!clean.SequenceEqual(Render()))
+            throw new Exception("Mask removal failed");
+        vm.Add(Demo.Object(new
+        {
+            id = vm.NextId,
+            name = "Control",
+            source = "null"
+        }));
+        Set(0, 60, "35");
+        vm.Selection = 1;
+        vm.ParentChoice = 1;
+        vm.ApplyParent();
+        var parented = Render();
+        if (clean.SequenceEqual(parented))
+            throw new Exception("Parent transform failed");
+        vm.Selection = 0;
+        if (vm.Parents.Length != 1)
+            throw new Exception("Descendant offered as parent");
+        var intact = vm.Json;
+        bool blocked = false;
+        try
+        {
+            vm.Precompose(1, "Incomplete");
+        }
+        catch (InvalidOperationException) { blocked = true; }
+        if (!blocked || intact != vm.Json)
+            throw new Exception("Split parent chain");
+        vm.Precompose(2, "Title motion");
+        if (!vm.IsComp || !vm.HasLayer)
+            throw new Exception("Precompose failed");
+        var nested = Render();
+        vm.EnterComp();
+        vm.Selection = 1;
+        vm.LayerName = "Motion title";
+        vm.ApplyText();
+        var saved = Editor.ReadProject(Encoding.UTF8.GetBytes(vm.SerializeProject()));
+        vm.ExitComp();
+        vm.History(true);
+        if (!vm.Inside || vm.LayerName == "Motion title")
+            throw new Exception("Nested undo failed");
+        vm.History(false);
+        vm.Restore(saved, null, false);
+        vm.Frame = 60;
+        if (!vm.IsComp || !nested.SequenceEqual(Render()))
+            throw new Exception("Nested save/reopen failed");
+        vm.EnterComp();
+        vm.Selection = 1;
+        vm.Frame = 60;
+        if (vm.LayerName != "Motion title")
+            throw new Exception("Nested title lost");
+        vm.ChannelIndex = 0;
+        Console.WriteLine("Graph, masks, path keys, parenting, nested editing and history passed");
         vm.RenderRequested += Request;
         Request();
         WaitForPreview();
