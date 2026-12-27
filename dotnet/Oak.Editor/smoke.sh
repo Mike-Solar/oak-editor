@@ -55,7 +55,7 @@ grep -qF "[Info] Oak starting" "$XDG_STATE_HOME"/oak/logs/oak-*.log
 grep -qF "[Error]" "$XDG_STATE_HOME"/oak/logs/oak-*.log
 export OAK_STILL_FIXTURE="$runtime/still.jpeg"
 ffmpeg -v error -nostdin -f lavfi -i color=red:s=808x888 -frames:v 1 "$OAK_STILL_FIXTURE"
-cases=(welcome welcome-safe welcome-worker about about-zh "$1" recover library library-live cameras stills captions captions-zh tracks bin-proxies export exchange assistant)
+cases=(welcome effects welcome-safe welcome-worker about about-zh "$1" recover library library-live cameras stills captions captions-zh tracks bin-proxies export exchange assistant)
 if [[ ${OAK_TEST_ALTERNATE_LOCALE:-} != 1 ]]; then
     cases+=(library-close)
     if [[ -n ${OAK_TEST_PG_URL:-} ]]; then cases+=(postgres); fi
@@ -131,6 +131,7 @@ for input in "${cases[@]}"; do
     if [[ $input == stills ]]; then grep -x STILL_TIMELINE_OK artifacts/editor.log; fi
     if [[ $input == cameras ]]; then grep -x SEQUENCE_DROP_OK artifacts/editor.log; grep -x CAMERAS_OK artifacts/editor.log; fi
     if [[ $input == captions ]]; then grep -x CAPTIONS_OK artifacts/editor.log; fi
+    if [[ $input == effects ]]; then grep -x EFFECTS_HOST_OK artifacts/editor.log; fi
     if [[ $input == export ]]; then grep -x EXPORT_UI_OK artifacts/editor.log; fi
     if [[ $input == exchange ]]; then grep -x EXCHANGE_UI_OK artifacts/editor.log; fi
     if [[ $input == assistant ]]; then grep -x ASSISTANT_VISION_STREAM_OK artifacts/editor.log; grep -x ASSISTANT_OK artifacts/editor.log; fi

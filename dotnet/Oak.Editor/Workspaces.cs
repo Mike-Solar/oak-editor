@@ -81,6 +81,7 @@ internal sealed partial class Workspace
 {
     internal async Task VerifyEffectsHost()
     {
+        Console.WriteLine($"UI_LANG={System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName}");
         var session=EditorSession.Create();
         session.CreateSequence("Effects",640,360,new Rational(30,1));
         Begin(session);
@@ -105,6 +106,40 @@ internal sealed partial class Workspace
         try {tools.CheckCurrent();throw new Exception("Stale tools");}catch(InvalidOperationException){}
         SelectPage("edit");
         SelectPage("effects");
+        var model=effectsView!.Model;
+        model.Add(LayerFactory.Title(model.NextId,model.Width,model.Height));
+        model.Add(LayerFactory.Shape(model.NextId,model.Width,model.Height));
+        if(Editor.ReadProject(Convert.FromBase64String(document.EffectsSnapshot)).Scenes[0].Document["root"]!["layers"]!.AsArray().Count!=3)
+            throw new Exception("Effects UI edits not committed");
+        var frozen=effectsView.FreezeExport();
+        if(Environment.GetEnvironmentVariable("OAK_LINKED_MEDIA") is { } file)
+        {
+            document.Import(file);
+            Refresh();
+            chosenMedia=document.Sources.Single().Id;
+            effectsView.AttachSource(false,false);
+            if(!document.EffectsSnapshot.StartsWith("slots:") || Oak.Application.ProjectDocument.ReadEffects(document.EffectsSnapshot).ToJsonString().Contains(file))
+                throw new Exception("Expected path-free media references: "+model.Status);
+        }
+        var folder=Directory.CreateTempSubdirectory("oak-fx-smoke-");
+        try
+        {
+            string mp4=Path.Combine(folder.FullName,"composition.mp4");
+            await effectsView.Submit(mp4,frozen);
+            if(exportHistory.Last().State!=ExportState.Completed || !File.Exists(mp4))throw new Exception("Composition export: "+status.Text);
+            string db=Path.Combine(folder.FullName,"project.db");
+            EditorSession.CreateEmptyLibrary(db);
+            string uuid=EditorSession.CopyToLibrary(db,session.CaptureOve(),"Oak",()=>{});
+            using var copy=await Oak.Application.LibrarySnapshot.CreateAsync(db);
+            using var loaded=EditorSession.RestoreOve(copy.ReadProject(0));
+            if(loaded.EffectsSnapshot()!=document.EffectsSnapshot)throw new Exception("Library effects mismatch");
+            var stale=copy.Revision(0);
+            loaded.SetEffectsSnapshot(before);
+            loaded.CommitLibrary(db,stale,()=>{});
+            try {session.CommitLibrary(db,stale,()=>{}); throw new Exception("Overwrote newer changes");}
+            catch(LibraryOperationException){}
+        }
+        finally {folder.Delete(true);}
         using var restored=EditorSession.RestoreOve(session.CaptureOve());
         if(restored.EffectsSnapshot()!=document.EffectsSnapshot)throw new Exception("Snapshot mismatch");
         await Task.Delay(400);

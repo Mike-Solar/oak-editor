@@ -28,9 +28,6 @@ public sealed partial class EffectsView
                         }
                     }
                     return;
-                case "Media":
-                    await new AssetsDialog(vm).ShowDialog<bool>(Owner);
-                    return;
                 case "Remove":
                     vm.RemoveComposition();
                     return;

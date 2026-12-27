@@ -30,6 +30,13 @@ public sealed partial class EffectsView
     string? baseline;
     bool syncing;
     readonly Dictionary<string,ulong> sources = [];
+    internal Editor Model => vm;
+    internal CompositionExport FreezeExport()
+    {
+        var rate=new Rational((int)Math.Round(vm.Fps*1000),1000);
+        var seq=new Sequence(0,vm.DocumentName,vm.Width,vm.Height,rate);
+        return new(seq,new Rational(vm.Count*rate.Denominator,rate.Numerator),vm.Json,vm.Bindings);
+    }
     internal void Connect(ProjectDocument project, Sequence sequence)
     {
         host = project;
@@ -48,7 +55,7 @@ public sealed partial class EffectsView
             var media = host.Sources.ToDictionary(f=>f.Id, f=>f.Path);
             if (current != baseline)
             {
-                var data = current.Length == 0 ? null : Editor.ReadProject(Convert.FromBase64String(current));
+                var data = current.Length == 0 ? null : Editor.ReadProject(Encoding.UTF8.GetBytes(ProjectDocument.ReadEffects(current).ToJsonString()));
                 sources.Clear();
                 if (data == null)
                     vm.SetComposition(format.Name, format.Width, format.Height, 10, (double)format.FrameRate.Numerator / format.FrameRate.Denominator, "New project");
@@ -76,8 +83,7 @@ public sealed partial class EffectsView
         syncing=true;
         try
         {
-            host.EditEffects(baseline!, json);
-            baseline=Convert.ToBase64String(Encoding.UTF8.GetBytes(json));
+            baseline = host.EditEffects(baseline!, json);
             vm.SavedProject(null);
         }
         catch (Exception ex)
@@ -115,9 +121,7 @@ public sealed partial class EffectsView
         try
         {
             if(await Destination("mp4") is not { } path || closed) return;
-            var rate=new Rational((int)Math.Round(vm.Fps*1000),1000);
-            var seq=new Sequence(0,vm.DocumentName,vm.Width,vm.Height,rate);
-            await Submit(path,new(seq,new Rational(vm.Count*rate.Denominator,rate.Numerator),vm.Json,vm.Bindings));
+            await Submit(path,FreezeExport());
         }
         catch(Exception ex){vm.Status=ex.Message;}
     }

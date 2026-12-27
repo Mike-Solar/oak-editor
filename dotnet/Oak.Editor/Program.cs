@@ -540,7 +540,12 @@ internal sealed partial class Workspace : Window
     /// <summary>Attach a menu action to the workspace error handler.</summary>
     private MenuItem Item(string caption, Action action, string? shortcut = null)
     {
-        var item = new MenuItem { Header = caption };
+        return ConfigureItem(new MenuItem(), caption, action, shortcut);
+    }
+
+    private MenuItem ConfigureItem(MenuItem item, string caption, Action action, string? shortcut = null)
+    {
+        item.Header = caption;
         if (shortcut != null)
         {
             var gesture = KeyGesture.Parse(shortcut);
@@ -570,9 +575,13 @@ internal sealed partial class Workspace : Window
     {
         menu.Items.Clear();
         commandItems.Clear();
-        var file = new MenuItem { Header = Labels.FileMenu };
-        file.Items.Add(Item(Labels.NewProject, () => ProjectCommand("--new-project"), "Ctrl+N"));
-        file.Items.Add(Item(Labels.Open, () => ProjectCommand("--open-project"), "Ctrl+O"));
+        var layout = new Oak.Views.EditorMenu();
+        var heads = layout.Items.OfType<MenuItem>().ToArray();
+        layout.Items.Clear();
+        var file = layout.FileMenu;
+        file.Header = Labels.FileMenu;
+        ConfigureItem(layout.NewProject,Labels.NewProject, () => ProjectCommand("--new-project"), "Ctrl+N");
+        ConfigureItem(layout.OpenProject,Labels.Open, () => ProjectCommand("--open-project"), "Ctrl+O");
         PopulateRecent();
         file.Items.Add(recentMenu);
         file.Items.Add(BindCommand("openlibrary", Item(Labels.Library, () => ProjectCommand("--open-library"))));
@@ -605,25 +614,16 @@ internal sealed partial class Workspace : Window
         if (document == null) menu.Items.Add(BuildLanguageMenu());
         if (document != null)
         {
-            var edit = new MenuItem { Header = Labels.EditMenu };
-            edit.Items.Add(undoItem);
-            edit.Items.Add(redoItem);
-            edit.Items.Add(new Separator());
-            edit.Items.Add(Item(Labels.SelectAll, () => timeline.SelectClips(true), "Ctrl+A"));
-            edit.Items.Add(Item(Labels.SelectNone, () => timeline.SelectClips(false), "Ctrl+Shift+A"));
-            edit.Items.Add(new Separator());
-            edit.Items.Add(Item(Labels.ToggleEnabled, () => EditSelection(ClipAction.ToggleEnabled), "Shift+E"));
-            edit.Items.Add(Item(Labels.ToggleLinks, () => EditSelection(ClipAction.ToggleLinks), "Ctrl+L"));
-            edit.Items.Add(Item(Labels.DeleteClips, () => timeline.DeleteSelection()));
-            menu.Items.Add(edit);
-            // Collect related commands under a menu heading.
-            MenuItem Group(string header, params (string Name, Action Run)[] commands)
-            {
-                var group = new MenuItem { Header = header };
-                foreach (var command in commands) group.Items.Add(Item(command.Name, command.Run));
-                menu.Items.Add(group);
-                return group;
-            }
+            foreach (var heading in heads.Skip(1)) menu.Items.Add(heading);
+            var edit = layout.EditMenu;
+            edit.Header = Labels.EditMenu;
+            edit.Items.Insert(0,undoItem);
+            edit.Items.Insert(1,redoItem);
+            ConfigureItem(layout.SelectAll, Labels.SelectAll, () => timeline.SelectClips(true), "Ctrl+A");
+            ConfigureItem(layout.Deselect, Labels.SelectNone, () => timeline.SelectClips(false), "Ctrl+Shift+A");
+            ConfigureItem(layout.ToggleEnabled, Labels.ToggleEnabled, () => EditSelection(ClipAction.ToggleEnabled), "Shift+E");
+            ConfigureItem(layout.ToggleLinks, Labels.ToggleLinks, () => EditSelection(ClipAction.ToggleLinks), "Ctrl+L");
+            ConfigureItem(layout.DeleteClips, Labels.DeleteClips, () => timeline.DeleteSelection());
             // Forward activation to the existing button and honor its enabled state.
             MenuItem Linked(string label, Button button)
             {
@@ -634,12 +634,12 @@ internal sealed partial class Workspace : Window
                 entry.Bind(IsEnabledProperty, button.GetObservable(IsEnabledProperty));
                 return entry;
             }
-            var sequence = new MenuItem { Header = Labels.SequenceMenu };
-            sequence.Items.Add(Item(Labels.CreateCameras, CreateCameras));
-            sequence.Items.Add(BindCommand("seqsettings", Item(Labels.Properties, () => right.Select(4))));
-
-            sequence.Items.Add(Item(Labels.Create, NewSequenceDialog));
-            sequence.Items.Add(Item(Labels.Translate("ui.Program.close_sequence", "Close sequence"), CloseSequence));
+            var sequence = layout.SequenceMenu;
+            sequence.Header = Labels.SequenceMenu;
+            ConfigureItem(layout.CreateCameras,Labels.CreateCameras,CreateCameras);
+            BindCommand("seqsettings", ConfigureItem(layout.SequenceSettings,Labels.Properties,()=>right.Select(4)));
+            ConfigureItem(layout.CreateSequence,Labels.Create,NewSequenceDialog);
+            ConfigureItem(layout.CloseSequence,Labels.Translate("ui.Program.close_sequence","Close sequence"),CloseSequence);
             foreach (var button in new[] { addVideo, addAudio, addCaptionTrack, addTitle, split })
             {
                 var linked = Linked(button.Content!.ToString()!, button);
@@ -650,18 +650,21 @@ internal sealed partial class Workspace : Window
             file.Items.Insert(file.Items.IndexOf(exportMenu!), BindCommand("importsubtitles", Linked(Labels.ImportCaptions, importCaptions)));
             file.Items.Insert(1, BindCommand("newseq", Item(Labels.Create, NewSequenceDialog)));
             file.Items.Insert(2, BindCommand("projectmanager", Item(Labels.Translate("ui.Program.project_manager", "Project manager"), () => ProjectCommand("--project-manager"))));
-            var viewMenu = Group(Labels.ViewMenu, (Labels.ZoomIn, () => timeline.Zoom(2)), (Labels.ZoomOut, () => timeline.Zoom(.5)),
-                (Labels.ListView, () => { left.Select(1); SetBrowser(false); }),
-                (Labels.GridView, () => { left.Select(1); SetBrowser(true); }),
-                (Labels.FitGraph, () => ZoomGraph(0)),
-                (Labels.FullScreen, ToggleFullScreen));
-            menu.Items.Add(sequence);
-            var playback = new MenuItem { Header = Labels.PlaybackMenu };
+            var viewMenu = layout.ViewMenu;
+            viewMenu.Header = Labels.ViewMenu;
+            ConfigureItem(layout.ZoomIn,Labels.ZoomIn,()=>timeline.Zoom(2));
+            ConfigureItem(layout.ZoomOut,Labels.ZoomOut,()=>timeline.Zoom(.5));
+            ConfigureItem(layout.ListMode,Labels.ListView,()=>{left.Select(1);SetBrowser(false);});
+            ConfigureItem(layout.GridMode,Labels.GridView,()=>{left.Select(1);SetBrowser(true);});
+            ConfigureItem(layout.FitGraph,Labels.FitGraph,()=>ZoomGraph(0));
+            ConfigureItem(layout.FullScreen,Labels.FullScreen,ToggleFullScreen);
+            var playback = layout.PlaybackMenu;
+            playback.Header = Labels.PlaybackMenu;
             foreach (var (name, button) in sequenceViewer.TransportCommands())
                 playback.Items.Add(Linked(name, button));
             playback.Items.Add(sequenceViewer.ResolutionOptions());
-            menu.Items.Add(playback);
-            var windowMenu = Group(Labels.WindowMenu);
+            var windowMenu = layout.WindowMenu;
+            windowMenu.Header = Labels.WindowMenu;
             // Register a dock activation command in the Window menu.
             void Panel(string id, string label, Action select) =>
                 windowMenu.Items.Add(BindCommand(id, Item(label, select)));
@@ -676,14 +679,13 @@ internal sealed partial class Workspace : Window
             Panel("focusaiassistant", Labels.Ai, () => right.FocusPanel(3));
             Panel("focustimeline", Labels.Tracks, () => lower.FocusPanel(0));
             Panel("focusnodeeditor", Labels.Nodes, () => center.FocusPanel(1));
-            var toolsMenu = Group(Labels.ToolsMenu);
-            var help = Group(Labels.HelpMenu, (Labels.ActionSearch, ShowCommands),
-                (Labels.Translate("menu.help.bug_report", "Report a Bug…"), () => OpenWeb(AboutBugReportUrl)),
-                (Labels.Translate("menu.help.feedback", "Send Feedback…"), () => OpenWeb(AboutFeedbackUrl)),
-                (Labels.About, ShowAbout));
-            BindCommand("bugreport", (MenuItem)help.Items[1]!);
-            BindCommand("feedback", (MenuItem)help.Items[2]!);
-            BindCommand("about", (MenuItem)help.Items[3]!);
+            var toolsMenu = layout.ToolsMenu;
+            toolsMenu.Header = Labels.ToolsMenu;
+            layout.HelpMenu.Header = Labels.HelpMenu;
+            ConfigureItem(layout.ActionSearch,Labels.ActionSearch,ShowCommands);
+            BindCommand("bugreport",ConfigureItem(layout.Report,Labels.Translate("menu.help.bug_report","Report a Bug…"),()=>OpenWeb(AboutBugReportUrl)));
+            BindCommand("feedback",ConfigureItem(layout.Feedback,Labels.Translate("menu.help.feedback","Send Feedback…"),()=>OpenWeb(AboutFeedbackUrl)));
+            BindCommand("about",ConfigureItem(layout.About,Labels.About,ShowAbout));
             ExtendMenu(file, edit, sequence, playback, viewMenu, windowMenu, toolsMenu);
         }
     }

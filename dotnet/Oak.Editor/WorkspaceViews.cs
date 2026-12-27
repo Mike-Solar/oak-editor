@@ -64,3 +64,8 @@ public sealed partial class ParameterTemplates : ResourceDictionary
 {
     public ParameterTemplates() => Avalonia.Markup.Xaml.AvaloniaXamlLoader.Load(this);
 }
+
+public sealed partial class EditorMenu : Menu
+{
+    public EditorMenu() => InitializeComponent();
+}

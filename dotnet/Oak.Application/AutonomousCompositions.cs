@@ -17,7 +17,7 @@ public sealed partial class AutonomousTools
         static JsonObject Read(string data) => data.Length == 0
             ? new JsonObject {["Version"]=1,["Scenes"]=new JsonArray(),["Selected"]=0,["Frame"]=0,["Quality"]=0,
                 ["Media"]=new JsonObject(),["Report"]=""}
-            : JsonNode.Parse(Convert.FromBase64String(data))!.AsObject();
+            : ProjectDocument.ReadEffects(data);
         static JsonArray Layers(JsonNode item) => item["Document"]!["root"]!["layers"]!.AsArray();
         void Add(string name,string description,string fields,string required,bool writes,
             Func<JsonObject,JsonArray,JsonObject,JsonObject> run)

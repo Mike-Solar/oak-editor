@@ -18,7 +18,7 @@
       <TextBlock Grid.Column="5" Text="{DynamicResource effects.out_x}"/>
       <TextBlock Grid.Column="6" Text="{DynamicResource effects.out_y}"/>
     </Grid>
-    <ListBox x:Name="Points" Grid.Row="3" ItemsSource="{ReflectionBinding #Picker.SelectedItem.Vertices}"
+    <ListBox x:Name="Points" Grid.Row="3" ItemsSource="{Binding #Picker.((local:PathKey)SelectedItem).Vertices}"
              ScrollViewer.HorizontalScrollBarVisibility="Disabled">
       <ListBox.ItemTemplate>
         <DataTemplate x:DataType="local:Vertex">

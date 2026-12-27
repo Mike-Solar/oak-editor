@@ -50,7 +50,7 @@ public sealed partial class EffectsView : UserControl, IDisposable
     }
     WriteableBitmap? bitmap;
     byte[] previewBuffer = [];
-    bool busy, pending, closed, discarding;
+    bool busy, pending, closed;
 
     public EffectsView() : this(new Editor())
     {
@@ -286,7 +286,7 @@ public sealed partial class EffectsView : UserControl, IDisposable
                         Change(vm.Duplicate);
                     break;
                 case Key.O:
-                    Open(this, e);
+                    ProjectAction(new MenuItem { Tag="Import" },e);
                     break;
                 default:
                     return;
@@ -370,42 +370,6 @@ public sealed partial class EffectsView : UserControl, IDisposable
         if (path != null && !path.EndsWith("." + ext, StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("Choose a ." + ext + " file");
         return path;
-    }
-    async Task<bool> CanDiscard()
-    {
-        if (!vm.HasChanges)
-            return true;
-        if (discarding)
-            return false;
-        discarding = true;
-        vm.Playing = false;
-        try
-        {
-            return await new DiscardDialog().ShowDialog<bool>(Owner);
-        }
-        finally { discarding = false; }
-    }
-
-    async void Open(object? s, RoutedEventArgs e)
-    {
-        try
-        {
-            if (await Pick("Project or composition", "*.oakfx", "*.json", "*.aep") is { } path)
-            {
-                var bytes = await File.ReadAllBytesAsync(path);
-                if (!await CanDiscard())
-                    return;
-                if (path.EndsWith(".oakfx", StringComparison.OrdinalIgnoreCase))
-                {
-                    var project = Editor.ReadProject(bytes);
-                    bool allow = project.Media.Count > 0 && await new AssetsDialog(project).ShowDialog<bool>(Owner);
-                    vm.Restore(project, path, allow);
-                }
-                else
-                    vm.Open(bytes, Path.GetFileNameWithoutExtension(path), path.EndsWith(".aep", StringComparison.OrdinalIgnoreCase));
-            }
-        }
-        catch (Exception ex) { vm.Status = ex.Message; }
     }
     void ToggleMute(object? s, RoutedEventArgs e)
     {
