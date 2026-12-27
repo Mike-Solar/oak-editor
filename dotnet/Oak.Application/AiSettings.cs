@@ -74,6 +74,7 @@ public sealed record AiSettings
 public static class AiSettingsStore
 {
     public const string FileName = "ai-settings.json";
+    private const int MaxFileBytes = 65536;
     public static string DefaultFile => Path.Combine(OakPaths.Current.Config, FileName);
 
     /// <summary>Read the persisted settings under the file size and schema constraints.</summary>
@@ -82,7 +83,7 @@ public static class AiSettingsStore
         try
         {
             using var stream = File.OpenRead(file);
-            if (stream.Length > 65536) throw new InvalidDataException("AI settings too large");
+            if (stream.Length > MaxFileBytes) throw new InvalidDataException("AI settings too large");
             if (JsonNode.Parse(stream) is not JsonObject json || ((int?)json["version"] ?? 1) != 1)
                 throw new InvalidDataException("Invalid AI settings");
             var settings = new AiSettings((string?)json["baseUrl"] ?? "", (string?)json["model"],
@@ -158,6 +159,8 @@ public static class AiSettingsStore
     /// <summary>Publish complete settings and token records with owner-only Unix permissions.</summary>
     internal static void WritePrivate(string target, string json)
     {
+        byte[] bytes = Encoding.UTF8.GetBytes(json);
+        if (bytes.Length > MaxFileBytes) throw new ArgumentException("OAK_AI_BASE_URL");
         string temporary = Path.Combine(Path.GetDirectoryName(target)!, $".{Path.GetFileName(target)}.{Guid.NewGuid():N}.tmp");
         try
         {
@@ -169,7 +172,7 @@ public static class AiSettingsStore
             if (!OperatingSystem.IsWindows()) options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
             using (var stream = new FileStream(temporary, options))
             {
-                stream.Write(Encoding.UTF8.GetBytes(json));
+                stream.Write(bytes);
                 stream.Flush(flushToDisk: true);
             }
             File.Move(temporary, target, true);
