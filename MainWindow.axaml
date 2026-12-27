@@ -1,0 +1,202 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:local="using:OakEffects"
+        x:Class="OakEffects.MainWindow" x:DataType="local:Editor"
+        Title="Oak Effects" Width="1392" Height="900" MinWidth="1060" MinHeight="700"
+        WindowStartupLocation="CenterScreen">
+  <Grid RowDefinitions="58,*,232,28" RowSpacing="2">
+    <!-- Project commands -->
+    <Border Classes="panel bar">
+      <Grid ColumnDefinitions="Auto,*,Auto">
+        <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+          <Path Fill="{StaticResource AccentBrush}" Width="24" Height="26" Stretch="Uniform"
+                Data="M 1,13 C 1,4 10,0 23,1 C 24,14 19,23 8,23 L 20,5 L 4,21 Z"/>
+          <TextBlock Text="Oak Effects" FontSize="17" FontWeight="Bold" VerticalAlignment="Center"/>
+          <Border Width="1" Height="20" Background="{StaticResource LineBrush}" Margin="10,0"/>
+          <Button Classes="flat" Content="Open…" Click="Open" ToolTip.Tip="Open composition JSON or read an After Effects project"/>
+          <Button Classes="flat" Content="Save as…" Click="Save"/>
+          <Button Classes="flat" Content="Undo" Click="Undo" IsEnabled="{Binding CanUndo}"/>
+          <Button Classes="flat" Content="Redo" Click="Redo" IsEnabled="{Binding CanRedo}"/>
+        </StackPanel>
+        <TextBlock Grid.Column="1" Text="{Binding DocumentName}" Classes="quiet"
+                   VerticalAlignment="Center" HorizontalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+        <Button Grid.Column="2" Classes="primary" Content="{Binding ExportLabel}" Click="Export"/>
+      </Grid>
+    </Border>
+
+    <Grid Grid.Row="1" ColumnDefinitions="218,*,272" ColumnSpacing="2">
+      <!-- Layer stack, topmost first -->
+      <Border Classes="panel">
+        <Grid RowDefinitions="44,Auto,*,Auto">
+          <Border Classes="bar">
+            <Grid ColumnDefinitions="*,Auto">
+              <TextBlock Classes="heading" Text="Layers" VerticalAlignment="Center"/>
+              <TextBlock Classes="quiet" Grid.Column="1" Text="{Binding LayerCount}" VerticalAlignment="Center"/>
+            </Grid>
+          </Border>
+          <ComboBox Grid.Row="1" Margin="12,10,12,0" HorizontalAlignment="Stretch"
+                    IsVisible="{Binding MultipleScenes}" ItemsSource="{Binding SceneNames}"
+                    SelectedIndex="{Binding SceneIndex, Mode=TwoWay}"/>
+          <ListBox Grid.Row="2" Margin="6,9" Background="Transparent" ItemsSource="{Binding Rows}"
+                   SelectedIndex="{Binding Selection, Mode=TwoWay}">
+            <ListBox.Styles>
+              <Style Selector="ListBoxItem">
+                <Setter Property="Padding" Value="7,7"/>
+                <Setter Property="CornerRadius" Value="5"/>
+                <Setter Property="Margin" Value="0,1"/>
+              </Style>
+              <Style Selector="ListBoxItem:selected /template/ ContentPresenter">
+                <Setter Property="Background" Value="#393550"/>
+              </Style>
+            </ListBox.Styles>
+            <ListBox.ItemTemplate>
+              <DataTemplate x:DataType="local:LayerRow">
+                <Grid ColumnDefinitions="4,*,Auto" ColumnSpacing="10">
+                  <Border Background="{Binding Color}" CornerRadius="2"/>
+                  <StackPanel Grid.Column="1" Spacing="2">
+                    <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" FontWeight="Medium"/>
+                    <TextBlock Text="{Binding Kind}" Classes="quiet" FontSize="11"/>
+                  </StackPanel>
+                  <Button Grid.Column="2" Classes="flat" Padding="5" Tag="{Binding}" Click="ToggleLayer"
+                          ToolTip.Tip="Toggle visibility">
+                    <Path Stroke="{Binding Eye}" StrokeThickness="1.5" Width="17" Height="13" Stretch="Uniform"
+                          Data="M1,8 Q10,-4 19,8 Q10,20 1,8 Z M7,8 A3,3 0 1 0 13,8 A3,3 0 1 0 7,8"/>
+                  </Button>
+                </Grid>
+              </DataTemplate>
+            </ListBox.ItemTemplate>
+          </ListBox>
+          <StackPanel Grid.Row="3" Margin="12" Spacing="8">
+            <TextBlock Text="ADD LAYER" Classes="section"/>
+            <Grid ColumnDefinitions="*,*" ColumnSpacing="6">
+              <Button Content="+ Text" HorizontalAlignment="Stretch" Click="AddText"/>
+              <Button Grid.Column="1" Content="+ Vector" HorizontalAlignment="Stretch" Click="AddVector"/>
+            </Grid>
+            <Button Content="Import media…" Click="AddMedia" HorizontalAlignment="Stretch"/>
+          </StackPanel>
+        </Grid>
+      </Border>
+
+      <!-- Composition viewer -->
+      <Grid Grid.Column="1" RowDefinitions="44,*,48">
+        <Border Classes="panel bar">
+          <Grid ColumnDefinitions="*,Auto">
+            <TextBlock Classes="heading" Text="Composition" VerticalAlignment="Center"/>
+            <TextBlock Grid.Column="1" Classes="quiet" Text="{Binding Dimensions}" VerticalAlignment="Center"/>
+          </Grid>
+        </Border>
+        <Grid Grid.Row="1" Margin="22">
+          <Image x:Name="Viewer" Stretch="Uniform" RenderOptions.BitmapInterpolationMode="HighQuality"/>
+          <Border IsVisible="{Binding HasError}" Background="#EE271F28" CornerRadius="8" Padding="16"
+                  HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="450">
+            <TextBlock Text="{Binding Error}" TextWrapping="Wrap" Foreground="#FFAD9D"/>
+          </Border>
+        </Grid>
+        <Border Grid.Row="2" Classes="panel" Padding="14,0">
+          <Grid ColumnDefinitions="*,Auto,*">
+            <TextBlock Text="{Binding Timecode}" Foreground="{StaticResource AccentBrush}" FontWeight="SemiBold"
+                       LetterSpacing="1.2" VerticalAlignment="Center"/>
+            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+              <Button Classes="flat" Click="Start" ToolTip.Tip="Start">
+                <Path Fill="White" Data="M0,0 H2 V12 H0 Z M13,0 L4,6 13,12 Z"/>
+              </Button>
+              <Button Classes="flat" Click="Previous" ToolTip.Tip="Previous frame">
+                <Path Fill="White" Data="M10,0 L1,6 10,12 Z"/>
+              </Button>
+              <Button Classes="primary" Click="Play" Width="44" ToolTip.Tip="Play / pause (Space)">
+                <Path Fill="#14141D" Data="{Binding PlayIcon}"/>
+              </Button>
+              <Button Classes="flat" Click="Next" ToolTip.Tip="Next frame">
+                <Path Fill="White" Data="M1,0 L10,6 1,12 Z"/>
+              </Button>
+            </StackPanel>
+            <ComboBox Grid.Column="2" HorizontalAlignment="Right" Width="105" VerticalAlignment="Center"
+                      SelectedIndex="{Binding Quality, Mode=TwoWay}" ItemsSource="{Binding Resolutions}"/>
+          </Grid>
+        </Border>
+      </Grid>
+
+      <!-- Inspector -->
+      <Border Classes="panel" Grid.Column="2">
+        <Grid RowDefinitions="44,*">
+          <Border Classes="bar">
+            <TextBlock Classes="heading" Text="Inspector" VerticalAlignment="Center"/>
+          </Border>
+          <ScrollViewer Grid.Row="1">
+            <StackPanel Margin="16" Spacing="12" IsEnabled="{Binding HasLayer}">
+              <TextBox Text="{Binding LayerName,Mode=TwoWay}" PlaceholderText="Layer name"/>
+              <TextBox Text="{Binding Caption,Mode=TwoWay}" IsVisible="{Binding IsText}" PlaceholderText="Text"/>
+              <Button Content="Relink media…" Click="Relink" IsVisible="{Binding IsMedia}"/>
+              <TextBlock Classes="section" Text="TRANSFORM" Margin="0,5,0,0"/>
+              <Grid ColumnDefinitions="*,*" ColumnSpacing="8" RowDefinitions="Auto,Auto,Auto,Auto" RowSpacing="5">
+                <TextBlock Classes="quiet" Text="Position X"/>
+                <TextBlock Classes="quiet" Grid.Column="1" Text="Position Y"/>
+                <TextBox Grid.Row="1" Text="{Binding X, Mode=TwoWay}"/>
+                <TextBox Grid.Row="1" Grid.Column="1" Text="{Binding Y, Mode=TwoWay}"/>
+                <TextBlock Grid.Row="2" Classes="quiet" Text="Rotation °"/>
+                <TextBlock Grid.Row="2" Classes="quiet" Grid.Column="1" Text="Opacity %"/>
+                <TextBox Grid.Row="3" Text="{Binding Angle, Mode=TwoWay}"/>
+                <TextBox Grid.Row="3" Grid.Column="1" Text="{Binding Opacity, Mode=TwoWay}"/>
+              </Grid>
+              <Button Content="◆   Set keyframe" Click="Keyframe" HorizontalAlignment="Stretch"
+                      ToolTip.Tip="Apply the name, text and changed transform fields at this frame"/>
+              <Border Height="1" Background="{StaticResource LineBrush}"/>
+              <TextBlock Classes="section" Text="EFFECTS"/>
+              <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                <ComboBox HorizontalAlignment="Stretch" ItemsSource="{Binding Effects}"
+                          SelectedIndex="{Binding EffectIndex,Mode=TwoWay}"/>
+                <Button Grid.Column="1" Content="+" Click="AddEffect" FontSize="16" ToolTip.Tip="Add effect"/>
+              </Grid>
+              <ItemsControl ItemsSource="{Binding Stack}">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate x:DataType="local:EffectRow">
+                    <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto" Margin="0,2">
+                      <CheckBox Content="{Binding Name}" IsChecked="{Binding Enabled,Mode=OneWay}" Click="ToggleEffect" Tag="{Binding}"/>
+                      <Button Classes="flat" Grid.Column="1" Content="×" Tag="{Binding}" Click="RemoveEffect" ToolTip.Tip="Remove effect"/>
+                      <ItemsControl Grid.Row="1" Grid.ColumnSpan="2" ItemsSource="{Binding Inputs}">
+                        <ItemsControl.ItemTemplate>
+                          <DataTemplate x:DataType="local:EffectInput">
+                            <Grid ColumnDefinitions="*,84,Auto" ColumnSpacing="5" Margin="0,2">
+                              <TextBlock Text="{Binding Label}" Classes="quiet" VerticalAlignment="Center"
+                                         TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Key}"/>
+                              <TextBox Grid.Column="1" Text="{Binding Value,Mode=TwoWay}"/>
+                              <Button Grid.Column="2" Content="Set" Tag="{Binding}" Click="SetInput"/>
+                            </Grid>
+                          </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                      </ItemsControl>
+                    </Grid>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+              <Button Content="Edit Bézier vertices…" Click="Vertices" IsVisible="{Binding IsVector}" HorizontalAlignment="Stretch"/>
+              <Button Content="Edit layer JSON…" Click="EditLayer" HorizontalAlignment="Stretch"/>
+              <Button Classes="flat" Content="Delete layer" Click="Delete" HorizontalAlignment="Stretch"/>
+            </StackPanel>
+          </ScrollViewer>
+        </Grid>
+      </Border>
+    </Grid>
+
+    <!-- Timeline -->
+    <Border Classes="panel" Grid.Row="2">
+      <Grid RowDefinitions="40,*">
+        <Border Classes="bar">
+          <Grid ColumnDefinitions="Auto,*,Auto">
+            <TextBlock Classes="heading" Text="Timeline" VerticalAlignment="Center"/>
+            <TextBlock Grid.Column="2" Classes="quiet" Text="{Binding FrameInfo}" VerticalAlignment="Center"/>
+          </Grid>
+        </Border>
+        <ScrollViewer Grid.Row="1" HorizontalScrollBarVisibility="Disabled">
+          <local:Timeline x:Name="Tracks" ClipToBounds="True"/>
+        </ScrollViewer>
+      </Grid>
+    </Border>
+    <Border Grid.Row="3" Classes="panel" Padding="14,0">
+      <Grid ColumnDefinitions="*,Auto">
+        <TextBlock Classes="quiet" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Text="{Binding Status}"/>
+        <TextBlock Grid.Column="1" Foreground="#94DBBB" VerticalAlignment="Center" Text="{Binding Backend}" FontSize="11"/>
+      </Grid>
+    </Border>
+  </Grid>
+</Window>

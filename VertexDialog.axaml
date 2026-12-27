@@ -1,0 +1,42 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:local="using:OakEffects"
+        x:Class="OakEffects.VertexDialog" x:DataType="local:VertexDialog"
+        Width="690" Height="480" MinWidth="620" MinHeight="320"
+        Title="Bézier vertices" WindowStartupLocation="CenterOwner">
+  <Grid Margin="22" RowDefinitions="Auto,Auto,Auto,*,Auto" RowSpacing="12">
+    <TextBlock Classes="heading" Text="Path keyframes"/>
+    <ComboBox Grid.Row="1" ItemsSource="{Binding Paths}" DisplayMemberBinding="{Binding Label, DataType=local:PathKey}"
+              x:Name="Picker" SelectedIndex="0" HorizontalAlignment="Stretch"/>
+    <Grid Grid.Row="2" ColumnDefinitions="44,*,*,*,*,*,*" ColumnSpacing="6" Margin="0,0,20,0">
+      <TextBlock Text="#"/>
+      <TextBlock Grid.Column="1" Text="X"/>
+      <TextBlock Grid.Column="2" Text="Y"/>
+      <TextBlock Grid.Column="3" Text="In ΔX"/>
+      <TextBlock Grid.Column="4" Text="In ΔY"/>
+      <TextBlock Grid.Column="5" Text="Out ΔX"/>
+      <TextBlock Grid.Column="6" Text="Out ΔY"/>
+    </Grid>
+    <ListBox x:Name="Points" Grid.Row="3" ItemsSource="{ReflectionBinding #Picker.SelectedItem.Vertices}"
+             ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+      <ListBox.ItemTemplate>
+        <DataTemplate x:DataType="local:Vertex">
+          <Grid ColumnDefinitions="36,*,*,*,*,*,*" ColumnSpacing="6">
+            <TextBlock Text="{Binding Number}" VerticalAlignment="Center"/>
+            <TextBox Grid.Column="1" Text="{Binding X,Mode=TwoWay}"/>
+            <TextBox Grid.Column="2" Text="{Binding Y,Mode=TwoWay}"/>
+            <TextBox Grid.Column="3" Text="{Binding InX,Mode=TwoWay}"/>
+            <TextBox Grid.Column="4" Text="{Binding InY,Mode=TwoWay}"/>
+            <TextBox Grid.Column="5" Text="{Binding OutX,Mode=TwoWay}"/>
+            <TextBox Grid.Column="6" Text="{Binding OutY,Mode=TwoWay}"/>
+          </Grid>
+        </DataTemplate>
+      </ListBox.ItemTemplate>
+    </ListBox>
+    <Grid Grid.Row="4" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="10">
+      <TextBlock x:Name="Problem" TextWrapping="Wrap" VerticalAlignment="Center" Text="Handles are relative to each vertex, in pixels."/>
+      <Button Grid.Column="1" Content="Cancel" Click="Cancel"/>
+      <Button Grid.Column="2" Classes="primary" Content="Apply" Click="Apply"/>
+    </Grid>
+  </Grid>
+</Window>

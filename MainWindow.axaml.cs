@@ -1,0 +1,352 @@
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Text.Json.Nodes;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Interactivity;
+using Avalonia.Media.Imaging;
+using Avalonia.Platform;
+using Avalonia.Platform.Storage;
+using Avalonia.Threading;
+using Quercus;
+
+namespace OakEffects;
+
+public sealed partial class MainWindow : Window
+{
+    readonly Editor vm;
+    readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromMilliseconds(12) };
+    readonly Stopwatch clock = new();
+    int origin;
+    CancellationTokenSource? export;
+    CompositionPlayer? player;
+    long loaded = -1;
+    WriteableBitmap? bitmap;
+    bool busy, pending, closed;
+
+    public MainWindow() : this(new Editor())
+    {
+        vm.RenderRequested += Request;
+        Opened += (_, _) => Request();
+    }
+
+    internal MainWindow(Editor editor)
+    {
+        InitializeComponent();
+        DataContext = vm = editor;
+        vm.TimelineChanged += () => { Tracks.InvalidateMeasure(); Tracks.InvalidateVisual(); };
+        timer.Tick += (_, _) =>
+        {
+            if (!vm.Playing)
+            {
+                timer.Stop();
+                return;
+            }
+            vm.Frame = (origin + (int)(clock.Elapsed.TotalSeconds * vm.Fps)) % vm.Count;
+        };
+        Closing += (_, e) =>
+        {
+            if (export == null)
+                return;
+            export.Cancel();
+            e.Cancel = true;
+            vm.Status = "Cancelling export. Close again after cleanup.";
+        };
+        Closed += (_, _) =>
+        {
+            closed = true;
+            timer.Stop();
+            export?.Cancel();
+            if (!busy)
+                player?.Dispose();
+            bitmap?.Dispose();
+            vm.Dispose();
+        };
+    }
+
+    // Serialize native calls. During a scrub only the newest pending frame matters.
+    async void Request()
+    {
+        pending = true;
+        if (busy || closed)
+            return;
+        busy = true;
+        try
+        {
+            while (pending && !closed)
+            {
+                pending = false;
+                var version = vm.Version;
+                var divider = vm.Divider;
+                var frame = vm.Frame;
+                var fps = vm.Fps;
+                string? json = version == loaded ? null : vm.Json;
+                var files = json == null ? null : vm.Bindings;
+                try
+                {
+                    var result = await Task.Run(() =>
+                    {
+                        if (json != null)
+                        {
+                            player?.Dispose();
+                            loaded = -1;
+                            player = Editor.Player(json, files!);
+                            loaded = version;
+                        }
+                        var bytes = new byte[player!.PreviewBytes(divider)];
+                        var (n, d) = Editor.Time(frame / fps);
+                        player.Render(n, d, bytes, divider);
+                        return (bytes, player.Backend);
+                    });
+                    if (closed || version != vm.Version || divider != vm.Divider || (!vm.Playing && frame != vm.Frame))
+                        continue;
+                    Present(result.bytes);
+                    vm.Backend = result.Backend;
+                    vm.Error = "";
+                }
+                catch (Exception ex)
+                {
+                    if (version == vm.Version)
+                    {
+                        vm.Playing = false;
+                        vm.Error = ex.Message;
+                        Viewer.Source = null;
+                    }
+                }
+            }
+        }
+        finally { busy = false; if (closed) player?.Dispose(); }
+    }
+
+    void Present(byte[] bytes)
+    {
+        int div = (int)vm.Divider;
+        var size = new PixelSize((vm.Width + div - 1) / div, (vm.Height + div - 1) / div);
+        if (bytes.Length != checked(size.Width * size.Height * 4))
+            throw new InvalidDataException("Unexpected preview size");
+        if (bitmap?.PixelSize != size)
+        {
+            bitmap?.Dispose();
+            bitmap = new WriteableBitmap(size, new Vector(96, 96), PixelFormat.Rgba8888, AlphaFormat.Unpremul);
+        }
+        using (var buffer = bitmap.Lock())
+        {
+            int stride = size.Width * 4;
+            for (int y = 0; y < size.Height; y++)
+                Marshal.Copy(bytes, y * stride, buffer.Address + y * buffer.RowBytes, stride);
+        }
+        Viewer.Source = bitmap;
+        Viewer.InvalidateVisual();
+    }
+
+    void Seek(int frame)
+    {
+        vm.Playing = false;
+        vm.Frame = frame;
+    }
+    void Start(object? s, RoutedEventArgs e) => Seek(0);
+    void Previous(object? s, RoutedEventArgs e) => Seek(vm.Frame - 1);
+    void Next(object? s, RoutedEventArgs e) => Seek(vm.Frame + 1);
+    void Play(object? s, RoutedEventArgs e)
+    {
+        vm.Playing = !vm.Playing;
+        origin = vm.Frame;
+        clock.Restart();
+        if (vm.Playing)
+            timer.Start();
+        else
+            timer.Stop();
+    }
+    protected override void OnKeyDown(KeyEventArgs e)
+    {
+        base.OnKeyDown(e);
+        if (!e.Handled && e.Key == Key.Space && e.Source is not TextBox)
+        {
+            Play(this, e);
+            e.Handled = true;
+        }
+    }
+
+    async Task<string?> Pick(string title, params string[] patterns)
+    {
+        vm.Playing = false;
+        var items = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+        {
+            Title = title,
+            FileTypeFilter = [new FilePickerFileType(title) { Patterns = patterns }]
+        });
+        return items.FirstOrDefault()?.TryGetLocalPath();
+    }
+    async Task<string?> Destination(string ext)
+    {
+        vm.Playing = false;
+        var item = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+        {
+            DefaultExtension = ext,
+            SuggestedFileName = "Composition." + ext,
+            FileTypeChoices = [new FilePickerFileType(ext) { Patterns = ["*." + ext] }]
+        });
+        var path = item?.TryGetLocalPath();
+        if (path != null && !path.EndsWith("." + ext, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("Choose a ." + ext + " file");
+        return path;
+    }
+    async void Open(object? s, RoutedEventArgs e)
+    {
+        try
+        {
+            if (await Pick("Composition", "*.json", "*.aep") is { } path)
+                vm.Open(await File.ReadAllBytesAsync(path), Path.GetFileNameWithoutExtension(path), path.EndsWith(".aep", StringComparison.OrdinalIgnoreCase));
+        }
+        catch (Exception ex) { vm.Status = ex.Message; }
+    }
+    async void Save(object? s, RoutedEventArgs e)
+    {
+        try
+        {
+            if (await Destination("json") is { } path)
+            {
+                await File.WriteAllTextAsync(path, vm.Json);
+                vm.Status = "Saved current composition · Relink local media on reopen";
+            }
+        }
+        catch (Exception ex) { vm.Status = ex.Message; }
+    }
+    async void Export(object? s, RoutedEventArgs e)
+    {
+        if (export != null)
+        {
+            export.Cancel();
+            return;
+        }
+        try
+        {
+            if (await Destination("mp4") is not { } path)
+                return;
+            using var cancel = new CancellationTokenSource();
+            export = cancel;
+            vm.Exporting = true;
+            var json = vm.Json;
+            var files = vm.Bindings;
+            int rate = (int)Math.Round(vm.Fps * 1000);
+            var progress = new Progress<double>(p => { if (export == cancel) vm.Status = $"Exporting {p:P0}"; });
+            await Task.Run(() =>
+            {
+                using var renderer = Editor.Player(json, files);
+                renderer.ExportVideo(path, rate, 1000, cancel.Token, progress);
+            });
+            vm.Status = "Exported " + path;
+        }
+        catch (OperationCanceledException) { vm.Status = "Export cancelled"; }
+        catch (Exception ex) { vm.Status = ex.Message; }
+        finally { export = null; vm.Exporting = false; }
+    }
+    async void AddMedia(object? s, RoutedEventArgs e)
+    {
+        try
+        {
+            if (await Pick("Video or image", "*") is not { } path)
+                return;
+            var id = vm.NextId;
+            var name = Guid.NewGuid().ToString("N");
+            vm.Add(Demo.Object(new
+            {
+                id,
+                name = Path.GetFileName(path),
+                source = new
+                {
+                    media = new
+                    {
+                        name,
+                        size = new[] { vm.Width, vm.Height }
+                    }
+                }
+            }));
+            vm.Bind(name, path);
+        }
+        catch (Exception ex) { vm.Status = ex.Message; }
+    }
+    async void Relink(object? s, RoutedEventArgs e)
+    {
+        try
+        {
+            if (vm.MediaKey is { } key && await Pick("Choose replacement", "*") is { } path)
+                vm.Bind(key, path);
+        }
+        catch (Exception ex) { vm.Status = ex.Message; }
+    }
+    void Change(Action action)
+    {
+        try
+        {
+            action();
+            vm.Status = "Ready";
+        }
+        catch (Exception ex) { vm.Status = ex.Message; }
+    }
+    void Undo(object? s, RoutedEventArgs e) => vm.History(true);
+    void Redo(object? s, RoutedEventArgs e) => vm.History(false);
+    void AddText(object? s, RoutedEventArgs e) => Change(() => vm.Add(Demo.Title(vm.NextId)));
+    void AddVector(object? s, RoutedEventArgs e) => Change(() => vm.Add(Demo.Shape(vm.NextId)));
+    void Delete(object? s, RoutedEventArgs e) => Change(() => vm.Edit(ls => ls.RemoveAt(vm.Index)));
+    void Keyframe(object? s, RoutedEventArgs e) => Change(vm.Apply);
+    async void Vertices(object? s, RoutedEventArgs e)
+    {
+        vm.Playing = false;
+        await new VertexDialog(vm).ShowDialog(this);
+    }
+    async void EditLayer(object? s, RoutedEventArgs e)
+    {
+        vm.Playing = false;
+        await new LayerDialog(vm).ShowDialog(this);
+    }
+    void ToggleLayer(object? s, RoutedEventArgs e)
+    {
+        if (s is Button { Tag: LayerRow row })
+            Change(() => vm.Edit(ls =>
+            {
+                var layer = ls[ls.Count - 1 - row.Index]!;
+                layer["enabled"] = !(layer["enabled"]?.GetValue<bool>() ?? true);
+            }));
+    }
+    void AddEffect(object? s, RoutedEventArgs e) => Change(() => vm.Edit(ls =>
+    {
+        var name = vm.Effects[vm.EffectIndex].ToLowerInvariant();
+        object values = name switch
+        {
+            "gamma" => new { gamma_in = 1.25 },
+            "blur" => new { radius_in = 5 },
+            "stroke" or "dilate" or "erode" => new { radius_in = 3 },
+            "dirblur" => new { amount_in = 8, angle_in = 45 },
+            "opacity" => new { opacity_in = 0.6 },
+            "saturation" => new { saturation_in = 0.4 },
+            "sharpen" => new { amount_in = 1 },
+            _ => new { }
+        };
+        var effects = (ls[vm.Index]!["effects"] ??= new JsonArray()).AsArray();
+        effects.Add(Demo.Object(new
+        {
+            type_id = "org.olivevideoeditor.Olive." + name,
+            @params = values
+        }));
+    }));
+    void SetInput(object? s, RoutedEventArgs e)
+    {
+        if (s is Button { Tag: EffectInput input })
+            Change(() => vm.SetInput(input));
+    }
+    void ToggleEffect(object? s, RoutedEventArgs e)
+    {
+        if (s is CheckBox { Tag: EffectRow row })
+            Change(() => vm.Edit(ls =>
+            ls[vm.Index]!["effects"]![row.Index]!["enabled"] = !row.Enabled));
+    }
+    void RemoveEffect(object? s, RoutedEventArgs e)
+    {
+        if (s is Button { Tag: EffectRow row })
+            Change(() => vm.Edit(ls =>
+            ls[vm.Index]!["effects"]!.AsArray().RemoveAt(row.Index)));
+    }
+
+}
