@@ -4,7 +4,7 @@ Oak 视频编辑器是 Olive 的重命名分支，目标是打造更完善、更
 
 ## 界面
 
-![screenshot](../imgs/screenshot.png)
+![Oak 视频编辑器界面](../imgs/screenshot.png)
 
 
 # 功能
@@ -45,8 +45,8 @@ Linux 个人目录默认为 `~/.local/share/oak/i18n`。系统目录默认按以
 
 ## 下载
 
-- [Oak 视频编辑器 v0.6.0](https://github.com/OakVideoEditorCommunity/oak-editor/releases/tag/v0.6.0)（Windows、macOS 和 Linux）
-- [Oak WebAdmin v0.1.1](https://github.com/OakVideoEditorCommunity/oak-webadmin/releases/tag/v0.1.1)（共享项目库管理） · [部署指南](https://github.com/OakVideoEditorCommunity/oak-webadmin/blob/v0.1.1/docs/DEPLOYMENT.md)
+- [Oak 视频编辑器](https://www.oakvideoeditor.org/download)（Windows、macOS 和 Linux）
+- [Oak WebAdmin](https://www.oakvideoeditor.org/download#webadmin)（共享项目库管理） · [部署指南](https://github.com/OakVideoEditorCommunity/oak-webadmin/blob/v0.1.1/docs/DEPLOYMENT.md)
 
 ## 构建说明
 请查看[构建指南](build.md)

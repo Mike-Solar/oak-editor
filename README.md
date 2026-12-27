@@ -14,7 +14,7 @@ which maintained by TUST OpenAtom Open Source Club.
 
 ## Screenshots
 
-![screenshot](docs/imgs/screenshot.png)
+![Oak Video Editor workspace](docs/imgs/screenshot.png)
 
 ## Features
 
