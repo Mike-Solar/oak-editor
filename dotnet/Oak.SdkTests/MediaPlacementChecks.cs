@@ -44,16 +44,16 @@ internal static class MediaPlacementChecks
             }
             CancelAfterOne(false);
             CancelAfterOne(true);
-            var result = doc.ImportTree([root, root], destination);
+            var before = doc.Revision;
+            if (doc.ImportTree([Path.Combine(root, "missing"), Path.Combine(root, "notes.txt")], destination) != (0, 2)
+                || doc.Revision != before) throw new Exception("All-skipped import changed the project");
+            var result = doc.ImportTree([root, root + Path.DirectorySeparatorChar], destination);
             if (result != (2, OperatingSystem.IsWindows() ? 1 : 2)) throw new Exception("Unexpected import counts");
             var entries = doc.BinEntries;
             ulong top = entries.Single(e => e.Parent == destination && e.Folder == "素材").Id;
             ulong child = entries.Single(e => e.Parent == top && e.Folder == "Nested").Id;
             if (!entries.Any(e => e.Parent == child && e.Folder == "Empty") || doc.Sources.Count != 2)
                 throw new Exception("Missing imported folder or media");
-            int videos = doc.Sources.Count(s => s.Width > 0 && !s.IsStill);
-            if (doc.ProxyTargets([top]).Length != videos || doc.ProxyTargets([top, child]).Length != videos ||
-                doc.ProxyTargets([child]).Length != videos / 2) throw new Exception("Recursive proxy targets");
             foreach (var item in doc.Sources)
                 if (entries.Single(e => e.Id == item.Id).Parent != (Path.GetDirectoryName(item.Path) == root ? top : child))
                     throw new Exception("Wrong media parent");

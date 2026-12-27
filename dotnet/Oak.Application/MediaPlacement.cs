@@ -71,7 +71,7 @@ public sealed partial class ProjectDocument
     private void MediaGroup(string label, Action edits) =>
         MediaGroupAsync(label, () => { edits(); return Task.CompletedTask; }).GetAwaiter().GetResult();
 
-    private async Task MediaGroupAsync(string label, Func<Task> edits)
+    private async Task MediaGroupAsync(string label, Func<Task> edits, Func<bool>? changed = null)
     {
         EnsureChangeAllowed();
         session.BeginEditGroup(label);
@@ -82,7 +82,8 @@ public sealed partial class ProjectDocument
             catch { BeginChange(); throw; } // Native rollback was inconclusive.
             throw;
         }
-        Change(() => session.FinishEditGroup(true));
+        if (changed?.Invoke() == false) session.FinishEditGroup(false);
+        else Change(() => session.FinishEditGroup(true));
     }
 
     private void PlaceMediaCore(Sequence seq, ulong destination, long start,
