@@ -13,7 +13,25 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
   </PropertyGroup>
+  <PropertyGroup>
+    <OakWayland Condition="'$(OakWayland)' == '' and $([MSBuild]::IsOSPlatform('Linux'))">true</OakWayland>
+    <DefineConstants Condition="'$(OakWayland)' == 'true'">$(DefineConstants);OAK_WAYLAND</DefineConstants>
+    <ProbeDir>$(OakSdkDir)/../Oak.WaylandProbe</ProbeDir>
+    <NativeStage>$(BaseIntermediateOutputPath)oakgpu/$(Configuration)/</NativeStage>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(OakWayland)' == 'true'">
+    <ProjectReference Include="$(OakSdkDir)/../WaylandBackend/Wayland.csproj" AdditionalProperties="ArtifactsPath=$(ArtifactsPath)" />
+    <Compile Include="$(OakSdkDir)/../Oak.Application/PresentationRetry.cs" Link="Oak/PresentationRetry.cs" />
+    <GpuSource Include="$(ProbeDir)/*.h;$(ProbeDir)/gpu.c;$(ProbeDir)/feedback-test.c;$(ProbeDir)/vk-share-test.c;$(ProbeDir)/build-gpu.sh" />
+    <None Include="$(NativeStage)artifacts/aot/liboakgpu.so" Link="liboakgpu.so" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest"/>
+  </ItemGroup>
+  <Target Name="BuildOakGpu" BeforeTargets="PrepareForBuild" Condition="'$(OakWayland)' == 'true' and '$(DesignTimeBuild)' != 'true'"
+          Inputs="@(GpuSource)" Outputs="$(NativeStage)artifacts/aot/liboakgpu.so">
+    <Copy SourceFiles="@(GpuSource)" DestinationFolder="$(NativeStage)"/>
+    <Exec Command="sh &quot;$(NativeStage)build-gpu.sh&quot;"/>
+  </Target>
   <ItemGroup>
+    <Compile Include="$(OakSdkDir)/../Oak.Application/DisplayPolicy.cs" Link="Oak/DisplayPolicy.cs" />
     <PackageReference Include="YamlDotNet" Version="16.3.0" />
     <Compile Include="$(OakSdkDir)/../Oak.Application/LanguagePacks.cs" Link="Oak/LanguagePacks.cs" />
     <EmbeddedResource Include="assets/i18n/*.yaml" LogicalName="Oak.i18n.%(Filename).yaml" WithCulture="false" />

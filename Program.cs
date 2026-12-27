@@ -1,3 +1,6 @@
+#if OAK_WAYLAND
+using Avalonia.Wayland;
+#endif
 using Avalonia;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Headless;
@@ -11,6 +14,24 @@ public sealed partial class App : Application
     public static AppBuilder BuildAvaloniaApp() =>
         AppBuilder.Configure<App>().UsePlatformDetect().WithInterFont();
 
+    internal static bool DisplayFailure;
+    internal static bool NativeWayland
+    {
+        get; private set;
+    }
+#if OAK_WAYLAND
+    [System.Runtime.InteropServices.LibraryImport("libdl.so.2", StringMarshalling = System.Runtime.InteropServices.StringMarshalling.Utf8)]
+    private static partial nint dlopen(string name, int flags);
+
+    static void KeepEglLoaded()
+    {
+        // NVIDIA EGL 620 can unload before the Wayland thread runs its TLS
+        // destructors. Hold a process-lifetime reference only if already loaded.
+        const int lazy = 1, noLoad = 4;
+        try { _ = dlopen("libEGL_nvidia.so.0", lazy | noLoad); }
+        catch (DllNotFoundException) { } // Linux without glibc
+    }
+#endif
     [STAThread]
     public static int Main(string[] args)
     {
@@ -35,7 +56,21 @@ public sealed partial class App : Application
             window.Close();
             return 0;
         }
-        return BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
+#if OAK_WAYLAND
+        if (Oak.Application.DisplayPolicy.Host == Oak.Application.DisplayHost.Wayland && !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("WAYLAND_DISPLAY")))
+        {
+            var options = new WaylandPlatformOptions();
+            NativeWayland = true;
+            try
+            {
+                var code = AppBuilder.Configure<App>().With(options).UseWayland().UseSkia().UseHarfBuzz().WithInterFont().StartWithClassicDesktopLifetime(args);
+                return DisplayFailure ? 1 : code;
+            }
+            finally { options.ShutdownWorker(); }
+        }
+#endif
+        var result = BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
+        return DisplayFailure ? 1 : result;
     }
 
     public override void Initialize()
@@ -47,7 +82,16 @@ public sealed partial class App : Application
     public override void OnFrameworkInitializationCompleted()
     {
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
-            desktop.MainWindow = new MainWindow();
+        {
+            var window = new MainWindow();
+#if OAK_WAYLAND
+            if (NativeWayland)
+                window.Opened += (_, _) => KeepEglLoaded();
+#endif
+            desktop.MainWindow = window;
+            if (desktop.Args is ["--display-check", ..])
+                window.CheckDisplay(desktop.Args.ElementAtOrDefault(1));
+        }
         base.OnFrameworkInitializationCompleted();
     }
 }

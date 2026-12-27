@@ -169,6 +169,7 @@
         </Border>
         <Grid Grid.Row="1" Margin="12">
           <Image x:Name="Viewer" Stretch="Uniform" RenderOptions.BitmapInterpolationMode="HighQuality"/>
+          <Grid x:Name="SurfaceHost" IsHitTestVisible="False" ClipToBounds="True"/>
           <StackPanel IsVisible="{Binding Empty}" VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="14">
             <TextBlock Text="{DynamicResource editor.blank_composition}" Classes="heading" HorizontalAlignment="Center"/>
             <TextBlock Text="{DynamicResource editor.add_a_title_or_import_media}" Classes="quiet" HorizontalAlignment="Center"/>
@@ -364,6 +365,23 @@
       <Grid ColumnDefinitions="*,Auto">
         <TextBlock Classes="quiet" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Text="{Binding Status}"/>
         <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10">
+          <Button Classes="flat" Content="{DynamicResource display.title}" Padding="6,0" MinHeight="20" FontSize="11">
+            <Button.Flyout>
+              <Flyout Placement="Top">
+                <StackPanel Width="240" Spacing="8">
+                  <TextBlock x:Name="Signal"/>
+                  <ComboBox x:Name="OutputChoice" HorizontalAlignment="Stretch">
+                    <ComboBoxItem Content="{DynamicResource display.auto}"/>
+                    <ComboBoxItem Content="HDR10 · PQ"/>
+                    <ComboBoxItem Content="{DynamicResource display.compat}"/>
+                  </ComboBox>
+                  <Button x:Name="SystemColor" Content="{DynamicResource display.system}"/>
+                  <Button x:Name="LoadIcc" Content="{DynamicResource display.icc}"/>
+                  <TextBlock x:Name="ProfileName" TextWrapping="Wrap"/>
+                </StackPanel>
+              </Flyout>
+            </Button.Flyout>
+          </Button>
           <Button Classes="flat" Content="{DynamicResource nodes.cache}" Padding="6,0" MinHeight="20" FontSize="11">
             <Button.Flyout>
               <Flyout Placement="Top">

@@ -21,8 +21,8 @@ copy of the audio driver is embedded here.
 
 | Checkout | Tested revision | Used for |
 | --- | --- | --- |
-| [quercus-engine PR 90](https://github.com/OakVideoEditorCommunity/quercus-engine/pull/90) | `8e4b6edf9f7dc023365b7dcf32c3d6eda83d0903` | native library and matching Composition.cs |
-| [oak-editor](https://github.com/OakVideoEditorCommunity/oak-editor) | `5a76ca01dae4b627e31eea27422efd44948b8a86` | dotnet/Quercus.NET and dotnet/Oak.Application/LanguagePacks.cs |
+| [quercus-engine PR 90](https://github.com/OakVideoEditorCommunity/quercus-engine/pull/90) | `8d74683616595324b5f47f51c248e51ab6abbffb` | native library and matching Composition.cs |
+| [oak-editor](https://github.com/OakVideoEditorCommunity/oak-editor) | `3fc4a993b14b6627afbd7cc5cdbf2f6e0cfc5ee9` | Quercus.NET, Oak.Application, WaylandBackend and Oak.WaylandProbe |
 
 Use sibling directories named quercus-engine and oak-editor, or set the
 MSBuild properties QuercusDir and OakSdkDir to absolute paths. OakSdkDir
@@ -30,6 +30,7 @@ is the directory containing Quercus.NET.csproj. A local Directory.Build.props
 is ignored by Git. Install the engine prerequisites including FFmpeg.
 
 ```sh
+git -C ../oak-editor submodule update --init third_party/Avalonia
 (cd ../quercus-engine && cargo build --release -p quercus-engine)
 dotnet build OakEffects.sln
 dotnet run --no-build --project OakEffects.csproj
@@ -192,3 +193,26 @@ Use disposable output paths and authorized local fixtures.
 - `--check-aep /path/to/fixtures/*.aep` selects each scene and layer and
   initializes vector dialogs without opening referenced media. This checks
   editor compatibility, not visual fidelity.
+
+## Preview display
+
+Linux builds require a C compiler, pkg-config, wayland-scanner, wayland-protocols
+and development files for Vulkan, libplacebo and wayland-client. Oak's
+WaylandBackend builds the Wayland platform from its pinned Avalonia fork.
+Use -p:OakWayland=false for an X11-only build.
+
+The GPU compositor works in linear ACEScg RGBA32F. On native Wayland the
+completed float frame passes through host memory to Oak's Vulkan presenter.
+Automatic requests 10-bit SDR where available. Choose HDR10 for PQ/BT.2020.
+The compositor and driver negotiate the actual format. Path overlays and
+compatibility mode use the 8-bit SDR bitmap. Other desktop backends currently
+use the same bitmap. Display settings apply to the current window only.
+
+Wayland, macOS and Windows ACM defer to the system. On X11 and Windows without
+ACM, Preview display also accepts a monitor ICC file. The default passes
+sRGB through unchanged, which does not guarantee correction on X11.
+The ICC transform only touches a copy for display. Export remains SDR.
+
+Run with --display-check in a Wayland session to exercise presentation,
+HDR negotiation and path editing. On X11 pass --display-check /absolute/profile.icc
+with a non-sRGB monitor profile to test conversion and isolation.

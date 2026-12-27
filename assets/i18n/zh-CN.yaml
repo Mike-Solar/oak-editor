@@ -329,3 +329,8 @@
 "nodes.syntax": "time · value · sin(x) · cos(x) · loop(秒) · property(图层 ID, x) · + - *"
 "nodes.parameter": "节点参数"
 "nodes.finite": "请输入有限数值"
+"display.title": "预览显示"
+"display.auto": "自动 · 优先 10 位"
+"display.compat": "兼容模式 · 8 位"
+"display.system": "系统管理 / 直通"
+"display.icc": "加载显示器 ICC…"

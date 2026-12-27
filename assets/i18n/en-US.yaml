@@ -329,3 +329,8 @@
 "nodes.syntax": "time · value · sin(x) · cos(x) · loop(seconds) · property(id, x) · + - *"
 "nodes.parameter": "Parameter"
 "nodes.finite": "A finite value is required"
+"display.title": "Preview display"
+"display.auto": "Automatic · prefer 10-bit"
+"display.compat": "Compatibility · 8-bit"
+"display.system": "System / pass-through"
+"display.icc": "Load display ICC…"

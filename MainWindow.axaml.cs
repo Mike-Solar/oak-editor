@@ -54,6 +54,7 @@ public sealed partial class MainWindow : Window
     {
         if (Design.IsDesignMode)
             return;
+        SetupDisplay();
         vm.RenderRequested += Request;
         Opened += (_, _) => Request();
     }
@@ -117,6 +118,7 @@ public sealed partial class MainWindow : Window
             if (!busy)
                 player?.Dispose();
             bitmap?.Dispose();
+            profile?.Dispose();
             vm.Dispose();
         };
     }
@@ -137,6 +139,11 @@ public sealed partial class MainWindow : Window
                 var divider = vm.Divider;
                 var frame = vm.Frame;
                 var fps = vm.Fps;
+                bool native = UsePlane;
+                bool pq = OutputChoice.SelectedIndex == 1;
+#if OAK_WAYLAND
+                float[]? pixels = null;
+#endif
                 int epoch = cacheEpoch;
                 uint budget = previewBudget;
                 string? json = version == loaded && epoch == loadedEpoch ? null : vm.Json;
@@ -156,15 +163,38 @@ public sealed partial class MainWindow : Window
                             loadedEpoch = epoch;
                         }
                         int length = player!.PreviewBytes(divider);
+                        var (n, d) = Editor.Time(frame / fps);
+#if OAK_WAYLAND
+                        if (native)
+                        {
+                            pixels = surface!.Acquire(length);
+                            player.RenderDisplay(n, d, pixels, divider, pq);
+                            return player.Backend;
+                        }
+#endif
                         if (previewBuffer.Length != length)
                             previewBuffer = new byte[length];
-                        var (n, d) = Editor.Time(frame / fps);
                         player.Render(n, d, previewBuffer, divider);
                         return player.Backend;
                     });
                     if (closed || epoch != cacheEpoch || version != vm.Version || divider != vm.Divider || (!vm.Playing && frame != vm.Frame))
                         continue;
-                    Present(previewBuffer);
+                    if (native != UsePlane || pq != (OutputChoice.SelectedIndex == 1))
+                        continue;
+#if OAK_WAYLAND
+                    if (pixels != null)
+                    {
+                        int div = (int)divider;
+                        surface!.Show(pixels, new((vm.Width + div - 1) / div, (vm.Height + div - 1) / div), pq, SurfaceHost.Bounds.Size);
+                        Viewer.IsVisible = false;
+                    }
+                    else
+#endif
+                    {
+                        HidePlane();
+                        Present(previewBuffer);
+                        Signal.Text = "SDR · 8 bit";
+                    }
                     vm.Backend = result;
                     vm.Error = "";
                 }
@@ -174,6 +204,7 @@ public sealed partial class MainWindow : Window
                     {
                         vm.Playing = false;
                         vm.Error = ex.Message;
+                        HidePlane();
                         Viewer.Source = null;
                     }
                 }
@@ -193,6 +224,7 @@ public sealed partial class MainWindow : Window
             bitmap?.Dispose();
             bitmap = new WriteableBitmap(size, new Vector(96, 96), PixelFormat.Rgba8888, AlphaFormat.Unpremul);
         }
+        bytes = ApplyProfile(bytes);
         using (var buffer = bitmap.Lock())
         {
             int stride = size.Width * 4;
