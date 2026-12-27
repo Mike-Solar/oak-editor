@@ -5,12 +5,16 @@ namespace Oak.Application;
 public sealed partial class ProjectDocument
 {
     /// <summary>Mirror dropped directories and loose files under the current bin in one undoable edit.</summary>
-    public (int Imported, int Skipped) ImportTree(IEnumerable<string> paths, ulong? parent)
+    public (int Imported, int Skipped) ImportTree(IEnumerable<string> paths, ulong? parent) =>
+        ImportTreeAsync(paths, parent, null).GetAwaiter().GetResult();
+
+    public async Task<(int Imported, int Skipped)> ImportTreeAsync(IEnumerable<string> paths, ulong? parent,
+        Func<string, int, int, Task>? progress)
     {
         var roots = paths.Select(Path.GetFullPath).Distinct(PathComparer).ToArray();
         if (roots.Length == 0) return default;
         int imported = 0, skipped = 0;
-        MediaGroup("Import folders", () =>
+        await MediaGroupAsync("Import folders", async () =>
         {
             // A parent is created before its children. Avoid AddFolder here because
             // it starts its own edit group for a nested folder.
@@ -18,6 +22,7 @@ public sealed partial class ProjectDocument
             foreach (var root in roots.Reverse()) pending.Push((root, parent));
             while (pending.TryPop(out var entry))
             {
+                if (progress != null) await progress(entry.Path, imported + skipped, 0);
                 var attributes = File.GetAttributes(entry.Path);
                 // Do not follow directory links out of the tree or back to an ancestor.
                 if ((attributes & FileAttributes.ReparsePoint) != 0)

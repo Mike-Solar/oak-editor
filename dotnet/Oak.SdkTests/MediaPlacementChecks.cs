@@ -20,6 +20,30 @@ internal static class MediaPlacementChecks
             File.Copy(mediaFile, Path.Combine(nested.FullName, filename));
             File.WriteAllText(Path.Combine(root, "notes.txt"), "not media");
             if (!OperatingSystem.IsWindows()) Directory.CreateSymbolicLink(Path.Combine(root, "cycle"), root);
+            // Cancel after one native probe. Neither the first clip nor the
+            // newly created folders should remain in the bin or undo history.
+            var files = new[] { Path.Combine(root, filename), Path.Combine(nested.FullName, filename) };
+            void CancelAfterOne(bool tree)
+            {
+                int seen = 0;
+                Task Progress(string path, int done, int total)
+                {
+                    if (total != (tree ? 0 : 2)) throw new Exception("Incorrect import total");
+                    if (done == 1) throw new OperationCanceledException();
+                    seen++;
+                    return Task.CompletedTask;
+                }
+                try
+                {
+                    if (tree) doc.ImportTreeAsync([root], destination, Progress).GetAwaiter().GetResult();
+                    else doc.ImportFilesAsync(files, destination, null, null, 0, Progress).GetAwaiter().GetResult();
+                    throw new Exception("Ignored import cancellation");
+                }
+                catch (OperationCanceledException) { }
+                if (seen == 0 || doc.BinEntries.Single().Id != destination) throw new Exception("Partial cancelled import");
+            }
+            CancelAfterOne(false);
+            CancelAfterOne(true);
             var result = doc.ImportTree([root, root], destination);
             if (result != (2, OperatingSystem.IsWindows() ? 1 : 2)) throw new Exception("Unexpected import counts");
             var entries = doc.BinEntries;
@@ -27,6 +51,9 @@ internal static class MediaPlacementChecks
             ulong child = entries.Single(e => e.Parent == top && e.Folder == "Nested").Id;
             if (!entries.Any(e => e.Parent == child && e.Folder == "Empty") || doc.Sources.Count != 2)
                 throw new Exception("Missing imported folder or media");
+            int videos = doc.Sources.Count(s => s.Width > 0 && !s.IsStill);
+            if (doc.ProxyTargets([top]).Length != videos || doc.ProxyTargets([top, child]).Length != videos ||
+                doc.ProxyTargets([child]).Length != videos / 2) throw new Exception("Recursive proxy targets");
             foreach (var item in doc.Sources)
                 if (entries.Single(e => e.Id == item.Id).Parent != (Path.GetDirectoryName(item.Path) == root ? top : child))
                     throw new Exception("Wrong media parent");
