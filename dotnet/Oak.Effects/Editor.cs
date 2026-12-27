@@ -29,7 +29,6 @@ public sealed class EffectInput(int effect, string key, string value)
 public sealed partial class Editor : INotifyPropertyChanged, IDisposable
 {
     private static readonly string[] Colors = ["#BAA4FF", "#69CEBA", "#78A6EE", "#FFB76B", "#DB8FB9"];
-    private readonly Stack<(string Json, int Selected, (int Index, int Frame)[] Scope)> undo = new(), redo = new();
     private readonly Dictionary<string, string> files = new();
     private readonly List<(string Name, JsonObject Doc, double Fps)> scenes = new();
     private int sceneIndex, selection, frame, quality;
@@ -82,7 +81,16 @@ public sealed partial class Editor : INotifyPropertyChanged, IDisposable
     public int Height => Root["size"]![1]!.GetValue<int>();
     public double Fps { get; private set; } = 30;
     public double Duration => Seconds(Root["duration"]!);
-    public int Count => (int)Math.Clamp(Math.Ceiling(Duration * Fps), 1, int.MaxValue);
+    internal Rational FrameRate => Oak.Application.FrameTime.CompositionRate(Fps);
+    public int Count
+    {
+        get
+        {
+            var time = Root["duration"]!;
+            var duration = new Rational(time[0]!.GetValue<int>(), time[1]!.GetValue<int>());
+            return (int)Math.Clamp(Oak.Application.FrameTime.Count(duration, FrameRate), 1, int.MaxValue);
+        }
+    }
     public string Dimensions => $"{Width} × {Height}    /    {Fps:0.###} fps";
     public string FrameInfo => L.Format("Frame {0} / {1} · {2:0.###} s", Frame + 1, Count, Duration);
     public string Timecode
@@ -182,8 +190,6 @@ public sealed partial class Editor : INotifyPropertyChanged, IDisposable
     {
         get; set;
     }
-    public bool CanUndo => undo.Count > 0;
-    public bool CanRedo => redo.Count > 0;
     public string[] SceneNames => scenes.Select(s => s.Name).ToArray();
     public bool MultipleScenes => scenes.Count > 1;
     public int SceneIndex
@@ -198,8 +204,6 @@ public sealed partial class Editor : INotifyPropertyChanged, IDisposable
             scope.Clear();
             sceneIndex = value;
             (DocumentName, doc, Fps) = scenes[value];
-            undo.Clear();
-            redo.Clear();
             frame = selection = 0;
             Reload();
         }
@@ -250,7 +254,7 @@ public sealed partial class Editor : INotifyPropertyChanged, IDisposable
         frame = Math.Min(frame, Count - 1);
         Rows = Layers.Reverse().Select(Row).ToArray();
         Fields();
-        Notify(nameof(Rows), nameof(Selection), nameof(CanUndo), nameof(CanRedo), nameof(Dimensions),
+        Notify(nameof(Rows), nameof(Selection), nameof(Dimensions),
             nameof(FrameInfo), nameof(Timecode), nameof(LayerCount), nameof(DocumentName), nameof(PlayIcon));
         TimelineChanged?.Invoke();
         Committed?.Invoke();
@@ -333,22 +337,8 @@ public sealed partial class Editor : INotifyPropertyChanged, IDisposable
         using var check = Composition.Load(Encoding.UTF8.GetBytes(next.ToJsonString()));
         var previous = doc.ToJsonString();
         baselines.TryAdd(sceneIndex, previous);
-        undo.Push((previous, selection, scope.ToArray()));
-        redo.Clear();
         doc = next;
         selection = select ?? selection;
-        Reload();
-    }
-    public void History(bool back)
-    {
-        var (src, dst) = back ? (undo, redo) : (redo, undo);
-        if (!src.TryPop(out var previous))
-            return;
-        dst.Push((doc.ToJsonString(), selection, scope.ToArray()));
-        scope.Clear();
-        scope.AddRange(previous.Scope);
-        doc = JsonNode.Parse(previous.Json)!.AsObject();
-        selection = previous.Selected;
         Reload();
     }
     public int Index => Layers.Count - 1 - Selection;

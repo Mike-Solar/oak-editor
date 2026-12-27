@@ -37,8 +37,11 @@ public sealed partial class AssistantView : Grid
 }
 
 public record DialogModel(string Title,string Accept,string Cancel);
-public sealed record ExportModel(string Title,string Accept,string Cancel,string Queue) : DialogModel(Title,Accept,Cancel)
+public sealed partial record ExportModel(string Title,string Accept,string Cancel,string Queue) : DialogModel(Title,Accept,Cancel)
 {
+    public IBrush TextBrush => Panels.Text;
+    public string PreviewTitle => Labels.Translate("ui.ExportPreview.sequence_preview", "Sequence preview");
+    public string PreviewPosition => Labels.Translate("ui.ExportPreview.preview_position", "Preview position");
     public IBrush SectionBrush => App.Defaults.Light ? Brushes.White : Panels.Header;
     public IBrush Muted => Panels.Muted;
     public string OutputFile => Labels.Translate("ui.ExportDialogs.output_file", "Output file");
@@ -134,4 +137,20 @@ public sealed record ManagerModel(string Title, string Libraries, string Files, 
 public sealed partial class ProjectManagerView : Grid
 {
     public ProjectManagerView() => InitializeComponent();
+}
+
+public sealed class QueueModel
+{
+    public string Title => Labels.Translate("ui.ExportQueueView.export_queue", "Export queue");
+    public string Start => Labels.Translate("ui.ExportQueueView.start_queue", "Start queue");
+    public string Cancel => Labels.Translate("ui.ExportQueueView.cancel_job", "Cancel job");
+    public string Remove => Labels.Translate("ui.ExportQueueView.remove_from_history", "Remove from history");
+    public string Empty => Labels.Translate("ui.ExportQueueView.no_export_jobs", "No export jobs");
+    public string Progress => Labels.Translate("ui.ExportQueueView.export_progress", "Export progress");
+    public IBrush Surface => App.Defaults.Light ? Brushes.White : Panels.Header;
+}
+
+public sealed partial class PanelPalette : ResourceDictionary
+{
+    public PanelPalette() => Avalonia.Markup.Xaml.AvaloniaXamlLoader.Load(this);
 }

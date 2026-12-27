@@ -125,8 +125,6 @@ public sealed partial class Editor
             DocumentName = name;
             Fps = rate;
             Snapshot();
-            undo.Clear();
-            redo.Clear();
             Reload();
         }
         else

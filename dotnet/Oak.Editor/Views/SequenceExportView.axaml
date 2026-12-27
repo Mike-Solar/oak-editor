@@ -16,7 +16,7 @@
               <Grid ColumnDefinitions="106,*" ColumnSpacing="8" x:Name="FileRow">
                 <TextBlock Text="{Binding FileLabel}" TextWrapping="Wrap" VerticalAlignment="Center" Foreground="{Binding Muted}"/>
                 <Grid Grid.Column="1" AutomationProperties.Name="{Binding FileLabel}" ColumnDefinitions="*,Auto" ColumnSpacing="6">
-                  <TextBox x:Name="Destination" Tag="export-path" AutomationProperties.Name="{Binding OutputFile}"/>
+                  <TextBox x:Name="Destination" Tag="export-path" Text="{Binding Destination, Mode=TwoWay}" AutomationProperties.Name="{Binding OutputFile}"/>
                   <Button Grid.Column="1" x:Name="Browse" Tag="export-browse" Content="{Binding Browse}"/>
                 </Grid>
               </Grid>
@@ -26,11 +26,11 @@
               </Grid>
               <Grid ColumnDefinitions="106,*" ColumnSpacing="8" x:Name="FormatRow">
                 <TextBlock Text="{Binding FormatLabel}" TextWrapping="Wrap" VerticalAlignment="Center" Foreground="{Binding Muted}"/>
-                <ComboBox Grid.Column="1" AutomationProperties.Name="{Binding FormatLabel}" Name="{x:Static v:DialogNames.ExportFormat}" Tag="export-format" HorizontalAlignment="Stretch"/>
+                <ComboBox Grid.Column="1" AutomationProperties.Name="{Binding FormatLabel}" Name="{x:Static v:DialogNames.ExportFormat}" SelectedIndex="{Binding FormatIndex, Mode=TwoWay}" Tag="export-format" HorizontalAlignment="Stretch"/>
               </Grid>
               <Grid ColumnDefinitions="106,*" ColumnSpacing="8" x:Name="RangeRow">
                 <TextBlock Text="{Binding RangeLabel}" TextWrapping="Wrap" VerticalAlignment="Center" Foreground="{Binding Muted}"/>
-                <ComboBox Grid.Column="1" AutomationProperties.Name="{Binding RangeLabel}" Name="{x:Static v:DialogNames.ExportRange}" Tag="export-range" HorizontalAlignment="Stretch"/>
+                <ComboBox Grid.Column="1" AutomationProperties.Name="{Binding RangeLabel}" Name="{x:Static v:DialogNames.ExportRange}" SelectedIndex="{Binding RangeIndex, Mode=TwoWay}" Tag="export-range" HorizontalAlignment="Stretch"/>
               </Grid>
             </StackPanel>
           </Border>
@@ -44,11 +44,11 @@
               <StackPanel x:Name="QualityPanel" Spacing="6">
                 <Grid ColumnDefinitions="106,*" ColumnSpacing="8" x:Name="ModeRow">
                   <TextBlock Text="{Binding ModeLabel}" TextWrapping="Wrap" VerticalAlignment="Center" Foreground="{Binding Muted}"/>
-                  <ComboBox Grid.Column="1" AutomationProperties.Name="{Binding ModeLabel}" Name="{x:Static v:DialogNames.ExportMode}" Tag="export-quality-mode" HorizontalAlignment="Stretch"/>
+                  <ComboBox Grid.Column="1" AutomationProperties.Name="{Binding ModeLabel}" Name="{x:Static v:DialogNames.ExportMode}" SelectedIndex="{Binding ModeIndex, Mode=TwoWay}" Tag="export-quality-mode" HorizontalAlignment="Stretch"/>
                 </Grid>
                 <Grid ColumnDefinitions="106,*" ColumnSpacing="8" x:Name="QualityRow">
                   <TextBlock x:Name="QualityLabel" TextWrapping="Wrap" VerticalAlignment="Center" Foreground="{Binding Muted}"/>
-                  <TextBox Grid.Column="1" Name="{x:Static v:DialogNames.ExportQuality}" Tag="export-quality-value" Text="18" Width="110" HorizontalAlignment="Left"/>
+                  <TextBox Grid.Column="1" Name="{x:Static v:DialogNames.ExportQuality}" Tag="export-quality-value" Text="{Binding QualityText, Mode=TwoWay}" Width="110" HorizontalAlignment="Left"/>
                 </Grid>
               </StackPanel>
             </StackPanel>
@@ -56,21 +56,21 @@
           <Border x:Name="AudioSection" Background="{Binding SectionBrush}" Padding="14,12" CornerRadius="6">
             <StackPanel Spacing="7">
               <TextBlock Text="{Binding AudioTitle}" FontWeight="SemiBold" Margin="0,0,0,3"/>
-              <CheckBox x:Name="Audio" Content="{Binding Audio}" IsChecked="True" Tag="export-audio"/>
+              <CheckBox x:Name="Audio" Content="{Binding Audio}" IsChecked="{Binding IncludeAudio, Mode=TwoWay}" Tag="export-audio"/>
               <Grid ColumnDefinitions="106,*" ColumnSpacing="8" x:Name="CodecRow">
                 <TextBlock Text="{Binding CodecLabel}" TextWrapping="Wrap" VerticalAlignment="Center" Foreground="{Binding Muted}"/>
                 <TextBlock Grid.Column="1" AutomationProperties.Name="{Binding CodecLabel}" x:Name="AudioSpecs" TextWrapping="Wrap"/>
               </Grid>
               <Grid ColumnDefinitions="106,*" ColumnSpacing="8" x:Name="RateRow">
                 <TextBlock Text="{Binding RateLabel}" TextWrapping="Wrap" VerticalAlignment="Center" Foreground="{Binding Muted}"/>
-                <ComboBox Grid.Column="1" AutomationProperties.Name="{Binding RateLabel}" Name="{x:Static v:DialogNames.ExportAac}" Tag="export-aac" HorizontalAlignment="Stretch"/>
+                <ComboBox Grid.Column="1" AutomationProperties.Name="{Binding RateLabel}" Name="{x:Static v:DialogNames.ExportAac}" SelectedIndex="{Binding RateIndex, Mode=TwoWay}" Tag="export-aac" HorizontalAlignment="Stretch"/>
               </Grid>
             </StackPanel>
           </Border>
           <Border x:Name="CaptionSection" Background="{Binding SectionBrush}" Padding="14,12" CornerRadius="6">
             <StackPanel Spacing="7">
               <TextBlock Text="{Binding CaptionTitle}" FontWeight="SemiBold" Margin="0,0,0,3"/>
-              <CheckBox Name="{x:Static v:DialogNames.ExportCaptions}" Tag="export-captions" Content="{Binding Burn}" IsChecked="True"/>
+              <CheckBox Name="{x:Static v:DialogNames.ExportCaptions}" Tag="export-captions" Content="{Binding Burn}" IsChecked="{Binding IncludeCaptions, Mode=TwoWay}"/>
             </StackPanel>
           </Border>
         </StackPanel>
@@ -78,6 +78,29 @@
       <GridSplitter x:Name="Divider" Grid.Column="1" ResizeDirection="Columns" Width="6" Cursor="SizeWestEast"/>
       <ScrollViewer Grid.Column="2" x:Name="PreviewScroll" HorizontalScrollBarVisibility="Disabled">
         <Grid x:Name="Monitor" RowDefinitions="*,Auto" MinHeight="480">
+          <Grid RowDefinitions="Auto,*,Auto" RowSpacing="12" Margin="16">
+            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
+              <TextBlock Text="{Binding PreviewTitle}" FontWeight="SemiBold" Foreground="{Binding TextBrush}"/>
+              <TextBlock Grid.Column="1" x:Name="PreviewName" Foreground="{Binding Muted}" HorizontalAlignment="Right" TextTrimming="CharacterEllipsis"/>
+            </Grid>
+            <Border Grid.Row="1" Background="Black" ClipToBounds="True">
+              <Grid>
+                <Image x:Name="PreviewImage" Tag="export-preview-image" Stretch="Uniform"/>
+                <TextBlock x:Name="PreviewMessage" Foreground="White" TextWrapping="Wrap" TextAlignment="Center"
+                           HorizontalAlignment="Center" VerticalAlignment="Center" Margin="16"/>
+              </Grid>
+            </Border>
+            <StackPanel Grid.Row="2" Spacing="6">
+              <Slider x:Name="Scrub" Tag="export-preview-slider" Minimum="0" TickFrequency="1" IsSnapToTickEnabled="True"
+                      SmallChange="1" AutomationProperties.Name="{Binding PreviewPosition}"/>
+              <Grid x:Name="PreviewTimes" ColumnDefinitions="*,Auto">
+                <TextBlock x:Name="PreviewTime" Tag="export-preview-time" Foreground="{Binding TextBrush}"/>
+                <TextBlock x:Name="DurationLabel" Grid.Column="1" Foreground="{Binding Muted}" HorizontalAlignment="Right"/>
+              </Grid>
+              <TextBlock x:Name="SourceFormat" TextWrapping="Wrap" Foreground="{Binding TextBrush}"/>
+              <TextBlock x:Name="PreviewNote" TextWrapping="Wrap" Foreground="{Binding Muted}"/>
+            </StackPanel>
+          </Grid>
           <Border x:Name="SummarySection" Background="{Binding SectionBrush}" Padding="14,12" CornerRadius="6" Grid.Row="1" Margin="16,0,16,14">
             <StackPanel Spacing="7">
               <TextBlock Text="{Binding SummaryTitle}" FontWeight="SemiBold" Margin="0,0,0,3"/>

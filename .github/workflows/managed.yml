@@ -79,7 +79,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           repository: OakVideoEditorCommunity/quercus-engine
-          ref: d88e6848ef0c579ce5e041ebfb7dd42f9f1103be
+          ref: a7ad7345a5f5c9a0eb39f334c838d39e84ee384a
           path: engine
           persist-credentials: false
 

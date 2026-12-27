@@ -34,7 +34,7 @@ public sealed partial class EffectsView
     internal Editor Model => vm;
     internal CompositionExport FreezeExport()
     {
-        var rate=new Rational((int)Math.Round(vm.Fps*1000),1000);
+        var rate = vm.FrameRate;
         var seq=new Sequence(0,vm.DocumentName,vm.Width,vm.Height,rate);
         return new(seq,new Rational(vm.Count*rate.Denominator,rate.Numerator),vm.Json,vm.Bindings);
     }

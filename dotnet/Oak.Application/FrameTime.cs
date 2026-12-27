@@ -20,6 +20,25 @@ public static class FrameTime
         return value;
     }
 
+    /// <summary>Recover the rational frame rate shared by composition preview and the native encoder.</summary>
+    public static Rational CompositionRate(double fps)
+    {
+        if (!double.IsFinite(fps) || fps <= 0 || fps > 240) throw new ArgumentOutOfRangeException(nameof(fps));
+        // Continued fractions recover the original sequence rate (e.g. 60000/1001)
+        // without interpreting an explicit decimal rate such as 59.94 as NTSC.
+        long a = 0, b = 1, c = 1, d = 0;
+        for (double value = fps; value <= int.MaxValue; value = 1 / (value - Math.Floor(value)))
+        {
+            long part = (long)value;
+            long n = part * c + a, den = part * d + b;
+            if (n > int.MaxValue || den > 1_000_000) break;
+            (a, b, c, d) = (c, d, n, den);
+            if (Math.Abs((double)c / d - fps) < 1e-12) break;
+        }
+        if (c <= 0 || d <= 0) throw new ArgumentOutOfRangeException(nameof(fps));
+        return new Rational(c, d);
+    }
+
     // Container ticks may be coarser than a frame boundary. Round at the
     // original video rate first, then cover that duration on the target grid.
     /// <summary>Recover the nearest whole native frame duration, with a one-frame minimum for positive

@@ -10,14 +10,6 @@ using Quercus;
 
 internal sealed partial class Workspace
 {
-    private static readonly VideoQualityMode[] QualityModes =
-    [
-        VideoQualityMode.Crf,
-        VideoQualityMode.Cqp,
-        VideoQualityMode.Megabits,
-        VideoQualityMode.Mebibytes,
-    ];
-
     /// <summary>Configure a sequence export against the current edit state.</summary>
     private void SequenceExportDialog()
     {
@@ -33,13 +25,10 @@ internal sealed partial class Workspace
 
         var length = document.Length(sequence);
         var area = document.WorkArea(sequence);
-        var dialog = new Oak.Views.SequenceExportView
-        {
-            Background = Panels.Surface,
-            DataContext = new Oak.Views.ExportModel(Labels.Translate("ui.ExportDialogs.export_sequence", "Export sequence"),
-                Labels.Translate("ui.ExportDialogs.export","Export"),Labels.Discard,
-                Labels.Translate("ui.ExportDialogs.add_to_queue","Add to queue"))
-        };
+        var model = new Oak.Views.ExportModel(Labels.Translate("ui.ExportDialogs.export_sequence", "Export sequence"),
+            Labels.Translate("ui.ExportDialogs.export", "Export"), Labels.Discard,
+            Labels.Translate("ui.ExportDialogs.add_to_queue", "Add to queue"));
+        var dialog = new Oak.Views.SequenceExportView { Background = Panels.Surface, DataContext = model };
 
         static ComboBox Options(ComboBox box, int index, params string[] items)
         {
@@ -69,7 +58,7 @@ internal sealed partial class Workspace
         var value = dialog.Quality;
         var captions = dialog.Captions;
         var audio = dialog.Audio;
-        int[] rates = [128, 192, 256, 320];
+        var rates = Oak.Views.ExportModel.Rates;
         var aac = Options(dialog.Aac, 1, rates.Select(rate => $"{rate} kbps").ToArray());
         var summary = dialog.Summary;
         var error = dialog.ErrorMessage;
@@ -85,9 +74,8 @@ internal sealed partial class Workspace
             ItemsSource = new[] { ExportPreset.H264, ExportPreset.ProRes, ExportPreset.Wave },
             SelectedIndex = 0
         };
-        var preview = ExportPreview(dialog, seq, previewFormat, captions);
+        BindExportPreview(dialog, seq, previewFormat, captions);
         var monitor = dialog.Monitor;
-        monitor.Children.Insert(0, preview);
         BindSplitter(dialog.Divider);
         dialog.PreviewScroll.SizeChanged += (_,e) => monitor.Height = Math.Max(monitor.MinHeight,e.NewSize.Height);
         var apply = dialog.Confirm;
@@ -97,12 +85,7 @@ internal sealed partial class Workspace
         var cancel = dialog.Dismiss;
 
         // Resolve the encoder preset associated with the format control.
-        ExportPreset ProfileForFormat() => format.SelectedIndex switch
-        {
-            0 => ExportPreset.H264, 1 => ExportPreset.ProRes, 2 => ExportPreset.Wave,
-            3 => ExportPreset.Hevc, 4 => ExportPreset.H264Mkv, 5 => ExportPreset.Flac, 6 => ExportPreset.M4a,
-            _ => throw new InvalidOperationException(Labels.Translate("ui.ExportDialogs.select_an_export_format", "Select an export format."))
-        };
+        ExportPreset ProfileForFormat() => Oak.Views.ExportModel.Profile(format.SelectedIndex);
         // Read the current encoding parameters.
         ExportSettings Settings() => new(ProfileForFormat() is ExportPreset.Wave or ExportPreset.Flac or ExportPreset.M4a || audio.IsChecked == true,
             rates[aac.SelectedIndex], range.SelectedIndex == 1 ? area : null);
@@ -230,7 +213,7 @@ internal sealed partial class Workspace
         mode.SelectionChanged += (_, _) =>
         {
             int next = mode.SelectedIndex;
-            if (updating || next < 0 || next >= QualityModes.Length) return;
+            if (updating || next < 0 || next >= Oak.Views.ExportModel.QualityModes.Length) return;
             updating = true;
             qualityMode = next;
             value.Text = qualityValues[next];
@@ -269,38 +252,7 @@ internal sealed partial class Workspace
         {
             try
             {
-                var preset = ProfileForFormat();
-                var settings = Settings();
-                bool burn = preset is not (ExportPreset.Wave or ExportPreset.Flac or ExportPreset.M4a) && captions.IsChecked == true;
-                VideoQuality? quality = null;
-                if (preset is ExportPreset.H264 or ExportPreset.H264Mkv or ExportPreset.Hevc)
-                {
-                    int index = mode.SelectedIndex;
-                    if (index < 0 || index >= QualityModes.Length)
-                        throw new InvalidOperationException(Labels.Translate("ui.ExportDialogs.select_a_quality_mode", "Select a quality mode."));
-                    string text = value.Text?.Trim() ?? "";
-                    if (!double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out double amount) &&
-                        !double.TryParse(text, NumberStyles.Float, CultureInfo.CurrentCulture, out amount))
-                        throw new ArgumentException(Labels.Translate("ui.ExportDialogs.enter_a_valid_quality_value", "Enter a valid quality value."));
-                    quality = new VideoQuality(QualityModes[index], amount);
-                    VideoQuality.Resolve(preset, quality, settings.Duration(length), settings.IncludeAudio ? settings.AacKbps * 1000 : 0);
-                }
-                string? target = null;
-                if (!string.IsNullOrWhiteSpace(destination.Text))
-                {
-                    string file = destination.Text;
-                    if (!Path.IsPathFullyQualified(file))
-                        throw new IOException(Labels.Translate("ui.ExportDialogs.enter_an_absolute_path_or_browse", "Enter an absolute path or browse for a file."));
-                    string ext = EditorSession.ExportExtension(preset);
-                    if (Path.EndsInDirectorySeparator(file) || Directory.Exists(file))
-                        throw new IOException(Labels.Translate("ui.Export.specify_a_file_name", "Specify a file name."));
-                    if (!Path.HasExtension(file)) file += ext;
-                    target = Path.GetFullPath(file);
-                    if (!string.Equals(Path.GetExtension(target), ext, StringComparison.OrdinalIgnoreCase))
-                        throw new IOException(Labels.Format("ui.ExportDialogs.expected_file_extension_0", "Expected file extension {0}", ext));
-                    if (!Directory.Exists(Path.GetDirectoryName(target)))
-                        throw new IOException(Labels.Translate("ui.ExportDialogs.output_folder_does_not_exist", "Output folder does not exist."));
-                }
+                var (preset, burn, quality, settings, target) = model.Validate(length, area);
                 dialog.Close();
                 _ = StartSequenceExport(sequence, preset, burn, quality, settings, target, queueOnly);
             }
@@ -379,31 +331,20 @@ internal sealed partial class Workspace
         EnsureApplied();
         sequenceViewer.EndOverlay();
         transport.Stop();
-        var format = new ComboBox
-        {
-            ItemsSource = new[] { "OTIO", "FCPXML" },
-            SelectedIndex = 0,
-            Width = 180,
-            HorizontalAlignment = HorizontalAlignment.Left,
-            Tag = "timeline-format",
-            Name = "timeline-format",
-        };
-        AutomationProperties.SetName(format, Labels.Translate("ui.ExportDialogs.timeline_format", "Timeline format"));
-        var apply = new Button { Content = Labels.Apply, IsDefault = true, Tag = "timeline-confirm" };
-        var cancel = new Button { Content = Labels.Discard, IsCancel = true, Tag = "timeline-cancel" };
-        var dialog = new Oak.Views.ExportOptionsView { DataContext = new Oak.Views.DialogHeading(Labels.Translate("ui.ExportDialogs.export_timeline", "Export timeline")) };
-        dialog.Fields.Children.Insert(0, Field(Labels.Translate("ui.ExportDialogs.timeline_format", "Timeline format"), format));
-        dialog.Message2.Text = Labels.ExchangeNotice;
-        dialog.Fields.Children.Insert(2, Row(apply, cancel));
+        var model = new Oak.Views.TimelineExportModel();
+        var dialog = new Oak.Views.ExportOptionsView { DataContext = model };
+        var format = dialog.FindControl<ComboBox>(Oak.Views.TimelineExportModel.FormatName)!;
+        var apply = dialog.Confirm;
+        var cancel = dialog.Dismiss;
         cancel.Click += (_, _) => dialog.Close();
         apply.Click += (_, _) =>
         {
-            if (format.SelectedIndex < 0)
+            if (model.Index < 0)
             {
                 format.SelectedIndex = 0;
                 return;
             }
-            Operation operation = format.SelectedIndex == 1 ? Operation.Fcpxml : Operation.Otio;
+            Operation operation = model.Index == 1 ? Operation.Fcpxml : Operation.Otio;
             dialog.Close();
             Pick(operation);
         };
