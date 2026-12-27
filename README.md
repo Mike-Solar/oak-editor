@@ -1,7 +1,7 @@
 # Oak Effects
 
 Desktop motion graphics editor built with .NET 10, Avalonia XAML and Quercus.
-Open **OakEffects.sln** in Rider or Visual Studio. The 0.3 preview starts with a
+Open **OakEffects.sln** in Rider or Visual Studio. The 0.1 preview starts with a
 blank composition. **Project → Open sample** opens the optional example.
 
 ## Languages
@@ -67,7 +67,7 @@ required compute features. The UI receives the completed RGBA preview.
 - Export current scene JSON writes one Quercus v1 document for other hosts.
   It excludes media paths and frame rate. JSON opens at 30 fps.
 
-### Nodes and preview cache in 0.3
+### Nodes and preview cache
 
 Choose a layer and a scalar property in the timeline, then open **Nodes**.
 Both tabs share a draft. Apply commits the expression and effect changes as
@@ -95,7 +95,7 @@ one undo step. Cancel discards them.
   while retaining GPU pipelines. Export uses a separate zero-cache player.
   Rebuild the native engine and bindings together for the new replace API.
 
-### Animation and compositing in 0.2
+### Animation and compositing
 
 - **Graph** switches the timeline to the selected scalar property's value
   curve. Drag a square to change frame and value. Drag a round Bézier handle
