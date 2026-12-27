@@ -8,12 +8,14 @@ using Quercus;
 
 internal sealed partial class Workspace
 {
+    /// <summary>Prompt for a folder under the current bin.</summary>
     private void NewBinFolder()
     {
         var parent = (bins.SelectedItem as Folder)?.Id;
         AskValue(Labels.Translate("ui.MediaBrowser.new_folder", "New folder"), "", name => Change(() => document.NewFolder(name.Trim(), parent)));
     }
 
+    /// <summary>Build parent navigation and the clickable folder path.</summary>
     private Control BuildBinNavigation()
     {
         binParent.Content = "↑";
@@ -29,9 +31,11 @@ internal sealed partial class Workspace
         return binNavigation;
     }
 
+    /// <summary>Resolve the displayed folder name including the root.</summary>
     private static string BinDisplayName(EditorSession.BinEntry entry) =>
         string.IsNullOrEmpty(entry.Folder) ? $"#{entry.Id}" : entry.Folder;
 
+    /// <summary>Trace the current folder back through its ancestors.</summary>
     private IReadOnlyList<Folder> BinTrail(ulong? folder)
     {
         var trail = new List<Folder> { new(null, Labels.AllMedia) };
@@ -49,6 +53,7 @@ internal sealed partial class Workspace
         return trail;
     }
 
+    /// <summary>Style a breadcrumb for the current theme.</summary>
     private static void ApplyBinButtonStyle(Button button)
     {
         button.Background = Brushes.Transparent;
@@ -67,6 +72,7 @@ internal sealed partial class Workspace
         button.Resources["ButtonBorderBrushDisabled"] = Brushes.Transparent;
     }
 
+    /// <summary>Rebuild the path and parent button for the selected bin.</summary>
     private void DrawBinNavigation(ulong? folder)
     {
         ApplyBinButtonStyle(binParent);
@@ -103,12 +109,14 @@ internal sealed partial class Workspace
         Avalonia.Threading.Dispatcher.UIThread.Post(() => binPathScroll.Offset = new Vector(Math.Max(0, binPathScroll.Extent.Width - binPathScroll.Viewport.Width), 0), Avalonia.Threading.DispatcherPriority.Loaded);
     }
 
+    /// <summary>Navigate to a bin by identity.</summary>
     private void SelectBinFolder(ulong? id)
     {
         if ((bins.SelectedItem as Folder)?.Id == id) return;
         bins.SelectedItem = bins.Items.OfType<Folder>().First(folder => folder.Id == id);
     }
 
+    /// <summary>Navigate one level up unless already at the root.</summary>
     private void SelectParentBinFolder()
     {
         if ((bins.SelectedItem as Folder)?.Id is not ulong id) return;
@@ -116,11 +124,13 @@ internal sealed partial class Workspace
     }
 
     // A folder is a project bin, never a directory on the media volume.
+    /// <summary>Render subfolders for the selected view.</summary>
     private void DrawFolders(ulong? parent, string query)
     {
         foreach (var item in entries.Where(e => e.Folder != null && e.Parent == parent &&
             e.Folder.Contains(query, StringComparison.OrdinalIgnoreCase)))
         {
+            // Enter the folder chosen in the browser.
             void OpenFolder() => SelectBinFolder(item.Id);
             var symbol = FolderSymbol();
             var button = MediaEntry(item.Folder!, symbol, Labels.Translate("ui.ProjectBin.folder", "Folder"), () =>
@@ -142,6 +152,7 @@ internal sealed partial class Workspace
         }
     }
 
+    /// <summary>Offer destinations for moving project entries.</summary>
     private MenuItem MoveEntryMenu(Func<ulong[]> targets)
     {
         var menu = new MenuItem { Header = Labels.Translate("ui.ProjectBin.move_to_folder", "Move to folder") };
@@ -165,6 +176,7 @@ internal sealed partial class Workspace
         return menu;
     }
 
+    /// <summary>Preview reference consequences before removing project entries.</summary>
     private void RequestRemoveEntries(ulong[] ids)
     {
         if (ids.Length == 0) return;
@@ -181,8 +193,10 @@ internal sealed partial class Workspace
             Content = body
         };
 
+        // Wrap explanatory text in the confirmation window.
         static TextBlock Paragraph(string text) => new() { Text = text, TextWrapping = TextWrapping.Wrap };
 
+        // Summarize entries affected by removal.
         static ScrollViewer NameList(string[] names) => new()
         {
             MaxHeight = 110,
@@ -195,6 +209,7 @@ internal sealed partial class Workspace
             }
         };
 
+        // Append names for one affected group.
         void AddNames(string label, string[] names)
         {
             if (names.Length == 0) return;
@@ -202,6 +217,7 @@ internal sealed partial class Workspace
             body.Children.Add(NameList(names));
         }
 
+        // Offer dismissal when removal cannot proceed.
         void ShowCloseOnly(string message)
         {
             body.Children.Clear();

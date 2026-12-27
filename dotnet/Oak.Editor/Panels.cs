@@ -97,6 +97,7 @@ internal sealed partial class Panels : DockPanel
     private Panels[] targets = [];
     private Action notify = () => { };
 
+    /// <summary>Create a dock group with a scrollable tab strip.</summary>
     public Panels(params (string Title, Control Panel)[] tabs)
     {
         Background = Surface;
@@ -156,6 +157,7 @@ internal sealed partial class Panels : DockPanel
         Select(0);
     }
 
+    /// <summary>Build a close action scoped to one tab.</summary>
     private static Button NewCloseButton(string title)
     {
         string label = Labels.Translate("avalonia.ClosePanel", Labels.Chinese ? "关闭面板" : "Close panel") + " · " + title;
@@ -170,6 +172,7 @@ internal sealed partial class Panels : DockPanel
         return button;
     }
 
+    /// <summary>Attach the group to its workspace.</summary>
     internal void Configure(Workspace window, Panels[] groups, Action changed)
     {
         owner = window;
@@ -183,6 +186,7 @@ internal sealed partial class Panels : DockPanel
     internal int SelectedIndex => original.FindIndex(tab => tab.Group.active == tab);
     // Focus commands must follow a tab after docking or floating it. Merely
     // selecting it would leave transport keys routed to the previous viewer.
+    /// <summary>Move focus into the requested panel.</summary>
     internal void FocusPanel(int i)
     {
         Select(i);
@@ -191,6 +195,7 @@ internal sealed partial class Panels : DockPanel
         tab.Content.Focus();
     }
 
+    /// <summary>Activate a tab by position.</summary>
     internal void Select(int i)
     {
         var tab = original[i];
@@ -211,9 +216,11 @@ internal sealed partial class Panels : DockPanel
         }
     }
 
+    /// <summary>Find a panel in the dock order.</summary>
     private static int DockIndex(Panels group, Tab tab) =>
         group.order.TakeWhile(item => item != tab).Count(group.items.Contains);
 
+    /// <summary>Return a closed tab to its group.</summary>
     private static void RestoreClosed(Tab tab)
     {
         var group = tab.Group;
@@ -225,6 +232,7 @@ internal sealed partial class Panels : DockPanel
         tab.Closed = false;
     }
 
+    /// <summary>Present the selected tab and update its header.</summary>
     private void Activate(Tab? tab)
     {
         if (active != tab && active?.Content is Viewer viewer) viewer.Pause();
@@ -235,6 +243,7 @@ internal sealed partial class Panels : DockPanel
         notify();
     }
 
+    /// <summary>Refresh dock colors after a theme change.</summary>
     internal void ApplyTheme()
     {
         Background = Surface;
@@ -248,9 +257,11 @@ internal sealed partial class Panels : DockPanel
             if (tab.Floating is { } window) window.Background = Surface;
     }
 
+    /// <summary>Exclude close gestures from tab dragging.</summary>
     private static bool IsCloseButton(Tab tab, object? source) => source is Visual visual &&
         (visual == tab.CloseButton || visual.GetVisualAncestors().Contains(tab.CloseButton));
 
+    /// <summary>Install selection and drag behavior on the header.</summary>
     private void WireTab(Tab tab)
     {
         var button = tab.Button;
@@ -291,6 +302,7 @@ internal sealed partial class Panels : DockPanel
         button.ContextMenu = new ContextMenu { Items = { detach, home } };
     }
 
+    /// <summary>Restore the default group arrangement.</summary>
     internal void ResetGroups()
     {
         if (owner.enlarged != null) owner.TogglePanel();
@@ -307,10 +319,14 @@ internal sealed partial class Panels : DockPanel
         }
     }
 
+    /// <summary>Transfer a panel between dock groups.</summary>
     internal void MovePanel(int id, Panels target, int position) => Move(original[id], target, position);
+    /// <summary>Detach a panel into its own window.</summary>
     internal Window FloatPanel(int id) => Float(original[id]);
+    /// <summary>Find and close the requested panel.</summary>
     internal void ClosePanel(int id) => Close(original[id]);
 
+    /// <summary>Pause hosted viewers before hiding their tab.</summary>
     private void Close(Tab tab)
     {
         if (tab.Closed) return;
@@ -338,6 +354,7 @@ internal sealed partial class Panels : DockPanel
         source.Activate(next);
     }
 
+    /// <summary>Reparent a tab while preserving group order.</summary>
     private void Move(Tab tab, Panels target, int at)
     {
         if (tab.Floating is { } floating) floating.Close();
@@ -361,6 +378,7 @@ internal sealed partial class Panels : DockPanel
         target.Activate(tab);
     }
 
+    /// <summary>Transfer content ownership to a floating window.</summary>
     private Window Float(Tab tab)
     {
         if (owner.enlarged != null) owner.TogglePanel();
@@ -407,6 +425,7 @@ internal sealed partial class Panels : DockPanel
         var enabled = window.Bind(IsEnabledProperty, owner.PanelAvailability);
         owner.AttachShortcuts(window);
         window.KeyDown += owner.HandleShortcut;
+        // Reattach only if this window still owns the tab.
         void Restore()
         {
             if (tab.Floating != window) return;
@@ -428,6 +447,7 @@ internal sealed partial class Panels : DockPanel
         return window;
     }
 
+    /// <summary>Scroll the strip without switching the active tab.</summary>
     private void ScrollTabs(object? sender, PointerWheelEventArgs e)
     {
         double limit = scroll.Extent.Width - scroll.Viewport.Width;
@@ -449,6 +469,7 @@ internal sealed partial class Workspace
     private const double SplitterSize = 6;
     private static readonly IBrush Separator = Brush.Parse("#545454");
 
+    /// <summary>Construct a list panel for the workspace.</summary>
     private static ScrollViewer ListPanel(Control contents) => new()
     {
         Content = contents, Padding = new Thickness(10),
@@ -458,6 +479,7 @@ internal sealed partial class Workspace
     internal Panels? activeGroup, enlarged;
     private Action? restoreLayout;
 
+    /// <summary>Create a resize handle between adjacent docks.</summary>
     private static GridSplitter NewSplitter(GridResizeDirection direction)
     {
         bool columns = direction == GridResizeDirection.Columns;
@@ -479,6 +501,7 @@ internal sealed partial class Workspace
 
     // Keep the visual parent stable. Reparenting a Wayland viewer can tear
     // down its native surface in the middle of playback.
+    /// <summary>Toggle the enlarged panel layout.</summary>
     internal void TogglePanel()
     {
         if (restoreLayout is { } restore)
@@ -540,6 +563,7 @@ internal sealed partial class Workspace
         }
     }
 
+    /// <summary>Arrange dock groups and their splitters.</summary>
     private void BuildLayout()
     {
         resolutionPreset.SelectionChanged += (_, _) =>
@@ -701,6 +725,7 @@ internal sealed partial class Workspace
         shellBody.Children.Add(lower);
     }
 
+    /// <summary>Rebuild the history list around the current revision.</summary>
     private void UpdateHistory()
     {
         history.Children.Clear();

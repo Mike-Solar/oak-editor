@@ -5,15 +5,19 @@ internal static class Labels
     internal static Oak.Application.LanguagePacks Packs { get; set; } = null!;
     internal static bool Chinese => Packs?.Active.StartsWith("zh", StringComparison.OrdinalIgnoreCase) ??
         CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "zh";
+    /// <summary>Format a localized message with a fallback for invalid translations.</summary>
     internal static string Format(string key, string fallback, params object?[] args)
     {
         try { return string.Format(Translate(key, fallback), args); }
         catch (FormatException) { return string.Format(fallback, args); }
     }
 
+    /// <summary>Resolve a resource key with caller-supplied fallback text.</summary>
     internal static string Translate(string key, string fallback) => Packs?.Get(key, fallback) ?? fallback;
+    /// <summary>Display the translated effect name when available.</summary>
     internal static string EffectName(string typeId, string fallback) =>
         Oak.Application.EffectLabels.Name(Packs, typeId, fallback);
+    /// <summary>Resolve a parameter label in its effect context.</summary>
     internal static string ParameterName(string typeId, string parameterId, string fallback) =>
         Oak.Application.EffectLabels.Parameter(Packs, typeId, parameterId, fallback);
 
@@ -106,6 +110,7 @@ internal static class Labels
     public static string FadeOut => Translate("avalonia.FadeOut", Chinese ? "淡出（秒）" : "Fade out (seconds)");
     public static string ApplyFades => Translate("avalonia.ApplyFades", Chinese ? "应用淡入淡出" : "Apply fades");
     public static string AudioEffects => Translate("avalonia.AudioEffects", Chinese ? "音频效果" : "Audio effects");
+    /// <summary>Translate a built-in audio effect name.</summary>
     public static string AudioName(string id)
     {
         string name = id.Split('.').Last();
@@ -132,6 +137,7 @@ internal static class Labels
             _ => id
         };
     }
+    /// <summary>Resolve an audio parameter label within its effect.</summary>
     public static string AudioParameter(string type, string id) => ParameterName(type, id, AudioName(id));
     public static string Effects => Translate("panel.effect_library", Chinese ? "效果库" : "Effects");
     public static string Nodes => Translate("panel.node_editor", Chinese ? "节点编辑器" : "Node editor");
@@ -282,6 +288,7 @@ internal static class Labels
     public static string FullScreen => Translate("menu.view.full_screen", Chinese ? "切换全屏" : "Toggle full screen");
     public static string SelectAll => Translate("menu.edit.select_all", Chinese ? "全选片段" : "Select all clips");
     public static string SelectNone => Translate("menu.edit.deselect_all", Chinese ? "取消选择" : "Deselect all");
+    /// <summary>Localize the library category heading.</summary>
     public static string EffectGroup(Quercus.EffectCategory category) => category switch
     {
         Quercus.EffectCategory.Color => Translate("effect_library.group.color", Chinese ? "色彩" : "Color"),

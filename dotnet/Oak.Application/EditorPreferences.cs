@@ -15,6 +15,7 @@ public sealed record EditorPreferences(string Language = "", int Width = 1280, i
     bool StartWithPostgres = false, string PostgresBookmark = "", string LibraryService = "", string LibraryUser = "",
     string LibraryDatabase = "", bool LibraryUseService = true, bool AutoProxy = false)
 {
+    /// <summary>Restore preferences with defaults for fields absent from older settings.</summary>
     public static EditorPreferences Read(string file)
     {
         bool updates = true;
@@ -40,6 +41,7 @@ public sealed record EditorPreferences(string Language = "", int Width = 1280, i
         { return new(CheckUpdates: updates); }
     }
 
+    /// <summary>Check persisted ranges before applying them to editor services.</summary>
     public void Validate()
     {
         if (SnapshotSeconds is < 0 or > 86400 || TransitionSeconds is < 0 or > 60)
@@ -68,6 +70,7 @@ public sealed record EditorPreferences(string Language = "", int Width = 1280, i
     public string CacheDirectory => CacheRoot == "" ? OakPaths.Current.Cache :
         Directory.Exists(CacheRoot) ? CacheRoot : throw new DirectoryNotFoundException(CacheRoot);
 
+    /// <summary>Validate and serialize editor preferences independently of the current project.</summary>
     public void Save(string file)
     {
         Validate();

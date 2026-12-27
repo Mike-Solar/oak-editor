@@ -4,6 +4,7 @@ internal static partial class Shortcuts
 {
     internal sealed record Entry(string Id, string Translation, params string[] Keys)
     {
+        /// <summary>Display the localized command name with its identifier as fallback.</summary>
         public override string ToString() => Labels.Translate(Translation, Id);
     }
 

@@ -12,6 +12,8 @@ public sealed unsafe partial class EditorSession
 {
     // Freeze the exact affected set for confirmation. Do not follow A/V links
     // to unrelated media, or cross a sequence boundary into its parent edits.
+    /// <summary>Collect bin dependencies before deciding which project references must be
+    /// removed.</summary>
     public BinRemovalPlan BinRemoval(ulong[] ids)
     {
         var entries = BinEntries().ToDictionary(e => e.Id);
@@ -73,6 +75,7 @@ public sealed unsafe partial class EditorSession
             { Targets = targets, Clips = clips.ToArray(), Edges = edges.ToArray() };
     }
 
+    /// <summary>Apply a reviewed removal plan without deleting source files.</summary>
     public void RemoveFromBin(ulong[] ids, BinRemovalPlan confirmed)
     {
         var plan = BinRemoval(ids);

@@ -10,14 +10,17 @@ internal sealed partial class Workspace
     private (string Project, string Endpoint) chatScope;
     private Button chatHistory = null!;
 
+    /// <summary>Scope history by both the active project and the selected service.</summary>
     private (string Project, string Endpoint) ChatScope() =>
         (HasWriterLease && targetLibrary != null ? $"library:{targetLibrary.Path}\n{liveRevision.Uuid}" :
             (document?.SavedPath ?? openedOve) is string path ? "file:" + Path.GetFullPath(path) : "session:" + document?.Id,
             assistantDisplayedEndpoint ?? "");
 
+    /// <summary>Open the history store for a captured scope.</summary>
     private static AssistantHistory ChatStore((string Project, string Endpoint) scope) =>
         new(Path.Combine(WorkspaceState, "assistant-history"), scope.Project, scope.Endpoint);
 
+    /// <summary>Map an internal tool identifier to its human-readable name.</summary>
     private static string CallLabel(string name) => name switch
     {
         "history" => Labels.Translate("ui.AssistantSessions.project_undo_history", "Project undo history"),
@@ -36,6 +39,7 @@ internal sealed partial class Workspace
         _ => EditLabel(name)
     };
 
+    /// <summary>Format one call’s identity and outcome for the activity list.</summary>
     private static string CallLine(string entry)
     {
         string name = entry.TrimStart('!', '?');
@@ -45,6 +49,7 @@ internal sealed partial class Workspace
         return $"{state}  {label}" + (label == name ? "" : $"   {name}");
     }
 
+    /// <summary>Construct the expandable record of tools used during a turn.</summary>
     private static Expander ToolLog(IReadOnlyList<string> calls) => new()
     {
         Tag = "assistant-tool-log", IsVisible = calls.Count > 0,
@@ -57,12 +62,14 @@ internal sealed partial class Workspace
     private Task restoringChat = Task.CompletedTask;
     private (string Project, string Endpoint)? newChatScope;
 
+    /// <summary>Attempt to reopen the project’s last conversation.</summary>
     private void ResumeLastChat()
     {
         RefreshGenerationDestination();
         restoringChat = RestoreLatestAsync();
     }
 
+    /// <summary>Read history asynchronously and discard results from an obsolete scope.</summary>
     private async Task RestoreLatestAsync()
     {
         if (assistantPanel == null || assistantDisplayedEndpoint == null || document == null ||
@@ -77,6 +84,7 @@ internal sealed partial class Workspace
             RestoreChat(latest);
     }
 
+    /// <summary>Rebuild visible turns and tool records from a saved thread.</summary>
     private void RestoreChat(AssistantThread thread)
     {
         ClearAssistantChat();
@@ -98,6 +106,7 @@ internal sealed partial class Workspace
         ScrollAssistantToEnd();
     }
 
+    /// <summary>Offer saved conversations without silently starting another thread.</summary>
     private async void ShowChatHistory()
     {
         if (assistantCancel != null || assistantDisplayedEndpoint == null) return;
@@ -111,6 +120,7 @@ internal sealed partial class Workspace
         DockPanel.SetDock(note, Dock.Top);
         dialog.Content = new DockPanel { Margin = new Thickness(16),
             Children = { note, new ScrollViewer { Content = list } } };
+        // Repopulate the conversation list after history changes.
         void Populate()
         {
             list.Children.Clear();

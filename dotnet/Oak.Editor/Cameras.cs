@@ -18,6 +18,7 @@ internal sealed partial class Workspace
     private Task cameraWork = Task.CompletedTask;
     private bool refreshCameras;
 
+    /// <summary>Build the angle grid and camera controls.</summary>
     private Control BuildCameras()
     {
         mosaic = new Viewer(transport, Labels.Cameras, error => status.Text = error,
@@ -28,6 +29,7 @@ internal sealed partial class Workspace
         return new DockPanel { Children = { scroll, mosaic } };
     }
 
+    /// <summary>Create the camera group from selected footage after wizard confirmation.</summary>
     private async void CreateCameras()
     {
         var items = SelectedSources();
@@ -76,6 +78,7 @@ internal sealed partial class Workspace
         catch (Exception ex) { status.Text = ex.Message; }
     }
 
+    /// <summary>Resolve offsets using the selected synchronization method and cancellation token.</summary>
     private async Task<double[]> CameraOffsets(Footage[] items, int mode, CancellationToken cancel,
         IProgress<(int Index, bool Done)> progress)
     {
@@ -98,9 +101,11 @@ internal sealed partial class Workspace
         }
     }
 
+    /// <summary>Map a sequence frame to exact rational time.</summary>
     private static Rational SequenceTime(Sequence sequence, long frame) =>
         new(checked(frame * sequence.FrameRate.Denominator), sequence.FrameRate.Numerator);
 
+    /// <summary>Switch camera at the playhead with optional cutting for keyboard input.</summary>
     private void SelectAngle(int index, bool shortcut = false, bool noCut = false)
     {
         if (selected is not { } seq) return;
@@ -119,6 +124,7 @@ internal sealed partial class Workspace
         if (resume) sequenceViewer.ResumeAt(frame, sample, range);
     }
 
+    /// <summary>Discard camera state when the source or sequence changes.</summary>
     private void ResetCameras()
     {
         refreshCameras = false;
@@ -131,6 +137,7 @@ internal sealed partial class Workspace
         mosaic?.Clear();
     }
 
+    /// <summary>Coalesce requests to refresh the angle grid.</summary>
     private void ScheduleCameras()
     {
         if (!camerasVisible || selected == null) return;
@@ -143,6 +150,7 @@ internal sealed partial class Workspace
         cameraWork = UpdateCameras(cameraRequest);
     }
 
+    /// <summary>Render the current angle set and discard superseded results.</summary>
     private async Task UpdateCameras(CancellationTokenSource request)
     {
         var token = request.Token;

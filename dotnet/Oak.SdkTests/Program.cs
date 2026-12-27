@@ -32,6 +32,7 @@ if (args is ["--folder-import", var mediaFile]) { MediaPlacementChecks.CheckFold
 if (args is ["--bin-routing", var monoFile, var stereoFile, var routedFile]) { BinRoutingChecks.Run(monoFile, stereoFile, routedFile); return; }
 if (args is ["--angles", var firstAngle, var secondAngle]) { CameraChecks.Run(firstAngle, secondAngle); return; }
 
+// Require a particular exception from an invalid SDK operation.
 static void Expect<T>(Action action) where T : Exception
 {
     try { action(); }
@@ -74,6 +75,7 @@ try
     if (session.CurrentSequence != id) throw new Exception("Selection");
     Expect<ArgumentOutOfRangeException>(() => session.SetVideoFormat(id, 1920, 1080, 30, 0));
     session.SetVideoFormat(id, 3840, 2160, 30000, 1001);
+    // Verify sequence properties after reopening.
     void Verify(EditorSession editor)
     {
         var s = editor.VideoSequences().Single(v => v.Name == name);
@@ -111,6 +113,7 @@ using var last = decoder.DecodeRgbaFloat(new Rational(2, 30));
 using var middle = decoder.DecodeRgbaFloat(new Rational(1, 30));
 decoder.Dispose();
 Expect<ObjectDisposedException>(() => decoder.DecodeRgbaFloat(new Rational(1, 30)).Dispose());
+// Inspect frame dimensions and channel values while pixels are borrowed.
 void Check(VideoFrame frame, int red)
 {
     frame.ReadPixels((pixels, stride) =>
@@ -380,6 +383,7 @@ unsafe
         var leaseRevision = token with { Sequence = nextCommit };
         var writer = Guid.NewGuid();
         var otherWriter = Guid.NewGuid();
+        // Attempt a writer lease operation for the fixture session.
         BusyWriter? Claim(Guid id, string owner, WriterOperation op) =>
             EditorSession.WriterLease(path, leaseRevision, id, owner, op);
         Expect<ArgumentException>(() => Claim(Guid.Empty, "A", WriterOperation.Acquire));
@@ -571,6 +575,7 @@ try
             string legacy = savedSettings.Replace("acescg", legacyWorking)
                 .Replace("bt2020", "p3").Replace(">pq<", ">st2084<");
             var expected = delivery with { Gamut = "displayp3" };
+            // Inspect normalized project data after serialization.
             void VerifyNormalized(EditorSession check)
             {
                 string xml = System.Text.Encoding.UTF8.GetString(check.CaptureOve());
@@ -655,12 +660,15 @@ finally { profile.Delete(true); }
 sealed class CancelAfterBatch(CancellationTokenSource cancellation) : IProgress<int>
 {
     public int Remaining { get; private set; }
+    /// <summary>Cancel at the first progress notification.</summary>
     public void Report(int value) { Remaining = value; cancellation.Cancel(); }
 }
 
 sealed class TestTime : TimeProvider
 {
     private long now;
+    /// <summary>Return the deterministic test timestamp.</summary>
     public override long GetTimestamp() => now;
+    /// <summary>Advance simulated time without sleeping.</summary>
     public void Advance() => now += TimestampFrequency * 60;
 }

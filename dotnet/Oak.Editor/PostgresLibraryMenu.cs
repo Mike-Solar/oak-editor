@@ -7,6 +7,7 @@ using Quercus;
 internal sealed partial class Workspace
 {
     // Only the password-free address may be written to preferences.
+    /// <summary>Offer manual PostgreSQL and managed service connections.</summary>
     private void ConnectRemoteLibrary()
     {
         if (picking || document != null) return;
@@ -18,6 +19,7 @@ internal sealed partial class Workspace
         Task loading = Task.CompletedTask;
         int revision = 0;
         var destination = new TextBlock { Tag = "pg-destination", TextWrapping = TextWrapping.Wrap };
+        // Reflect the effective destination in the dialog.
         void UpdateDestination()
         {
             try { destination.Text = PostgresLibrary.Parse(address.Text ?? "").Destination; }
@@ -41,6 +43,7 @@ internal sealed partial class Workspace
         IReadOnlyList<RemoteLibrary> remoteLibraries = [];
         bool serviceSaved = false;
         int serviceRevision = 0;
+        // Invalidate service-specific state after editing the address.
         void ServiceEdited()
         {
             // Service logins are bound to the service address and username.
@@ -71,6 +74,7 @@ internal sealed partial class Workspace
         string? warnedInsecureAt = null;
         bool warnedLibrary = false;
         string? warnedLibraryAt = null;
+        // Require a fresh decision if the connection destination changes.
         void ResetWarning()
         {
             warnedInsecure = warnedLibrary = false;
@@ -117,6 +121,7 @@ internal sealed partial class Workspace
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
             Content = new ScrollViewer { Content = new StackPanel { Spacing = 12, Margin = new Thickness(18), Children = {
                 servicePanel, manualPanel, message, switchMode, Row(connect, cancel) } } } };
+        // Restore credentials for the matching database identity.
         async Task RestorePassword()
         {
             if (App.Smoke || saved || !string.IsNullOrEmpty(password.Text) || string.IsNullOrEmpty(address.Text)) return;
@@ -132,6 +137,7 @@ internal sealed partial class Workspace
             catch (ArgumentException) { } // Incomplete address or missing username.
             catch (Exception) { } // A locked or missing keyring must not prevent manual entry.
         }
+        // Restore credentials scoped to the management service.
         async Task RestoreServicePassword()
         {
             if (App.Smoke || serviceSaved || !string.IsNullOrEmpty(servicePassword.Text) ||
@@ -163,6 +169,7 @@ internal sealed partial class Workspace
             connect.IsEnabled = false;
             opening = manualPanel.IsVisible ? TryConnectManual() : TryConnectService();
         };
+        // Validate a manually entered database target.
         async Task TryConnectManual()
         {
             await loading;
@@ -202,6 +209,7 @@ internal sealed partial class Workspace
             address.Text = "";
             await ConnectAndRemember(bookmark, secret, store, restored, connection, serviceMode: false);
         }
+        // Resolve service credentials into a library connection.
         async Task TryConnectService()
         {
             await loading;
@@ -321,6 +329,7 @@ internal sealed partial class Workspace
             await ConnectAndRemember(serviceAddress, secret, store, restored, connection,
                 serviceMode: true, name, selected.Database);
         }
+        // Translate a management service failure for the dialog.
         string ServiceMessage(RemoteLibraryFailure kind) => kind switch
         {
             RemoteLibraryFailure.Unauthorized => Labels.Translate("ui.PostgresLibraryMenu.invalid_credentials", "The username or password was rejected. Check the account and try again."),
@@ -330,6 +339,7 @@ internal sealed partial class Workspace
             RemoteLibraryFailure.Rejected => Labels.Translate("ui.PostgresLibraryMenu.service_rejected", "The service refused the request."),
             _ => Labels.Translate("ui.PostgresLibraryMenu.service_failed", "Could not reach the service. Check the address and network."),
         };
+        // Remember connection details after connecting.
         async Task ConnectAndRemember(string bookmark, string secret, bool store, bool restored,
             PostgresLibrary connection, bool serviceMode, string name = "", string database = "")
         {
@@ -356,6 +366,7 @@ internal sealed partial class Workspace
                 status.Text = Labels.Translate("ui.PostgresLibraryMenu.store_failed", "Connected, but the saved login could not be updated. Check the system keyring.");
             }
         }
+        // Reconnect using the restored library settings.
         async Task AutoConnectRestored()
         {
             await loading;
@@ -374,6 +385,7 @@ internal sealed partial class Workspace
         else if (string.IsNullOrEmpty(service.Text)) service.Focus(); else user.Focus();
     }
 
+    /// <summary>Load remote entries with local path mappings in effect.</summary>
     private async Task ConnectRemote(LibraryTarget target)
     {
         ApplyPathMappings();
@@ -392,6 +404,7 @@ internal sealed partial class Workspace
     // A private response file avoids Base64 expansion of large projects.
     // Only the worker talks to the server. Its process deadline applies to
     // stalled DNS, connection establishment and reads as well as writes.
+    /// <summary>Decode a remote worker reply using the operation-specific reader.</summary>
     private async Task<T> RemoteRead<T>(LibraryTarget target, string action, string uuid, Func<BinaryReader, T> read)
     {
         var dir = Directory.CreateTempSubdirectory("oak-pg-");
@@ -410,6 +423,7 @@ internal sealed partial class Workspace
 
     // Keep the private OVE even if a concurrent edit invalidates the
     // delete. The database compares the revision under the same row lock.
+    /// <summary>Create a local backup of a remote project.</summary>
     private static void BackupRemote(string path, LibraryRevision revision, string backup)
     {
         string uuid = revision.Uuid;
@@ -425,6 +439,7 @@ internal sealed partial class Workspace
         }
     }
 
+    /// <summary>Process the result of a remote library write.</summary>
     private static void WriteRemoteResult(string path, string action, string key, string response)
     {
         if (action == "export")
@@ -470,6 +485,7 @@ internal sealed partial class Workspace
         Console.Write("0");
     }
 
+    /// <summary>Refresh entries for the connected database.</summary>
     private async Task RefreshRemote(LibraryTarget target)
     {
         status.Text = Labels.Reading;
@@ -490,6 +506,7 @@ internal sealed partial class Workspace
         status.Text = list.Count == 0 ? Labels.Empty : string.Empty;
     }
 
+    /// <summary>Open the selected remote revision in the editor.</summary>
     private async Task OpenRemote(LibraryTarget target, LibraryEntry entry, bool live, long? row = null)
     {
         if (picking || document != null || target != targetLibrary) return;
@@ -501,6 +518,7 @@ internal sealed partial class Workspace
         bool acquired = false;
         try
         {
+            // Pair the selected UUID with returned version counters.
             LibraryRevision Revision(BinaryReader r) => new(entry.Uuid, r.ReadInt64(), r.ReadInt64());
             if (live)
             {
@@ -509,6 +527,7 @@ internal sealed partial class Workspace
                 await LeaseRequest(target, head, session, "acquire");
                 acquired = true;
             }
+            // Fetch project bytes and their corresponding revision.
             async Task<byte[]> Read()
             {
                 var (version, bytes) = await RemoteRead(target, "read", entry.Uuid, r =>

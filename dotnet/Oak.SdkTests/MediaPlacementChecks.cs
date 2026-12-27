@@ -79,9 +79,11 @@ internal static class MediaPlacementChecks
             var format = document.Sequences.Single(item => item.Id == sequence);
             var videoTrack = document.Tracks(format.Id).Single(track => track.Media == TrackMedia.Video && track.Index == 0);
             var audioTrack = document.Tracks(format.Id).Single(track => track.Media == TrackMedia.Audio && track.Index == 0);
+            // Compute expected placement length using the source clock for video.
             long Length(Footage item) => FrameTime.Count(item.Width > 0 ?
                 FrameTime.SourceLength(item.Length, item.Rate) : item.Length, format.FrameRate);
             long audioLength = Length(audio), videoLength = Length(video);
+            // Read the resulting clip arrangement.
             ulong[] Clips() => document.Tracks(format.Id).SelectMany(track => track.Blocks)
                 .Where(block => block.IsClip).Select(block => block.Id).Order().ToArray();
 
@@ -99,6 +101,7 @@ internal static class MediaPlacementChecks
             document.Redo();
             if (Clips().Length != 3) throw new Exception("Mixed placement redo");
 
+            // Verify that appending respects track locks.
             void RejectLockedAppend(TimelineTrack track)
             {
                 document.SetTrack(track.Id, TrackSwitch.Locked, true);
@@ -143,6 +146,7 @@ internal static class MediaPlacementChecks
         finally { recovery.Delete(true); }
     }
 
+    /// <summary>Require the expected placement failure.</summary>
     private static void Throws<T>(Action action) where T : Exception
     {
         try { action(); }

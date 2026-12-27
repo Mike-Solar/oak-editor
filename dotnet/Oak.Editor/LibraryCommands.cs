@@ -15,6 +15,7 @@ internal sealed partial class Workspace
 
     // The engine caches live SQLite connections by URI. A short-lived helper
     // keeps those connections away from snapshots and the global undo stack.
+    /// <summary>Execute a library command in the worker process.</summary>
     internal static int LibraryWorker()
     {
         try
@@ -26,6 +27,7 @@ internal sealed partial class Workspace
             // Deserialization and OVE staging can take seconds. Check the
             // original volume/file pair after both, at the native boundary.
             bool remote = path.StartsWith("quercusdb+pg://", StringComparison.Ordinal);
+            // Check the expected local file identity before a mutation.
             void Verify()
             {
                 if (!remote) LibraryTarget.VerifyExpected(path, expected);
@@ -139,6 +141,7 @@ internal sealed partial class Workspace
         }
     }
 
+    /// <summary>Dispatch a row operation against the selected library target.</summary>
     private async Task<string> ApplyRow(LibraryTarget target, string action, string value, byte[]? snapshot, string? name, string? expected, LibraryRevision? revision = null, Guid? session = null, LibraryRevision? confirmed = null)
     {
         target.Verify();
@@ -247,6 +250,7 @@ internal sealed partial class Workspace
         return id;
     }
 
+    /// <summary>Describe the active library in the manager.</summary>
     private Control LibraryHeader(string path)
     {
         contention = new();
@@ -254,6 +258,7 @@ internal sealed partial class Workspace
         return new StackPanel { Spacing = 6, Children = { contention, columnLabels } };
     }
 
+    /// <summary>Begin project creation with the selected library.</summary>
     private async Task NewProject()
     {
         if (picking || document != null || windowClosed) return;
@@ -276,6 +281,7 @@ internal sealed partial class Workspace
         await ApplyNewProjectSetup(id, setup);
     }
 
+    /// <summary>Bring an existing project into the library.</summary>
     private async Task ImportLibrary(string path)
     {
         if (picking || document != null) return;
@@ -295,6 +301,7 @@ internal sealed partial class Workspace
     private string? lastLibraryBackup;
     private string LibraryBackupFolder => Path.Combine(WorkspaceState, "library-backups");
 
+    /// <summary>Write the project to the chosen library target.</summary>
     private async Task<string?> WriteLibrary(string path, string action, string value, byte[]? snapshot = null, string? name = null, string? expected = null, LibraryRevision? confirmed = null)
     {
         if (picking || windowClosed || targetLibrary is not { } target || path != target.Path) return null;
@@ -340,6 +347,7 @@ internal sealed partial class Workspace
         finally { picking = false; menu.IsEnabled = shellBody.IsEnabled = true; }
     }
 
+    /// <summary>Save a separate copy without transferring ownership of the open document.</summary>
     private void CopyToLibrary()
     {
         if (targetLibrary?.Path is not string path || picking) return;

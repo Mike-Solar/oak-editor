@@ -3,6 +3,7 @@ using Quercus;
 
 internal static class ExchangeChecks
 {
+    /// <summary>Check an interchange result against expectations.</summary>
     private static void Expect<T>(Action call) where T : Exception
     {
         try { call(); }
@@ -10,6 +11,7 @@ internal static class ExchangeChecks
         throw new Exception($"Expected {typeof(T).Name}");
     }
 
+    /// <summary>Exercise timeline exchange through the SDK.</summary>
     internal static void Run(string source, string destination)
     {
         try

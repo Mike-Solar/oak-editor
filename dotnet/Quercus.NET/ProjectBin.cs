@@ -3,6 +3,7 @@ namespace Quercus;
 public sealed unsafe partial class EditorSession
 {
     // Bin commands only change project nodes. Never delete a file, proxy or library row.
+    /// <summary>Apply a project-bin move or removal to the specified entries.</summary>
     public void EditBin(ulong[] ids, ulong? destination, bool remove)
     {
         var entries = BinEntries().ToDictionary(item => item.Id);
@@ -20,9 +21,11 @@ public sealed unsafe partial class EditorSession
         FinishEditGroup(true);
     }
 
+    /// <summary>Assign an imported item to its destination folder.</summary>
     public void MoveImported(ulong id, ulong parent) =>
         RunEdit(EditOperation.MoveEntry, new() { a = id, b = parent }, "");
 
+    /// <summary>Create a bin folder under the supplied parent.</summary>
     public ulong AddFolder(string name, ulong? parent)
     {
         if (parent == null) return CreateFolder(name);
@@ -38,6 +41,7 @@ public sealed unsafe partial class EditorSession
         return id;
     }
 
+    /// <summary>Place a nested sequence as media on a host track.</summary>
     public void PlaceSequence(ulong host, ulong source, ulong target, long start, long frames)
     {
         if (host == source || frames <= 0 || start < 0) throw new ArgumentException("Invalid nested sequence");

@@ -9,9 +9,11 @@ internal sealed partial class Workspace
 {
     private readonly StackPanel recoveries = new() { Spacing = 6 };
 
+    /// <summary>Rebuild the list of recoverable sessions.</summary>
     private void RefreshRecoveries() => Try(() =>
     {
         recoveries.Children.Clear();
+        // Express stored snapshot size in readable units.
         string FormatSize(long bytes)
         {
             string[] units = ["B", "KiB", "MiB", "GiB"];
@@ -50,6 +52,7 @@ internal sealed partial class Workspace
 
     // The native undo stack is process-wide. Decode first, but don't construct
     // the next ProjectDocument until Closed has disposed the previous one.
+    /// <summary>Coordinate pending edits and resource teardown during project changes.</summary>
     private async void SwitchProject(bool revert)
     {
         if (switching || picking || document == null || windowClosed ||

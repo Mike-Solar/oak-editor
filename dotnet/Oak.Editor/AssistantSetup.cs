@@ -9,6 +9,7 @@ internal sealed partial class Workspace
     private Control? setupPrompt;
     private static string SetupMarker => Path.Combine(OakPaths.Current.State, "assistant-setup-v1");
 
+    /// <summary>Offer first-run configuration while required assistant setup is incomplete.</summary>
     private Control AssistantSetupPrompt()
     {
         var start = ActionButton(Labels.Translate("ui.AssistantSetup.set_up_ai_generation_models_and", "Set up AI, generation models and speech"), ShowAssistantSetup);
@@ -19,6 +20,7 @@ internal sealed partial class Workspace
         return setupPrompt;
     }
 
+    /// <summary>Remember that the current onboarding prompt was dismissed.</summary>
     private void DismissAssistantSetup()
     {
         if (setupPrompt != null) setupPrompt.IsVisible = false;
@@ -85,6 +87,7 @@ internal sealed partial class Workspace
         var skipGeneration = new Button { Tag = "setup-skip-generation", Content = Labels.Translate("ui.AssistantSetup.skip_generation_models", "Skip generation models") };
         StackPanel? step2 = null;
 
+        // Present image and video model configuration during onboarding.
         void ShowGeneration()
         {
             ai.Cancel();
@@ -132,8 +135,10 @@ internal sealed partial class Workspace
         bool speechBusy = false;
         var finish = new Button { Tag = "setup-finish", Content = Labels.Translate("ui.AssistantSetup.finish", "Finish"), IsDefault = true };
         var skipSpeech = new Button { Tag = "setup-skip", Content = Labels.Translate("ui.AssistantSetup.skip", "Skip") };
+        // Synchronize speech setup controls with the current draft.
         void SyncSpeech() => finish.IsEnabled = skipSpeech.IsEnabled = !speechBusy;
         StackPanel? step3 = null;
+        // Present optional local speech model setup.
         void ShowSpeech()
         {
             ai.Cancel();
@@ -193,6 +198,7 @@ internal sealed partial class Workspace
             catch (Exception ex) { imageError.Text = videoError.Text = ex.Message; }
         };
         skipGeneration.Click += (_, _) => ShowSpeech();
+        // Finish onboarding after applying the selected settings.
         void Complete()
         {
             if (speechBusy) return;

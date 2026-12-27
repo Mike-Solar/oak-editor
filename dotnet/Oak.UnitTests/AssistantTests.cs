@@ -9,6 +9,7 @@ public sealed class AssistantTests
 {
     private sealed class Stub(Func<JsonNode, string> respond, HttpStatusCode status = HttpStatusCode.OK) : HttpMessageHandler
     {
+        /// <summary>Capture requests and return scripted tool rounds.</summary>
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
         {
             Assert.Equal("Bearer local-fixture", request.Headers.Authorization!.ToString());
@@ -20,6 +21,7 @@ public sealed class AssistantTests
             return new HttpResponseMessage(status) { Content = new StringContent(response) };
         }
 
+        /// <summary>Create a response stream from fixture input.</summary>
         private static string Stream(string response)
         {
             var message = JsonNode.Parse(response)!["choices"]![0]!["message"]!.AsObject();
@@ -44,6 +46,7 @@ public sealed class AssistantTests
         }
     }
 
+    /// <summary>Initialize a client for the mock endpoint.</summary>
     private static Assistant Open(Stub stub) => new(key => key switch
     {
         "OAK_AI_API_KEY" => " local-fixture ",
@@ -52,6 +55,7 @@ public sealed class AssistantTests
     }, stub);
 
     private const string Text = """{"choices":[{"message":{"content":"回复"}}]}""";
+    /// <summary>Build a function-call reply.</summary>
     private static string Calls(string name, string args = "{}", int count = 1)
     {
         var calls = new JsonArray();
@@ -70,6 +74,7 @@ public sealed class AssistantTests
         }.ToJsonString();
     }
 
+    /// <summary>Combine visible content with a tool request.</summary>
     private static string TextAndCall(string text, string name)
     {
         var response = JsonNode.Parse(Calls(name))!;
@@ -77,6 +82,7 @@ public sealed class AssistantTests
         return response.ToJsonString();
     }
 
+    /// <summary>Budget text independently of encoded image data.</summary>
     [Fact]
     public async Task StopRetainsCompletedOperationsWithoutRerunningThem()
     {
@@ -160,6 +166,7 @@ public sealed class AssistantTests
             history: prior, frames: [new("00:00:00:00", image)]));
     }
 
+    /// <summary>Preserve interrupted dialogue with sanitized tool summaries.</summary>
     [Fact]
     public async Task HistoryIncludesIncompleteTurnsAndSafeToolSummaries()
     {
@@ -194,6 +201,7 @@ public sealed class AssistantTests
             _ => throw new InvalidOperationException("Historical tools must not run"), default, history: prior));
     }
 
+    /// <summary>Trim earlier turns before the current user request.</summary>
     [Fact]
     public async Task HistoryBudgetOmitsOldestTurnsAndKeepsLatestQuestion()
     {
@@ -216,6 +224,7 @@ public sealed class AssistantTests
         Assert.Equal("回复", await service.AskAsync("latest question", false, false, _ => "", default, history: prior));
     }
 
+    /// <summary>Retry provider overflow with reduced history.</summary>
     [Fact]
     public async Task ProviderContextRejectionRetriesWithShorterHistory()
     {
@@ -234,6 +243,7 @@ public sealed class AssistantTests
         Assert.Equal(2, count);
     }
 
+    /// <summary>Retain the current question even under a small history budget.</summary>
     [Fact]
     public async Task HistoryBudgetNeverDropsLatestQuestion()
     {
@@ -251,6 +261,7 @@ public sealed class AssistantTests
         Assert.Equal("回复", await service.AskAsync("latest question", false, false, _ => "", default, history: prior));
     }
 
+    /// <summary>Compact results without repeating side effects.</summary>
     [Fact]
     public async Task ShorteningToolReceiptDoesNotReplayTheCall()
     {
@@ -270,6 +281,7 @@ public sealed class AssistantTests
         Assert.Equal(3, round);
     }
 
+    /// <summary>Keep tool provenance when output exceeds the budget.</summary>
     [Fact]
     public async Task OversizedToolResultKeepsReceiptAndReportsInvocation()
     {
@@ -288,6 +300,7 @@ public sealed class AssistantTests
         Assert.Equal(new (string, bool?)[] { ("project_get_overview", null), ("project_get_overview", true) }, events);
     }
 
+    /// <summary>Reject endpoints outside supported transport policy.</summary>
     [Theory]
     [InlineData("file:///tmp/oak")]
     [InlineData("http://example.invalid")]
@@ -298,6 +311,7 @@ public sealed class AssistantTests
     public void RejectsUnsafeEndpoints(string url) =>
         Assert.Throws<ArgumentException>(() => new Assistant(_ => url));
 
+    /// <summary>Require usable authentication for protected endpoints.</summary>
     [Theory]
     [InlineData(null)]
     [InlineData(" ")]
@@ -305,6 +319,7 @@ public sealed class AssistantTests
     public void MissingOrInvalidKey(string? key) =>
         Assert.Throws<InvalidOperationException>(() => new Assistant(k => k == "OAK_AI_API_KEY" ? key : null));
 
+    /// <summary>Keep local credentials out of displayed service text.</summary>
     [Fact]
     public void SupportsLocalEndpointWithoutDisplayingKey()
     {
@@ -313,6 +328,7 @@ public sealed class AssistantTests
         Assert.DoesNotContain("local-fixture", client.ToString());
     }
 
+    /// <summary>Avoid unsolicited project context in ordinary chat.</summary>
     [Fact]
     public async Task ChatDoesNotSendContextByDefault()
     {
@@ -328,6 +344,7 @@ public sealed class AssistantTests
         await Assert.ThrowsAsync<OperationCanceledException>(() => client.AskAsync("a", true, true, _ => "", new(true)));
     }
 
+    /// <summary>Limit access to the permission supplied.</summary>
     [Theory]
     [InlineData(Assistant.Overview)]
     [InlineData(Assistant.Media)]
@@ -351,6 +368,7 @@ public sealed class AssistantTests
         Assert.Equal(2, round);
     }
 
+    /// <summary>Reject calls outside the exposed tool catalog.</summary>
     [Theory]
     [InlineData(Assistant.Overview)]
     [InlineData(Assistant.Media)]
@@ -362,6 +380,7 @@ public sealed class AssistantTests
         await Assert.ThrowsAsync<InvalidDataException>(() => client.AskAsync("test", false, false, _ => throw new Exception(), default));
     }
 
+    /// <summary>Fail closed on malformed provider output.</summary>
     [Theory]
     [InlineData("{}")]
     [InlineData("null")]
@@ -375,6 +394,7 @@ public sealed class AssistantTests
         await Assert.ThrowsAnyAsync<JsonException>(() => client.AskAsync("test", false, false, _ => "", default));
     }
 
+    /// <summary>Stop invalid catalog queries before sharing results.</summary>
     [Theory]
     [InlineData("null")]
     [InlineData("{}")]
@@ -396,6 +416,7 @@ public sealed class AssistantTests
         Assert.Equal(1, requests);
     }
 
+    /// <summary>Bind deferred tool access to the approved snapshot.</summary>
     [Fact]
     public async Task DelayedCallsSeeOnlyTheGrantedSnapshot()
     {
@@ -415,6 +436,7 @@ public sealed class AssistantTests
         Assert.Equal([Assistant.Media], reads);
     }
 
+    /// <summary>Stop tool execution without leaking provider diagnostics.</summary>
     [Fact]
     public async Task CancellationStopsToolLoopsAndDoesNotEchoProviderErrors()
     {
@@ -435,6 +457,7 @@ public sealed class AssistantTests
         Assert.Equal("HTTP 403", error.Message);
     }
 
+    /// <summary>Require overview context and preserve proposed edit order.</summary>
     [Fact]
     public async Task BatchProposalsAreOrderedAndRequireOverview()
     {
@@ -466,6 +489,7 @@ public sealed class AssistantTests
         Assert.Equal(2, proposals.Count);
     }
 
+    /// <summary>Treat a tool-free final answer as completion.</summary>
     [Fact]
     public async Task ExtendedModeFinishesWhenModelReturnsAToolFreeSummary()
     {
@@ -480,6 +504,7 @@ public sealed class AssistantTests
         Assert.Equal(2, requests);
     }
 
+    /// <summary>Exercise long-running edits past previous call limits.</summary>
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -501,6 +526,7 @@ public sealed class AssistantTests
         Assert.True(calls > 96);
     }
 
+    /// <summary>Retain visible text separated by tool calls.</summary>
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -527,6 +553,7 @@ public sealed class AssistantTests
         Assert.Equal(4, requests);
     }
 
+    /// <summary>Drop old tool requests together with their results.</summary>
     [Fact]
     public async Task ContextCompactsOldRoundsWithoutOrphaningToolReceipts()
     {
@@ -548,6 +575,7 @@ public sealed class AssistantTests
         Assert.Equal(12 * 50002 + 2, result.Length);
     }
 
+    /// <summary>Allow multiple independent reads in a single model turn.</summary>
     [Fact]
     public async Task ExtendedModeCanReadFiveToolsInOneRound()
     {

@@ -9,6 +9,7 @@ internal sealed partial class Workspace
 {
     private enum AssistantAccessChoice { Denied, Once, Always }
 
+    /// <summary>Identify the service whose access choices are currently displayed.</summary>
     private static AssistantGrants AssistantAccessScope(AssistantGrants requested)
     {
         if (requested.HasFlag(AssistantGrants.Suggest)) requested |= AssistantGrants.Project;
@@ -17,6 +18,7 @@ internal sealed partial class Workspace
         return requested;
     }
 
+    /// <summary>Resolve the short label for one context permission.</summary>
     private static string AssistantAccessLabel(AssistantGrants grant) => grant switch
     {
         AssistantGrants.Project => Labels.Translate("ui.AssistantAccess.read_project_tracks_clips_and_markers", "Read project, tracks, clips and markers"),
@@ -31,6 +33,7 @@ internal sealed partial class Workspace
         _ => grant.ToString()
     };
 
+    /// <summary>Describe the resource being requested in the approval prompt.</summary>
     private static string AssistantAccessPromptName(AssistantGrants grant) => grant switch
     {
         AssistantGrants.Project => "project",
@@ -45,12 +48,14 @@ internal sealed partial class Workspace
         _ => grant.ToString()
     };
 
+    /// <summary>Expand requested access into the individual choices presented to the user.</summary>
     private static AssistantGrants[] AssistantAccessFlags(AssistantGrants grants) =>
         new[] { AssistantGrants.Project, AssistantGrants.Media, AssistantGrants.Nodes, AssistantGrants.Suggest,
             AssistantGrants.Frame, AssistantGrants.AnyFrame, AssistantGrants.Shots,
             AssistantGrants.Autonomous, AssistantGrants.Speech }
         .Where(grant => grants.HasFlag(grant)).ToArray();
 
+    /// <summary>Persist the approved access against the selected service.</summary>
     private void RememberAssistantAccess(AssistantGrants requested)
     {
         // A cancelled run must not persist grants, especially after an endpoint change.
@@ -81,6 +86,7 @@ internal sealed partial class Workspace
         SaveGrants();
     }
 
+    /// <summary>Build one prompt covering the requested resources.</summary>
     private static string AssistantAccessPrompt(string prompt, AssistantGrants grants, IReadOnlyList<string> steps)
     {
         string granted = string.Join(", ", AssistantAccessFlags(grants).Select(AssistantAccessPromptName));
@@ -95,6 +101,7 @@ internal sealed partial class Workspace
         return prompt.Length + note.Length <= limit ? prompt + note : prompt[..(limit - note.Length)] + note;
     }
 
+    /// <summary>Return the user’s decision for this request or a remembered grant.</summary>
     private async Task<AssistantAccessChoice> ConfirmAssistantAccess(AssistantGrants requested, CancellationToken token)
     {
         if (windowClosed || token.IsCancellationRequested) return AssistantAccessChoice.Denied;

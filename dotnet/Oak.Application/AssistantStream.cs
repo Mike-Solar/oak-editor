@@ -25,6 +25,8 @@ public sealed partial class Assistant
         public StringBuilder Name { get; } = new();
         public StringBuilder Arguments { get; } = new();
 
+        /// <summary>Assemble the fragments of one streamed function call into a completion-compatible
+        /// object.</summary>
         public JsonObject ToJson() => new()
         {
             ["id"] = Id.ToString(),
@@ -37,6 +39,7 @@ public sealed partial class Assistant
         };
     }
 
+    /// <summary>Distinguish an omitted streaming field from a malformed non-string value.</summary>
     private static string? StreamString(JsonNode? value, string error)
     {
         if (value is null) return null;
@@ -46,6 +49,7 @@ public sealed partial class Assistant
 
     private sealed class ContextRejected : Exception { }
 
+    /// <summary>Identify provider context-limit responses eligible for a compacted retry.</summary>
     private static bool IsContextError(string text) =>
         text.Contains("context_length_exceeded", StringComparison.OrdinalIgnoreCase) ||
         text.Contains("maximum context length", StringComparison.OrdinalIgnoreCase) ||
@@ -53,6 +57,7 @@ public sealed partial class Assistant
         text.Contains("context_length_error", StringComparison.OrdinalIgnoreCase) ||
         text.Contains("input token count exceeds", StringComparison.OrdinalIgnoreCase);
 
+    /// <summary>Extract the assistant message from a non-streaming completion envelope.</summary>
     private static JsonObject CompletionMessage(JsonNode? json)
     {
         if (json is JsonObject obj && obj["error"] is { } error && IsContextError(error.ToJsonString()))
@@ -118,6 +123,8 @@ public sealed partial class Assistant
         }
     }
 
+    /// <summary>Accept streamed events or a complete JSON response and return a single assistant
+    /// message.</summary>
     private async Task<JsonObject> CompleteAsync(string payload, Action<string>? delta, CancellationToken cancel)
     {
         cancel.ThrowIfCancellationRequested();
@@ -140,6 +147,7 @@ public sealed partial class Assistant
             var content = new StringBuilder();
             var calls = new SortedDictionary<int, StreamedToolCall>();
             int decodedSize = 0;
+            // Account for decoded text and tool fragments without overflowing the response budget.
             void Charge(int size)
             {
                 if (size > CompletionResponseLimit - decodedSize)
@@ -153,6 +161,7 @@ public sealed partial class Assistant
             bool done = false;
             JsonObject? completed = null;
 
+            // Forward provider-supplied reasoning separately from the visible answer.
             void EmitReasoning(JsonObject source)
             {
                 foreach (string field in ReasoningFields)
@@ -166,6 +175,7 @@ public sealed partial class Assistant
                 }
             }
 
+            // Build the final assistant record from accumulated text and indexed function calls.
             JsonObject Message()
             {
                 var message = new JsonObject { ["role"] = "assistant" };
@@ -181,6 +191,7 @@ public sealed partial class Assistant
                 return message;
             }
 
+            // Merge a completion chunk by tool index because arguments can span multiple events.
             void ParseDelta(string data)
             {
                 if (JsonNode.Parse(data) is not JsonObject chunk)
@@ -280,6 +291,7 @@ public sealed partial class Assistant
                 }
             }
 
+            // Process all data lines in a single event as one completion payload.
             void DispatchEvent()
             {
                 if (!hasEventData) return;
@@ -294,6 +306,7 @@ public sealed partial class Assistant
                 if (data.Length > 0) ParseDelta(data);
             }
 
+            // Decode a complete UTF-8 line before interpreting event boundaries or data fields.
             void DispatchLine()
             {
                 string value;
@@ -346,6 +359,8 @@ public sealed partial class Assistant
                 if (!sawEventData) body.Write(buffer, 0, count);
                 foreach (byte value in buffer.AsSpan(0, count))
                 {
+                    // CR and LF may arrive in different reads. Counting the LF as another line
+                    // would dispatch a partial event at a boundary the server never sent.
                     if (afterCarriageReturn)
                     {
                         afterCarriageReturn = false;

@@ -2,6 +2,7 @@ using Quercus;
 
 internal static class BinRoutingChecks
 {
+    /// <summary>Verify project bin operations and source routing.</summary>
     internal static void Run(string mono, string stereo, string output)
     {
         CheckGrading(Path.GetDirectoryName(mono)!, false);
@@ -35,6 +36,7 @@ internal static class BinRoutingChecks
         catch (EditException) { }
         if (session.AudioRouting(a).Inputs != 1 || session.AudioRouting(b).Inputs != 2) throw new Exception("Channel probe");
         session.SetAudioRouting(a, new(1, 2, [1, 1], false));
+        // Check the expected bin state.
         void Check(ulong id, double ratio)
         {
             var pcm = session.MixAsync(id, 0, 4800).GetAwaiter().GetResult();
@@ -206,18 +208,21 @@ internal static class BinRoutingChecks
     }
 
     // Run in a fresh process before changing any project color settings.
+    /// <summary>Verify that grading survives project operations.</summary>
     private static void CheckGrading(string folder, bool log)
     {
         using var session = EditorSession.Create();
         var source = session.Import(Path.Combine(folder, "sync0.mov"));
         var seq = session.CreateSequence("Grading", 96, 64, new(30, 1));
         var clip = session.PlaceVideo(source, 0, 0, 3);
+        // Measure the rendered green channel.
         float Green() => session.RenderAsync(seq, new(0, 1), 96, 64).GetAwaiter().GetResult().Pixels.Span[501];
         var before = Green();
         var type = log ? "OCIO_NAMESPACEgradingtransformlog" : "ociogradingtransformlinear";
         var node = session.InsertEffect(session.Graph(seq, clip), "org.olivevideoeditor.Olive." + type);
         if (Math.Abs(Green() - before) > .001) throw new Exception("Non-neutral default " + type);
         string prefix = log ? "OCIO_NAMESPACE_grading_primary_" : "ocio_grading_primary_";
+        // Update the test effect parameter.
         void Set(string input, string value) =>
             session.SetParameter(session.Graph(seq, clip), node, input, -1, value);
         // Exercise every primary control, including dependent ones. A pivot
@@ -251,12 +256,14 @@ internal static class BinRoutingChecks
         Console.WriteLine($"GRADE_PREVIEW {type} {before} {after}");
     }
 
+    /// <summary>Check rendered brightness.</summary>
     private static void CheckLight(string folder)
     {
         using var session = EditorSession.Create();
         var source = session.Import(Path.Combine(folder, "sync0.mov"));
         var seq = session.CreateSequence("Light", 96, 64, new(30,1));
         var clip = session.PlaceVideo(source, 0, 0, 3);
+        // Render an export for comparison.
         void Export(EditorSession owner, ulong id, string name) =>
             owner.ExportAsync(id, Path.Combine(folder, name + ".mp4"), ExportPreset.H264, false).GetAwaiter().GetResult();
         Export(session, seq, "before-light");

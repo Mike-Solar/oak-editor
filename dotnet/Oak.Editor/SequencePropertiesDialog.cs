@@ -6,6 +6,7 @@ using Quercus;
 
 internal sealed partial class Workspace
 {
+    /// <summary>Prompt for a new project title.</summary>
     private void RenameProject() => AskValue(Labels.Translate("ui.MediaBrowser.rename_project", "Rename project"), document.ProjectName, name =>
     {
         EnsureApplied();
@@ -20,6 +21,7 @@ internal sealed partial class Workspace
 
     // Library names belong to the row, independently of the OVE snapshot.
     // Flush earlier edits before comparing the revision under the writer lease.
+    /// <summary>Rename the working project in its connected library.</summary>
     private async Task RenameLiveProject(string name)
     {
         var owner = writerSession;
@@ -39,6 +41,7 @@ internal sealed partial class Workspace
         finally { menu.IsEnabled = shellBody.IsEnabled = true; }
     }
 
+    /// <summary>Collect properties for a new sequence.</summary>
     private void NewSequenceDialog()
     {
         EnsureApplied();
@@ -52,6 +55,7 @@ internal sealed partial class Workspace
         for (var suffix = 2; names.Contains(defaultName); suffix++) defaultName = $"{prefix} {suffix}";
 
         var name = new TextBox { Text = defaultName, Name = "sequence-name" };
+        // Create a numeric sequence field.
         TextBox Number(long value) => new() { Text = value.ToString(), Width = 156 };
         var w = Number(initial.Width);
         var h = Number(initial.Height);
@@ -123,6 +127,7 @@ internal sealed partial class Workspace
         h.TextChanging += (_, _) => MatchResolutionPreset();
         n.TextChanging += (_, _) => MatchFrameRatePreset();
         d.TextChanging += (_, _) => MatchFrameRatePreset();
+        // Reflect dimension edits in the preset selector.
         void MatchResolutionPreset()
         {
             if (updating) return;
@@ -134,6 +139,7 @@ internal sealed partial class Workspace
             }
             finally { updating = false; }
         }
+        // Reflect rate edits in the preset selector.
         void MatchFrameRatePreset()
         {
             if (updating) return;
@@ -197,15 +203,18 @@ internal sealed partial class Workspace
         _ = dialog.ShowDialog(this);
     }
 
+    /// <summary>Rename the targeted sequence independently of selection.</summary>
     private void RenameSequence(Sequence seq) => AskValue(Labels.Translate("ui.SequencePropertiesDialog.rename_sequence", "Rename sequence"), seq.Name,
         name => { if (name != seq.Name) Change(() => document.Apply(seq with { Name = name })); });
 
     // Edit by persistent sequence id. Opening this dialog must not switch the active timeline.
+    /// <summary>Edit properties for the requested sequence.</summary>
     private void EditSequenceProperties(Sequence seq, Window? owner = null, Action<Sequence>? refresh = null)
     {
         EnsureApplied();
         transport.Stop();
         var name = new TextBox { Text = seq.Name, Name = "sequence-name" };
+        // Initialize a numeric property editor.
         TextBox Number(long value) => new() { Text = value.ToString(), Width = 156 };
         var w = Number(seq.Width);
         var h = Number(seq.Height);

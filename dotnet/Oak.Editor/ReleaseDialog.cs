@@ -7,6 +7,7 @@ internal sealed partial class Workspace
 {
     private readonly CancellationTokenSource updateLifetime = new();
 
+    /// <summary>Check for a newer release without delaying startup.</summary>
     internal async Task CheckAtStartup()
     {
         if (!preferences.CheckUpdates || windowClosed || App.Smoke) return;
@@ -22,6 +23,7 @@ internal sealed partial class Workspace
         catch (Exception e) { Console.Error.WriteLine($"Startup update check failed: {e.GetType().Name}"); }
     }
 
+    /// <summary>Wait until a workspace can present the update.</summary>
     private async Task NotifyWhenReady(ReleaseNotice release)
     {
         // A file picker or a modal preferences dialog may still own focus.
@@ -38,8 +40,10 @@ internal sealed partial class Workspace
         }
     }
 
+    /// <summary>Present release information and available actions.</summary>
     private Window ShowRelease(ReleaseNotice release)
     {
+        // Translate an update dialog label.
         string T(string key) => Labels.Translate("update." + key, key);
         var dialog = new Window { Title = T("title"), Width = 520, SizeToContent = SizeToContent.Height,
             WindowStartupLocation = WindowStartupLocation.CenterOwner };

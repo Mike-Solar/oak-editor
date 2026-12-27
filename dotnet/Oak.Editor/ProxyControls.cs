@@ -8,6 +8,7 @@ internal sealed partial class Workspace
     private ulong? proxySource;
     private readonly Dictionary<ulong, Button> proxyButtons = [];
 
+    /// <summary>Build the proxy action for one source.</summary>
     private Button ProxyButton(ulong id)
     {
         var button = ActionButton("", () =>
@@ -27,6 +28,7 @@ internal sealed partial class Workspace
         return button;
     }
 
+    /// <summary>Reflect that source's encoding state in its button.</summary>
     private void UpdateProxyButton(ulong id, Button button)
     {
         var info = document.Proxy(id);
@@ -39,12 +41,14 @@ internal sealed partial class Workspace
             (!pendingProxies.Contains(id) && info.CanGenerate);
     }
 
+    /// <summary>Refresh controls after a proxy state change.</summary>
     private void UpdateProxyButtons()
     {
         cancelQueue.IsVisible = proxySource is ulong current && !proxyButtons.ContainsKey(current);
         foreach (var (id, button) in proxyButtons) UpdateProxyButton(id, button);
     }
 
+    /// <summary>Reevaluate proxy use in the active view.</summary>
     private void ReloadProxy(ulong id)
     {
         timeline.Thumbnails.ClearImages();
@@ -114,6 +118,7 @@ internal sealed partial class Workspace
         return menu;
     }
 
+    /// <summary>Queue the selected footage for proxy encoding.</summary>
     private Task EncodeProxy(ulong id) => QueueProxies([id]);
 
     // New imports append to the active queue. Only one encoder can own the

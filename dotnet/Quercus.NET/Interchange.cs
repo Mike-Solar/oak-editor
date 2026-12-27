@@ -6,8 +6,10 @@ public sealed unsafe partial class EditorSession
     public sealed class ImportResult : IDisposable
     {
         private ProjectHandle? project;
+        /// <summary>Own the imported native project until a session accepts it.</summary>
         internal ImportResult(ProjectHandle project) => this.project = project;
 
+        /// <summary>Consume the imported project once when opening an editor session.</summary>
         public EditorSession Open()
         {
             using var handle = Interlocked.Exchange(ref project, null)
@@ -17,9 +19,11 @@ public sealed unsafe partial class EditorSession
             return new(address, 0);
         }
 
+        /// <summary>Release a result abandoned before opening.</summary>
         public void Dispose() => Interlocked.Exchange(ref project, null)?.Dispose();
     }
 
+    /// <summary>Resolve an absolute path and check its supported interchange suffix.</summary>
     private static string InterchangePath(string path)
     {
         string full = Path.GetFullPath(path);
@@ -28,6 +32,7 @@ public sealed unsafe partial class EditorSession
         return full;
     }
 
+    /// <summary>Import a timeline away from the UI and return a single-use project result.</summary>
     public static Task<ImportResult> ImportTimelineAsync(string source, CancellationToken cancel = default)
     {
         if (Path.GetExtension(source).Equals(".ove", StringComparison.OrdinalIgnoreCase))
@@ -68,6 +73,7 @@ public sealed unsafe partial class EditorSession
         }
     }
 
+    /// <summary>Export an isolated timeline snapshot under the destination replacement policy.</summary>
     public Task ExportTimelineAsync(string destination, CancellationToken cancel = default, ExportReplacement? replacement = null)
     {
         CheckAccess();
@@ -84,6 +90,8 @@ public sealed unsafe partial class EditorSession
         });
     }
 
+    /// <summary>Run native interchange with a project snapshot for export or no project for
+    /// import.</summary>
     private static nint Exchange(string path, ProjectHandle? snapshot, CancellationToken cancel)
     {
         cancel.ThrowIfCancellationRequested();

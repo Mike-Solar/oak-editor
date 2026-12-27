@@ -11,17 +11,20 @@ using Quercus;
 
 internal sealed partial class Workspace
 {
+    /// <summary>Inject a workspace keystroke with its modifiers.</summary>
     private static void SendKey(Control target, Key key, KeyModifiers modifiers = KeyModifiers.Control)
     {
         target.RaiseEvent(new KeyEventArgs { RoutedEvent = KeyDownEvent, Key = key, KeyModifiers = modifiers });
     }
 
+    /// <summary>Select a library entry through a single click.</summary>
     private static void ClickEffectItem(Button button)
     {
         if (!button.IsEffectivelyEnabled) throw new Exception($"Disabled button {button.Content}");
         button.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
     }
 
+    /// <summary>Simulate activation by double click.</summary>
     private void DoubleClickEffectItem(Button button)
     {
         if (!button.IsEffectivelyEnabled) throw new Exception($"Disabled button {button.Content}");
@@ -33,12 +36,14 @@ internal sealed partial class Workspace
             new(RawInputModifiers.None, PointerUpdateKind.LeftButtonReleased), KeyModifiers.None, MouseButton.Left));
     }
 
+    /// <summary>Exercise the selection and activation sequence.</summary>
     private static void ApplyEffectItem(Button button)
     {
         if (!button.IsEffectivelyEnabled) throw new Exception($"Disabled button {button.Content}");
         SendKey(button, Key.Enter, KeyModifiers.None);
     }
 
+    /// <summary>Check highlighting independently of graph changes.</summary>
     private static void CheckEffectSelected(Button button, bool selected)
     {
         IBrush background = selected ? Panels.Accent : Panels.Surface;
@@ -50,6 +55,7 @@ internal sealed partial class Workspace
             throw new Exception($"Effect selection style {button.Content}");
     }
 
+    /// <summary>Exercise navigation and focus between workspace controls.</summary>
     private void VerifyNavigation()
     {
         foreach (var unit in new[] { PointerWheelPlatformDeltaUnit.Value120, PointerWheelPlatformDeltaUnit.Detents,
@@ -61,6 +67,7 @@ internal sealed partial class Workspace
                 throw new Exception($"Wrong timeline axis {unit}");
         }
         using var pointer = new Pointer(1, PointerType.Mouse, true);
+        // Inject a wheel event with platform-specific units.
         void Wheel(Control target, Vector delta, KeyModifiers modifiers = KeyModifiers.None)
         {
             target.RaiseEvent(new PointerWheelEventArgs(target, pointer, this, default, 0, new(), modifiers, delta));
@@ -123,6 +130,7 @@ internal sealed partial class Workspace
         // window restores its original slot without duplicating it.
         var project = buttons[1];
         Point origin = project.TranslatePoint(new Point(5, 5), this)!.Value;
+        // Simulate keyboard traversal of focused controls.
         void PressTab(int count) => project.RaiseEvent(new PointerPressedEventArgs(project, pointer, this, origin, 0,
             new(RawInputModifiers.LeftMouseButton, PointerUpdateKind.LeftButtonPressed), KeyModifiers.None, count));
         PressTab(1);
@@ -136,6 +144,7 @@ internal sealed partial class Workspace
         UpdateLayout();
     }
 
+    /// <summary>Check that filtering stays visible while effects scroll.</summary>
     private void VerifyEffectLibraryScroll()
     {
         using var pointer = new Pointer(9002, PointerType.Mouse, true);
@@ -160,6 +169,7 @@ internal sealed partial class Workspace
             UpdateLayout();
         }
 
+        // Compare control placement with the visible region.
         double Check()
         {
             UpdateLayout();
@@ -188,6 +198,7 @@ internal sealed partial class Workspace
         }
     }
 
+    /// <summary>Exercise resizing between neighboring dock groups.</summary>
     private void VerifyDockSplitters()
     {
         UpdateLayout();
@@ -219,6 +230,7 @@ internal sealed partial class Workspace
             throw new Exception("Dock splitter minimum sizes");
         var initialColumns = top.ColumnDefinitions.Select(definition => definition.Width).ToArray();
         var initialRows = shellBody.RowDefinitions.Select(definition => definition.Height).ToArray();
+        // Return to the baseline layout between gestures.
         void RestoreLayout()
         {
             for (int i = 0; i < initialColumns.Length; i++) top.ColumnDefinitions[i].Width = initialColumns[i];
@@ -226,6 +238,7 @@ internal sealed partial class Workspace
             UpdateLayout();
         }
         using var pointer = new Pointer(57, PointerType.Mouse, true);
+        // Move the pointer onto a divider.
         void Hover(Control target, bool entered)
         {
             var point = target.TranslatePoint(new Point(1, 1), this)!.Value;
@@ -236,6 +249,7 @@ internal sealed partial class Workspace
                 target.RaiseEvent(new PointerEventArgs(PointerExitedEvent, target, pointer, this, point, 0,
                     new(RawInputModifiers.None, PointerUpdateKind.Other), KeyModifiers.None));
         }
+        // Simulate dragging a dock boundary.
         void Drag(Control target, Vector delta)
         {
             var origin = target.TranslatePoint(new Point(target.Bounds.Width / 2, target.Bounds.Height / 2), this)!.Value;
@@ -320,10 +334,13 @@ internal sealed partial class Workspace
         }
     }
 
+    /// <summary>Exercise transport controls through their buttons.</summary>
     private async Task VerifyTransportButtons(Viewer viewer, bool withAudio)
     {
+        // Locate the requested playback control.
         T Find<T>(string label) where T : Control => viewer.GetVisualDescendants().OfType<T>()
             .Single(c => AutomationProperties.GetName(c) == label);
+        // Trigger the chosen transport command.
         void Press(string label, long expected)
         {
             var button = Find<Button>(label);
@@ -351,9 +368,11 @@ internal sealed partial class Workspace
         await viewer.Pending;
     }
 
+    /// <summary>Check Space routing while timeline controls have focus.</summary>
     private async Task VerifyTimelineSpace()
     {
         long savedPosition = sequenceViewer.Position;
+        // Compare transport state after the keystroke.
         void Expect(Control target, string context)
         {
             if (!target.Focus()) throw new Exception($"Missing timeline focus: {context}");
@@ -463,6 +482,7 @@ internal sealed partial class Workspace
 
     private static bool TestChinese => System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "zh";
 
+    /// <summary>Verify menu strings for the selected language.</summary>
     private void VerifyMenuLanguage()
     {
         string title = "Oak";
@@ -471,6 +491,7 @@ internal sealed partial class Workspace
             throw new Exception($"Expected {title} and {file}");
     }
 
+    /// <summary>Exercise binding edits through the preferences UI.</summary>
     private static async Task VerifyShortcutEditor(Window prefs)
     {
         foreach (var action in Shortcuts.Registry)
@@ -510,10 +531,12 @@ internal sealed partial class Workspace
         if (swap[Shortcuts.Parse("secondary-k")!] != null || swap[Shortcuts.Parse("secondary-n")!]?.Key != Key.O ||
             swap[Shortcuts.Parse("secondary-o")!]?.Key != Key.N || swap.Count != 3)
             throw new Exception("Shortcut swap/unbind");
+        // Find a shortcut control inside the dialog.
         T Find<T>(string tag) where T : Control =>
             prefs.GetVisualDescendants().OfType<T>().Single(c => Equals(c.Tag, tag));
         var list = Find<ListBox>("key-list");
         var record = Find<Button>("key-record");
+        // Invoke the shortcut editor action.
         void Press(string id) => Find<Button>(id).RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
         var search = Find<TextBox>("key-search");
         var preset = Shortcuts.Premiere(parsed);
@@ -565,6 +588,7 @@ internal sealed partial class Workspace
         SendKey(record, Key.F8, KeyModifiers.Alt);
     }
 
+    /// <summary>Check which tools remain exposed in the main menu.</summary>
     private void VerifyToolsMenu()
     {
         var windows = menu.Items.OfType<MenuItem>().Single(m => Equals(m.Header, Labels.WindowMenu));
@@ -596,6 +620,7 @@ internal sealed partial class Workspace
         if (!add.Items.OfType<MenuItem>().Select(m => m.Header?.ToString()).SequenceEqual(expectedAdd) ||
             add.Items.OfType<MenuItem>().Count() != expectedAdd.Length)
             throw new Exception("Add submenu contents");
+        // Capture snapping state for command checks.
         bool SnapState()
         {
             UpdateLayout();
@@ -646,6 +671,7 @@ internal sealed partial class Workspace
         }
     }
 
+    /// <summary>Check the menu against expected commands.</summary>
     internal async Task Verify(string media)
     {
         Console.WriteLine($"UI_LANG={System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName}");
@@ -759,6 +785,7 @@ internal sealed partial class Workspace
         var launch = launchProject;
         var launches = new List<string[]>();
         launchProject = (start, _) => launches.Add(start.ArgumentList.ToArray());
+        // Compare child launch arguments including platform-specific prefixes.
         void ExpectLaunch(string[] actual, params string[] tail)
         {
             var expected = new List<string>();
@@ -794,6 +821,7 @@ internal sealed partial class Workspace
             if (!languages.Items.OfType<MenuItem>().Any(item => Equals(item.Header, native)))
                 throw new Exception($"Missing native language label {native}");
         var windows = menu.Items.OfType<MenuItem>().Single(m => Equals(m.Header, Labels.WindowMenu));
+        // Resolve the panel associated with a window command.
         void WindowPanel(string name)
         {
             var item = windows.Items.OfType<MenuItem>().Single(x => Equals(x.Header, name));
@@ -823,6 +851,7 @@ internal sealed partial class Workspace
             var restoredCaptions = OwnedWindows.Single(w => w.Title == Labels.Captions);
             restored.Close();
             restoredCaptions.Close();
+            // Check visible ordering of menu items.
             void CheckOrder()
             {
                 left.SaveGroups(dockFile);
@@ -944,6 +973,7 @@ internal sealed partial class Workspace
             (sourceViewer.PreviewSignal != expectedSignal || sequenceViewer.PreviewSignal != expectedSignal))
             throw new Exception($"Expected {expectedSignal} on both viewers, got {sourceViewer.PreviewSignal} and {sequenceViewer.PreviewSignal}");
         Console.WriteLine("BOTH_VIEWERS_PRESENTED");
+        // Wait for frame acquisition before sampling color.
         async Task WaitForEyedropper()
         {
             for (int i = 0; i < 200 && eyedropperPreparation != null; i++) await Task.Delay(10);
@@ -1132,6 +1162,7 @@ internal sealed partial class Workspace
             boxes[0].SelectedIndex = 1;
             boxes[2].SelectedIndex = 2;
             var confirm = settingsDialog.GetVisualDescendants().OfType<Button>().Single(b => b.IsDefault);
+            // Confirm the active UI prompt.
             void Confirm() => confirm.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
             Confirm();
             if (!settingsDialog.IsVisible || document.Settings != before) throw new Exception("Invalid cache accepted");
@@ -1177,6 +1208,7 @@ internal sealed partial class Workspace
         }
     }
 
+    /// <summary>Exercise playback and its end conditions.</summary>
     private async Task VerifyPlayback(string wave)
     {
         sourceViewer.Seek(0);
@@ -1254,6 +1286,7 @@ internal sealed partial class Workspace
         undo.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
         // Resume with just 10 ms of tone left. No full meter window can complete.
         var held = new System.Diagnostics.Stopwatch();
+        // Check progress near the end of playback.
         void OnTail(StereoPeaks peaks)
         {
             if (peaks.Left > -23 && peaks.Right > -23) held.Start();
@@ -1289,6 +1322,7 @@ internal sealed partial class Workspace
         Console.WriteLine($"PLAYBACK_OK paused={paused} last={lastFrame}");
     }
 
+    /// <summary>Exercise editing input through the workspace.</summary>
     internal async Task VerifyInput()
     {
         WindowState = WindowState.FullScreen;
@@ -1314,6 +1348,7 @@ internal sealed partial class Workspace
         if (!sequenceViewer.Presented) throw new Exception("Input fixture not presented");
         await Task.Delay(200);
         var scroll = timeline.DropSurface.GetVisualAncestors().OfType<ScrollViewer>().First();
+        // Advance the fixture to the next interaction.
         async Task Step(string command, Control control, Point offset, Func<bool> done)
         {
             UpdateLayout();
@@ -1323,6 +1358,7 @@ internal sealed partial class Workspace
             {
                 // Layout can already reflect the new clip positions while the compositor's
                 // input scene still targets the previous batch after undo or scrolling.
+                // Check prerequisites for the next input.
                 bool Ready() => this.InputHitTest(p) is Visual hit &&
                     (hit == control || hit.GetVisualAncestors().Contains(control));
                 for (int i = 0; i < 120 && !Ready(); i++) await Task.Delay(20);
@@ -1336,6 +1372,7 @@ internal sealed partial class Workspace
         var target = timeline.GetVisualDescendants().OfType<Avalonia.Controls.Primitives.ToggleButton>()
             .Single(b => b.Content as string == "A1");
         var seq = selected!.Value;
+        // Get the first lane of the requested media kind.
         TimelineTrack First(TrackMedia kind) => document.Tracks(seq.Id).Single(t => t.Media == kind && t.Index == 0);
         var video = First(TrackMedia.Video);
         var audio = First(TrackMedia.Audio);
@@ -1460,6 +1497,7 @@ internal sealed partial class Workspace
         // Starting a native drag releases the button capture before the next
         // layout pass, so IsPressed alone can miss a successful press.
         int releases = 0;
+        // Count capture losses during simulated pointer gestures.
         void Released(object? sender, PointerCaptureLostEventArgs e) => releases++;
         opacity.PointerCaptureLost += Released;
         await Step("effect-drag", opacity, new(12, 12), () => releases == 1);
@@ -1493,9 +1531,12 @@ internal sealed partial class Workspace
         this.right.Select(1);
         await Step("parameter-jump", jump, new(15, 12), () =>
             parameterTargets[edited].IsEffectivelyVisible && parameterTargets[edited].IsFocused);
+        // Read the current opacity for comparison.
         EffectParameter Opacity() => document.Parameters(graph!, edited).Single(p => p.Id == "opacity_in");
+        // Locate a parameter action in the inspector.
         Button ParameterButton(string hint) => effectStack.GetVisualDescendants().OfType<Button>()
             .Last(b => Equals(ToolTip.GetTip(b), hint));
+        // Activate the requested control.
         void Click(Button button) => button.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
         if (effectStack.GetVisualDescendants().OfType<Button>().Any(b => Equals(ToolTip.GetTip(b), Labels.Apply)))
             throw new Exception("Video parameter Apply remains");
@@ -1566,6 +1607,7 @@ internal sealed partial class Workspace
         Console.WriteLine("PARAMETER_GESTURE_OK");
         var wire = graph!.Edges.Single(e => e.To == graph.Clip);
         var ids = graph.Nodes.Select(n => n.Id).Order().ToArray();
+        // Resolve a graph port for simulated wiring.
         Button Port(object tag) => nodeCanvas.Children.OfType<Button>().Single(b => Equals(b.Tag, tag));
         ZoomGraph(0);
         await Task.Delay(160);
@@ -1642,6 +1684,7 @@ internal sealed partial class Workspace
         Console.WriteLine("WAYLAND_INPUT_OK");
     }
 
+    /// <summary>Verify reuse and invalidation of waveform peak data.</summary>
     private static void VerifyPeakCache(string path)
     {
         var cache = new WaveCache();
@@ -1662,6 +1705,7 @@ internal sealed partial class Workspace
         finally { File.Delete(copy); }
     }
 
+    /// <summary>Exercise color controls and viewer sampling.</summary>
     private async Task VerifyColorEditors()
     {
         var initial = new RgbaColor(.12345, .25, .75, .625);
@@ -1673,6 +1717,7 @@ internal sealed partial class Workspace
         {
             host.UpdateLayout();
             var popup = picker.Children.OfType<Avalonia.Controls.Primitives.Popup>().Single();
+            // Open the color editor for the test field.
             void Open()
             {
                 picker.SwatchButton.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
@@ -1757,6 +1802,7 @@ internal sealed partial class Workspace
         finally { root.Delete(true); }
     }
 
+    /// <summary>Exercise track operations in the workspace fixture.</summary>
     internal async Task VerifyTracks()
     {
         TimelineView.VerifyTargetSelection();
@@ -1780,6 +1826,7 @@ internal sealed partial class Workspace
         folder.Delete(true);
     }
 
+    /// <summary>Verify that project switching releases old session state.</summary>
     private async Task VerifyProjectSwitch(string path)
     {
         FileAction(Operation.Save, path);
@@ -1787,6 +1834,7 @@ internal sealed partial class Workspace
         title.Text = "Unsaved";
         Apply();
         if (!document.Dirty || !revertItem.IsEnabled) throw new Exception("Missing revert target");
+        // Restore the fixture before switching again.
         async Task Revert(bool accept)
         {
             SendKey(this, Key.F12, KeyModifiers.None);
@@ -1852,6 +1900,7 @@ internal sealed partial class Workspace
         Console.WriteLine("PROJECT_SWITCH_OK");
     }
 
+    /// <summary>Release media resources held by the fixture.</summary>
     private async Task ReleaseMedia()
     {
         transport.Stop();
@@ -1864,6 +1913,7 @@ internal sealed partial class Workspace
 
     // Put a real linked clip partly outside the viewport on either side.
     // The short fixture normally fits in full, masking focus-induced scrolling.
+    /// <summary>Check that unrelated edits preserve timeline position.</summary>
     private async Task VerifyStationaryTimeline(Button clip)
     {
         var scroll = timeline.DropSurface.GetVisualAncestors().OfType<ScrollViewer>().First();
@@ -1906,6 +1956,7 @@ internal sealed partial class Workspace
         }
     }
 
+    /// <summary>Exercise dropping a transition directly from the library.</summary>
     private void VerifyTransitionLibraryDrop(ulong videoTrack)
     {
         var surface = timeline.DropSurface;
@@ -1913,6 +1964,7 @@ internal sealed partial class Workspace
         left.Select(3);
         effectKind.SelectedIndex = 1;
         UpdateLayout();
+        // Resolve the destination lane.
         TimelineTrack Lane() => document.Tracks(ActiveSequence.Id).Single(t => t.Id == videoTrack);
         var pair = Lane().Blocks.Where(b => b.IsClip).ToArray();
         if (pair.Length != 2 || !SameCut(pair[0].End, pair[1].Start))
@@ -1922,6 +1974,7 @@ internal sealed partial class Workspace
             .Select(b => new Point(Canvas.GetLeft(b), Canvas.GetTop(b) + 12))
             .Where(point => timeline.TrackAt(point)?.Id == videoTrack).OrderBy(point => point.X).Last();
         long start = EditHistory.Position;
+        // Simulate a transition drop at the requested position.
         void Drop(TransitionStyle style)
         {
             var source = effectLibrary.Children.OfType<Button>().Single(b => Equals(b.Tag, style));
@@ -1943,6 +1996,7 @@ internal sealed partial class Workspace
             UpdateLayout();
             if (EditHistory.Position != prior + 1) throw new Exception("Transition drop must be one undo step");
         }
+        // Verify the resulting transition state.
         TimelineBlock Check(TransitionStyle style)
         {
             var block = Lane().Blocks.Single(b => b.Transition != null);
@@ -1968,6 +2022,7 @@ internal sealed partial class Workspace
         Console.WriteLine("TRANSITION_LIBRARY_DROP_OK");
     }
 
+    /// <summary>Exercise track operations with the supplied fixture.</summary>
     private async Task VerifyTracks(string copy, string original)
     {
         Console.WriteLine($"UI_LANG={System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName}");
@@ -1977,12 +2032,15 @@ internal sealed partial class Workspace
         Create();
         var seq = selected!.Value;
         VerifyPropertyDetails();
+        // Activate a track command.
         void Click(Button button) => button.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
         timeline.VerifyTrackAlignmentAfterRemoval();
         await VerifyColorEditors();
+        // Find the first lane of the requested type.
         TimelineTrack First(TrackMedia kind) => document.Tracks(seq.Id).Single(t => t.Media == kind && t.Index == 0);
         var video = TrackMedia.Video;
         var audio = TrackMedia.Audio;
+        // Change a track switch through its control.
         void Toggle(string name, string hint, bool expected)
         {
             UpdateLayout();
@@ -2094,6 +2152,7 @@ internal sealed partial class Workspace
         ClickEffectItem(volume);
         CheckEffectSelected(volume, true);
         CheckEffectSelected(panButton, false);
+        // Locate a track control by identity.
         Button Find(Control parent, string hint) => parent.GetVisualDescendants().OfType<Button>()
             .Single(b => ToolTip.GetTip(b) as string == hint);
         Click(Find(nodeCanvas, Labels.ClipMix));
@@ -2136,6 +2195,7 @@ internal sealed partial class Workspace
         UpdateLayout();
         if (audioChain!.GainKeys.Count != 0 || !Find(effectStack, Labels.ClipGain).IsEnabled)
             throw new Exception("Static clip gain");
+        // Locate the mixer input under test.
         TextBox MixBox(string label) => effectStack.GetVisualDescendants().OfType<TextBox>()
             .Single(b => AutomationProperties.GetName(b) == label);
         MixBox(Labels.ClipPan).Text = "-0.5";
@@ -2160,6 +2220,7 @@ internal sealed partial class Workspace
         Click(Find(nodeCanvas, Labels.EditParameters));
         await Dispatcher.UIThread.InvokeAsync(() => {}, DispatcherPriority.Background);
         var gain = (TextBox)parameterTargets[0];
+        // Resolve the track gain control.
         Slider GainSlider() => effectStack.GetVisualDescendants().OfType<Slider>()
             .Single(s => AutomationProperties.GetName(s) == Labels.AudioName("volume_in"));
         if (!gain.IsFocused) throw new Exception("No audio focus");
@@ -2190,6 +2251,7 @@ internal sealed partial class Workspace
         if (audioChain!.Effects.Single().Values["volume_in"] != .25 || EditHistory.Position != audioPosition)
             throw new Exception("Audio slider committed before release");
         using var audioPointer = new Pointer(7, PointerType.Mouse, true);
+        // Complete a continuous mixer gesture.
         void ReleaseAudioSlider(Slider slider) => slider.RaiseEvent(new PointerReleasedEventArgs(slider, audioPointer,
             this, default, 0, new(RawInputModifiers.None, PointerUpdateKind.LeftButtonReleased), KeyModifiers.None, MouseButton.Left));
         ReleaseAudioSlider(gainSlider);
@@ -2247,6 +2309,7 @@ internal sealed partial class Workspace
             if (audioChain.Effects.Single().Type != (string)button.Tag!) throw new Exception("Audio type");
             if (audioChain.Effects.Single().Type == AudioEffect.Ducking)
             {
+                // Locate the track choice control.
                 ComboBox Picker(Control panel) => panel.GetVisualDescendants().OfType<ComboBox>()
                     .Single(c => AutomationProperties.GetName(c) == Labels.Sidechain);
                 UpdateLayout();
@@ -2515,6 +2578,7 @@ internal sealed partial class Workspace
         sequenceViewer.Seek(10);
         long before = EditHistory.Position;
         SendKey(this, Key.K);
+        // Compare geometry on either side of the cut.
         void CheckHalves()
         {
             var v = First(video).Blocks;
@@ -2538,6 +2602,7 @@ internal sealed partial class Workspace
         var canvas = timeline.DropSurface;
         var picture = canvas.Children.OfType<Button>().First(b => b.Content is TextBlock);
         var inside = new Point(Canvas.GetLeft(picture) + 15, Canvas.GetTop(picture) + 16);
+        // Check membership in the expected track.
         Point InLane(TrackMedia kind) => canvas.Children.OfType<Button>()
             .Where(b => b.Content is TextBlock)
             .Select(b => new Point(Canvas.GetLeft(b) + 15, Canvas.GetTop(b) + 16))
@@ -2594,6 +2659,7 @@ internal sealed partial class Workspace
         if (timeline.ApplyTool(inside, false) || timeline.SelectTool(Key.F12))
             throw new Exception("Pointer intercepted by a different tool");
         if (!timeline.Focus()) throw new Exception("Missing timeline keyboard focus");
+        // Measure clip height after resizing tracks.
         double ClipHeight() => canvas.Children.OfType<Button>().First(b => b.Content is TextBlock).Height;
         double originalHeight = ClipHeight();
         foreach (var (plus, minus) in new[] { (Key.Add, Key.Subtract), (Key.OemPlus, Key.OemMinus) })
@@ -2710,13 +2776,18 @@ internal sealed partial class Workspace
         Console.WriteLine("TRACKS_OK");
     }
 
+    /// <summary>Check link command labels and availability across selections.</summary>
     private async Task VerifyLinkMenu(ulong seq)
     {
+        // Resolve the first test lane.
         TimelineTrack First(TrackMedia kind) => document.Tracks(seq).Single(t => t.Media == kind && t.Index == 0);
+        // Capture current clips for link assertions.
         Button[] Clips() => timeline.GetVisualDescendants().OfType<Button>()
             .Where(timeline.IsClipButton).OrderBy(Canvas.GetTop).ThenBy(Canvas.GetLeft).ToArray();
+        // Locate the context command for linking.
         MenuItem LinkItem(Button button) => button.ContextMenu!.Items.OfType<MenuItem>()
             .Single(item => Equals(item.Header, Labels.Link) || Equals(item.Header, Labels.Unlink));
+        // Compare the link action and its enabled state.
         void Expect(string label, bool enabled, string stage)
         {
             UpdateLayout();
@@ -2724,7 +2795,9 @@ internal sealed partial class Workspace
             if (!Equals(item.Header, label) || item.IsEnabled != enabled)
                 throw new Exception($"Link menu {stage}: {item.Header} enabled={item.IsEnabled}");
         }
+        // Simulate a clip selection click.
         void Click(Button button) => button.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        // Invoke linking through the context menu.
         void InvokeLink() => LinkItem(Clips().First())
             .RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(MenuItem.ClickEvent));
         if (Labels.Link != Local("链接", "Link") || Labels.Unlink != Local("取消链接", "Unlink"))
@@ -2831,6 +2904,7 @@ internal sealed partial class Workspace
         }
     }
 
+    /// <summary>Exercise installed OpenFX controls in the inspector.</summary>
     internal async Task VerifyOpenFx()
     {
         Console.WriteLine($"UI_LANG={System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName}");
@@ -2847,6 +2921,7 @@ internal sealed partial class Workspace
         var button = effectLibrary.Children.OfType<Button>().Single(b => Equals(b.Tag, "org.quercus.test-plugin"));
         var root = openFxRoot ?? throw new Exception("Missing OpenFX group");
         var category = root.Children["Quercus"].Children["测试"];
+        // Change a plug-in switch.
         static void Toggle(Button header) => header.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
         if (!category.Items.Contains(button)) throw new Exception("Missing plugin category");
         Toggle(category.Header);
@@ -2892,6 +2967,7 @@ internal sealed partial class Workspace
             await sequenceViewer.Pending;
             UpdateLayout();
             ulong interact = graph!.Effects.Last();
+            // Find a plug-in group header.
             Button Header() => effectStack.GetVisualDescendants().OfType<Button>()
                 .Single(b => Equals(b.Tag, interact) && !Equals(b.Content, Labels.Overlay));
             var control = effectStack.GetVisualDescendants().OfType<Button>()
@@ -3006,6 +3082,7 @@ internal sealed partial class Workspace
         Console.WriteLine("OPENFX_UI_OK");
     }
 
+    /// <summary>Exercise caption and title editing through the workspace.</summary>
     internal async Task VerifyCaptions()
     {
         Console.WriteLine($"UI_LANG={System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName}");
@@ -3021,11 +3098,13 @@ internal sealed partial class Workspace
         width.Text = "640";
         height.Text = "360";
         Create();
+        // Activate a caption control.
         static void Click(Button button)
         {
             if (!button.IsEnabled) throw new Exception($"Disabled {button.Content}");
             button.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
         }
+        // Find the requested subtitle control.
         Button Find(int index, string label) => captionRows.Children[index].GetVisualDescendants()
             .OfType<Button>().Single(b => b.Content as string == label);
         var id = selected!.Value.Id;
@@ -3033,12 +3112,15 @@ internal sealed partial class Workspace
         await Task.Delay(40);
         var speechDialog = OwnedWindows.Single(w => Equals(w.Tag, "speech-dialog"));
         speechDialog.UpdateLayout();
+        // Locate a transcription command.
         Button SpeechAction(string tag) => speechDialog.GetVisualDescendants().OfType<Button>()
             .Single(b => Equals(b.Tag, tag));
         if (SpeechAction("speech-transcribe").IsEnabled || SpeechAction("speech-generate").IsEnabled)
             throw new Exception("Empty sequence speech controls enabled");
         speechDialog.Close();
+        // Resolve a subtitle lane from the fixture.
         CaptionTrack Track(int index) => document.ReadCaptions(id).Tracks[index];
+        // Find the open title editor.
         Window TextWindow(string name)
         {
             if (Avalonia.Application.Current?.ApplicationLifetime is not
@@ -3048,8 +3130,10 @@ internal sealed partial class Workspace
             window.UpdateLayout();
             return window;
         }
+        // Submit text through its dialog.
         static Button SubmitText(Window dialog, string label) => dialog.GetVisualDescendants().OfType<Button>()
             .Single(b => Equals(b.Content, label));
+        // Read the editable text body.
         static TextBox Body(Window dialog) => dialog.GetVisualDescendants().OfType<TextBox>()
             .Single(b => Equals(b.Tag, "title"));
         int initial = document!.Tracks(id).Count;
@@ -3133,8 +3217,10 @@ internal sealed partial class Workspace
         if (!effectStack.GetVisualDescendants().OfType<TextBox>().Any(b => Equals(b.Tag, "font_size_in")))
             throw new Exception("No text style controls");
         {
+            // Resolve a vector component field.
             TextBox Component(string tag) =>
                 effectStack.GetVisualDescendants().OfType<TextBox>().Single(b => Equals(b.Tag, tag));
+            // Find a field by its title parameter.
             string TitleField(string name)
             {
                 var view = document.Graph(id, block.Id);
@@ -3188,6 +3274,7 @@ internal sealed partial class Workspace
                     b.Tag is "pos_in" or "size_in" or "outline_enabled_in" or "outline_color_in"))
                 throw new Exception("Duplicate raw title control");
 
+            // Read the displayed parameter label.
             string ParameterCaption(string name)
             {
                 var editor = effectStack.GetVisualDescendants().OfType<TextBox>()
@@ -3217,6 +3304,7 @@ internal sealed partial class Workspace
             if (ParameterCaption("font_size_in").Contains("(px)", StringComparison.Ordinal))
                 throw new Exception("Font size must not have a pixel suffix");
 
+            // Compare horizontal positions in inspector coordinates.
             double Left(Control control) => control.TranslatePoint(default, effectStack)!.Value.X;
             if (Left(x) <= 0 || Math.Abs(Left(x) - Left(width)) > 1 || Math.Abs(Left(y) - Left(height)) > 1 ||
                 Math.Abs(Left(x) - Left(toggle)) > 1 || Math.Abs(Left(x) - Left(color)) > 1)
@@ -3229,6 +3317,7 @@ internal sealed partial class Workspace
             y.Text = "12.5";
             SendKey(y, Key.Enter, KeyModifiers.None);
             if (TitleField("pos_in") != "-3.25 12.5") throw new Exception("Position Y edit changed X");
+            // Exercise title centering for the selected axis.
             void CenterTitle(int axis)
             {
                 UpdateLayout();
@@ -3286,6 +3375,7 @@ internal sealed partial class Workspace
         if (!captionRows.IsEffectivelyVisible || captionRows.Children.Count != 2 ||
             Track(0).Anchor != 7 || Track(1).Anchor != 1)
             throw new Exception($"Caption tracks {status.Text}");
+        // Insert a test cue using the workspace controls.
         void Insert(int index, string start, string length, string text)
         {
             captionTrack.SelectedIndex = index;
@@ -3333,12 +3423,14 @@ internal sealed partial class Workspace
         Click(Find(0, Labels.ApplyPosition));
         if (document.ReadCaptions(id).Layout(0).X != 0) throw new Exception("Nonfinite position");
         offset.Text = "0.125";
+        // Find the anchor selector for one caption track.
         ComboBox Anchor(int track) => captionRows.Children[track].GetVisualDescendants().OfType<ComboBox>()
             .Single(c => AutomationProperties.GetName(c) == Labels.Anchor);
         var vertical = ((StackPanel)layout.Content!).GetVisualDescendants().OfType<TextBox>()
             .Single(b => Equals(b.Tag, Labels.LayoutFields[1]));
         Anchor(0).SelectedIndex = 8;
         vertical.Text = "-0.25";
+        // Exercise cue centering.
         void CenterCaption(int axis) => Click(((StackPanel)layout.Content!).GetVisualDescendants().OfType<Button>()
             .Single(b => Equals(b.Tag, $"caption:center:{axis}")));
         CenterCaption(1);
@@ -3373,6 +3465,7 @@ internal sealed partial class Workspace
         sequenceViewer.Seek(5);
         captionTiming.Playhead.IsChecked = true;
         if (captionStart.Text != "5") throw new Exception("Caption playhead");
+        // Find the edit action for the selected cue.
         Button EditButton(string label) => cueEditor.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content, label));
         var original = Track(0).Cues.Single();
         VerifyCueTimeline(id, original);
@@ -3437,6 +3530,7 @@ internal sealed partial class Workspace
         Click(undo);
         Click(undo);
         if (Track(0).Cues.Single() != original) throw new Exception("Undo cue edits");
+        // Resolve the active caption dialog.
         Window Dialog()
         {
             if (Avalonia.Application.Current?.ApplicationLifetime is not
@@ -3446,8 +3540,10 @@ internal sealed partial class Workspace
             dialog.UpdateLayout();
             return dialog;
         }
+        // Accept the edited caption values.
         Button Submit(string label) => Dialog().GetVisualDescendants().OfType<Button>()
             .Single(b => Equals(b.Content, label));
+        // Read a stored caption property.
         TextBox Property(string name) => Dialog().GetVisualDescendants().OfType<TextBox>()
             .Single(b => Equals(b.Tag, name));
         Click(Find(0, Labels.CaptionStyle));
@@ -3475,6 +3571,7 @@ internal sealed partial class Workspace
         try
         {
             string path = Path.Combine(directory.FullName, "字幕.vtt");
+            // Exercise transferring caption data.
             async Task Transfer(Control button, bool cancel = false, int? destination = null, bool? replace = null)
             {
                 chooseFile = _ => Task.FromResult<string?>(path);
@@ -3584,6 +3681,7 @@ internal sealed partial class Workspace
         Console.WriteLine("CAPTIONS_OK");
     }
 
+    /// <summary>Exercise multicamera creation and switching.</summary>
     internal async Task VerifyCameras()
     {
         Console.WriteLine($"UI_LANG={System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName}");
@@ -3721,6 +3819,7 @@ internal sealed partial class Workspace
         Change(document.Undo);
         Change(document.Undo);
         SelectAllMedia(true);
+        // Accept the synchronization wizard for the fixture.
         async Task AcceptCameraWizard()
         {
             var wizard = OwnedWindows.Single(w => w.Title == Labels.CreateCameras);
@@ -3859,6 +3958,7 @@ internal sealed partial class Workspace
         var point = screen.TranslatePoint(new(screen.Bounds.Width * .25, screen.Bounds.Height * .5), this)
             ?? throw new Exception("Detached grid");
         using var pointer = new Pointer(2, PointerType.Mouse, true);
+        // Trigger the selected camera action.
         void Click(RawInputModifiers button, PointerUpdateKind kind) =>
             screen.RaiseEvent(new PointerPressedEventArgs(screen, pointer, this, point, 0,
                 new(button, kind), KeyModifiers.None, 1));
@@ -3887,6 +3987,7 @@ internal sealed partial class Workspace
         Console.WriteLine("CAMERAS_OK");
     }
 
+    /// <summary>Exercise project library management from the hub.</summary>
     internal async Task VerifyLibrary()
     {
         Console.WriteLine($"UI_LANG={System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName}");
@@ -3976,6 +4077,7 @@ internal sealed partial class Workspace
                     throw new Exception($"Copy failed {status.Text}");
             }
             string rowId = library.Projects.Single(p => p.Name == "Snapshot").Uuid;
+            // Resolve actions for a library row.
             void RowMenu(int action)
             {
                 int i = library!.Projects.ToList().FindIndex(p => p.Uuid == rowId);
@@ -3983,6 +4085,7 @@ internal sealed partial class Workspace
                 ((MenuItem)button.ContextMenu!.Items[action]!).RaiseEvent(
                     new Avalonia.Interactivity.RoutedEventArgs(MenuItem.ClickEvent));
             }
+            // Locate the confirmation action in the active dialog.
             void ConfirmButton(bool primary)
             {
                 var modal = OwnedWindows.Single();
@@ -4006,10 +4109,12 @@ internal sealed partial class Workspace
                 throw new Exception("Missing modification time");
             // Exercise visible actions after a reorder and a filter. The
             // snapshot index no longer coincides with the visual row.
+            // Activate a manager control.
             static void PressHub(Button b) => b.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
             foreach (string sensitive in new[] { "quercusdb+pg://alice:private@[::1]:5432/db?token=private", "host=local;password=private", "https://alice:private@example.org/db" })
                 if (SafeLibraryDisplay(sensitive).Contains("private")) throw new Exception("Library credential exposed");
             if (SafeLibraryDisplay("  ") != "") throw new Exception("Empty library label");
+            // Exercise keyboard navigation between projects.
             void NavigateProjects()
             {
                 UpdateLayout();
@@ -4021,6 +4126,7 @@ internal sealed partial class Workspace
                     new(RawInputModifiers.LeftMouseButton, PointerUpdateKind.LeftButtonPressed), KeyModifiers.None, 1));
                 if (selectedProject != first || opening != before) throw new Exception("Single click opened a project");
                 int stride = projectGridLayout ? projects.Columns : 1;
+                // Advance the current project selection.
                 void Step(Key key, int expected)
                 {
                     SendKey(selectedProject!.Button, key, KeyModifiers.None);
@@ -4123,6 +4229,7 @@ internal sealed partial class Workspace
         if (document.Sequences.Count != 1) throw new Exception("Library copy is not editable");
     }
 
+    /// <summary>Verify recovery through the workspace UI.</summary>
     internal void VerifyRecovery()
     {
         Console.WriteLine($"UI_LANG={System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName}");
@@ -4137,6 +4244,7 @@ internal sealed partial class Workspace
 {
     private const string EnvironmentMarker = "Oak environment at request start (JSON): ";
 
+    /// <summary>Extract environment context from a captured model request.</summary>
     private static string RequestEnvironmentText(System.Text.Json.Nodes.JsonNode json)
     {
         var system = json["messages"]![0]!;
@@ -4148,6 +4256,7 @@ internal sealed partial class Workspace
         return content[(at + EnvironmentMarker.Length)..];
     }
 
+    /// <summary>Assert that excluded metadata is absent from the request.</summary>
     private static void RequireNoEnvironmentMetadata(System.Text.Json.Nodes.JsonNode json)
     {
         var metadata = System.Text.Json.Nodes.JsonNode.Parse(RequestEnvironmentText(json));
@@ -4157,6 +4266,7 @@ internal sealed partial class Workspace
 
     private sealed class ChatFixture : HttpMessageHandler
     {
+        /// <summary>Keep the shared test handler alive across client disposal.</summary>
         protected override void Dispose(bool disposing) { }
         internal int Count;
         internal string ProjectName = "";
@@ -4171,6 +4281,7 @@ internal sealed partial class Workspace
         internal string SentMessages = "";
         internal bool FailNext;
         internal bool SimpleReply;
+        /// <summary>Read advertised tools from the captured payload.</summary>
         private static string[] ToolNames(System.Text.Json.Nodes.JsonNode json, out bool requestAccess)
         {
             var names = json["tools"]?.AsArray()
@@ -4178,6 +4289,7 @@ internal sealed partial class Workspace
             requestAccess = names.Contains("request_access");
             return names.Where(name => name != "request_access").ToArray();
         }
+        /// <summary>Record the request and supply the scripted response.</summary>
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancel)
         {
             var json = System.Text.Json.Nodes.JsonNode.Parse(await request.Content!.ReadAsStringAsync(cancel))!;
@@ -4326,10 +4438,13 @@ internal sealed partial class Workspace
 
     private sealed class AccessFixture : HttpMessageHandler
     {
+        /// <summary>Permit reuse across successive test clients.</summary>
         protected override void Dispose(bool disposing) { }
         internal int Count;
+        /// <summary>Collect function names from a model request.</summary>
         private static string[] ToolNames(System.Text.Json.Nodes.JsonNode json) =>
             json["tools"]?.AsArray().Select(t => t!["function"]!["name"]!.GetValue<string>()).ToArray() ?? [];
+        /// <summary>Drive the assistant with fixture responses instead of a live provider.</summary>
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancel)
         {
             var json = System.Text.Json.Nodes.JsonNode.Parse(await request.Content!.ReadAsStringAsync(cancel))!;
@@ -4372,6 +4487,7 @@ internal sealed partial class Workspace
         }
     }
 
+    /// <summary>Check reasoning panel layout under long responses.</summary>
     private async Task VerifyReasoningLayout()
     {
         var view = new ReasoningView();
@@ -4417,6 +4533,7 @@ internal sealed partial class Workspace
         }
     }
 
+    /// <summary>Exercise conversation, tool permissions and editing through the panel.</summary>
     internal async Task VerifyAssistant()
     {
         Console.WriteLine($"UI_LANG={System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName}");
@@ -4472,6 +4589,7 @@ internal sealed partial class Workspace
             throw new Exception("Speech recognition preference subpage");
         aiTabs.SelectedIndex = 2;
         options.UpdateLayout();
+        // Locate a media generation setting.
         T GenerationField<T>(string name) where T : Control => options.GetVisualDescendants()
             .OfType<T>().Single(c => Equals(c.Tag, "generation-image-" + name));
         GenerationField<CheckBox>("enabled").IsChecked = true;
@@ -4495,6 +4613,7 @@ internal sealed partial class Workspace
         ShowAssistantSetup();
         await Task.Delay(40);
         var setup = OwnedWindows.Single(w => Equals(w.Tag, "assistant-setup"));
+        // Resolve an onboarding control.
         T SetupControl<T>(string tag) where T : Control
         {
             setup.UpdateLayout();
@@ -4522,6 +4641,7 @@ internal sealed partial class Workspace
             throw new Exception("Whisper setup destination");
         SetupControl<Button>("setup-finish").RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
         if (setup.IsVisible) throw new Exception("Assistant setup did not close");
+        // Activate an assistant action.
         void Click() => sendQuestion.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
         fixture.EmptyRound = 1;
         question.Text = "Empty timeline";
@@ -4642,8 +4762,11 @@ internal sealed partial class Workspace
         examples[0].RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
         if (question.Text != Labels.AiExample1) throw new Exception($"Example prompt {question.Text}");
         var seq = selected!.Value;
+        // Read current audio lanes for edit assertions.
         int AudioTracks() => document.Tracks(seq.Id).Count(t => t.Media == TrackMedia.Audio);
+        // Resolve the video fixture for assistant checks.
         TimelineTrack Video() => document.Tracks(seq.Id).Single(t => t.Media == TrackMedia.Video && t.Index == 0);
+        // Request a suggestion and capture the initial edit revision.
         async Task Suggest()
         {
             long before = EditHistory.Position;
@@ -4654,6 +4777,7 @@ internal sealed partial class Workspace
             if (suggestion.Children.Count != 3 || allowEdit.IsChecked != true || EditHistory.Position != before)
                 throw new Exception($"Missing or premature edit {answer.Text}");
         }
+        // Respond to an outstanding approval request.
         void Decide(int index) => ((Button)suggestion.Children[index]).RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
         int count = AudioTracks();
         long position = EditHistory.Position;
@@ -4766,12 +4890,15 @@ internal sealed partial class Workspace
         if (right.SelectedIndex != 3 || assistantPanel == null ||
             !conversationScroll.GetVisualAncestors().Contains(assistantPanel))
             throw new Exception("Assistant scroll panel is not selected");
+        // Append a conversation row to exercise scroll behavior.
         void AddScrollRow() => conversation.Children.Add(
             new Border { Height = 120, Child = new TextBlock { Text = "scroll fixture" } });
         for (int i = 0; i < 8; i++) AddScrollRow();
         UpdateAssistantEmptyState();
+        // Measure the furthest possible chat scroll offset.
         double MaxAssistantScroll() =>
             Math.Max(0, conversationScroll.Extent.Height - conversationScroll.Viewport.Height);
+        // Wait for the layout pass that updates chat position.
         async Task WaitAssistantScroll(Func<bool> ready, string label)
         {
             for (int i = 0; i < 100; i++)
@@ -4829,6 +4956,7 @@ internal sealed partial class Workspace
         // YOLO warns before arming, auto-confirms once access without persisting it,
         // and auto-applies edit suggestions as undoable changes.
         if (assistantYolo.IsChecked == true || YoloEnabled) throw new Exception("YOLO enabled by default");
+        // Locate the confirmation for automatic approval.
         async Task<Window> YoloWarning()
         {
             for (int i = 0; i < 100; i++)
@@ -4843,8 +4971,10 @@ internal sealed partial class Workspace
             }
             throw new Exception("Missing YOLO warning");
         }
+        // Change the automatic approval checkbox.
         void PressYolo(Window warning, string tag) => warning.GetVisualDescendants().OfType<Button>()
             .Single(b => Equals(b.Tag, tag)).RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        // Wait for the warning interaction to settle.
         async Task WaitYolo(bool enabled, string label)
         {
             for (int i = 0; i < 100; i++)
@@ -4911,6 +5041,7 @@ internal sealed partial class Workspace
         Close();
     }
 
+    /// <summary>Exercise the editor extension protocol.</summary>
     internal async Task VerifyExtension()
     {
         Console.WriteLine($"UI_LANG={System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName}");
@@ -4986,6 +5117,7 @@ internal sealed partial class Workspace
         Console.WriteLine("EXTENSION_OK");
     }
 
+    /// <summary>Verify timeline interchange from workspace commands.</summary>
     internal async Task VerifyExchange()
     {
         Console.WriteLine($"UI_LANG={System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName}");
@@ -5001,6 +5133,7 @@ internal sealed partial class Workspace
                 await source.ExportTimelineAsync(path);
             }
             chooseFile = _ => Task.FromResult<string?>(path);
+            // Wait for interchange work to finish.
             async Task Wait()
             {
                 for (int i = 0; i < 200 && picking; i++) await Task.Delay(40);
@@ -5020,8 +5153,10 @@ internal sealed partial class Workspace
             if (sequenceItem == timelineItem || exportMenu.Items.Count != 3 ||
                 !exportMenu.Items.Contains(exportSubtitleMenu))
                 throw new Exception("Timeline export submenu");
+            // Choose the requested format.
             void Choose(MenuItem item) => item.RaiseEvent(
                 new Avalonia.Interactivity.RoutedEventArgs(MenuItem.ClickEvent));
+            // Open timeline export settings.
             async Task<Window> OpenTimelineDialog()
             {
                 Choose(timelineItem);
@@ -5038,8 +5173,10 @@ internal sealed partial class Workspace
                 }
                 throw new Exception("Missing timeline export dialog");
             }
+            // Resolve a dialog control by test tag.
             static T Tagged<T>(Window dialog, string tag) where T : Control =>
                 dialog.GetVisualDescendants().OfType<T>().Single(control => Equals(control.Tag, tag));
+            // Activate an interchange action.
             static void Press(Button button) => button.RaiseEvent(
                 new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
             var requested = new List<Operation>();
@@ -5092,6 +5229,7 @@ internal sealed partial class Workspace
         finally { chooseFile = ChooseFile; dir.Delete(true); }
     }
 
+    /// <summary>Exercise export settings, output and queue state.</summary>
     internal async Task VerifyExport()
     {
         Console.WriteLine($"UI_LANG={System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName}");
@@ -5130,6 +5268,7 @@ internal sealed partial class Workspace
             var original = document.ReadCaptions(id).Tracks.Single();
             long position = EditHistory.Position;
             var requested = new List<Operation>();
+            // Allocate an output path in the fixture directory.
             Task<string?> PathFor(Operation op) => Task.FromResult<string?>(op switch
             {
                 Operation.Video => video,
@@ -5143,20 +5282,25 @@ internal sealed partial class Workspace
                 requested.Add(op);
                 return PathFor(op);
             };
+            // Wait for export progress.
             async Task Wait(bool start = false)
             {
                 for (int i = 0; i < 300 && (picking || !start && exports.Count != 0); i++) await Task.Delay(40);
                 if (picking || start != exportPanel.IsVisible) throw new Exception($"Export state {status.Text}");
             }
+            // Poll for a completion condition without blocking the dispatcher.
             async Task Until(Func<bool> ready, string message)
             {
                 for (int i = 0; i < 300 && !ready(); i++) await Task.Delay(20);
                 if (!ready()) throw new Exception($"{message} {status.Text}");
             }
+            // Trigger an export command.
             static void Press(Button button) => button.RaiseEvent(
                 new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+            // Find a tagged export control.
             static T Tagged<T>(Window dialog, string tag) where T : Control =>
                 dialog.GetVisualDescendants().OfType<T>().Single(control => Equals(control.Tag, tag));
+            // Open sequence export settings.
             async Task<Window> OpenSequenceDialog()
             {
                 sequenceItem.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(MenuItem.ClickEvent));
@@ -5215,6 +5359,7 @@ internal sealed partial class Workspace
                 !dialog.GetVisualDescendants().OfType<TextBlock>()
                     .Any(text => text.Text == Local("CQP（0–51）", "CQP (0–51)")))
                 throw new Exception("CQP mode selection");
+            // Check validation feedback in the dialog.
             bool HasError() => dialog.GetVisualDescendants().OfType<TextBlock>()
                 .Any(text => !string.IsNullOrEmpty(text.Text) &&
                     text.Foreground is Avalonia.Media.ISolidColorBrush brush &&
@@ -5301,6 +5446,7 @@ internal sealed partial class Workspace
             if (File.Exists(audio) || new FileInfo(video).Length == 0) throw new Exception("Isolated cancellation");
             if (!requested.SequenceEqual([Operation.Video, Operation.Wave, Operation.CleanVideo]))
                 throw new Exception($"Export operation mapping {string.Join(',', requested)}");
+            // Count bright pixels in the rendered result.
             static int WhitePixels(string path)
             {
                 using var decoder = new VideoDecoder(path);
@@ -5431,6 +5577,7 @@ internal sealed partial class Workspace
 
 internal sealed partial class Workspace
 {
+    /// <summary>Exercise remote project library operations.</summary>
     internal async Task VerifyRemoteLibrary()
     {
         Console.WriteLine($"UI_LANG={System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName}");
@@ -5497,6 +5644,7 @@ internal sealed partial class Workspace
         string title = $"测试 🎬 {Guid.NewGuid():N}";
         await WriteLibrary(target.Path, "new", title);
         var button = projects.Children.OfType<Button>().SingleOrDefault(b => AutomationProperties.GetName(b) == title) ?? throw new Exception("Missing PostgreSQL row " + status.Text);
+        // Invoke the chosen remote row action.
         async Task InvokeRow(int index)
         {
             ((MenuItem)button.ContextMenu!.Items[index]!).RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(MenuItem.ClickEvent));
@@ -5594,6 +5742,7 @@ internal sealed partial class Workspace
         Console.WriteLine("POSTGRES_LIBRARY_OK");
     }
 
+    /// <summary>Check deletion feedback for an open project.</summary>
     private async Task VerifyLockedDelete(LibraryTarget target, LibraryRevision revision, string name)
     {
         try
@@ -5607,6 +5756,7 @@ internal sealed partial class Workspace
         Console.WriteLine("LOCKED_DELETE_OK");
     }
 
+    /// <summary>Exercise live project persistence and writer coordination.</summary>
     internal async Task VerifyLiveLibrary(bool testClose)
     {
         Console.WriteLine($"UI_LANG={System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName}");
@@ -5792,6 +5942,7 @@ internal sealed partial class Workspace
 
 internal sealed partial class Workspace
 {
+    /// <summary>Verify UHD rendering against fixture pixels.</summary>
     internal async Task VerifyUhd()
     {
         Begin(EditorSession.Create());
@@ -5811,6 +5962,7 @@ internal sealed partial class Workspace
         await sequenceViewer.VerifyRaster(960, 540, 2);
         if (editBoundary != 30) throw new Exception("Resize changed insertion boundary");
         var id = document.Sources.Single().Id;
+        // Read the first frame from the active sequence.
         async Task<ReadOnlyMemory<float>> Read() =>
             (await document.RenderAsync(ActiveSequence.Id, new(0, 1), 1280, 720, default)).Pixels;
         var original = await Read();
@@ -5851,6 +6003,7 @@ internal sealed partial class Workspace
 
 internal sealed partial class Viewer
 {
+    /// <summary>Exercise overlay behavior before CPU pixels are available.</summary>
     internal async Task VerifyMissingOverlayFrame(Sequence target, Action select)
     {
         var picture = Volatile.Read(ref image) ?? throw new Exception("Missing overlay test frame");
@@ -5865,6 +6018,7 @@ internal sealed partial class Viewer
         if (!EditingOverlay) throw new Exception("Valid CPU frame did not release deferred overlay");
     }
 
+    /// <summary>Check interactive overlay size constraints.</summary>
     internal void VerifyOverlayLimits()
     {
         var control = overlay ?? throw new Exception("Missing interact");
@@ -5887,6 +6041,7 @@ internal sealed partial class Viewer
         }
     }
 
+    /// <summary>Verify available playback rate choices.</summary>
     internal void VerifyFpsMenu(bool sequence)
     {
         var screen = Children.OfType<Border>().Single(b => b.ContextMenu != null);
@@ -5906,6 +6061,7 @@ internal sealed partial class Viewer
         }
     }
 
+    /// <summary>Exercise native-size viewer scaling.</summary>
     internal async Task VerifyNativeZoom()
     {
         zoom.SelectedIndex = 1;
@@ -5921,6 +6077,7 @@ internal sealed partial class Viewer
         await VerifyRaster(width, height);
     }
 
+    /// <summary>Check rendering dimensions against the selected resolution.</summary>
     internal async Task VerifyRaster(int w, int h, int choice = -1)
     {
         if (choice >= 0)

@@ -12,6 +12,7 @@ internal sealed partial class Workspace
     /// <summary>The selected language is applied before constructing controls at the next launch.</summary>
     private void Preferences(bool proxies, bool audioTab = false, bool aiTab = false)
     {
+        // Localize preference controls.
         string T(string key, string zh, string en) => Labels.Translate(key, Local(zh, en));
         var packs = new LanguagePacks(App.Smoke ? [] : LanguagePacks.Directories(), preferences.Language);
         var codes = new[] { "" }.Concat(packs.Codes).ToArray();
@@ -36,6 +37,7 @@ internal sealed partial class Workspace
                 T("proxydialog.resolution.eighth", "原始尺寸的 1/8", "Eighth") },
             SelectedIndex = Array.IndexOf(new[] { 1, 2, 4, 8 }, preferences.Divider)
         };
+        // Create a numeric preference editor.
         static NumericUpDown Number(int value, int min, int max, int step) => new()
             { Minimum = min, Maximum = max, Value = value, Increment = step, Width = 135, FormatString = "0" };
         var w = Number(preferences.Width, 16, 8192, 2);
@@ -150,6 +152,7 @@ internal sealed partial class Workspace
         {
             try
             {
+                // Read a numeric setting from the form.
                 static int Read(NumericUpDown field) => field.Value is decimal n && decimal.Truncate(n) == n
                     ? (int)n : throw new ArgumentException(Labels.Translate("ui.Preferences.enter_whole_numbers", "Enter whole numbers"));
                 var nextAi = ai.Draft();
@@ -182,6 +185,7 @@ internal sealed partial class Workspace
         _ = dialog.ShowDialog(this);
     }
 
+    /// <summary>Apply the selected theme and update saved defaults.</summary>
     private void SetLightTheme(bool light)
     {
         var next = preferences with { Light = light };
@@ -199,5 +203,6 @@ internal sealed partial class Workspace
         DrawBrowser();
     }
 
+    /// <summary>Restore editor defaults during startup.</summary>
     internal static EditorPreferences ReadDefaults() => EditorPreferences.Read(SettingsFile);
 }

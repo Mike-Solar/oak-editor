@@ -16,11 +16,13 @@ internal sealed partial class Workspace
         ["shadows_color_in", "midtones_color_in", "highlights_color_in"];
     private readonly Dictionary<ulong, Control> parameterTargets = [];
 
+    /// <summary>Recognize fields whose values are measured in image pixels.</summary>
     private static bool IsPixelParameter(string nodeType, string fieldId) =>
         nodeType == "org.olivevideoeditor.Olive.text3" &&
         fieldId is "outline_width_in" or "glow_radius_in" or "size_in" or "pos_in" or "position_in" ||
         nodeType == "org.olivevideoeditor.Olive.blur" && fieldId == "radius_in";
 
+    /// <summary>Reveal the inspector at the requested parameter group.</summary>
     private void JumpToParameters(ulong node)
     {
         if (!parameterTargets.TryGetValue(node, out var target)) return;
@@ -34,6 +36,7 @@ internal sealed partial class Workspace
         }, DispatcherPriority.Loaded);
     }
 
+    /// <summary>Choose editors from parameter metadata and component semantics.</summary>
     private void AddParameters(EffectGraph view, GraphNode node, StackPanel? group = null)
     {
         group ??= effectStack;
@@ -363,8 +366,10 @@ internal sealed partial class Workspace
             string current = field.Value;
             string committed = field.Value;
             bool syncing = false, gesturing = false, writing = false;
+            // Read the field value for this editor.
             string Value() => current;
 
+            // Synchronize visual controls without feeding changes back.
             void SyncVisual(string text)
             {
                 if (check != null) check.IsChecked = text == "1";
@@ -401,6 +406,7 @@ internal sealed partial class Workspace
                     wheel.Value = InspectorColorMath.Clamp(turned);
             }
 
+            // Update displayed text under the synchronization guard.
             void SetText(string text)
             {
                 current = text;
@@ -424,8 +430,10 @@ internal sealed partial class Workspace
 
             // A footage parameter may change the actual media binding.
             var refresh = node.Role == GraphRole.Effect ? RefreshScope.VideoEffect : RefreshScope.Project;
+            // Route field edits through the active effect session.
             void EditParameter(Action edit) => Change(edit, scope: refresh);
 
+            // Submit the current editor value.
             bool Commit(bool allowKeyframes = false)
             {
                 string text = Value();
@@ -473,6 +481,7 @@ internal sealed partial class Workspace
             }
 
             ParameterPreview? previews = null;
+            // Start a continuous change for one undo gesture.
             void BeginGesture()
             {
                 if (syncing || gesturing || view.Locked || field.Keys.Count != 0) return;
@@ -486,12 +495,14 @@ internal sealed partial class Workspace
                 });
             }
 
+            // Handle changes from the active value control.
             void ValueChanged()
             {
                 if (!gesturing) { Commit(); return; }
                 previews!.Update(Value());
             }
 
+            // Show an intermediate value while dragging.
             void PreviewValue(string value)
             {
                 Try(() =>
@@ -505,6 +516,7 @@ internal sealed partial class Workspace
                 });
             }
 
+            // Finish the continuous edit.
             void EndGesture(bool commit)
             {
                 if (!gesturing) return;
@@ -512,6 +524,7 @@ internal sealed partial class Workspace
                 Try(() => Finish(commit));
             }
 
+            // Finalize the pending parameter change.
             void Finish(bool commit)
             {
                 var final = previews!.Close(commit);
@@ -540,6 +553,7 @@ internal sealed partial class Workspace
                 }
             }
 
+            // Apply a color selection to the bound field.
             void SetColor(RgbaColor color, bool allowKeyframes = false)
             {
                 if (syncing || view.Locked) return;
@@ -548,6 +562,7 @@ internal sealed partial class Workspace
                 else ValueChanged();
             }
 
+            // Connect text entry and commit events.
             void WireTextEditor(TextBox edit, bool numericEdit, int component)
             {
                 // Capture the exact edit synchronously. A deferred TextChanged would also
@@ -660,6 +675,7 @@ internal sealed partial class Workspace
                     Commit(true);
                 };
             }
+            // Group slider movement into a single editing gesture.
             void WireSliderGesture(Slider target)
             {
                 IPointer? pointer = null;
@@ -821,6 +837,7 @@ internal sealed partial class Workspace
         }
     }
 
+    /// <summary>Derive a useful drag interval for one component.</summary>
     private static NumericSliderRange ComponentSliderRange(string nodeType, EffectParameter field, int index, double value)
     {
         double? boundLow = BoundAt(field.Minimum, index);
@@ -843,6 +860,7 @@ internal sealed partial class Workspace
         return InspectorNumericMath.Range(double.IsFinite(value) ? value : 0, boundLow, boundHigh, false);
     }
 
+    /// <summary>Determine the allowed range for typed values.</summary>
     private static (double Low, double High) ManualRange(string nodeType, EffectParameter field, int count)
     {
         var policy = ParameterLimits.For(nodeType, field.Id);
@@ -855,9 +873,11 @@ internal sealed partial class Workspace
         return (low, high);
     }
 
+    /// <summary>Read a component limit with scalar fallback.</summary>
     private static double? BoundAt(IReadOnlyList<double>? bounds, int index) =>
         bounds is { Count: > 0 } ? bounds[Math.Min(index, bounds.Count - 1)] : null;
 
+    /// <summary>Separate numeric components for independent editing.</summary>
     private static string[] SplitComponents(string text, int count)
     {
         string[] source = text.Split(' ', StringSplitOptions.RemoveEmptyEntries);
@@ -866,19 +886,25 @@ internal sealed partial class Workspace
         return result;
     }
 
+    /// <summary>Parse a numeric parameter using the editor format.</summary>
     private static bool TryNumber(string text, out double value) =>
         double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out value) && double.IsFinite(value);
 
+    /// <summary>Format a compact number for the inspector.</summary>
     private static string CompactNumber(double value) => value.ToString("G6", CultureInfo.InvariantCulture);
 
+    /// <summary>Display a value outside an active text edit.</summary>
     private static string PassiveNumber(string text) =>
         TryNumber(text, out double value) ? CompactNumber(value) : text;
 
+    /// <summary>Parse a numeric field or retain the supplied fallback.</summary>
     private static double Number(string text, double fallback) => TryNumber(text, out double value) ? value : fallback;
 
+    /// <summary>Decode the parameter as a color value.</summary>
     private static RgbaColor ColorValue(string text, RgbaColor fallback) =>
         InspectorColorMath.TryParseColor(text, out var color) ? InspectorColorMath.Clamp(color) : fallback;
 
+    /// <summary>Present keyframe controls for the current field.</summary>
     private void AddKeys(KeyField target, IReadOnlyList<EffectKey> keys, bool locked, string hint, Action<EffectKey> select,
         Action<Rational, CurveMode> set, Action<Rational> remove, StackPanel? container = null,
         bool collapseEmpty = false)
@@ -914,6 +940,7 @@ internal sealed partial class Workspace
             ColumnDefinitions = new("*,*,Auto"), RowDefinitions = new("Auto,Auto"),
             ColumnSpacing = 6, RowSpacing = 4
         };
+        // Assign a keyframe editor control to its grid cell.
         void Place(Control control, int row, int column)
         {
             Grid.SetRow(control, row);
@@ -938,6 +965,7 @@ internal sealed partial class Workspace
             var caption = Labels.Translate("avalonia.Keyframes", Local("关键帧", "Keyframes"));
             AutomationProperties.SetName(reveal, caption);
             ToolTip.SetTip(reveal, caption);
+            // Keep the disclosure arrow and editor visibility in sync.
             void ShowEditor(bool show)
             {
                 reveal.Content = (show ? "▾ " : "▸ ") + caption;

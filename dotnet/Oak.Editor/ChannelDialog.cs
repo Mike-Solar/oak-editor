@@ -12,9 +12,11 @@ internal sealed partial class Workspace
 {
     private sealed record ChannelPresetChoice(string Name, Func<AudioRouting>? Routing)
     {
+        /// <summary>Display the channel choice by its user-facing label.</summary>
         public override string ToString() => Name;
     }
 
+    /// <summary>Open routing for the selected source.</summary>
     private void EditChannels(Footage item)
     {
         EnsureApplied();
@@ -23,6 +25,7 @@ internal sealed partial class Workspace
         _ = dialog.ShowDialog(this);
     }
 
+    /// <summary>Edit a preset or custom input-to-output matrix.</summary>
     private static Window ChannelDialog(Footage item, AudioRouting current, Action<AudioRouting> commit)
     {
         ChannelPresets.Validate(current);
@@ -46,6 +49,7 @@ internal sealed partial class Workspace
         int inputs = current.Inputs, outputs = current.Outputs;
         bool updating = false;
 
+        // Resolve channel editor terminology in the active language.
         TextBlock Text(string value, bool muted = false) => new()
         {
             Text = value, Foreground = muted ? Panels.Muted : Panels.Text,
@@ -75,6 +79,7 @@ internal sealed partial class Workspace
         AutomationProperties.SetName(inputCount, Labels.Translate("ui.ChannelDialog.input_channels", "Input channels"));
         AutomationProperties.SetName(outputCount, Labels.Translate("ui.ChannelDialog.output_channels", "Output channels"));
 
+        // Enable manual controls only for a custom layout.
         void SetCustomEnabled()
         {
             bool enabled = automatic.IsChecked != true;
@@ -82,11 +87,13 @@ internal sealed partial class Workspace
             outputCount.IsEnabled = matrix.IsEnabled = enabled;
         }
 
+        // Reflect a manual matrix change in the preset selector.
         void MarkCustom()
         {
             if (!updating) presets.SelectedIndex = 0;
         }
 
+        // Recreate gain cells for the current input and output counts.
         void Rebuild()
         {
             matrix.Children.Clear();
@@ -139,6 +146,7 @@ internal sealed partial class Workspace
             }
         }
 
+        // Validate channel dimensions before resizing the matrix.
         bool TryReadCounts(out int nextInputs, out int nextOutputs)
         {
             nextInputs = current.Inputs;
@@ -146,6 +154,7 @@ internal sealed partial class Workspace
                 nextOutputs is >= 1 and <= 8;
         }
 
+        // Resize the matrix while preserving overlapping routes.
         void ResizeFromFields()
         {
             if (updating || !TryReadCounts(out int nextInputs, out int nextOutputs) ||
@@ -159,6 +168,7 @@ internal sealed partial class Workspace
             MarkCustom();
         }
 
+        // Populate the grid from the selected routing preset.
         void Load(AudioRouting routing)
         {
             updating = true;
@@ -189,6 +199,7 @@ internal sealed partial class Workspace
             Load(chosen);
         };
 
+        // Collect and validate gains before applying a new matrix.
         AudioRouting ReadRouting()
         {
             if (automatic.IsChecked == true) return current with { Automatic = true };
@@ -213,6 +224,7 @@ internal sealed partial class Workspace
             return new(inputs, outputs, result, automatic.IsChecked == true);
         }
 
+        // Parse one routing coefficient without accepting invalid numeric values.
         bool TryGain(string? text, out double gain) =>
             double.TryParse(text, NumberStyles.Float, culture, out gain) &&
             double.IsFinite(gain) && gain is >= ChannelPresets.MinimumGain and <= ChannelPresets.MaximumGain;
