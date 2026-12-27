@@ -55,6 +55,15 @@ public sealed partial class ProjectDocument : IDisposable
 
     private Task? export, exchange;
 
+    public ulong ImportSequences(EditorSession.ImportResult source, string name, ulong? parent)
+    {
+        // A rejected source (for example an empty OVE) must not dirty the project.
+        EnsureChangeAllowed();
+        ulong folder = session.ImportSequences(source, name, parent);
+        RecordChange();
+        return folder;
+    }
+
     public Task ExportTimelineAsync(string path, CancellationToken cancel, ExportReplacement? replacement = null)
     {
         ObjectDisposedException.ThrowIf(disposed, this);

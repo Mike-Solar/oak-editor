@@ -16,7 +16,7 @@ internal static class ExchangeChecks
         {
             using var session = EditorSession.Create();
             Expect<InvalidOperationException>(() => session.ExportTimelineAsync(destination + ".otio"));
-            Expect<ArgumentException>(() => EditorSession.ImportTimelineAsync(destination + ".ove"));
+            Expect<ArgumentException>(() => EditorSession.ImportTimelineAsync(destination + ".xml"));
             Expect<ArgumentException>(() => session.ExportTimelineAsync(destination + ".xml"));
             Expect<OperationCanceledException>(() => session.ExportTimelineAsync(destination + ".otio", new(true)));
             Expect<OperationCanceledException>(() => EditorSession.ImportTimelineAsync(destination + ".otio", new(true)).GetAwaiter().GetResult());
@@ -73,6 +73,51 @@ internal static class ExchangeChecks
                     doc.MixAsync(seq.Id, 24000, 4800).Result.Max() < .01)
                     throw new Exception($"Missing picture, sound or silence {ext}");
                 doc.ExportAsync(seq.Id, path + ".mp4", ExportPreset.H264, false).GetAwaiter().GetResult();
+            }
+            session.CreateSequence("Another sequence", 640, 360, new(30, 1));
+            session.SelectSequence(sequence);
+            session.Save(destination + ".ove");
+            string emptyPath = destination + ".empty.ove";
+            using (var empty = EditorSession.Create()) empty.Save(emptyPath);
+            var before = session.BinEntries().ToArray();
+            using (var empty = EditorSession.ImportTimelineAsync(emptyPath).GetAwaiter().GetResult())
+                Expect<InvalidDataException>(() => session.ImportSequences(empty, "Empty"));
+            using (var invalid = EditorSession.ImportTimelineAsync(destination + ".ove").GetAwaiter().GetResult())
+                Expect<InvalidDataException>(() => session.ImportSequences(invalid, "Invalid", sequence));
+            if (!before.SequenceEqual(session.BinEntries()) || session.CurrentSequence != sequence)
+                throw new Exception("Rejected import changed the project");
+            foreach (var ext in new[] { ".ove", ".otio", ".fcpxml" })
+            {
+                int count = ext == ".ove" ? 4 : 3;
+                ulong parent = session.CreateFolder("Destination");
+                using var input = EditorSession.ImportTimelineAsync(destination + ext).GetAwaiter().GetResult();
+                ulong bin = session.ImportSequences(input, "Imported", parent);
+                var copy = session.VideoSequences().Single(s => s.Id != sequence && s.Name == "剪辑");
+                if (session.CurrentSequence != sequence || session.VideoSequences().Count != count ||
+                    !session.BinEntries().Any(b => b.Id == bin && b.Parent == parent) ||
+                    !session.BinEntries().Any(b => b.Id == copy.Id && b.Parent == bin))
+                    throw new Exception($"Wrong imported hierarchy or active sequence {ext}");
+                EditHistory.Undo();
+                if (session.VideoSequences().Count != 2 || session.MediaItems().Count != 1 ||
+                    session.BinEntries().Any(b => b.Id == bin))
+                    throw new Exception($"Incomplete import undo {ext}");
+                EditHistory.Redo();
+                string merged = destination + ext + ".merged.ove";
+                session.Save(merged);
+                using var reopened = EditorSession.Open(merged);
+                foreach (var seq in reopened.VideoSequences().Where(s => s.Name == "剪辑"))
+                {
+                    var frame = reopened.RenderAsync(seq.Id, new(1, 2), 64, 32).GetAwaiter().GetResult();
+                    if (!frame.Pixels.Span.SequenceEqual(original.Pixels.Span) ||
+                        reopened.MixAsync(seq.Id, 24000, 4800).Result.Max() < .01)
+                        throw new Exception($"Broken graph after import {ext}");
+                }
+                if (reopened.VideoSequences().Count != count || reopened.MediaItems().Count != 2)
+                    throw new Exception($"Incomplete import redo {ext}");
+                EditHistory.Undo();
+                EditHistory.Undo();
+                if (session.BinEntries().Any(b => b.Id == parent))
+                    throw new Exception($"Lost prior history {ext}");
             }
             Console.WriteLine("EXCHANGE_OK");
         }

@@ -5038,6 +5038,15 @@ internal sealed partial class Workspace
                 if (!requested.SequenceEqual([op]))
                     throw new Exception($"Timeline operation {string.Join(',', requested)}");
             }
+            var current = document;
+            var previous = selected?.Id;
+            Choose(((MenuItem)menu.Items[0]!).Items.OfType<MenuItem>()
+                .Single(item => Equals(item.Header, Labels.ImportSequences)));
+            await Wait();
+            if (requested.Last() != Operation.ImportSequences || document != current ||
+                selected?.Id != previous || document.Sequences.Count != 2 || document.Sources.Count != 2 ||
+                (bins.SelectedItem as Folder)?.Id == null)
+                throw new Exception($"Import into project failed: {status.Text}");
             Console.WriteLine("EXCHANGE_UI_OK");
             Close();
         }

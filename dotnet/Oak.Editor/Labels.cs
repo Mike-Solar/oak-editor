@@ -327,6 +327,7 @@ internal static class Labels
     public static string Open => Translate("avalonia.Open", Chinese ? "打开 OVE / OTIO / FCPXML 副本" : "Open OVE / OTIO / FCPXML copy");
     public static string Recover => Translate("avalonia.Recover", Chinese ? "恢复工程" : "Recover project");
     public static string AutoSave => Translate("avalonia.AutoSave", Chinese ? "已自动备份" : "Backed up");
+    public static string ImportSequences => Translate("avalonia.ImportSequences", "Import as sequences…");
     public static string Import => Translate("menu.file.import_footage", Chinese ? "导入素材" : "Import media");
     public static string SaveCopy => Translate("avalonia.SaveCopy", Chinese ? "另存副本" : "Save a copy");
     public static string Properties => Translate("seqprops.title", Chinese ? "序列属性" : "Sequence properties");

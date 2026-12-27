@@ -1588,6 +1588,8 @@
 "avalonia.EmptyPlugins": "サポートされている OpenFX ビデオエフェクトが見つかりません"
 "avalonia.EnableProxy": "プロキシを有効化"
 "avalonia.ExchangeBusy": "タイムラインを転送中 · Esc でキャンセル"
+"avalonia.ImportSequences": "シーケンスとして読み込む…"
+"avalonia.ImportSequencesFailed": "シーケンスを読み込めません。ファイルと読み込み先フォルダーを確認してください。"
 "avalonia.ExchangeNotice": "基本カットのみです。完全なプロジェクトを保持するには OVE コピーを保存してください。"
 "avalonia.ExportBusy": "現在のエクスポートを待つかキャンセルしてください"
 "avalonia.ExportCaptions": "字幕トラックを書き出す"

@@ -1588,6 +1588,8 @@
 "avalonia.EmptyPlugins": "没有找到可用的 OpenFX 视频效果"
 "avalonia.EnableProxy": "启用代理"
 "avalonia.ExchangeBusy": "正在交换时间线，按 Esc 取消"
+"avalonia.ImportSequences": "导入为序列…"
+"avalonia.ImportSequencesFailed": "无法导入序列。请检查文件中是否包含序列，以及目标文件夹是否可用。"
 "avalonia.ExchangeNotice": "仅交换基础剪辑。请另存 OVE 保留完整工程。"
 "avalonia.ExportBusy": "正在导出，请等待完成或取消导出"
 "avalonia.ExportCaptions": "导出此轨字幕"

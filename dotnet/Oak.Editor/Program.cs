@@ -556,6 +556,7 @@ internal sealed partial class Workspace : Window
         {
             file.Items.Add(new Separator());
             file.Items.Add(Item(Labels.Import, () => Pick(Operation.Import), "Ctrl+I"));
+            file.Items.Add(Item(Labels.ImportSequences, () => Pick(Operation.ImportSequences)));
             exportMenu = new MenuItem { Header = Labels.Translate("ui.ExportDialogs.export", "Export") };
             exportSubtitleMenu.Header = Labels.Translate("ui.Program.subtitles", "Subtitles…");
             exportMenu.Items.Add(Item(Labels.Translate("ui.Program.sequence", "Sequence…"), SequenceExportDialog, "Ctrl+M"));
@@ -916,7 +917,7 @@ internal sealed partial class Workspace : Window
 
     private void Apply() => Change(() => document.Apply(Format()), true);
 
-    private enum Operation { Open, Otio, Fcpxml, Save, Video, CleanVideo, ProRes, Wave, TestTone, Import, Library, LibraryImport, ImportCaptions, ExportCaptions }
+    private enum Operation { Open, ImportSequences, Otio, Fcpxml, Save, Video, CleanVideo, ProRes, Wave, TestTone, Import, Library, LibraryImport, ImportCaptions, ExportCaptions }
 
     private void ReleaseLibrary()
     {
@@ -1052,7 +1053,7 @@ internal sealed partial class Workspace : Window
         using var item = op == Operation.Save
             ? await StorageProvider.SaveFilePickerAsync(new() { Title = Labels.ChooseNew, DefaultExtension = "ove", FileTypeChoices = [ove] })
             : (await StorageProvider.OpenFilePickerAsync(new() { AllowMultiple = false,
-                FileTypeFilter = op == Operation.LibraryImport ? [ove] : op == Operation.Open ? [new FilePickerFileType("OVE / OTIO / FCPXML")
+                FileTypeFilter = op == Operation.LibraryImport ? [ove] : op is Operation.Open or Operation.ImportSequences ? [new FilePickerFileType("OVE / OTIO / FCPXML")
                     { Patterns = ["*.ove", "*.OVE", "*.otio", "*.OTIO", "*.fcpxml", "*.FCPXML"] }] : null })).FirstOrDefault();
         if (item == null) return null;
         return item.TryGetLocalPath() ?? throw new IOException(Labels.LocalOnly);
@@ -1098,7 +1099,7 @@ internal sealed partial class Workspace : Window
                 sequenceViewer.EndOverlay();
                 transport.Stop();
             }
-            if (op is Operation.Save or Operation.Import or Operation.ImportCaptions or Operation.ExportCaptions) EnsureApplied();
+            if (op is Operation.Save or Operation.ImportSequences or Operation.Import or Operation.ImportCaptions or Operation.ExportCaptions) EnsureApplied();
             if (op == Operation.Save) sequenceViewer.EndOverlay();
             if (op == Operation.Save && HasWriterLease)
             {
@@ -1131,7 +1132,7 @@ internal sealed partial class Workspace : Window
                 if (!await WaitForExportPreview()) return;
                 _ = Export(selected!.Value.Id, path, op, replacement);
             }
-            else if (op is Operation.Otio or Operation.Fcpxml ||
+            else if (op is Operation.Otio or Operation.Fcpxml or Operation.ImportSequences ||
                 op == Operation.Open && Path.GetExtension(path).ToLowerInvariant() is ".otio" or ".fcpxml")
             {
                 using var cancel = new CancellationTokenSource();
@@ -1139,11 +1140,21 @@ internal sealed partial class Workspace : Window
                 status.Text = Labels.ExchangeBusy;
                 try
                 {
-                    if (op == Operation.Open)
+                    if (op is Operation.Open or Operation.ImportSequences)
                     {
                         using var result = await EditorSession.ImportTimelineAsync(path, cancel.Token);
                         cancel.Token.ThrowIfCancellationRequested();
-                        Begin(result.Open());
+                        if (op == Operation.ImportSequences)
+                        {
+                            transport.Stop();
+                            await DrainPreview();
+                            cancel.Token.ThrowIfCancellationRequested();
+                            ulong folder = 0;
+                            Change(() => folder = document.ImportSequences(result, Path.GetFileNameWithoutExtension(path),
+                                (bins.SelectedItem as Folder)?.Id));
+                            SelectBinFolder(folder);
+                        }
+                        else Begin(result.Open());
                     }
                     else
                     {
@@ -1153,9 +1164,15 @@ internal sealed partial class Workspace : Window
                             throw new IOException(Labels.TimelineExport + " " + expected);
                         await document.ExportTimelineAsync(path, cancel.Token, replacement);
                     }
-                    status.Text = $"{Labels.ExchangeNotice}   {path}";
+                    status.Text = Path.GetExtension(path).Equals(".ove", StringComparison.OrdinalIgnoreCase)
+                        ? $"{Labels.Changed}   {path}" : $"{Labels.ExchangeNotice}   {path}";
                 }
                 catch (OperationCanceledException) { status.Text = Labels.Cancelled; }
+                catch (InvalidDataException) when (op == Operation.ImportSequences)
+                {
+                    status.Text = Labels.Translate("avalonia.ImportSequencesFailed",
+                        "Cannot import sequences. Check the file and destination folder.");
+                }
                 finally { copying = null; }
             }
             else if (op == Operation.Library) await LoadLibrary(path);

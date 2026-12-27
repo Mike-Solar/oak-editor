@@ -85,6 +85,7 @@ internal sealed partial class Workspace
             Item(Labels.Create, NewSequenceDialog),
             Item(Labels.Translate("ui.MediaBrowser.new_folder", "New folder"), NewBinFolder),
             Item(Labels.Import, () => Pick(Operation.Import)),
+            Item(Labels.ImportSequences, () => Pick(Operation.ImportSequences)),
             Item(Labels.SelectAll, () => SelectAllMedia(true)),
             Item(Labels.SelectNone, () => SelectAllMedia(false)),
             Item(Labels.CreateCameras, CreateCameras),
