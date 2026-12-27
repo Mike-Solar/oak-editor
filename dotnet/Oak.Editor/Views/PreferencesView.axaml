@@ -1,0 +1,29 @@
+<Window xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:v="using:Oak.Views"
+    x:Class="Oak.Views.PreferencesView" x:DataType="v:PreferencesModel" Title="{Binding Title}" Width="550" Height="500" WindowStartupLocation="CenterOwner">
+  <DockPanel Margin="12">
+    <StackPanel DockPanel.Dock="Bottom" Spacing="8">
+      <TextBlock x:Name="ErrorMessage" TextWrapping="Wrap"/>
+      <StackPanel Orientation="Horizontal" Spacing="10">
+        <Button x:Name="ApplyButton" Content="{Binding Accept}"/>
+        <Button x:Name="Dismiss" Content="{Binding Cancel}" IsCancel="True"/>
+      </StackPanel>
+    </StackPanel>
+    <ScrollViewer>
+      <TabControl x:Name="Tabs" Tag="preferences-tabs">
+        <TabItem Header="{Binding General}">
+          <StackPanel Spacing="10" Margin="12">
+            <StackPanel Spacing="5">
+              <TextBlock Text="{Binding Language}"/>
+              <ComboBox x:Name="LanguagePicker" AutomationProperties.Name="{Binding Language}" ItemsSource="{Binding Languages}" SelectedIndex="{Binding SelectedLanguage, Mode=TwoWay}"/>
+            </StackPanel>
+            <TextBlock Text="{Binding Restart}"/>
+            <SelectableTextBlock Text="{Binding Directory}" TextWrapping="Wrap"/>
+            <CheckBox x:Name="GridMode" Content="{Binding GridLabel}" IsChecked="{Binding GridEnabled, Mode=TwoWay}"/>
+            <CheckBox x:Name="AutomaticUpdates" Content="{Binding UpdatesLabel}" IsChecked="{Binding UpdateEnabled, Mode=TwoWay}"/>
+          </StackPanel>
+        </TabItem>
+        <TabItem x:Name="ProxyTab" Header="{Binding Proxy}"/>
+      </TabControl>
+    </ScrollViewer>
+  </DockPanel>
+</Window>

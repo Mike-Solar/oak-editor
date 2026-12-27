@@ -17,6 +17,14 @@ internal sealed partial class Workspace
     private readonly Dictionary<ulong, Control> parameterTargets = [];
 
     /// <summary>Recognize fields whose values are measured in image pixels.</summary>
+    private readonly Oak.Views.ParameterTemplates parameterTemplates = new();
+    private Grid ParameterRow(string key,string template)
+    {
+        var model=new Oak.Views.ParameterModel(key);
+        var grid=(Grid)((Avalonia.Controls.Templates.IDataTemplate)parameterTemplates[template]!).Build(model)!;
+        grid.DataContext=model;
+        return grid;
+    }
     private static bool IsPixelParameter(string nodeType, string fieldId) =>
         nodeType == "org.olivevideoeditor.Olive.text3" &&
         fieldId is "outline_width_in" or "glow_radius_in" or "size_in" or "pos_in" or "position_in" ||
@@ -133,24 +141,17 @@ internal sealed partial class Workspace
                 };
                 if (range is { } sliderRange)
                 {
-                    slider = new Slider
-                    {
-                        Minimum = sliderRange.Minimum, Maximum = sliderRange.Maximum,
-                        Value = Math.Clamp(value, sliderRange.Minimum, sliderRange.Maximum),
-                        SmallChange = sliderRange.Step, LargeChange = sliderRange.Step * 10,
-                        TickFrequency = sliderRange.Step, IsSnapToTickEnabled = integer || fineRotation,
-                        HorizontalAlignment = HorizontalAlignment.Stretch,
-                        VerticalAlignment = VerticalAlignment.Center, MinWidth = 0, MinHeight = 32,
-                        IsEnabled = !view.Locked, Tag = field.Id
-                    };
+                    var numericRow = ParameterRow(field.Id,"Scalar");
+                    slider = (Slider)numericRow.Children[0];
+                    slider.Minimum = sliderRange.Minimum;
+                    slider.Maximum = sliderRange.Maximum;
+                    slider.Value = Math.Clamp(value,sliderRange.Minimum,sliderRange.Maximum);
+                    slider.SmallChange = slider.TickFrequency = sliderRange.Step;
+                    slider.LargeChange = sliderRange.Step * 10;
+                    slider.IsSnapToTickEnabled = integer || fineRotation;
+                    slider.IsEnabled = !view.Locked;
                     hint = $"{label} [{CompactNumber(sliderRange.Minimum)}, {CompactNumber(sliderRange.Maximum)}]";
-                    var numericRow = new Grid
-                    {
-                        ColumnDefinitions = new("*,Auto"), ColumnSpacing = 8, MinWidth = 0, MinHeight = 32,
-                        HorizontalAlignment = HorizontalAlignment.Stretch
-                    };
                     Grid.SetColumn(box, 1);
-                    numericRow.Children.Add(slider);
                     numericRow.Children.Add(box);
                     editor = numericRow;
                 }
@@ -197,11 +198,7 @@ internal sealed partial class Workspace
                         ToolTip.SetTip(componentBox, componentHint);
                         componentSliders.Add(componentSlider);
                         componentBoxes.Add(componentBox);
-                        var componentRow = new Grid
-                        {
-                            ColumnDefinitions = new("*,Auto"), ColumnSpacing = 6, MinWidth = 0,
-                            HorizontalAlignment = HorizontalAlignment.Stretch
-                        };
+                        var componentRow = ParameterRow(field.Id,"Component");
                         Grid.SetColumn(componentBox, 1);
                         componentRow.Children.Add(componentSlider);
                         componentRow.Children.Add(componentBox);

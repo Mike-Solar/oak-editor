@@ -1,0 +1,13 @@
+<Window xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:v="using:Oak.Views"
+    x:Class="Oak.Views.ProjectPropertiesView" x:DataType="v:DialogModel" Title="{Binding Title}" Width="740" Height="760" WindowStartupLocation="CenterOwner">
+  <Grid RowDefinitions="*,Auto">
+    <ScrollViewer x:Name="Fields"/>
+    <StackPanel Grid.Row="1" Margin="14,0,14,14" Spacing="8">
+      <TextBlock x:Name="ErrorMessage" TextWrapping="Wrap" Foreground="Orange"/>
+      <StackPanel Orientation="Horizontal" Spacing="10">
+        <Button x:Name="Confirm" Content="{Binding Accept}" IsDefault="True"/>
+        <Button x:Name="Dismiss" Content="{Binding Cancel}" IsCancel="True"/>
+      </StackPanel>
+    </StackPanel>
+  </Grid>
+</Window>

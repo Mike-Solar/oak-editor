@@ -7,7 +7,6 @@
     <IsAotCompatible>true</IsAotCompatible>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="../../quercus-engine/bindings/Quercus.NET/Composition.cs" Link="Composition.cs" />
     <InternalsVisibleTo Include="Oak.SdkTests" />
     <InternalsVisibleTo Include="Oak.UnitTests" />
   </ItemGroup>

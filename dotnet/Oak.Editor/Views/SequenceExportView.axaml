@@ -1,0 +1,35 @@
+<Window xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:v="using:Oak.Views"
+    x:Class="Oak.Views.SequenceExportView" x:DataType="v:ExportModel" Title="{Binding Title}" Width="1080" Height="720" MinWidth="740" MinHeight="440"
+        WindowStartupLocation="CenterOwner" CanResize="True">
+  <Grid RowDefinitions="*,Auto">
+    <Grid>
+      <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="4*" MinWidth="360"/>
+        <ColumnDefinition Width="Auto"/>
+        <ColumnDefinition Width="6*" MinWidth="300"/>
+      </Grid.ColumnDefinitions>
+      <ScrollViewer HorizontalScrollBarVisibility="Disabled">
+        <StackPanel x:Name="Sections" Margin="14" Spacing="12"/>
+      </ScrollViewer>
+      <GridSplitter x:Name="Divider" Grid.Column="1" ResizeDirection="Columns" Width="6" Cursor="SizeWestEast"/>
+      <ScrollViewer Grid.Column="2" x:Name="PreviewScroll" HorizontalScrollBarVisibility="Disabled">
+        <Grid x:Name="Monitor" RowDefinitions="*,Auto" MinHeight="480"/>
+      </ScrollViewer>
+    </Grid>
+    <Grid Grid.Row="1" ColumnDefinitions="*,Auto" ColumnSpacing="16" Margin="16,12">
+      <TextBlock x:Name="ErrorMessage" Foreground="OrangeRed" TextWrapping="Wrap" VerticalAlignment="Center"/>
+      <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">
+        <StackPanel.Styles>
+          <Style Selector="Button">
+            <Setter Property="MinWidth" Value="90"/>
+            <Setter Property="Padding" Value="14,7"/>
+            <Setter Property="HorizontalContentAlignment" Value="Center"/>
+          </Style>
+        </StackPanel.Styles>
+        <Button x:Name="Enqueue" Content="{Binding Queue}" Tag="export-queue"/>
+        <Button x:Name="Dismiss" Content="{Binding Cancel}" Tag="export-cancel" IsCancel="True"/>
+        <Button x:Name="Confirm" Content="{Binding Accept}" Tag="export-confirm" IsDefault="True"/>
+      </StackPanel>
+    </Grid>
+  </Grid>
+</Window>

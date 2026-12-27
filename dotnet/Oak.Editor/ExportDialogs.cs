@@ -33,15 +33,14 @@ internal sealed partial class Workspace
 
         var length = document.Length(sequence);
         var area = document.WorkArea(sequence);
-        var dialog = new Window
+        var dialog = new Oak.Views.SequenceExportView
         {
-            Title = Labels.Translate("ui.ExportDialogs.export_sequence", "Export sequence"),
-            Width = 1080, Height = 720, MinWidth = 740, MinHeight = 440,
-            Background = Panels.Surface, CanResize = true,
-            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Background = Panels.Surface,
+            DataContext = new Oak.Views.ExportModel(Labels.Translate("ui.ExportDialogs.export_sequence", "Export sequence"),
+                Labels.Translate("ui.ExportDialogs.export","Export"),Labels.Discard,
+                Labels.Translate("ui.ExportDialogs.add_to_queue","Add to queue"))
         };
 
-        // Build a tagged export selector with the requested initial choice.
         static ComboBox Options(string tag, int index, params string[] items) => new()
         {
             Tag = tag, Name = tag, ItemsSource = items, SelectedIndex = index,
@@ -80,9 +79,7 @@ internal sealed partial class Workspace
         int[] rates = [128, 192, 256, 320];
         var aac = Options("export-aac", 1, rates.Select(rate => $"{rate} kbps").ToArray());
         var summary = new TextBlock { Tag = "export-summary", TextWrapping = TextWrapping.Wrap };
-        var error = new TextBlock { Foreground = Brushes.OrangeRed, TextWrapping = TextWrapping.Wrap,
-            VerticalAlignment = VerticalAlignment.Center };
-
+        var error = dialog.ErrorMessage;
         var qualityLabel = ExportLabel("");
         var qualityPanel = new StackPanel
         {
@@ -106,57 +103,26 @@ internal sealed partial class Workspace
             ExportField(ExportLabel(Labels.Translate("ui.ChannelDialog.preset", "Preset")), presets),
             ExportField(ExportLabel(Labels.Translate("ui.ExportDialogs.format", "Format")), format),
             ExportField(ExportLabel(Labels.Translate("ui.ExportDialogs.range", "Range")), range));
-        var settingsScroll = new ScrollViewer
-        {
-            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
-            Content = new StackPanel { Margin = new Thickness(14), Spacing = 12,
-                Children = { output, videoSection, audioSection, captionSection } }
-        };
+        dialog.Sections.Children.AddRange([output,videoSection,audioSection,captionSection]);
         var previewFormat = new ComboBox
         {
             ItemsSource = new[] { ExportPreset.H264, ExportPreset.ProRes, ExportPreset.Wave },
             SelectedIndex = 0
         };
         var preview = ExportPreview(dialog, seq, previewFormat, captions);
-        var monitor = new Grid { RowDefinitions = new("*,Auto") };
+        var monitor = dialog.Monitor;
         var details = ExportSection(Labels.Translate("ui.ExportDialogs.output_summary", "Output summary"), summary);
         details.Margin = new Thickness(16, 0, 16, 14);
         Grid.SetRow(details, 1);
         monitor.Children.Add(preview);
         monitor.Children.Add(details);
-        var split = new Grid { ColumnDefinitions = new("4*,Auto,6*") };
-        split.ColumnDefinitions[0].MinWidth = 360;
-        split.ColumnDefinitions[2].MinWidth = 300;
-        var divider = NewSplitter(GridResizeDirection.Columns);
-        Grid.SetColumn(divider, 1);
-        monitor.MinHeight = 480;
-        var previewScroll = new ScrollViewer { Content = monitor, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
-        previewScroll.SizeChanged += (_, e) => monitor.Height = Math.Max(monitor.MinHeight, e.NewSize.Height);
-        Grid.SetColumn(previewScroll, 2);
-        split.Children.Add(settingsScroll);
-        split.Children.Add(divider);
-        split.Children.Add(previewScroll);
-
-        var apply = new Button { Content = Labels.Translate("ui.ExportDialogs.export", "Export"), IsDefault = true, Tag = "export-confirm",
-            Background = Panels.Primary, Foreground = Panels.PrimaryText };
-        var enqueue = new Button { Content = Labels.Translate("ui.ExportDialogs.add_to_queue", "Add to queue"), Tag = "export-queue" };
-        var cancel = new Button { Content = Labels.Discard, IsCancel = true, Tag = "export-cancel" };
-        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { enqueue, cancel, apply } };
-        foreach (var button in buttons.Children.OfType<Button>())
-        {
-            button.MinWidth = 90;
-            button.Padding = new Thickness(14, 7);
-            button.HorizontalContentAlignment = HorizontalAlignment.Center;
-        }
-        var footer = new Grid { ColumnDefinitions = new("*,Auto"), ColumnSpacing = 16, Margin = new Thickness(16, 12) };
-        Grid.SetColumn(buttons, 1);
-        footer.Children.Add(error);
-        footer.Children.Add(buttons);
-        var root = new Grid { RowDefinitions = new("*,Auto") };
-        Grid.SetRow(footer, 1);
-        root.Children.Add(split);
-        root.Children.Add(footer);
-        dialog.Content = root;
+        BindSplitter(dialog.Divider);
+        dialog.PreviewScroll.SizeChanged += (_,e) => monitor.Height = Math.Max(monitor.MinHeight,e.NewSize.Height);
+        var apply = dialog.Confirm;
+        apply.Background=Panels.Primary;
+        apply.Foreground=Panels.PrimaryText;
+        var enqueue = dialog.Enqueue;
+        var cancel = dialog.Dismiss;
 
         // Resolve the encoder preset associated with the format control.
         ExportPreset ProfileForFormat() => format.SelectedIndex switch

@@ -15,13 +15,17 @@ internal sealed partial class Workspace
         EnsureApplied();
         transport.Stop();
         sequenceViewer.EndOverlay();
-        var dialog = new Window { Title = Labels.Translate("ui.MediaBrowser.project_properties", "Project properties"), Width = 740, Height = 760,
-            Background = Panels.Surface, WindowStartupLocation = WindowStartupLocation.CenterOwner };
+        var dialog = new Oak.Views.ProjectPropertiesView
+        {
+            Background = Panels.Surface,
+            DataContext = new Oak.Views.DialogModel(Labels.Translate("ui.MediaBrowser.project_properties", "Project properties"),
+                Labels.Translate("ui.Cameras.ok", "OK"),Labels.Translate("ui.CameraWizard.cancel","Cancel"))
+        };
         var current = document.Settings;
         var sources = document.Sources;
         var sequences = document.Sequences;
         var settings = new PropertyDetails { Margin = new Thickness(14) };
-        var error = new TextBlock { TextWrapping = TextWrapping.Wrap, Foreground = Brushes.Orange };
+        var error = dialog.ErrorMessage;
         // Add a labeled setting to the form.
         void Add(string label, Control control) => settings.Children.Add(Field(label, control));
         // Build a choice editor for the current value.
@@ -156,20 +160,9 @@ internal sealed partial class Workspace
         cache.SelectionChanged += (_, _) => path.IsEnabled = cache.SelectedIndex == 2;
         settings.Children.Add(new TextBlock { TextWrapping = TextWrapping.Wrap, Text = Labels.Translate("ui.ProjectSettings.apply_only_trusted_paths_confirm_external", "Apply only trusted paths. Confirm external OCIO and cache paths again after reopening. Project-relative caches use the default until a copy is saved.") });
 
-        var submit = new Button { Content = Labels.Translate("ui.Cameras.ok", "OK"), IsDefault = true };
-        var cancel = new Button { Content = Labels.Translate("ui.CameraWizard.cancel", "Cancel"), IsCancel = true };
-        var footer = new StackPanel
-        {
-            Margin = new Thickness(14, 0, 14, 14),
-            Spacing = 8,
-            Children = { error, Row(submit, cancel) }
-        };
-        var content = new Grid { RowDefinitions = new RowDefinitions("*,Auto") };
-        var scroll = new ScrollViewer { Content = settings };
-        Grid.SetRow(footer, 1);
-        content.Children.Add(scroll);
-        content.Children.Add(footer);
-        dialog.Content = content;
+        dialog.Fields.Content=settings;
+        var submit = dialog.Confirm;
+        var cancel = dialog.Dismiss;
         cancel.Click += (_, _) => dialog.Close();
         submit.Click += (_, _) =>
         {

@@ -16,19 +16,18 @@ internal sealed partial class Workspace
         string T(string key, string zh, string en) => Labels.Translate(key, Local(zh, en));
         var packs = new LanguagePacks(App.Smoke ? [] : LanguagePacks.Directories(), preferences.Language);
         var codes = new[] { "" }.Concat(packs.Codes).ToArray();
-        var language = new ComboBox
+        var model = new Oak.Views.PreferencesModel(
+            T("preferences.title", "偏好设置", "Preferences"), Labels.Apply, Labels.Translate("ui.CameraWizard.cancel","Cancel"),
+            T("preferences.section.general", "常规", "General"), T("preferences.section.proxy", "代理", "Proxy"),
+            T("preferences.language", "语言", "Language"),
+            codes.Select(code => code == "" ? Labels.Translate("ui.LanguageMenu.system_default", "System default") : packs.Name(code)).ToArray(),
+            Labels.Translate("ui.Preferences.restart_to_apply_language_changes_personal", "Restart to apply language changes. Personal YAML directory"),
+            LanguagePacks.PersonalDirectory, Labels.GridView, T("preferences.check_updates","启动时检查更新","Check for updates on startup"))
         {
-            ItemsSource = codes.Select(code => code == "" ? Labels.Translate("ui.LanguageMenu.system_default", "System default") : packs.Name(code)).ToArray(),
-            SelectedIndex = Math.Max(0, Array.IndexOf(codes, preferences.Language))
+            SelectedLanguage = Math.Max(0,Array.IndexOf(codes,preferences.Language)),
+            GridEnabled = preferences.Grid, UpdateEnabled = preferences.CheckUpdates
         };
-        var grid = new CheckBox { Content = Labels.GridView, IsChecked = preferences.Grid };
-        var checkUpdates = new CheckBox { Content = T("preferences.check_updates", "启动时检查更新", "Check for updates on startup"),
-            IsChecked = preferences.CheckUpdates };
-        var general = new StackPanel { Spacing = 10, Margin = new Thickness(12), Children = {
-            Field(T("preferences.language", "语言", "Language"), language),
-            new TextBlock { Text = Labels.Translate("ui.Preferences.restart_to_apply_language_changes_personal", "Restart to apply language changes. Personal YAML directory") },
-            new SelectableTextBlock { Text = LanguagePacks.PersonalDirectory, TextWrapping = Avalonia.Media.TextWrapping.Wrap },
-            grid, checkUpdates } };
+        var dialog = new Oak.Views.PreferencesView { DataContext = model };
         var size = new ComboBox
         {
             ItemsSource = new[] { T("proxydialog.resolution.custom", "自定义尺寸", "Custom size"),
@@ -58,13 +57,8 @@ internal sealed partial class Workspace
             new TextBlock { Text = Labels.Translate("ui.Preferences.applies_to_future_proxies_custom_dimensions", "Applies to future proxies. Custom dimensions must be even.") } } };
         var keyboard = KeyboardPreferences();
         var devices = AudioPreferences();
-        var save = new Button { Content = Labels.Apply };
-        // Keep the AI limits visible where possible, leaving room for window decorations on scaled displays.
-        var screen = Screens.ScreenFromWindow(this) ?? Screens.Primary;
-        var height = screen == null ? 500 : Math.Clamp(screen.WorkingArea.Height / screen.Scaling - 64, 320, 760);
-        var dialog = new Window { Width = 550, Height = height, Title = T("preferences.title", "偏好设置", "Preferences"),
-            WindowStartupLocation = WindowStartupLocation.CenterOwner };
-        var error = new TextBlock { TextWrapping = Avalonia.Media.TextWrapping.Wrap };
+        var save = dialog.ApplyButton;
+        var error = dialog.ErrorMessage;
         var ai = AiPreferences(dialog, save, error);
         var depth = new ComboBox { Tag = "display-depth",
             ItemsSource = new[] { T("preferences.bit_depth.10bit", "10 位", "10-bit"),
@@ -116,15 +110,10 @@ internal sealed partial class Workspace
                 Field(T("preferences.snapshot.interval", "项目库快照间隔（秒）", "Library snapshot interval in seconds"), snapshot),
                 new TextBlock { TextWrapping = Avalonia.Media.TextWrapping.Wrap, Text = Labels.Translate("ui.Preferences.zero_takes_a_snapshot_on_every", "Zero takes a snapshot on every changed library save. Autosave still runs every 20 seconds.") }
             } } };
-        var tabs = new TabControl { Tag = "preferences-tabs", Items = {
-            new TabItem { Header = T("preferences.section.general", "常规", "General"), Content = general },
-            new TabItem { Header = T("preferences.section.proxy", "代理", "Proxy"), Content = proxy }, keyboard.Tab, devices.Tab, render, cache, project, ai.Tab },
-            SelectedIndex = aiTab ? 7 : audioTab ? 3 : proxies ? 1 : 0 };
-        var cancel = new Button { Content = Labels.Translate("ui.CameraWizard.cancel", "Cancel"), IsCancel = true };
-        var footer = new StackPanel { Spacing = 8, Children = { error, Row(save, cancel) } };
-        DockPanel.SetDock(footer, Dock.Bottom);
-        dialog.Content = new DockPanel { Margin = new Thickness(12),
-            Children = { footer, new ScrollViewer { Content = tabs } } };
+        dialog.ProxyTab.Content = proxy;
+        foreach(var tab in new[]{keyboard.Tab,devices.Tab,render,cache,project,ai.Tab}) dialog.Tabs.Items.Add(tab);
+        dialog.Tabs.SelectedIndex = aiTab ? 7 : audioTab ? 3 : proxies ? 1 : 0;
+        var cancel = dialog.Dismiss;
         browseIcc.Click += async (_, _) =>
         {
             try
@@ -157,9 +146,9 @@ internal sealed partial class Workspace
                     ? (int)n : throw new ArgumentException(Labels.Translate("ui.Preferences.enter_whole_numbers", "Enter whole numbers"));
                 var nextAi = ai.Draft();
                 ai.Validate();
-                var next = new EditorPreferences(codes[language.SelectedIndex], Read(w), Read(h), 1 << size.SelectedIndex,
-                    Read(crf), audio.IsChecked == true, use.IsChecked == true, grid.IsChecked == true, preferences.Light,
-                    devices.Output(), devices.Input(), checkUpdates.IsChecked == true,
+                var next = new EditorPreferences(codes[model.SelectedLanguage], Read(w), Read(h), 1 << size.SelectedIndex,
+                    Read(crf), audio.IsChecked == true, use.IsChecked == true, model.GridEnabled, preferences.Light,
+                    devices.Output(), devices.Input(), model.UpdateEnabled,
                     WindowBackend.SdrOnly ? preferences.DisplayBits : depth.SelectedIndex == 1 ? 8 : 10,
                     previewProxy.IsChecked == true, cacheRoot.Text ?? "", Read(snapshot),
                     transition.Value ?? throw new ArgumentException(Labels.NoData),

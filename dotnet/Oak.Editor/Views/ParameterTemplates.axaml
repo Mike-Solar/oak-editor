@@ -1,0 +1,11 @@
+<ResourceDictionary xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:v="using:Oak.Views"
+    x:Class="Oak.Views.ParameterTemplates" >
+  <DataTemplate x:Key="Scalar" x:DataType="v:ParameterModel">
+    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8" MinHeight="32" HorizontalAlignment="Stretch">
+      <Slider Tag="{Binding Key}" MinWidth="0" MinHeight="32" HorizontalAlignment="Stretch" VerticalAlignment="Center"/>
+    </Grid>
+  </DataTemplate>
+  <DataTemplate x:Key="Component" x:DataType="v:ParameterModel">
+    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6" HorizontalAlignment="Stretch"/>
+  </DataTemplate>
+</ResourceDictionary>
