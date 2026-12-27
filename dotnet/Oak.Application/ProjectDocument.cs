@@ -72,6 +72,18 @@ public sealed partial class ProjectDocument : IDisposable
         ObjectDisposedException.ThrowIf(disposed, this);
         if (exchange is { IsCompleted: false }) throw new InvalidOperationException("Export already running");
         var work = session.ExportAsync(id, path, preset, burnCaptions, progress, cancel, quality, settings, start, replacement);
+        return TrackExport(work);
+    }
+
+    public Task ExportEffects(string path, Func<Action> freeze, Task start, CancellationToken cancel)
+    {
+        ObjectDisposedException.ThrowIf(disposed, this);
+        if (exchange is { IsCompleted: false }) throw new InvalidOperationException("Export already running");
+        return TrackExport(session.QueueComposition(path, freeze, start, cancel));
+    }
+
+    private Task TrackExport(Task work)
+    {
         // Cancellation may complete out of order. Keep all snapshots in the disposal fence.
         if (export != null) workers.Remove(export);
         workers.RemoveAll(static t => t.IsCompleted);
