@@ -227,16 +227,8 @@ internal sealed partial class Workspace
         if (ids.Length == 0) return;
         var plan = document.BinRemoval(ids);
         var title = Labels.Translate("ui.MediaBrowser.remove_from_project", "Remove from project");
-        var body = new StackPanel { Margin = new Thickness(16), Spacing = 12 };
-        var dialog = new Window
-        {
-            Title = title,
-            Width = 460,
-            MaxHeight = 520,
-            SizeToContent = SizeToContent.Height,
-            WindowStartupLocation = WindowStartupLocation.CenterOwner,
-            Content = body
-        };
+        var dialog = new Oak.Views.RemoveMediaView { DataContext = new Oak.Views.DialogHeading(title) };
+        var body = dialog.Groups;
 
         // Wrap explanatory text in the confirmation window.
         static TextBlock Paragraph(string text) => new() { Text = text, TextWrapping = TextWrapping.Wrap };

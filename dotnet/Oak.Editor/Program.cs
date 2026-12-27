@@ -306,7 +306,7 @@ internal sealed class App : Avalonia.Application
     }
 }
 
-internal sealed partial class Workspace : Window
+internal sealed partial class Workspace : Oak.Views.Shell
 {
     // Desktop smoke tests must not read or write the user's recovery journal,
     // remembered database, project leases or library backups.
@@ -370,13 +370,12 @@ internal sealed partial class Workspace : Window
     /// <summary>Construct the editing surface and connect its commands.</summary>
     public Workspace()
     {
-        var shell = new Oak.Views.Shell();
-        status = shell.FindControl<TextBlock>("Status")!;
-        menu = shell.FindControl<Menu>("Commands")!;
-        shellBody = shell.FindControl<Grid>("Body")!;
-        compositor = shell.FindControl<ContentControl>("Compositor")!;
-        pageStrip = shell.FindControl<StackPanel>("Pages")!;
-        var operations = shell.FindControl<StackPanel>("Operations")!;
+        status = Status;
+        menu = Commands;
+        shellBody = Body;
+        compositor = Compositor;
+        pageStrip = Pages;
+        var operations = Operations;
         AttachShortcuts(this);
         if (!App.Smoke && File.Exists(ShortcutPath))
         {
@@ -385,14 +384,9 @@ internal sealed partial class Workspace : Window
         }
         revertItem = Item(Labels.Translate("menu.file.revert", "Revert"), () => SwitchProject(true), "F12");
         chooseFile = ChooseFile;
-        FontSize = 12;
         Title = Labels.WindowTitle;
         sourceViewer = new Viewer(transport, Labels.Source, error => status.Text = error);
         sequenceViewer = new Viewer(transport, Labels.Timeline, error => status.Text = error, scopes: true);
-        Width = 1600;
-        Height = 900;
-        MinWidth = 880;
-        MinHeight = 480;
         undo = ActionButton(Labels.Undo, () => HistoryStep(false), "Ctrl+Z");
         redo = ActionButton(Labels.Redo, () => HistoryStep(true), "Ctrl+Shift+Z");
         apply = ActionButton(Labels.Apply, Apply);
@@ -417,7 +411,6 @@ internal sealed partial class Workspace : Window
         DockPanel.SetDock(exportPanel, Dock.Bottom);
         operations.Children.Insert(0, exportPanel);
         ConfigurePages();
-        Content = shell;
         BuildProjectHub();
         shellBody.Children.Add(ManagerLayout());
         RefreshRecoveries();

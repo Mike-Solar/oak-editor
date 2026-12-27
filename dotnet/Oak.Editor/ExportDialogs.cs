@@ -41,27 +41,22 @@ internal sealed partial class Workspace
                 Labels.Translate("ui.ExportDialogs.add_to_queue","Add to queue"))
         };
 
-        static ComboBox Options(string tag, int index, params string[] items) => new()
+        static ComboBox Options(ComboBox box, int index, params string[] items)
         {
-            Tag = tag, Name = tag, ItemsSource = items, SelectedIndex = index,
-            HorizontalAlignment = HorizontalAlignment.Stretch
-        };
-        var destination = new TextBox { Tag = "export-path" };
-        AutomationProperties.SetName(destination, Labels.Translate("ui.ExportDialogs.output_file", "Output file"));
-        var browse = new Button { Tag = "export-browse", Content = Labels.Translate("ui.ExportDialogs.browse", "Browse…") };
-        var fileRow = new Grid { ColumnDefinitions = new("*,Auto"), ColumnSpacing = 6 };
-        Grid.SetColumn(browse, 1);
-        fileRow.Children.Add(destination);
-        fileRow.Children.Add(browse);
-
-        var presets = Options("export-preset", 1, Labels.Translate("ui.ChannelDialog.custom", "Custom"),
+            box.ItemsSource = items;
+            box.SelectedIndex = index;
+            return box;
+        }
+        var destination = dialog.Destination;
+        var browse = dialog.Browse;
+        var presets = Options(dialog.Preset, 1, Labels.Translate("ui.ChannelDialog.custom", "Custom"),
             Labels.Translate("ui.ExportDialogs.high_quality_h_264", "High quality · H.264"),
             Labels.Translate("ui.ExportDialogs.compact_h_264", "Compact · H.264"),
             Labels.Translate("ui.ExportDialogs.master_prores_422", "Master · ProRes 422"),
             Labels.Translate("ui.ExportDialogs.audio_only_wav", "Audio only · WAV"));
-        var format = Options("export-format", 0, "H.264 (MP4)", "ProRes 422 (MOV)", "WAV",
+        var format = Options(dialog.Format, 0, "H.264 (MP4)", "ProRes 422 (MOV)", "WAV",
             "HEVC (MP4)", "H.264 (Matroska)", "FLAC", "M4A (AAC)");
-        var range = Options("export-range", 0, Labels.Translate("ui.ExportDialogs.entire_sequence", "Entire sequence"), Labels.Translate("ui.ExportDialogs.in_to_out", "In to Out"));
+        var range = Options(dialog.Range, 0, Labels.Translate("ui.ExportDialogs.entire_sequence", "Entire sequence"), Labels.Translate("ui.ExportDialogs.in_to_out", "In to Out"));
         if (area.HasValue)
         {
             // Marks can outlive the last clip after a trim.
@@ -69,41 +64,22 @@ internal sealed partial class Workspace
             catch (ArgumentOutOfRangeException) { area = null; }
         }
         range.IsEnabled = area.HasValue;
-        var mode = Options("export-quality-mode", 0, Labels.Translate("ui.ExportDialogs.constant_quality_crf", "Constant quality (CRF)"),
+        var mode = Options(dialog.Mode, 0, Labels.Translate("ui.ExportDialogs.constant_quality_crf", "Constant quality (CRF)"),
             "CQP", Labels.Translate("ui.ExportDialogs.target_bit_rate", "Target bit rate"), Labels.Translate("ui.ExportDialogs.target_file_size", "Target file size"));
-        var value = new TextBox { Text = "18", Tag = "export-quality-value", Name = "export-quality-value",
-            Width = 110, HorizontalAlignment = HorizontalAlignment.Left };
-        var captions = new CheckBox { Content = Labels.Translate("ui.ExportDialogs.burn_visible_captions", "Burn visible captions"),
-            IsChecked = true, Tag = "export-captions", Name = "export-captions" };
-        var audio = new CheckBox { Content = Labels.Translate("ui.ExportDialogs.export_audio", "Export audio"), IsChecked = true, Tag = "export-audio" };
+        var value = dialog.Quality;
+        var captions = dialog.Captions;
+        var audio = dialog.Audio;
         int[] rates = [128, 192, 256, 320];
-        var aac = Options("export-aac", 1, rates.Select(rate => $"{rate} kbps").ToArray());
-        var summary = new TextBlock { Tag = "export-summary", TextWrapping = TextWrapping.Wrap };
+        var aac = Options(dialog.Aac, 1, rates.Select(rate => $"{rate} kbps").ToArray());
+        var summary = dialog.Summary;
         var error = dialog.ErrorMessage;
-        var qualityLabel = ExportLabel("");
-        var qualityPanel = new StackPanel
-        {
-            Spacing = 6, Children =
-            {
-                ExportField(ExportLabel(Labels.Translate("ui.ExportDialogs.quality_mode", "Quality mode")), mode),
-                ExportField(qualityLabel, value),
-            }
-        };
-        string videoSpecs = $"{seq.Width} × {seq.Height}  ·  {(double)seq.FrameRate.Numerator / seq.FrameRate.Denominator:0.###} fps";
-        var videoSection = ExportSection(Labels.Translate("ui.AssistantSetup.video", "Video"),
-            ExportField(ExportLabel(Labels.Translate("ui.ExportDialogs.match_source", "Match source")), new TextBlock { Text = videoSpecs, TextWrapping = TextWrapping.Wrap }),
-            qualityPanel);
-        var audioSpecs = new TextBlock { TextWrapping = TextWrapping.Wrap };
-        var rateRow = ExportField(ExportLabel(Labels.Translate("ui.ExportDialogs.aac_bit_rate", "AAC bit rate")), aac);
-        var audioSection = ExportSection(Labels.Translate("ui.ExportDialogs.audio", "Audio"), audio,
-            ExportField(ExportLabel(Labels.Translate("ui.ExportDialogs.codec", "Codec")), audioSpecs), rateRow);
-        var captionSection = ExportSection(Labels.Translate("ui.ExportDialogs.captions", "Captions"), captions);
-        var output = ExportSection(Labels.Translate("ui.ChannelDialog.output", "Output"),
-            ExportField(ExportLabel(Labels.Translate("ui.ExportDialogs.file", "File")), fileRow),
-            ExportField(ExportLabel(Labels.Translate("ui.ChannelDialog.preset", "Preset")), presets),
-            ExportField(ExportLabel(Labels.Translate("ui.ExportDialogs.format", "Format")), format),
-            ExportField(ExportLabel(Labels.Translate("ui.ExportDialogs.range", "Range")), range));
-        dialog.Sections.Children.AddRange([output,videoSection,audioSection,captionSection]);
+        var qualityLabel = dialog.QualityLabel;
+        var qualityPanel = dialog.QualityPanel;
+        var videoSpecs = dialog.VideoSpecs.Text = $"{seq.Width} × {seq.Height}  ·  {(double)seq.FrameRate.Numerator / seq.FrameRate.Denominator:0.###} fps";
+        var videoSection = dialog.VideoSection;
+        var audioSpecs = dialog.AudioSpecs;
+        var rateRow = dialog.RateRow;
+        var captionSection = dialog.CaptionSection;
         var previewFormat = new ComboBox
         {
             ItemsSource = new[] { ExportPreset.H264, ExportPreset.ProRes, ExportPreset.Wave },
@@ -111,11 +87,7 @@ internal sealed partial class Workspace
         };
         var preview = ExportPreview(dialog, seq, previewFormat, captions);
         var monitor = dialog.Monitor;
-        var details = ExportSection(Labels.Translate("ui.ExportDialogs.output_summary", "Output summary"), summary);
-        details.Margin = new Thickness(16, 0, 16, 14);
-        Grid.SetRow(details, 1);
-        monitor.Children.Add(preview);
-        monitor.Children.Add(details);
+        monitor.Children.Insert(0, preview);
         BindSplitter(dialog.Divider);
         dialog.PreviewScroll.SizeChanged += (_,e) => monitor.Height = Math.Max(monitor.MinHeight,e.NewSize.Height);
         var apply = dialog.Confirm;
@@ -338,37 +310,6 @@ internal sealed partial class Workspace
         apply.Click += (_, _) => Submit(false);
         enqueue.Click += (_, _) => Submit(true);
         _ = dialog.ShowDialog(this);
-    }
-
-    /// <summary>Style explanatory text consistently across export sections.</summary>
-    private static TextBlock ExportLabel(string text) => new()
-    {
-        Text = text, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center,
-        Foreground = Panels.Muted
-    };
-
-    /// <summary>Pair a field caption with its editor.</summary>
-    private static Grid ExportField(TextBlock label, Control field)
-    {
-        var row = new Grid { ColumnDefinitions = new("106,*"), ColumnSpacing = 8 };
-        AutomationProperties.SetName(field, label.Text ?? "");
-        Grid.SetColumn(field, 1);
-        row.Children.Add(label);
-        row.Children.Add(field);
-        return row;
-    }
-
-    /// <summary>Group related output controls under a heading.</summary>
-    private static Border ExportSection(string title, params Control[] fields)
-    {
-        var stack = new StackPanel { Spacing = 7 };
-        stack.Children.Add(new TextBlock { Text = title, FontWeight = FontWeight.SemiBold, Margin = new Thickness(0, 0, 0, 3) });
-        foreach (var field in fields) stack.Children.Add(field);
-        return new Border
-        {
-            Background = App.Defaults.Light ? Brushes.White : Panels.Header,
-            Padding = new Thickness(14, 12), CornerRadius = new CornerRadius(6), Child = stack
-        };
     }
 
     /// <summary>Map encoder and caption choices back to a workspace operation.</summary>

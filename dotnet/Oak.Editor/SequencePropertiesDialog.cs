@@ -54,26 +54,30 @@ internal sealed partial class Workspace
             ? defaultName[..space] : defaultName;
         for (var suffix = 2; names.Contains(defaultName); suffix++) defaultName = $"{prefix} {suffix}";
 
-        var name = new TextBox { Text = defaultName, Name = "sequence-name" };
-        // Create a numeric sequence field.
-        TextBox Number(long value) => new() { Text = value.ToString(), Width = 156 };
-        var w = Number(initial.Width);
-        var h = Number(initial.Height);
-        var n = Number(initial.FrameRate.Numerator);
-        var d = Number(initial.FrameRate.Denominator);
-        var resolutionPreset = new ComboBox
+        var dialog = new Oak.Views.NewSequenceView
         {
-            ItemsSource = PropertyDetails.ResolutionPresets(),
-            SelectedIndex = PropertyDetails.ResolutionIndex(initial.Width, initial.Height),
-            HorizontalAlignment = HorizontalAlignment.Stretch
+            DataContext = new Oak.Views.FormatDialogModel(Labels.Create,
+                Labels.Create, Labels.Discard, false),
+            Background = Panels.Surface
         };
-        var frameRatePreset = new ComboBox
-        {
-            ItemsSource = PropertyDetails.FrameRatePresets(),
-            SelectedIndex = PropertyDetails.FrameRateIndex(initial.FrameRate),
-            HorizontalAlignment = HorizontalAlignment.Stretch
-        };
-        var fields = new CheckBox { Content = Labels.Interlaced, IsChecked = initial.Interlaced };
+        var name = dialog.NameInput;
+        name.Text = defaultName;
+        var w = dialog.WidthInput;
+        w.Text = initial.Width.ToString();
+        var h = dialog.HeightInput;
+        h.Text = initial.Height.ToString();
+        var n = dialog.NumeratorInput;
+        n.Text = initial.FrameRate.Numerator.ToString();
+        var d = dialog.DenominatorInput;
+        d.Text = initial.FrameRate.Denominator.ToString();
+        var fields = dialog.Interlace;
+        fields.IsChecked = initial.Interlaced;
+        var resolutionPreset = dialog.ResolutionInput;
+        resolutionPreset.ItemsSource = PropertyDetails.ResolutionPresets();
+        resolutionPreset.SelectedIndex = PropertyDetails.ResolutionIndex(initial.Width, initial.Height);
+        var frameRatePreset = dialog.RateInput;
+        frameRatePreset.ItemsSource = PropertyDetails.FrameRatePresets();
+        frameRatePreset.SelectedIndex = PropertyDetails.FrameRateIndex(initial.FrameRate);
         var sources = document.Sources.Where(source => source.Width > 0 && source.Height > 0 &&
             source.Rate.Numerator > 0 && source.Rate.Denominator > 0).ToArray();
         var sourceItems = new List<string> { Labels.Translate("ui.SequencePropertiesDialog.select_media", "Select media…") };
@@ -83,10 +87,9 @@ internal sealed partial class Workspace
             var label = file.Length == 0 ? $"{Labels.Translate("ui.ProjectSettings.source", "Source")} {source.Id}" : file;
             return $"{label} · {source.Width} × {source.Height} · {PropertyDetails.Fps(source.Rate)}";
         }));
-        var sourcePreset = new ComboBox
-        {
-            ItemsSource = sourceItems, SelectedIndex = 0, HorizontalAlignment = HorizontalAlignment.Stretch
-        };
+        var sourcePreset = dialog.MatchInput;
+        sourcePreset.ItemsSource = sourceItems;
+        sourcePreset.SelectedIndex = 0;
 
         var updating = false;
         resolutionPreset.SelectionChanged += (_, _) =>
@@ -154,27 +157,9 @@ internal sealed partial class Workspace
             finally { updating = false; }
         }
 
-        var error = new TextBlock { Foreground = Brushes.Orange, TextWrapping = TextWrapping.Wrap };
-        var ok = new Button { Content = Labels.Create, IsDefault = true };
-        var cancel = new Button { Content = Labels.Discard, IsCancel = true };
-        var buttons = Row(cancel, ok);
-        buttons.HorizontalAlignment = HorizontalAlignment.Right;
-        var content = new StackPanel
-        {
-            Margin = new Thickness(20), Spacing = 12, Children =
-            {
-                Field(Labels.Name, name),
-                Field(Labels.Translate("ui.NewProjectDialog.resolution_preset", "Resolution preset"), resolutionPreset),
-                Row(Field(Labels.Width, w), Field(Labels.Height, h)),
-                Field(Labels.Translate("ui.NewProjectDialog.frame_rate_preset", "Frame rate preset"), frameRatePreset),
-                Row(Field(Labels.Numerator, n), Field(Labels.Denominator, d)),
-                fields,
-                Field(Labels.Translate("ui.SequencePropertiesDialog.match_project_media", "Match project media"), sourcePreset),
-                error, buttons
-            }
-        };
-        var dialog = new Oak.Views.SequencePropertiesView { DataContext = new Oak.Views.DialogHeading(Labels.Create), Background = Panels.Surface };
-        dialog.Scroller.Content = content;
+        var error = dialog.ErrorMessage;
+        var ok = dialog.Confirm;
+        var cancel = dialog.Dismiss;
         dialog.MaxHeight = Math.Max(320, Bounds.Height - 40);
         cancel.Click += (_, _) => dialog.Close();
         ok.Click += (_, _) =>
@@ -209,26 +194,27 @@ internal sealed partial class Workspace
     {
         EnsureApplied();
         transport.Stop();
-        var name = new TextBox { Text = seq.Name, Name = "sequence-name" };
-        // Initialize a numeric property editor.
-        TextBox Number(long value) => new() { Text = value.ToString(), Width = 156 };
-        var w = Number(seq.Width);
-        var h = Number(seq.Height);
-        var n = Number(seq.FrameRate.Numerator);
-        var d = Number(seq.FrameRate.Denominator);
-        var fields = new CheckBox { Content = Labels.Translate("ui.SequencePropertiesDialog.interlaced", "Interlaced"), IsChecked = seq.Interlaced };
-        var error = new TextBlock { Foreground = Brushes.Orange, TextWrapping = TextWrapping.Wrap };
-        var ok = new Button { Content = Labels.Translate("ui.Cameras.ok", "OK"), IsDefault = true };
-        var cancel = new Button { Content = Labels.Translate("ui.CameraWizard.cancel", "Cancel"), IsCancel = true };
-        var buttons = Row(cancel, ok);
-        buttons.HorizontalAlignment = HorizontalAlignment.Right;
-        var dialog = new Oak.Views.NewSequenceView { DataContext = new Oak.Views.DialogHeading(Labels.Translate("ui.SequencePropertiesDialog.sequence_properties", "Sequence properties")), Background = Panels.Surface };
-        dialog.Fields.Children.Insert(0, Field(Labels.Name, name));
-        dialog.Fields.Children.Insert(1, Row(Field(Labels.Translate("ui.SequencePropertiesDialog.width", "Width"), w), Field(Labels.Translate("ui.SequencePropertiesDialog.height", "Height"), h)));
-        dialog.Fields.Children.Insert(2, Row(Field(Labels.Translate("ui.SequencePropertiesDialog.fps_numerator", "FPS numerator"), n), Field(Labels.Translate("ui.SequencePropertiesDialog.fps_denominator", "FPS denominator"), d)));
-        dialog.Fields.Children.Insert(3, fields);
-        dialog.Fields.Children.Insert(4, error);
-        dialog.Fields.Children.Insert(5, buttons);
+        var dialog = new Oak.Views.EditSequenceView
+        {
+            DataContext = new Oak.Views.FormatDialogModel(Labels.Translate("ui.SequencePropertiesDialog.sequence_properties", "Sequence properties"),
+                Labels.Translate("ui.Cameras.ok", "OK"), Labels.Translate("ui.CameraWizard.cancel", "Cancel"), true),
+            Background = Panels.Surface
+        };
+        var name = dialog.NameInput;
+        name.Text = seq.Name;
+        var w = dialog.WidthInput;
+        w.Text = seq.Width.ToString();
+        var h = dialog.HeightInput;
+        h.Text = seq.Height.ToString();
+        var n = dialog.NumeratorInput;
+        n.Text = seq.FrameRate.Numerator.ToString();
+        var d = dialog.DenominatorInput;
+        d.Text = seq.FrameRate.Denominator.ToString();
+        var fields = dialog.Interlace;
+        fields.IsChecked = seq.Interlaced;
+        var error = dialog.ErrorMessage;
+        var ok = dialog.Confirm;
+        var cancel = dialog.Dismiss;
         cancel.Click += (_, _) => dialog.Close();
         ok.Click += (_, _) =>
         {

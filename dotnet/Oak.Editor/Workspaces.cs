@@ -92,6 +92,20 @@ internal sealed partial class Workspace
         session.CreateSequence("Effects",640,360,new Rational(30,1));
         Begin(session);
         var seq=document.Sequences.Single();
+        var recoveryPrompt = new StartupRecoveryWindow(true, WorkspaceState, _ => { });
+        if (recoveryPrompt.worker.IsEnabled || !recoveryPrompt.safeMode.IsDefault || recoveryPrompt.LogPath.Text != WorkspaceState)
+            throw new Exception("Startup recovery controls");
+        recoveryPrompt.Close();
+        NewSequenceDialog();
+        var creation = OwnedWindows.OfType<Oak.Views.NewSequenceView>().Single();
+        if (creation.WidthInput.Text != "640" || creation.NameInput.Name != "sequence-name" || !creation.Confirm.IsDefault)
+            throw new Exception("New sequence defaults");
+        creation.Close();
+        EditSequenceProperties(seq);
+        var properties = OwnedWindows.OfType<Oak.Views.EditSequenceView>().Single();
+        if (properties.NameInput.Text != seq.Name || properties.HeightInput.Text != "360" || !properties.Dismiss.IsCancel)
+            throw new Exception("Sequence properties");
+        properties.Close();
         SelectPage("media");
         SelectPage("effects");
         var tools=new Oak.Application.AutonomousTools(document,seq,false,true);

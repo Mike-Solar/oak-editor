@@ -46,11 +46,10 @@ internal sealed partial class Workspace
         }
         ai.Tab.Content = null;
         string title = Labels.Translate("ui.AssistantSetup.ai_generation_model_and_speech_setup", "AI, generation model and speech setup");
-        var dialog = new Window
+        var dialog = new Oak.Views.AssistantSetupView
         {
-            Tag = "assistant-setup", Title = title, Width = 600,
-            SizeToContent = SizeToContent.Height, MaxHeight = Math.Max(420, Bounds.Height - 40),
-            Background = Panels.Surface, WindowStartupLocation = WindowStartupLocation.CenterOwner
+            DataContext = new Oak.Views.DialogHeading(title),
+            MaxHeight = Math.Max(420, Bounds.Height - 40), Background = Panels.Surface
         };
         AutomationProperties.SetName(dialog, title);
 
@@ -75,7 +74,7 @@ internal sealed partial class Workspace
                 aiContent, error, Row(next, skipAi)
             }
         };
-        dialog.Content = new ScrollViewer { Margin = new Thickness(16), Content = step1 };
+        dialog.Step.Content = step1;
 
         var generation = CreateGenerationForms();
         var generationSettings = generation.Initial;
@@ -129,7 +128,8 @@ internal sealed partial class Workspace
                     }
                 };
             }
-            dialog.Content = new ScrollViewer { Margin = new Thickness(16), Content = step2 };
+            dialog.Step.Content = step2;
+            dialog.Step.Offset = default;
         }
 
         bool speechBusy = false;
@@ -165,7 +165,8 @@ internal sealed partial class Workspace
                 };
                 SyncSpeech();
             }
-            dialog.Content = new ScrollViewer { Margin = new Thickness(16), Content = step3 };
+            dialog.Step.Content = step3;
+            dialog.Step.Offset = default;
         }
         next.Click += (_, _) =>
         {

@@ -9,11 +9,82 @@
         <ColumnDefinition Width="6*" MinWidth="300"/>
       </Grid.ColumnDefinitions>
       <ScrollViewer HorizontalScrollBarVisibility="Disabled">
-        <StackPanel x:Name="Sections" Margin="14" Spacing="12"/>
+        <StackPanel x:Name="Sections" Margin="14" Spacing="12">
+          <Border x:Name="OutputSection" Background="{Binding SectionBrush}" Padding="14,12" CornerRadius="6">
+            <StackPanel Spacing="7">
+              <TextBlock Text="{Binding OutputTitle}" FontWeight="SemiBold" Margin="0,0,0,3"/>
+              <Grid ColumnDefinitions="106,*" ColumnSpacing="8" x:Name="FileRow">
+                <TextBlock Text="{Binding FileLabel}" TextWrapping="Wrap" VerticalAlignment="Center" Foreground="{Binding Muted}"/>
+                <Grid Grid.Column="1" AutomationProperties.Name="{Binding FileLabel}" ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                  <TextBox x:Name="Destination" Tag="export-path" AutomationProperties.Name="{Binding OutputFile}"/>
+                  <Button Grid.Column="1" x:Name="Browse" Tag="export-browse" Content="{Binding Browse}"/>
+                </Grid>
+              </Grid>
+              <Grid ColumnDefinitions="106,*" ColumnSpacing="8" x:Name="PresetRow">
+                <TextBlock Text="{Binding PresetLabel}" TextWrapping="Wrap" VerticalAlignment="Center" Foreground="{Binding Muted}"/>
+                <ComboBox Grid.Column="1" AutomationProperties.Name="{Binding PresetLabel}" Name="{x:Static v:DialogNames.ExportPreset}" Tag="export-preset" HorizontalAlignment="Stretch"/>
+              </Grid>
+              <Grid ColumnDefinitions="106,*" ColumnSpacing="8" x:Name="FormatRow">
+                <TextBlock Text="{Binding FormatLabel}" TextWrapping="Wrap" VerticalAlignment="Center" Foreground="{Binding Muted}"/>
+                <ComboBox Grid.Column="1" AutomationProperties.Name="{Binding FormatLabel}" Name="{x:Static v:DialogNames.ExportFormat}" Tag="export-format" HorizontalAlignment="Stretch"/>
+              </Grid>
+              <Grid ColumnDefinitions="106,*" ColumnSpacing="8" x:Name="RangeRow">
+                <TextBlock Text="{Binding RangeLabel}" TextWrapping="Wrap" VerticalAlignment="Center" Foreground="{Binding Muted}"/>
+                <ComboBox Grid.Column="1" AutomationProperties.Name="{Binding RangeLabel}" Name="{x:Static v:DialogNames.ExportRange}" Tag="export-range" HorizontalAlignment="Stretch"/>
+              </Grid>
+            </StackPanel>
+          </Border>
+          <Border x:Name="VideoSection" Background="{Binding SectionBrush}" Padding="14,12" CornerRadius="6">
+            <StackPanel Spacing="7">
+              <TextBlock Text="{Binding VideoTitle}" FontWeight="SemiBold" Margin="0,0,0,3"/>
+              <Grid ColumnDefinitions="106,*" ColumnSpacing="8" x:Name="SourceRow">
+                <TextBlock Text="{Binding SourceLabel}" TextWrapping="Wrap" VerticalAlignment="Center" Foreground="{Binding Muted}"/>
+                <TextBlock Grid.Column="1" AutomationProperties.Name="{Binding SourceLabel}" x:Name="VideoSpecs" TextWrapping="Wrap"/>
+              </Grid>
+              <StackPanel x:Name="QualityPanel" Spacing="6">
+                <Grid ColumnDefinitions="106,*" ColumnSpacing="8" x:Name="ModeRow">
+                  <TextBlock Text="{Binding ModeLabel}" TextWrapping="Wrap" VerticalAlignment="Center" Foreground="{Binding Muted}"/>
+                  <ComboBox Grid.Column="1" AutomationProperties.Name="{Binding ModeLabel}" Name="{x:Static v:DialogNames.ExportMode}" Tag="export-quality-mode" HorizontalAlignment="Stretch"/>
+                </Grid>
+                <Grid ColumnDefinitions="106,*" ColumnSpacing="8" x:Name="QualityRow">
+                  <TextBlock x:Name="QualityLabel" TextWrapping="Wrap" VerticalAlignment="Center" Foreground="{Binding Muted}"/>
+                  <TextBox Grid.Column="1" Name="{x:Static v:DialogNames.ExportQuality}" Tag="export-quality-value" Text="18" Width="110" HorizontalAlignment="Left"/>
+                </Grid>
+              </StackPanel>
+            </StackPanel>
+          </Border>
+          <Border x:Name="AudioSection" Background="{Binding SectionBrush}" Padding="14,12" CornerRadius="6">
+            <StackPanel Spacing="7">
+              <TextBlock Text="{Binding AudioTitle}" FontWeight="SemiBold" Margin="0,0,0,3"/>
+              <CheckBox x:Name="Audio" Content="{Binding Audio}" IsChecked="True" Tag="export-audio"/>
+              <Grid ColumnDefinitions="106,*" ColumnSpacing="8" x:Name="CodecRow">
+                <TextBlock Text="{Binding CodecLabel}" TextWrapping="Wrap" VerticalAlignment="Center" Foreground="{Binding Muted}"/>
+                <TextBlock Grid.Column="1" AutomationProperties.Name="{Binding CodecLabel}" x:Name="AudioSpecs" TextWrapping="Wrap"/>
+              </Grid>
+              <Grid ColumnDefinitions="106,*" ColumnSpacing="8" x:Name="RateRow">
+                <TextBlock Text="{Binding RateLabel}" TextWrapping="Wrap" VerticalAlignment="Center" Foreground="{Binding Muted}"/>
+                <ComboBox Grid.Column="1" AutomationProperties.Name="{Binding RateLabel}" Name="{x:Static v:DialogNames.ExportAac}" Tag="export-aac" HorizontalAlignment="Stretch"/>
+              </Grid>
+            </StackPanel>
+          </Border>
+          <Border x:Name="CaptionSection" Background="{Binding SectionBrush}" Padding="14,12" CornerRadius="6">
+            <StackPanel Spacing="7">
+              <TextBlock Text="{Binding CaptionTitle}" FontWeight="SemiBold" Margin="0,0,0,3"/>
+              <CheckBox Name="{x:Static v:DialogNames.ExportCaptions}" Tag="export-captions" Content="{Binding Burn}" IsChecked="True"/>
+            </StackPanel>
+          </Border>
+        </StackPanel>
       </ScrollViewer>
       <GridSplitter x:Name="Divider" Grid.Column="1" ResizeDirection="Columns" Width="6" Cursor="SizeWestEast"/>
       <ScrollViewer Grid.Column="2" x:Name="PreviewScroll" HorizontalScrollBarVisibility="Disabled">
-        <Grid x:Name="Monitor" RowDefinitions="*,Auto" MinHeight="480"/>
+        <Grid x:Name="Monitor" RowDefinitions="*,Auto" MinHeight="480">
+          <Border x:Name="SummarySection" Background="{Binding SectionBrush}" Padding="14,12" CornerRadius="6" Grid.Row="1" Margin="16,0,16,14">
+            <StackPanel Spacing="7">
+              <TextBlock Text="{Binding SummaryTitle}" FontWeight="SemiBold" Margin="0,0,0,3"/>
+              <TextBlock x:Name="Summary" Tag="export-summary" TextWrapping="Wrap"/>
+            </StackPanel>
+          </Border>
+        </Grid>
       </ScrollViewer>
     </Grid>
     <Grid Grid.Row="1" ColumnDefinitions="*,Auto" ColumnSpacing="16" Margin="16,12">

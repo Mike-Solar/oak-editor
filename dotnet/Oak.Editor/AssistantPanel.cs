@@ -188,21 +188,10 @@ internal sealed partial class Workspace
         Grid.SetColumn(target,1);
         layout.HeaderRow.Children.Insert(1,target);
 
-        assistantStrip = new TextBlock
-        {
-            FontSize = 11,
-            Foreground = assistantMutedBrush,
-            TextWrapping = TextWrapping.Wrap,
-            Margin = new Thickness(12, 0, 12, 4),
-            IsVisible = false
-        };
+        assistantStrip = layout.StatusLine;
         AutomationProperties.SetName(assistantStrip, Labels.Translate("ui.AssistantPanel.assistant_status", "Assistant status"));
 
-        assistantModelChoices = new ComboBox
-        {
-            Tag = "assistant-models", MinWidth = 0, Margin = new Thickness(8, 0),
-            HorizontalAlignment = HorizontalAlignment.Stretch
-        };
+        assistantModelChoices = layout.ModelChoices;
         string modelLabel = Labels.Translate("ui.AssistantPanel.model", "Model");
         AutomationProperties.SetName(assistantModelChoices, modelLabel);
         ToolTip.SetTip(assistantModelChoices, Labels.Translate("ui.AssistantPanel.choose_a_model_for_this_session", "Choose a model for this session. Manual entry and scanning are available in Preferences."));
@@ -217,8 +206,6 @@ internal sealed partial class Workspace
         layout.DataContext = new Oak.Views.AssistantModel(modelLabel, Labels.AiPrompt, assistantTextBrush,
             assistantMutedBrush, assistantComposerBrush, assistantBorderBrush);
         var modelBar = layout.Models;
-        Grid.SetColumn(assistantModelChoices, 1);
-        modelBar.Children.Add(assistantModelChoices);
         Grid.SetColumn(configureAi, 2);
         modelBar.Children.Add(configureAi);
 
@@ -231,91 +218,33 @@ internal sealed partial class Workspace
         AutomationProperties.SetName(chooseGenerationDestination, chooseGenerationDestination.Content as string ?? "");
         ToolTip.SetTip(chooseGenerationDestination, Labels.Translate("ai.generation.destination.tooltip",
             Local("图片和视频共用此目录，并按项目保存。", "Images and videos share this folder, saved separately for each project.")));
-        generationDestinationPath = new TextBlock
-        {
-            FontSize = 11, Foreground = assistantMutedBrush, TextTrimming = TextTrimming.CharacterEllipsis,
-            VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 0, 0)
-        };
-        // Single compact row: button keeps its width, the long path is ellipsized.
-        var generationDestination = new Grid
-        {
-            ColumnDefinitions = new ColumnDefinitions("Auto,*"),
-            Children = { chooseGenerationDestination, generationDestinationPath }
-        };
-        Grid.SetColumn(generationDestinationPath, 1);
+        generationDestinationPath = layout.DestinationPath;
+        var generationDestination = layout.Destination;
+        generationDestination.Children.Insert(0, chooseGenerationDestination);
 
         conversationScroll.Content = conversation;
         conversationScroll.ScrollChanged += OnConversationScrollChanged;
         conversationScroll.PropertyChanged += OnConversationScrollPropertyChanged;
         AutomationProperties.SetName(conversationScroll, Labels.Translate("ui.AssistantPanel.conversation_history", "Conversation history"));
-        var emptyPanel = new StackPanel
-        {
-            Orientation = Orientation.Vertical, Spacing = 6, Margin = new Thickness(24),
-            HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
-            Children =
-            {
-                new TextBlock
-                {
-                    Text = Labels.Translate("ui.AssistantPanel.how_can_i_help", "How can I help?"), FontSize = 16,
-                    FontWeight = FontWeight.SemiBold, Foreground = assistantTextBrush,
-                    TextAlignment = TextAlignment.Center
-                },
-                new TextBlock
-                {
-                    Text = Labels.Translate("ui.AssistantPanel.ask_about_edits_media_or_nodes", "Ask about edits, media or nodes"),
-                    FontSize = 12, Foreground = assistantMutedBrush, TextWrapping = TextWrapping.Wrap,
-                    TextAlignment = TextAlignment.Center, MaxWidth = 300
-                },
-                AssistantSetupPrompt(),
-                AssistantExampleButton(Labels.AiExample1),
-                AssistantExampleButton(Labels.AiExample2),
-                AssistantExampleButton(Labels.AiExample3)
-            }
-        };
-        assistantEmpty = emptyPanel;
-        // Scroll the empty state so a short window keeps it out of the controls below.
-        var emptyViewport = new Grid { Children = { emptyPanel } };
-        assistantEmptyScroll = new ScrollViewer
-        {
-            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
-            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-            Content = emptyViewport,
-            ClipToBounds = true
-        };
-        assistantEmptyScroll.SizeChanged += (_, _) => emptyViewport.MinHeight = assistantEmptyScroll.Bounds.Height;
-        var history = layout.History;
-        history.Children.Add(conversationScroll);
-        history.Children.Add(assistantEmptyScroll);
+        assistantEmpty = layout.EmptyPanel;
+        layout.EmptyPanel.Children.AddRange([AssistantSetupPrompt(), AssistantExampleButton(Labels.AiExample1),
+            AssistantExampleButton(Labels.AiExample2), AssistantExampleButton(Labels.AiExample3)]);
+        assistantEmptyScroll = layout.EmptyScroll;
+        assistantEmptyScroll.SizeChanged += (_, _) => layout.EmptyViewport.MinHeight = assistantEmptyScroll.Bounds.Height;
+        layout.History.Children.Insert(0, conversationScroll);
 
-        var suggestionCard = new Border
-        {
-            Child = suggestion, Margin = new Thickness(12, 8, 12, 0), Padding = new Thickness(10),
-            Background = suggestionBrush, BorderBrush = suggestionBorderBrush,
-            BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(7),
-            IsVisible = suggestion.Children.Count != 0
-        };
+        var suggestionCard = layout.SuggestionCard;
+        suggestionCard.Child = suggestion;
+        suggestionCard.Background = suggestionBrush;
+        suggestionCard.BorderBrush = suggestionBorderBrush;
+        suggestionCard.IsVisible = suggestion.Children.Count != 0;
         suggestion.Children.CollectionChanged += (_, _) => suggestionCard.IsVisible = suggestion.Children.Count != 0;
 
-        contextOptions = new StackPanel
-        {
-            Spacing = 7, Margin = new Thickness(8, 2, 0, 2), IsVisible = false,
-            Children = { shareFrame, shareAnyFrame, shareShots, shareProject, shareMedia, shareNodes, shareSpeech, allowEdit,
-                new TextBlock { Text = Labels.Translate("ui.AssistantPanel.selections_are_saved_per_endpoint_frames", "Selections are saved per endpoint. Frames require a vision model."), TextWrapping = TextWrapping.Wrap,
-                    Foreground = assistantMutedBrush, FontSize = 11 } }
-        };
-        var contextOptionsScroll = new ScrollViewer
-        {
-            Content = contextOptions, IsVisible = false, MaxHeight = 160,
-            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
-            VerticalScrollBarVisibility = ScrollBarVisibility.Auto
-        };
-        contextToggle = new ToggleButton
-        {
-            IsChecked = false, FontSize = 11, Foreground = assistantMutedBrush,
-            Background = Brushes.Transparent, BorderThickness = new Thickness(0),
-            Padding = new Thickness(0, 3), HorizontalContentAlignment = HorizontalAlignment.Left,
-            HorizontalAlignment = HorizontalAlignment.Stretch
-        };
+        contextOptions = layout.Options;
+        foreach (var option in new[] { shareFrame, shareAnyFrame, shareShots, shareProject, shareMedia, shareNodes, shareSpeech, allowEdit })
+            contextOptions.Children.Insert(contextOptions.Children.Count - 1, option);
+        var contextOptionsScroll = layout.OptionsScroll;
+        contextToggle = layout.ContextToggle;
         shareProject.IsCheckedChanged += (_, _) =>
         {
             allowEdit.IsEnabled = shareProject.IsChecked == true && autoEdit.IsChecked != true && assistantCancel == null;
@@ -345,12 +274,9 @@ internal sealed partial class Workspace
         assistantYolo.VerticalAlignment = VerticalAlignment.Center;
         // Keep compact controls fixed above the scrollable options list so expanding
         // context options never clips or scrolls the mode toggles out of view.
-        var modeToggles = new WrapPanel { Children = { autoEdit, assistantYolo } };
-        var context = new StackPanel
-        {
-            Spacing = 5, Margin = new Thickness(12, 7, 12, 0),
-            Children = { modeToggles, generationDestination, contextToggle, contextOptionsScroll }
-        };
+        var modeToggles = layout.Modes;
+        modeToggles.Children.AddRange([autoEdit, assistantYolo]);
+        var context = layout.ContextPanel;
 
         question.AddHandler(InputElement.KeyDownEvent, OnAssistantQuestionKeyDown, RoutingStrategies.Tunnel);
         AutomationProperties.SetName(question, Labels.AiPrompt);
@@ -412,12 +338,6 @@ internal sealed partial class Workspace
             UpdateAssistantContextSummary();
         };
 
-        Grid.SetRow(assistantStrip, 1);
-        layout.Children.Insert(1,assistantStrip);
-        Grid.SetRow(suggestionCard, 4);
-        layout.Children.Insert(4,suggestionCard);
-        Grid.SetRow(context, 5);
-        layout.Children.Insert(5,context);
         assistantPanel = layout;
         // Update controls created while constructing the assistant view.
         void ApplyTheme() => ApplyAssistantTheme(layout.ActualThemeVariant == ThemeVariant.Light);

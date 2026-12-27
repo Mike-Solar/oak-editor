@@ -27,91 +27,76 @@ internal sealed partial class Workspace
             SelectedLanguage = Math.Max(0,Array.IndexOf(codes,preferences.Language)),
             GridEnabled = preferences.Grid, UpdateEnabled = preferences.CheckUpdates
         };
+        var screen = Screens.ScreenFromWindow(this) ?? Screens.Primary;
         var dialog = new Oak.Views.PreferencesView { DataContext = model };
-        var size = new ComboBox
-        {
-            ItemsSource = new[] { T("proxydialog.resolution.custom", "自定义尺寸", "Custom size"),
+        if (screen != null)
+            dialog.Height = Math.Clamp(screen.WorkingArea.Height / screen.Scaling - 64, 320, 760);
+        var size = dialog.ProxySize;
+        size.ItemsSource = new[] { T("proxydialog.resolution.custom", "自定义尺寸", "Custom size"),
                 T("proxydialog.resolution.half", "原始尺寸的 1/2", "Half"),
                 T("proxydialog.resolution.quarter", "原始尺寸的 1/4", "Quarter"),
-                T("proxydialog.resolution.eighth", "原始尺寸的 1/8", "Eighth") },
-            SelectedIndex = Array.IndexOf(new[] { 1, 2, 4, 8 }, preferences.Divider)
-        };
-        // Create a numeric preference editor.
-        static NumericUpDown Number(int value, int min, int max, int step) => new()
-            { Minimum = min, Maximum = max, Value = value, Increment = step, Width = 135, FormatString = "0" };
-        var w = Number(preferences.Width, 16, 8192, 2);
-        var h = Number(preferences.Height, 16, 8192, 2);
-        var crf = Number(preferences.Crf, 0, 51, 1);
+                T("proxydialog.resolution.eighth", "原始尺寸的 1/8", "Eighth") };
+        size.SelectedIndex = Array.IndexOf(new[] { 1, 2, 4, 8 }, preferences.Divider);
+        var w = dialog.ProxyWidth;
+        var h = dialog.ProxyHeight;
+        var crf = dialog.Quality;
+        w.Value = preferences.Width;
+        h.Value = preferences.Height;
+        crf.Value = preferences.Crf;
         w.IsEnabled = h.IsEnabled = size.SelectedIndex == 0;
         size.SelectionChanged += (_, _) => w.IsEnabled = h.IsEnabled = size.SelectedIndex == 0;
-        var audio = new CheckBox { Content = Labels.Translate("ui.Preferences.include_audio", "Include audio"), IsChecked = preferences.Audio };
-        var autoProxy = new CheckBox { Content = Labels.Translate("avalonia.AutoProxy", "Generate proxies on import"), IsChecked = preferences.AutoProxy };
-        var use = new CheckBox { Content = Labels.Translate("ui.Preferences.enable_newly_generated_proxies", "Enable newly generated proxies"), IsChecked = preferences.EnableGenerated };
-        var previewProxy = new CheckBox { Content = T("preferences.proxy.enable", "使用代理媒体", "Use proxy media"),
-            IsChecked = preferences.UseProxyMedia };
-        var proxy = new StackPanel { Spacing = 8, Margin = new Thickness(12), Children = {
-            previewProxy,
-            Field(T("proxydialog.resolution", "代理分辨率", "Proxy resolution"), size),
-            Row(Field(T("proxydialog.width", "宽度", "Width"), w), Field(T("proxydialog.height", "高度", "Height"), h)),
-            Field(T("proxydialog.crf", "质量 CRF", "CRF"), crf), audio, use, autoProxy,
-            new TextBlock { Text = Labels.Translate("ui.Preferences.applies_to_future_proxies_custom_dimensions", "Applies to future proxies. Custom dimensions must be even.") } } };
+        var audio = dialog.Audio;
+        var autoProxy = dialog.AutoProxy;
+        var use = dialog.EnableGenerated;
+        var previewProxy = dialog.PreviewProxy;
+        audio.IsChecked = preferences.Audio;
+        autoProxy.IsChecked = preferences.AutoProxy;
+        use.IsChecked = preferences.EnableGenerated;
+        previewProxy.IsChecked = preferences.UseProxyMedia;
         var keyboard = KeyboardPreferences();
         var devices = AudioPreferences();
         var save = dialog.ApplyButton;
         var error = dialog.ErrorMessage;
         var ai = AiPreferences(dialog, save, error);
-        var depth = new ComboBox { Tag = "display-depth",
-            ItemsSource = new[] { T("preferences.bit_depth.10bit", "10 位", "10-bit"),
-                T("preferences.bit_depth.8bit", "8 位", "8-bit") },
-            SelectedIndex = WindowBackend.SdrOnly || preferences.DisplayBits == 8 ? 1 : 0,
-            IsEnabled = !WindowBackend.SdrOnly };
+        var depth = dialog.Depth;
+        depth.ItemsSource = new[] { T("preferences.bit_depth.10bit", "10 位", "10-bit"),
+            T("preferences.bit_depth.8bit", "8 位", "8-bit") };
+        depth.SelectedIndex = WindowBackend.SdrOnly || preferences.DisplayBits == 8 ? 1 : 0;
+        depth.IsEnabled = !WindowBackend.SdrOnly;
         bool canMap = WindowBackend.SdrOnly && DisplayPolicy.UseProfile(DisplayPolicy.Host, Quercus.DisplayProfile.WindowsAcm, true);
-        var useIcc = new CheckBox { IsChecked = preferences.UseDisplayProfile, IsEnabled = canMap,
-            Content = canMap ? T("preferences.color.enable", "使用显示器 ICC 配置", "Use display ICC profile")
-                : Labels.Translate("ui.Preferences.the_system_manages_display_color", "The system manages display color") };
-        var iccPath = new TextBox { Text = preferences.DisplayProfilePath,
-            PlaceholderText = Labels.Translate("ui.Preferences.leave_blank_for_the_current_monitor", "Leave blank for the current monitor profile"),
-            IsEnabled = canMap && preferences.UseDisplayProfile };
-        var browseIcc = new Button { Content = T("preferences.color.browse", "浏览…", "Browse…"),
-            IsEnabled = iccPath.IsEnabled };
+        var useIcc = dialog.UseIcc;
+        useIcc.IsChecked = preferences.UseDisplayProfile;
+        useIcc.IsEnabled = canMap;
+        useIcc.Content = canMap ? T("preferences.color.enable", "使用显示器 ICC 配置", "Use display ICC profile")
+            : Labels.Translate("ui.Preferences.the_system_manages_display_color", "The system manages display color");
+        var iccPath = dialog.ProfilePath;
+        iccPath.Text = preferences.DisplayProfilePath;
+        var browseIcc = dialog.BrowseIcc;
+        browseIcc.IsEnabled = iccPath.IsEnabled = canMap && preferences.UseDisplayProfile;
         useIcc.IsCheckedChanged += (_, _) => browseIcc.IsEnabled = iccPath.IsEnabled = canMap && useIcc.IsChecked == true;
-        var render = new TabItem { Header = T("preferences.section.render", "渲染", "Rendering"),
-            Content = new StackPanel { Spacing = 10, Margin = new Thickness(12), Children = {
-                useIcc, Field(T("preferences.color.custom", "自定义 ICC 配置", "Custom ICC profile"), iccPath), browseIcc,
-                Field(T("preferences.bit_depth.label", "显示位深", "Display bit depth"), depth),
-                new TextBlock { TextWrapping = Avalonia.Media.TextWrapping.Wrap, Text = WindowBackend.SdrOnly
-                    ? Labels.Translate("ui.Preferences.this_desktop_backend_only_supports_8", "This desktop backend only supports 8-bit SDR.")
-                    : Labels.Translate("ui.Preferences.10_bit_mode_follows_the_frame", "10-bit mode follows the frame and display. 8-bit compatibility mode maps HDR to SDR. Restart to apply.") }
-            } } };
-        var cacheRoot = new TextBox { Text = preferences.CacheRoot, PlaceholderText = OakPaths.Current.Cache };
-        var browse = new Button { Content = T("preferences.cache.browse", "浏览", "Browse") };
-        var cache = new TabItem { Header = T("preferences.section.cache", "缓存", "Cache"),
-            Content = new StackPanel { Margin = new Thickness(12), Spacing = 10, Children = {
-                Field(T("preferences.cache.dir", "磁盘缓存目录", "Disk cache directory"), cacheRoot), browse,
-                new TextBlock { TextWrapping = Avalonia.Media.TextWrapping.Wrap, Text = Labels.Translate("ui.Preferences.for_new_proxies_and_sequence_previews", "For new proxies and sequence previews. Clear to restore the default. Project cache settings take precedence.") }
-            } } };
-        var snapshot = Number(preferences.SnapshotSeconds, 0, 86400, 10);
-        var transition = new NumericUpDown { Width = 135, Minimum = 0, Maximum = 60, Increment = 0.5m,
-            Value = preferences.TransitionSeconds, FormatString = "0.0##" };
-        var backend = new ComboBox { Tag = "library-backend", ItemsSource = new[] { "SQLite", "PostgreSQL" },
-            SelectedIndex = preferences.StartWithPostgres ? 1 : 0 };
-        var bookmark = new TextBox { Tag = "pg-bookmark", Text = preferences.PostgresBookmark,
-            IsEnabled = preferences.StartWithPostgres, PlaceholderText = "postgresql://user@host/database" };
-        var service = new TextBox { Tag = "pg-service-bookmark", Text = preferences.LibraryService,
-            IsEnabled = preferences.StartWithPostgres, PlaceholderText = "https://library.example.com" };
+        dialog.DepthHelp.Text = WindowBackend.SdrOnly
+            ? Labels.Translate("ui.Preferences.this_desktop_backend_only_supports_8", "This desktop backend only supports 8-bit SDR.")
+            : Labels.Translate("ui.Preferences.10_bit_mode_follows_the_frame", "10-bit mode follows the frame and display. 8-bit compatibility mode maps HDR to SDR. Restart to apply.");
+        var cacheRoot = dialog.CacheRoot;
+        cacheRoot.Text = preferences.CacheRoot;
+        cacheRoot.PlaceholderText = OakPaths.Current.Cache;
+        var browse = dialog.Browse;
+        var snapshot = dialog.Snapshot;
+        snapshot.Value = preferences.SnapshotSeconds;
+        var transition = dialog.Transition;
+        transition.Value = preferences.TransitionSeconds;
+        var backend = dialog.Backend;
+        backend.ItemsSource = new[] { "SQLite", "PostgreSQL" };
+        backend.SelectedIndex = preferences.StartWithPostgres ? 1 : 0;
+        var bookmark = dialog.Bookmark;
+        bookmark.Text = preferences.PostgresBookmark;
+        var service = dialog.Service;
+        service.Text = preferences.LibraryService;
+        bookmark.IsEnabled = service.IsEnabled = preferences.StartWithPostgres;
         backend.SelectionChanged += (_, _) => bookmark.IsEnabled = service.IsEnabled = backend.SelectedIndex == 1;
-        var project = new TabItem { Header = T("preferences.section.project", "项目", "Project"),
-            Content = new StackPanel { Margin = new Thickness(12), Spacing = 10, Children = {
-                Field(T("preferences.storage.backend", "项目库后端", "Library storage backend"), backend),
-                Field(T("preferences.storage.service_url", "管理服务地址", "Management service address"), service),
-                Field(T("preferences.storage.pg_url", "PostgreSQL 地址", "PostgreSQL address"), bookmark),
-                new TextBlock { TextWrapping = Avalonia.Media.TextWrapping.Wrap, Text = Labels.Translate("ui.Preferences.applies_at_next_launch_optionally_save", "Applies at next launch. Optionally save an address without a password.") },
-                Field(T("preferences.transition.default", "默认转场时长（秒）", "Default transition length in seconds"), transition),
-                Field(T("preferences.snapshot.interval", "项目库快照间隔（秒）", "Library snapshot interval in seconds"), snapshot),
-                new TextBlock { TextWrapping = Avalonia.Media.TextWrapping.Wrap, Text = Labels.Translate("ui.Preferences.zero_takes_a_snapshot_on_every", "Zero takes a snapshot on every changed library save. Autosave still runs every 20 seconds.") }
-            } } };
-        dialog.ProxyTab.Content = proxy;
-        foreach(var tab in new[]{keyboard.Tab,devices.Tab,render,cache,project,ai.Tab}) dialog.Tabs.Items.Add(tab);
+        dialog.Tabs.Items.Insert(2, keyboard.Tab);
+        dialog.Tabs.Items.Insert(3, devices.Tab);
+        dialog.Tabs.Items.Add(ai.Tab);
         dialog.Tabs.SelectedIndex = aiTab ? 7 : audioTab ? 3 : proxies ? 1 : 0;
         var cancel = dialog.Dismiss;
         browseIcc.Click += async (_, _) =>

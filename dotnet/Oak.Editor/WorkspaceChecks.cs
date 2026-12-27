@@ -693,6 +693,10 @@ internal sealed partial class Workspace
         SendKey(this, Key.OemComma);
         var prefs = OwnedWindows.Single();
         prefs.UpdateLayout();
+        var screen = Screens.ScreenFromWindow(this) ?? Screens.Primary;
+        double preferredHeight = screen == null ? 500 : Math.Clamp(screen.WorkingArea.Height / screen.Scaling - 64, 320, 760);
+        if (prefs.Width != 550 || Math.Abs(prefs.Height - preferredHeight) > 1)
+            throw new Exception("Preferences did not adapt to the monitor work area");
         var tabs = prefs.GetVisualDescendants().OfType<TabControl>().Single(c => Equals(c.Tag, "preferences-tabs"));
         if (tabs.SelectedIndex != 0) throw new Exception("Preferences general tab");
         tabs.SelectedIndex = 6;
@@ -5812,6 +5816,11 @@ internal sealed partial class Workspace
         catch (LibraryBusy) { }
         await VerifyLockedDelete(target, revision, title);
         Create();
+        var composition = new Oak.Application.AutonomousTools(document, document.Sequences.Single(), false, true);
+        composition.Call("composition_create", new() { ["name"] = "共享合成", ["seconds"] = 3 });
+        composition.Call("composition_add_text", new() { ["scene"] = 0, ["text"] = "第一位编辑者" });
+        string expectedEffects = document.EffectsSnapshot;
+        if (expectedEffects.Length == 0) throw new Exception("Missing composition before remote save");
         if (!await SaveLive() || document.Dirty || liveRevision.Sequence <= revision.Sequence)
             throw new Exception("Remote commit failed " + status.Text);
         await RenewWriter(target, liveRevision, writerSession);
@@ -5825,6 +5834,8 @@ internal sealed partial class Workspace
             return r.ReadBytes(checked((int)(r.BaseStream.Length - r.BaseStream.Position)));
         });
         using var saved = EditorSession.RestoreOve(bytes);
+        if (saved.EffectsSnapshot() != expectedEffects)
+            throw new Exception("Composition changed during PostgreSQL writer handoff");
         if (saved.VideoSequences().Count != 1 || target.Path.Contains('@') || status.Text?.Contains(address) == true)
             throw new Exception("PostgreSQL library round trip");
         if (bytes.AsSpan().IndexOf("quercusdb+pg://"u8) >= 0) throw new Exception("Embedded connection string");
@@ -5881,6 +5892,24 @@ internal sealed partial class Workspace
     {
         Console.WriteLine($"UI_LANG={System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName}");
         using var fixture = new LibraryTarget(Path.Combine(Path.GetTempPath(), "项目库.db"));
+        if (!testClose)
+        {
+            var result = ShowNewProjectDialog(fixture);
+            var form = OwnedWindows.OfType<Oak.Views.NewProjectView>().Single();
+            form.UpdateLayout();
+            if (form.Width != 460 || !form.LibraryInput.IsReadOnly || form.ProjectInput.Name != "project-name" ||
+                form.WidthInput.Text != "1920" || form.HeightInput.Text != "1080" || !form.Confirm.IsDefault ||
+                !form.Dismiss.IsCancel || string.IsNullOrEmpty(form.Title)) throw new Exception("New project layout");
+            form.ProjectInput.Text = "工程";
+            form.SequenceInput.Text = "序列";
+            form.WidthInput.Text = "0";
+            form.Confirm.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+            if (!form.IsVisible || string.IsNullOrEmpty(form.ErrorMessage.Text)) throw new Exception("Invalid size accepted");
+            form.WidthInput.Text = "1280";
+            form.Confirm.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+            if (await result is not { Name: "工程", SequenceName: "序列", Width: 1280, Height: 1080 })
+                throw new Exception("New project values");
+        }
         string path = await fixture.BackupAsync(Path.Combine(WorkspaceState, "live-fixture"));
         await LoadLibrary(path, false);
         var button = (Button)projects.Children[1];

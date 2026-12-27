@@ -10,10 +10,13 @@ public sealed record MediaPanelModel(string SearchHint)
 public sealed record AssistantModel(string ModelLabel, string Prompt, IBrush TextBrush, IBrush MutedBrush,
     IBrush ComposerBrush, IBrush BorderBrush)
 {
+    public string Welcome => Labels.Translate("ui.AssistantPanel.how_can_i_help", "How can I help?");
+    public string Hint => Labels.Translate("ui.AssistantPanel.ask_about_edits_media_or_nodes", "Ask about edits, media or nodes");
+    public string GrantHint => Labels.Translate("ui.AssistantPanel.selections_are_saved_per_endpoint_frames", "Selections are saved per endpoint. Frames require a vision model.");
     public string? Question { get; set; }
 }
 
-public sealed partial class Shell : DockPanel
+public partial class Shell : Window
 {
     public Shell() => InitializeComponent();
 }
@@ -34,11 +37,59 @@ public sealed partial class AssistantView : Grid
 }
 
 public record DialogModel(string Title,string Accept,string Cancel);
-public sealed record ExportModel(string Title,string Accept,string Cancel,string Queue) : DialogModel(Title,Accept,Cancel);
+public sealed record ExportModel(string Title,string Accept,string Cancel,string Queue) : DialogModel(Title,Accept,Cancel)
+{
+    public IBrush SectionBrush => App.Defaults.Light ? Brushes.White : Panels.Header;
+    public IBrush Muted => Panels.Muted;
+    public string OutputFile => Labels.Translate("ui.ExportDialogs.output_file", "Output file");
+    public string Browse => Labels.Translate("ui.ExportDialogs.browse", "Browse…");
+    public string FileLabel => Labels.Translate("ui.ExportDialogs.file", "File");
+    public string PresetLabel => Labels.Translate("ui.ChannelDialog.preset", "Preset");
+    public string FormatLabel => Labels.Translate("ui.ExportDialogs.format", "Format");
+    public string RangeLabel => Labels.Translate("ui.ExportDialogs.range", "Range");
+    public string OutputTitle => Labels.Translate("ui.ChannelDialog.output", "Output");
+    public string ModeLabel => Labels.Translate("ui.ExportDialogs.quality_mode", "Quality mode");
+    public string SourceLabel => Labels.Translate("ui.ExportDialogs.match_source", "Match source");
+    public string VideoTitle => Labels.Translate("ui.AssistantSetup.video", "Video");
+    public string Audio => Labels.Translate("ui.ExportDialogs.export_audio", "Export audio");
+    public string CodecLabel => Labels.Translate("ui.ExportDialogs.codec", "Codec");
+    public string RateLabel => Labels.Translate("ui.ExportDialogs.aac_bit_rate", "AAC bit rate");
+    public string AudioTitle => Labels.Translate("ui.ExportDialogs.audio", "Audio");
+    public string Burn => Labels.Translate("ui.ExportDialogs.burn_visible_captions", "Burn visible captions");
+    public string CaptionTitle => Labels.Translate("ui.ExportDialogs.captions", "Captions");
+    public string SummaryTitle => Labels.Translate("ui.ExportDialogs.output_summary", "Output summary");
+}
 public sealed record PreferencesModel(string Title,string Accept,string Cancel,string General,string Proxy,
     string Language,string[] Languages,string Restart,string Directory,string GridLabel,string UpdatesLabel)
     : DialogModel(Title,Accept,Cancel)
 {
+    private static string T(string key, string zh, string en) => Labels.Translate(key, Labels.Chinese ? zh : en);
+    public string PreviewProxyLabel => T("preferences.proxy.enable", "使用代理媒体", "Use proxy media");
+    public string ProxySizeLabel => T("proxydialog.resolution", "代理分辨率", "Proxy resolution");
+    public string ProxyWidthLabel => T("proxydialog.width", "宽度", "Width");
+    public string ProxyHeightLabel => T("proxydialog.height", "高度", "Height");
+    public string QualityLabel => T("proxydialog.crf", "质量 CRF", "CRF");
+    public string AudioLabel => Labels.Translate("ui.Preferences.include_audio", "Include audio");
+    public string EnableGeneratedLabel => Labels.Translate("ui.Preferences.enable_newly_generated_proxies", "Enable newly generated proxies");
+    public string AutoProxyLabel => Labels.Translate("avalonia.AutoProxy", "Generate proxies on import");
+    public string ProxyHelp => Labels.Translate("ui.Preferences.applies_to_future_proxies_custom_dimensions", "Applies to future proxies. Custom dimensions must be even.");
+    public string ProfileHint => Labels.Translate("ui.Preferences.leave_blank_for_the_current_monitor", "Leave blank for the current monitor profile");
+    public string ProfilePathLabel => T("preferences.color.custom", "自定义 ICC 配置", "Custom ICC profile");
+    public string BrowseProfile => T("preferences.color.browse", "浏览…", "Browse…");
+    public string DepthLabel => T("preferences.bit_depth.label", "显示位深", "Display bit depth");
+    public string RenderTab => T("preferences.section.render", "渲染", "Rendering");
+    public string CacheRootLabel => T("preferences.cache.dir", "磁盘缓存目录", "Disk cache directory");
+    public string BrowseCache => T("preferences.cache.browse", "浏览", "Browse");
+    public string CacheHelp => Labels.Translate("ui.Preferences.for_new_proxies_and_sequence_previews", "For new proxies and sequence previews. Clear to restore the default. Project cache settings take precedence.");
+    public string CacheTab => T("preferences.section.cache", "缓存", "Cache");
+    public string BackendLabel => T("preferences.storage.backend", "项目库后端", "Library storage backend");
+    public string ServiceLabel => T("preferences.storage.service_url", "管理服务地址", "Management service address");
+    public string BookmarkLabel => T("preferences.storage.pg_url", "PostgreSQL 地址", "PostgreSQL address");
+    public string StorageHelp => Labels.Translate("ui.Preferences.applies_at_next_launch_optionally_save", "Applies at next launch. Optionally save an address without a password.");
+    public string TransitionLabel => T("preferences.transition.default", "默认转场时长（秒）", "Default transition length in seconds");
+    public string SnapshotLabel => T("preferences.snapshot.interval", "项目库快照间隔（秒）", "Library snapshot interval in seconds");
+    public string SnapshotHelp => Labels.Translate("ui.Preferences.zero_takes_a_snapshot_on_every", "Zero takes a snapshot on every changed library save. Autosave still runs every 20 seconds.");
+    public string ProjectTab => T("preferences.section.project", "项目", "Project");
     public int SelectedLanguage {get;set;}
     public bool GridEnabled {get;set;}
     public bool UpdateEnabled {get;set;}
@@ -58,6 +109,13 @@ public sealed partial class PreferencesView : Window
 public sealed partial class SequenceExportView : Window
 {
     public SequenceExportView() => InitializeComponent();
+    internal ComboBox Preset => this.FindControl<ComboBox>(DialogNames.ExportPreset)!;
+    internal ComboBox Format => this.FindControl<ComboBox>(DialogNames.ExportFormat)!;
+    internal ComboBox Range => this.FindControl<ComboBox>(DialogNames.ExportRange)!;
+    internal ComboBox Mode => this.FindControl<ComboBox>(DialogNames.ExportMode)!;
+    internal TextBox Quality => this.FindControl<TextBox>(DialogNames.ExportQuality)!;
+    internal ComboBox Aac => this.FindControl<ComboBox>(DialogNames.ExportAac)!;
+    internal CheckBox Captions => this.FindControl<CheckBox>(DialogNames.ExportCaptions)!;
 }
 
 public sealed partial class ParameterTemplates : ResourceDictionary
@@ -68,4 +126,12 @@ public sealed partial class ParameterTemplates : ResourceDictionary
 public sealed partial class EditorMenu : Menu
 {
     public EditorMenu() => InitializeComponent();
+}
+
+public sealed record ManagerModel(string Title, string Libraries, string Files, IBrush Muted, IBrush Line,
+    IBrush Surface, IBrush Sidebar, IBrush Active);
+
+public sealed partial class ProjectManagerView : Grid
+{
+    public ProjectManagerView() => InitializeComponent();
 }

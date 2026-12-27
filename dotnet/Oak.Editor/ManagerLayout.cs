@@ -65,17 +65,15 @@ internal sealed partial class Workspace
     private Control ManagerLayout()
     {
         using var image = typeof(Workspace).Assembly.GetManifestResourceStream("Oak.Manager.Icon")!;
-        var brand = HubLabel("Oak", 21);
-        brand.FontWeight = FontWeight.SemiBold;
-        var logo = new Image { Source = new Bitmap(image), Width = 31, Height = 31 };
-        var identity = HubLineup("Auto,*", logo, brand);
-        identity.Margin = new Thickness(9, 4, 0, 18);
-        // Group related manager commands.
-        TextBlock Section(string text) => new()
+        var root = new Oak.Views.ProjectManagerView
         {
-            Text = text, Foreground = HubMuted, FontSize = 11, FontWeight = FontWeight.SemiBold,
-            Margin = new Thickness(10, 13, 0, 4)
+            DataContext = new Oak.Views.ManagerModel(ManagerText("title", Local("项目管理器", "Project manager")),
+                Labels.Translate("ui.ManagerLayout.project_libraries", "Project libraries"),
+                Labels.Translate("ui.ManagerLayout.files", "Files"), HubMuted, HubLine,
+                HubInk("#17191E", "#FAFBFD"), HubInk("#202329", "#EBEFF5"), HubInk("#233954", "#DBEBFE"))
         };
+        root.Logo.Source = new Bitmap(image);
+        root.ActiveLibrary.Child = activeLibrary;
         // Create a navigation entry.
         Button Link(string text, string icon, Action action, string? tip = null)
         {
@@ -91,17 +89,17 @@ internal sealed partial class Workspace
             return Link(Labels.Translate("ui.ManagerLayout.open_legacy_library", "Open legacy library"), FolderIcon,
                 () => opening = RestoreLibrary(explicitPath: path), path);
         }
-        var rail = new StackPanel { Spacing = 5, Children =
+        var rail = root.Rail;
+        rail.Children.InsertRange(3, new Control[]
         {
-            identity, Section(Labels.Translate("ui.ManagerLayout.project_libraries", "Project libraries")),
-            new Border { Padding = new Thickness(11, 10), CornerRadius = new(5),
-                Background = HubInk("#233954", "#DBEBFE"), Child = activeLibrary },
             Link(Labels.Translate("ui.ManagerLayout.open_library", "Open library…"), FolderIcon, () => Pick(Operation.Library), "Ctrl+L"),
             Link(Labels.Translate("ui.ManagerLayout.use_default_library", "Use default library"), "M1,10 L10,1 19,10 V19 H12 V12 H8 V19 H1 Z", () => opening = RestoreLibrary(true)),
             PriorLibraryLink(),
             Link(Labels.Translate("ui.ManagerLayout.connect_remote_library", "Connect remote project library…"), "M0,1 H20 V9 H0 Z M3,4 V6 H6 V4 Z M0,11 H20 V19 H0 Z M3,14 V16 H6 V14 Z", ConnectRemoteLibrary),
-            managerAccessories,
-            Section(Labels.Translate("ui.ManagerLayout.files", "Files")),
+            managerAccessories
+        });
+        rail.Children.AddRange(new Control[]
+        {
             Link(Labels.Translate("ui.ManagerLayout.open_project_copy", "Open project copy…"), "M2,1 H12 L18,7 V19 H2 Z M4,3 V17 H16 V9 H10 V3 Z", () => Pick(Operation.Open), Labels.Open + "   Ctrl+O"),
             Link(Labels.Translate("ui.ManagerLayout.backups_folder", "Backups folder"), FolderIcon, () =>
             {
@@ -109,7 +107,7 @@ internal sealed partial class Workspace
                 using var launched = System.Diagnostics.Process.Start(
                     new System.Diagnostics.ProcessStartInfo(LibraryBackupFolder) { UseShellExecute = true });
             })
-        }};
+        });
         if (!App.NoOpenFx && !EditorSession.OpenFxEnabled) rail.Children.Add(launchPlugins = PluginButton());
         recoverySection = new Expander
         {
@@ -117,13 +115,6 @@ internal sealed partial class Workspace
             Margin = new Thickness(0, 14, 0, 0), IsVisible = false, HorizontalAlignment = HorizontalAlignment.Stretch
         };
         rail.Children.Add(recoverySection);
-        var sidebar = new Border
-        {
-            Background = HubInk("#202329", "#EBEFF5"), BorderBrush = HubLine, BorderThickness = new(0, 0, 1, 0),
-            Padding = new Thickness(12, 19), Child = new ScrollViewer { Content = rail }
-        };
-        var titleText = HubLabel(ManagerText("title", Local("项目管理器", "Project manager")), 21);
-        titleText.FontWeight = FontWeight.SemiBold;
         var create = HubButton(ActionButton(Labels.NewProject, () => opening = NewProject(), "Ctrl+N"),
             PlusIcon, Labels.NewProject, true);
         create.Tag = "manager-create";
@@ -131,7 +122,9 @@ internal sealed partial class Workspace
             Labels.Translate("ui.ManagerLayout.import_ove", "Import OVE"));
         managerImport.Click += (_, _) => { if (targetLibrary is { } target) Try(() => opening = ImportLibrary(target.Path)); };
         managerImport.IsEnabled = false;
-        var heading = HubLineup("*,Auto,Auto", titleText, managerImport, create);
+        Grid.SetColumn(managerImport, 1);
+        Grid.SetColumn(create, 2);
+        root.Heading.Children.AddRange([managerImport, create]);
         var footer = HubLineup("*,Auto,Auto,Auto,Auto", projectSelection, projectRename, projectDuplicate, projectDelete, projectOpen);
         projectOpen.MinWidth = 88;
         projectOpen.HorizontalContentAlignment = HorizontalAlignment.Center;
@@ -142,19 +135,13 @@ internal sealed partial class Workspace
         projectSelection.TextTrimming = TextTrimming.CharacterEllipsis;
         projectSelection.Foreground = HubMuted;
         ToolTip.SetTip(managerImport, Labels.Translate("ui.ManagerLayout.import_writes_to_this_library_and", "Import writes to this library and may upgrade its format"));
-        var list = new Grid { Children = { new ScrollViewer { Content = projects }, managerEmpty } };
+        root.Projects.Content = projects;
+        root.ListArea.Children.Add(managerEmpty);
         managerEmpty.Foreground = HubMuted;
         managerEmpty.Text = Labels.Translate("ui.ManagerLayout.open_a_library_or_create_a", "Open a library or create a project");
-        var bar = new Border { BorderBrush = HubLine, BorderThickness = new(0, 1, 0, 0),
-            Padding = new Thickness(0, 14, 0, 0), Child = footer };
-        var main = new Grid { RowDefinitions = new("Auto,Auto,*,Auto"), RowSpacing = 16,
-            Margin = new Thickness(24, 23, 24, 16), Children = { heading, projectHub, list, bar } };
+        root.Footer.Child = footer;
         Grid.SetRow(projectHub, 1);
-        Grid.SetRow(list, 2);
-        Grid.SetRow(bar, 3);
-        var root = HubLineup("214,*", sidebar, main);
-        root.ColumnSpacing = 0;
-        root.Background = HubInk("#17191E", "#FAFBFD");
+        root.MainArea.Children.Insert(1, projectHub);
         UpdateProjectSelection();
         return root;
     }

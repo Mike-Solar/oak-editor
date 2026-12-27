@@ -97,6 +97,13 @@ public sealed partial class RenameItemView : Window
 public sealed partial class NewProjectView : Window
 {
     public NewProjectView() => InitializeComponent();
+    internal TextBox ProjectInput => this.FindControl<TextBox>("project-name")!;
+    internal TextBox LibraryInput => this.FindControl<TextBox>("library")!;
+    internal TextBox SequenceInput => this.FindControl<TextBox>("sequence-name")!;
+    internal TextBox WidthInput => this.FindControl<TextBox>("width")!;
+    internal TextBox HeightInput => this.FindControl<TextBox>("height")!;
+    internal TextBox NumeratorInput => this.FindControl<TextBox>("numerator")!;
+    internal TextBox DenominatorInput => this.FindControl<TextBox>("denominator")!;
 }
 
 public sealed partial class PostgresLibraryView : Window
@@ -119,14 +126,16 @@ public sealed partial class ReleaseView : Window
     public ReleaseView() => InitializeComponent();
 }
 
-public sealed partial class SequencePropertiesView : Window
-{
-    public SequencePropertiesView() => InitializeComponent();
-}
-
 public sealed partial class NewSequenceView : Window
 {
     public NewSequenceView() => InitializeComponent();
+    internal TextBox NameInput => this.FindControl<TextBox>("sequence-name")!;
+}
+
+public sealed partial class EditSequenceView : Window
+{
+    public EditSequenceView() => InitializeComponent();
+    internal TextBox NameInput => this.FindControl<TextBox>("sequence-name")!;
 }
 
 public sealed partial class SpeechView : Window
@@ -162,4 +171,75 @@ public sealed partial class CommandPaletteView : Window
 public sealed partial class AssistantSessionsView : Window
 {
     public AssistantSessionsView() => InitializeComponent();
+}
+
+public sealed partial class FloatingPanelView : Window
+{
+    public FloatingPanelView() => InitializeComponent();
+}
+
+public sealed partial class RemoveMediaView : Window
+{
+    public RemoveMediaView() => InitializeComponent();
+}
+
+public sealed partial class AssistantSetupView : Window
+{
+    public AssistantSetupView() => InitializeComponent();
+}
+
+public partial class TrackAudioView : Window
+{
+    public TrackAudioView() => InitializeComponent();
+}
+
+public partial class StartupRecoveryView : Window
+{
+    public StartupRecoveryView() => InitializeComponent();
+    internal SelectableTextBlock LogPath => this.FindControl<SelectableTextBlock>("log-directory")!;
+    internal TextBlock error => this.FindControl<TextBlock>("startup-recovery-error")!;
+    internal Button worker => this.FindControl<Button>("restart-worker")!;
+    internal Button safeMode => this.FindControl<Button>("restart-safe-mode")!;
+}
+
+public sealed record FormatDialogModel(string Title, string Accept, string Cancel, bool Editing)
+{
+    public string Project => Labels.Translate("manager.new.project_name", Labels.Chinese ? "工程名称" : "Project name");
+    public string Library => Labels.Translate("ui.NewProjectDialog.library", "Library");
+    public string Initial => Labels.Translate("ui.NewProjectDialog.initial_sequence", "Initial sequence");
+    public string Sequence => Labels.Translate("manager.new.sequence_name", Labels.Chinese ? "序列名称" : "Sequence name");
+    public string Name => Labels.Name;
+    public string Resolution => Labels.Translate("ui.NewProjectDialog.resolution_preset", "Resolution preset");
+    public string Rate => Labels.Translate("ui.NewProjectDialog.frame_rate_preset", "Frame rate preset");
+    public string Width => Editing ? Labels.Translate("ui.SequencePropertiesDialog.width", "Width") : Labels.Width;
+    public string Height => Editing ? Labels.Translate("ui.SequencePropertiesDialog.height", "Height") : Labels.Height;
+    public string Numerator => Editing ? Labels.Translate("ui.SequencePropertiesDialog.fps_numerator", "FPS numerator") : Labels.Numerator;
+    public string Denominator => Editing ? Labels.Translate("ui.SequencePropertiesDialog.fps_denominator", "FPS denominator") : Labels.Denominator;
+    public string Interlaced => Editing ? Labels.Translate("ui.SequencePropertiesDialog.interlaced", "Interlaced") : Labels.Interlaced;
+    public string Match => Labels.Translate("ui.SequencePropertiesDialog.match_project_media", "Match project media");
+    public string WorkingSpace => Labels.Translate("ui.NewProjectDialog.working_space", "Working space") + " · ACEScg";
+}
+
+// Hyphenated names are part of the existing UI automation contract.
+// Literal Name attributes would also be used as C# identifiers by the XAML generator.
+public static class DialogNames
+{
+    public const string ProjectName = "project-name";
+    public const string Library = "library";
+    public const string SequenceName = "sequence-name";
+    public const string Width = "width";
+    public const string Height = "height";
+    public const string Numerator = "numerator";
+    public const string Denominator = "denominator";
+    public const string LogDirectory = "log-directory";
+    public const string StartupRecoveryError = "startup-recovery-error";
+    public const string RestartWorker = "restart-worker";
+    public const string RestartSafeMode = "restart-safe-mode";
+    public const string ExportPreset = "export-preset";
+    public const string ExportFormat = "export-format";
+    public const string ExportRange = "export-range";
+    public const string ExportMode = "export-quality-mode";
+    public const string ExportQuality = "export-quality-value";
+    public const string ExportAac = "export-aac";
+    public const string ExportCaptions = "export-captions";
 }

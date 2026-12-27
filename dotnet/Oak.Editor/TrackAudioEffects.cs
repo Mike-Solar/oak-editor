@@ -8,17 +8,12 @@ using Avalonia.Media;
 using Oak.Application;
 using Quercus;
 
-internal sealed class TrackAudioEffectsDialog : Window
+internal sealed class TrackAudioEffectsDialog : Oak.Views.TrackAudioView
 {
     private readonly IReadOnlyList<TimelineTrack> sequenceTracks;
     private readonly TrackAudioChain[] chains;
     private readonly TrackAudioDraft[] drafts;
     private readonly Action<IReadOnlyList<TrackAudioChanges>> commit;
-    private readonly ComboBox trackPicker = new();
-    private readonly ComboBox addPicker = new();
-    private readonly Button addButton;
-    private readonly StackPanel effectList = new() { Spacing = 10 };
-    private readonly TextBlock error = new() { Foreground = Brushes.Salmon, TextWrapping = TextWrapping.Wrap };
     private readonly List<(int Row, string Id, TextBox Box)> inputs = [];
     private int active;
     private bool rendering;
@@ -40,22 +35,16 @@ internal sealed class TrackAudioEffectsDialog : Window
         if (active < 0) active = 0;
 
         Title = Text("track_audio.title", "轨道音频效果", "Track Audio Effects");
-        Width = 640;
-        Height = 660;
-        MinWidth = 520;
-        MinHeight = 360;
-        WindowStartupLocation = WindowStartupLocation.CenterOwner;
-
         trackPicker.ItemsSource = chains.Select(TrackLabel).ToArray();
         trackPicker.SelectedIndex = active;
-        trackPicker.HorizontalAlignment = HorizontalAlignment.Stretch;
+
         AutomationProperties.SetName(trackPicker, Text("track_audio.track", "音频轨道", "Audio Track"));
         trackPicker.SelectionChanged += (_, _) => SelectTrack();
 
         addPicker.ItemsSource = AudioChain.Types.Select(EffectName).ToArray();
         addPicker.SelectedIndex = 0;
-        addPicker.MinWidth = 220;
-        addButton = new Button { Content = Text("track_audio.add_button", "添加", "Add") };
+
+        addButton.Content = Text("track_audio.add_button", "添加", "Add");
         addButton.Click += (_, _) => RunUi(() =>
         {
             CommitInputs();
@@ -64,31 +53,13 @@ internal sealed class TrackAudioEffectsDialog : Window
             RenderEffects();
         });
 
-        var ok = new Button { Content = Labels.Apply, IsDefault = true };
-        var cancel = new Button { Content = Labels.Discard, IsCancel = true };
-        ok.Click += (_, _) => CommitAndClose();
-        cancel.Click += (_, _) => Close();
-        var buttons = new StackPanel
-        {
-            Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right,
-            Spacing = 8, Margin = new Thickness(0, 10, 0, 0), Children = { cancel, ok }
-        };
+        Confirm.Content = Labels.Apply;
+        Dismiss.Content = Labels.Discard;
+        Confirm.Click += (_, _) => CommitAndClose();
+        Dismiss.Click += (_, _) => Close();
         addButton.IsEnabled = !drafts[active].Locked;
-
-        var root = new DockPanel { Margin = new Thickness(14) };
-        DockPanel.SetDock(buttons, Dock.Bottom);
-        DockPanel.SetDock(error, Dock.Bottom);
-        root.Children.Add(buttons);
-        root.Children.Add(error);
-        var trackRow = Field(Text("track_audio.track", "音频轨道", "Audio Track"), trackPicker);
-        DockPanel.SetDock(trackRow, Dock.Top);
-        root.Children.Add(trackRow);
-        var addRow = Field(Text("track_audio.add_effect", "添加效果", "Add Effect"),
-            new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { addPicker, addButton } });
-        DockPanel.SetDock(addRow, Dock.Top);
-        root.Children.Add(addRow);
-        root.Children.Add(new ScrollViewer { Content = effectList, Margin = new Thickness(0, 10, 0, 0) });
-        Content = root;
+        TrackCaption.Text = Text("track_audio.track", "音频轨道", "Audio Track");
+        AddCaption.Text = Text("track_audio.add_effect", "添加效果", "Add Effect");
         RenderEffects();
     }
 

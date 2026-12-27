@@ -391,10 +391,9 @@ internal sealed partial class Panels : DockPanel
             tab.Group.notify();
             return existing;
         }
-        var window = new Window
+        var window = new Oak.Views.FloatingPanelView
         {
-            Tag = this, Title = tab.Title, Width = 780, Height = 490, MinWidth = 240, MinHeight = 160,
-            WindowStartupLocation = WindowStartupLocation.CenterOwner, Background = Surface
+            DataContext = new Oak.Views.DialogHeading(tab.Title), Tag = this, Background = Surface
         };
         var source = tab.Group;
         source.items.Remove(tab);
@@ -411,17 +410,9 @@ internal sealed partial class Panels : DockPanel
             Close(tab);
         };
         DockPanel.SetDock(close, Dock.Right);
-        var chrome = new DockPanel { MinHeight = 28 };
-        chrome.Children.Add(close);
-        chrome.Children.Add(new TextBlock
-        {
-            Text = tab.Title, Margin = new Thickness(9, 4), VerticalAlignment = VerticalAlignment.Center
-        });
-        DockPanel.SetDock(chrome, Dock.Top);
-        var body = new DockPanel();
-        body.Children.Add(chrome);
+        window.Chrome.Children.Insert(0, close);
+        var body = window.Body;
         body.Children.Add(tab.Content);
-        window.Content = body;
         var enabled = window.Bind(IsEnabledProperty, owner.PanelAvailability);
         owner.AttachShortcuts(window);
         window.KeyDown += owner.HandleShortcut;
