@@ -348,6 +348,7 @@
                     <TextBlock Text="{DynamicResource motion.graph}" VerticalAlignment="Center"/>
                   </StackPanel>
                 </ToggleButton>
+              <Button x:Name="NodesButton" Click="OpenNodes" Content="{DynamicResource nodes.editor}"/>
               <CheckBox IsVisible="{Binding !Graph}" Content="{DynamicResource effects.animated_only}" IsChecked="{Binding AnimatedOnly,Mode=TwoWay}"/>
             </StackPanel>
             <TextBlock Grid.Column="2" Classes="quiet" Text="{Binding FrameInfo}" VerticalAlignment="Center"/>
@@ -362,7 +363,23 @@
     <Border Grid.Row="3" Classes="panel" Padding="14,0">
       <Grid ColumnDefinitions="*,Auto">
         <TextBlock Classes="quiet" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Text="{Binding Status}"/>
-        <TextBlock Grid.Column="1" Foreground="#94DBBB" VerticalAlignment="Center" Text="{Binding Backend}" FontSize="11"/>
+        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10">
+          <Button Classes="flat" Content="{DynamicResource nodes.cache}" Padding="6,0" MinHeight="20" FontSize="11">
+            <Button.Flyout>
+              <Flyout Placement="Top">
+                <StackPanel Width="186" Spacing="8">
+                  <TextBlock Classes="heading" Text="{DynamicResource nodes.cache}"/>
+                  <ComboBox x:Name="CacheChoice" SelectedIndex="1" HorizontalAlignment="Stretch">
+                    <ComboBoxItem>0 MiB</ComboBoxItem><ComboBoxItem>128 MiB</ComboBoxItem>
+                    <ComboBoxItem>256 MiB</ComboBoxItem><ComboBoxItem>512 MiB</ComboBoxItem><ComboBoxItem>1024 MiB</ComboBoxItem>
+                  </ComboBox>
+                  <Button HorizontalAlignment="Stretch" Content="{DynamicResource nodes.clear}" Click="ResetPreview"/>
+                </StackPanel>
+              </Flyout>
+            </Button.Flyout>
+          </Button>
+        <TextBlock Foreground="#94DBBB" VerticalAlignment="Center" Text="{Binding Backend}" FontSize="11"/>
+        </StackPanel>
       </Grid>
     </Border>
   </Grid>

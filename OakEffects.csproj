@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <Version>0.2.0-preview</Version>
+    <Version>0.3.0-preview</Version>
     <TargetFramework>net10.0</TargetFramework>
     <!-- The SDK is referenced by path and lives outside this solution. -->
     <ShouldUnsetParentConfigurationAndPlatform>false</ShouldUnsetParentConfigurationAndPlatform>

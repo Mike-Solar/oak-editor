@@ -14,7 +14,7 @@ public sealed partial class App : Application
     [STAThread]
     public static int Main(string[] args)
     {
-        if (args is ["--edit-check" or "--smoke" or "--check-aep" or "--check-project", var file, ..])
+        if (args is ["--nodes-check" or "--edit-check" or "--smoke" or "--check-aep" or "--check-project", var file, ..])
         {
             AppBuilder.Configure<App>().WithInterFont().UseSkia().UseHarfBuzz()
                 .UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false })
@@ -22,7 +22,9 @@ public sealed partial class App : Application
             using var editor = new Editor();
             var window = new MainWindow(editor);
             window.Show();
-            if (args[0] == "--edit-check")
+            if (args[0] == "--nodes-check")
+                window.CheckNodes(file);
+            else if (args[0] == "--edit-check")
                 window.CheckEditing(file);
             else if (args[0] == "--check-project")
                 window.CheckProject(file);

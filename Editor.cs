@@ -282,10 +282,10 @@ public sealed partial class Editor : INotifyPropertyChanged, IDisposable
     }
     public string Json => Inside ? new JsonObject { ["version"] = 1, ["root"] = Root.DeepClone() }.ToJsonString() : doc.ToJsonString();
     public byte[] Bindings => JsonSerializer.SerializeToUtf8Bytes(files);
-    public static CompositionPlayer Player(string json, byte[] bindings)
+    public static CompositionPlayer Player(string json, byte[] bindings, uint cacheMiB = 128)
     {
         using var scene = Composition.Load(Encoding.UTF8.GetBytes(json));
-        return scene.CreatePlayer(bindings, 128);
+        return scene.CreatePlayer(bindings, cacheMiB);
     }
     public string ImportReport { get; private set; } = "";
     public bool HasReport => ImportReport.Length > 0;

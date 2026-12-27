@@ -1,7 +1,7 @@
 # Oak Effects
 
 Desktop motion graphics editor built with .NET 10, Avalonia XAML and Quercus.
-Open **OakEffects.sln** in Rider or Visual Studio. The 0.2 preview starts with a
+Open **OakEffects.sln** in Rider or Visual Studio. The 0.3 preview starts with a
 blank composition. **Project → Open sample** opens the optional example.
 
 ## Languages
@@ -21,7 +21,7 @@ copy of the audio driver is embedded here.
 
 | Checkout | Tested revision | Used for |
 | --- | --- | --- |
-| [quercus-engine PR 90](https://github.com/OakVideoEditorCommunity/quercus-engine/pull/90) | `44944163e07aeef675ccf20d462c85e4d71e4b80` | native library and matching Composition.cs |
+| [quercus-engine PR 90](https://github.com/OakVideoEditorCommunity/quercus-engine/pull/90) | `8e4b6edf9f7dc023365b7dcf32c3d6eda83d0903` | native library and matching Composition.cs |
 | [oak-editor](https://github.com/OakVideoEditorCommunity/oak-editor) | `5a76ca01dae4b627e31eea27422efd44948b8a86` | dotnet/Quercus.NET and dotnet/Oak.Application/LanguagePacks.cs |
 
 Use sibling directories named quercus-engine and oak-editor, or set the
@@ -66,6 +66,34 @@ required compute features. The UI receives the completed RGBA preview.
   Project management operations are outside layer undo.
 - Export current scene JSON writes one Quercus v1 document for other hosts.
   It excludes media paths and frame rate. JSON opens at 30 fps.
+
+### Nodes and preview cache in 0.3
+
+Choose a layer and a scalar property in the timeline, then open **Nodes**.
+Both tabs share a draft. Apply commits the expression and effect changes as
+one undo step. Cancel discards them.
+
+- **Expressions** accepts numbers, parentheses, +, -, *, time, value,
+  sin(x), cos(x), loop(seconds) and property(layerId, channel). For example,
+  `value + 40 * sin(time * 4)` oscillates around the keyed position.
+  Time is layer-local, angles for sin/cos are radians, and scale, opacity
+  and saturation use ratios. A property reference reads another raw track
+  in the current composition. Source time cannot be a reference target.
+  **Build graph** checks the formula and samples it with Quercus at the
+  current playhead. The grammar deliberately excludes scripting.
+- Click a card to select a branch. Replace it with a formula or use the
+  operation buttons. Drag an output onto an input to copy the branch.
+  Cycles are rejected. The project stores the expression tree. Card
+  positions are temporary and branches are independent after copying.
+- **Effects** shows the selected layer's ordered single-input GPU chain.
+  Add, bypass, remove or reorder nodes and set numeric parameters. Vector
+  inputs remain in Layer properties. Multi-input image routing is outside
+  the v1 composition model.
+- **Preview cache** in the status bar sets a session budget (default 128
+  MiB, up to 1024 MiB, zero disables it). Apply and clear resets cached
+  frames and readers. Snapshot changes also invalidate all resolutions
+  while retaining GPU pipelines. Export uses a separate zero-cache player.
+  Rebuild the native engine and bindings together for the new replace API.
 
 ### Animation and compositing in 0.2
 
@@ -146,6 +174,10 @@ No AE-rendered golden frames are bundled or certified here.
 Run these switches after `dotnet run --no-build --project OakEffects.csproj --`.
 Use disposable output paths and authorized local fixtures.
 
+- `--nodes-check /tmp/nodes.png` exercises the formula parser, visual
+  connections, native evaluation, effect chain, playback and cache reset.
+  It records nine paired cold/warm render samples, compares first renders
+  with a new player and a replaced snapshot, and saves both tabs.
 - `--edit-check /tmp/edit.png` starts blank, edits bilingual text, drags a
   property key, checks interpolation and effect pixels, reopens the project,
   checks language switching, moves a graph handle and key, animates a mask,

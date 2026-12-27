@@ -24,6 +24,28 @@ public sealed partial class MainWindow : Window
     CancellationTokenSource? export;
     CompositionPlayer? player;
     long loaded = -1;
+    uint previewBudget = 128;
+    int cacheEpoch, loadedEpoch = -1;
+    void ResetPreview(object? sender, RoutedEventArgs e)
+    {
+        previewBudget = CacheChoice.SelectedIndex switch
+        {
+            0 => 0,
+            2 => 256,
+            3 => 512,
+            4 => 1024,
+            _ => 128
+        };
+        cacheEpoch++;
+        Request();
+    }
+    async void OpenNodes(object? sender, RoutedEventArgs e)
+    {
+        if (!vm.HasLayer)
+            return;
+        vm.Playing = false;
+        await new NodeDialog(vm).ShowDialog(this);
+    }
     WriteableBitmap? bitmap;
     byte[] previewBuffer = [];
     bool busy, pending, closed, discarding, confirmed;
@@ -115,7 +137,9 @@ public sealed partial class MainWindow : Window
                 var divider = vm.Divider;
                 var frame = vm.Frame;
                 var fps = vm.Fps;
-                string? json = version == loaded ? null : vm.Json;
+                int epoch = cacheEpoch;
+                uint budget = previewBudget;
+                string? json = version == loaded && epoch == loadedEpoch ? null : vm.Json;
                 var files = json == null ? null : vm.Bindings;
                 try
                 {
@@ -123,10 +147,13 @@ public sealed partial class MainWindow : Window
                     {
                         if (json != null)
                         {
-                            player?.Dispose();
-                            loaded = -1;
-                            player = Editor.Player(json, files!);
+                            using var scene = Composition.Load(System.Text.Encoding.UTF8.GetBytes(json));
+                            if (player == null)
+                                player = scene.CreatePlayer(files!, budget);
+                            else
+                                player.Replace(scene, files!, budget);
                             loaded = version;
+                            loadedEpoch = epoch;
                         }
                         int length = player!.PreviewBytes(divider);
                         if (previewBuffer.Length != length)
@@ -135,7 +162,7 @@ public sealed partial class MainWindow : Window
                         player.Render(n, d, previewBuffer, divider);
                         return player.Backend;
                     });
-                    if (closed || version != vm.Version || divider != vm.Divider || (!vm.Playing && frame != vm.Frame))
+                    if (closed || epoch != cacheEpoch || version != vm.Version || divider != vm.Divider || (!vm.Playing && frame != vm.Frame))
                         continue;
                     Present(previewBuffer);
                     vm.Backend = result;
@@ -143,7 +170,7 @@ public sealed partial class MainWindow : Window
                 }
                 catch (Exception ex)
                 {
-                    if (version == vm.Version)
+                    if (version == vm.Version && epoch == cacheEpoch && divider == vm.Divider && (vm.Playing || frame == vm.Frame))
                     {
                         vm.Playing = false;
                         vm.Error = ex.Message;
@@ -350,7 +377,7 @@ public sealed partial class MainWindow : Window
             var progress = new Progress<double>(p => { if (export == cancel) vm.Status = L.Format("Exporting {0:P0}", p); });
             await Task.Run(() =>
             {
-                using var renderer = Editor.Player(json, files);
+                using var renderer = Editor.Player(json, files, 0);
                 renderer.ExportVideo(path, rate, 1000, cancel.Token, progress);
             });
             vm.Status = L.Format("Exported {0}", path);
@@ -499,9 +526,9 @@ public sealed partial class MainWindow : Window
                 layer["enabled"] = !(layer["enabled"]?.GetValue<bool>() ?? true);
             }));
     }
-    void AddEffect(object? s, RoutedEventArgs e) => Change(() => vm.Edit(ls =>
+    internal static JsonObject NewEffect(string name)
     {
-        var name = vm.Effects[vm.EffectIndex].ToLowerInvariant();
+        name = name.ToLowerInvariant();
         object values = name switch
         {
             "gamma" => new { gamma_in = 1.25 },
@@ -513,12 +540,16 @@ public sealed partial class MainWindow : Window
             "sharpen" => new { amount_in = 1 },
             _ => new { }
         };
-        var effects = (ls[vm.Index]!["effects"] ??= new JsonArray()).AsArray();
-        effects.Add(Demo.Object(new
+        return Demo.Object(new
         {
             type_id = "org.olivevideoeditor.Olive." + name,
             @params = values
-        }));
+        });
+    }
+    void AddEffect(object? s, RoutedEventArgs e) => Change(() => vm.Edit(ls =>
+    {
+        var effects = (ls[vm.Index]!["effects"] ??= new JsonArray()).AsArray();
+        effects.Add(NewEffect(vm.Effects[vm.EffectIndex]));
     }));
     void SetInput(object? s, RoutedEventArgs e)
     {
