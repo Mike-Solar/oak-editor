@@ -18,6 +18,21 @@ public sealed class AssistantHistoryTests : IDisposable
         new(prompt, answer, ["timeline.split_clip"], 1);
 
     [Fact]
+    public void DuplicateImagesUseOneSlotBeforeAndAfterRestart()
+    {
+        var pending = Turn() with { Pending = "token" };
+        var chat = History().Append(null, pending);
+        var memory = new Assistant.Continuation();
+        foreach (string value in new[] { "AQID", "BAUG", "BAUG" })
+            memory.Remember(AssistantGrants.AnyFrame, value, "data:image/png;base64," + value, 2, 4096);
+        Assert.All(memory.Snapshot(), entry => Assert.NotNull(entry.Image));
+        History().Checkpoint(chat.Id, "token", pending, memory);
+        var restored = History().LoadContinuation(chat.Id, new() { FrameLimit = 2 }).Snapshot();
+        Assert.Equal(3, restored.Length);
+        Assert.All(restored, entry => Assert.NotNull(entry.Image));
+    }
+
+    [Fact]
     public void ReopeningRestoresOnlyThisThreadsReceiptsAndPixels()
     {
         const string image = "data:image/png;base64,AQID";

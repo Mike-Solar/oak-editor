@@ -131,9 +131,9 @@ public static class AiSettingsStore
         var json = new JsonObject
         {
             ["version"] = 1,
-            ["requestBudgetMiB"] = settings.RequestBudgetMiB,
-            ["frameLimit"] = settings.FrameLimit,
-            ["toolLimit"] = settings.ToolLimit,
+            ["requestBudgetMiB"] = Math.Clamp(settings.RequestBudgetMiB, 1, AiSettings.MaxRequestMiB),
+            ["frameLimit"] = Math.Clamp(settings.FrameLimit, 1, AiSettings.MaxFrames),
+            ["toolLimit"] = Math.Max(0, settings.ToolLimit),
             ["chatGpt"] = settings.UseChatGpt,
             ["baseUrl"] = settings.UseChatGpt ? endpoint.AbsoluteUri : settings.BaseUrl ?? "",
             ["model"] = settings.Model,

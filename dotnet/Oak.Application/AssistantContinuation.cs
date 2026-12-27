@@ -14,7 +14,21 @@ public sealed partial class Assistant
             internal string? Digest { get; set; }
         }
         private readonly LinkedList<Entry> entries = new();
-        private int textBytes, imageBytes, images;
+        private int textBytes, imageBytes;
+        // Repeated observations retain their own grants and receipts but share one frame slot.
+        private readonly Dictionary<string, (string Url, int Uses)> references = new(StringComparer.Ordinal);
+
+        private void Release(string url)
+        {
+            var shared = references[url];
+            if (shared.Uses > 1)
+            {
+                references[url] = (shared.Url, shared.Uses - 1);
+                return;
+            }
+            references.Remove(url);
+            imageBytes -= url.Length;
+        }
 
         // Strings are immutable. A checkpoint only needs a snapshot of the references.
         internal Entry[] Snapshot()
@@ -32,22 +46,33 @@ public sealed partial class Assistant
         {
             receipt = Excerpt(receipt, 32768);
             int bytes = Encoding.UTF8.GetByteCount(receipt);
+            if (image != null)
+            {
+                if (references.TryGetValue(image, out var shared))
+                {
+                    image = shared.Url;
+                    references[image] = (image, shared.Uses + 1);
+                }
+                else
+                {
+                    imageBytes += image.Length;
+                    references.Add(image, (image, 1));
+                }
+            }
             entries.AddLast(new Entry(grants, receipt, bytes, image));
             textBytes += bytes;
-            if (image != null) { images++; imageBytes += image.Length; }
             // Keep the location and result even after the corresponding pixels have aged out.
-            for (var node = entries.First; node != null && (images > count || imageBytes > budget); node = node.Next)
+            for (var node = entries.First; node != null && (references.Count > count || imageBytes > budget); node = node.Next)
             {
                 if (node.Value.Image is not string old) continue;
-                images--;
-                imageBytes -= old.Length;
+                Release(old);
                 node.Value = node.Value with { Image = null };
             }
             while (entries.Count > 512 || textBytes > 128 * 1024)
             {
                 var old = entries.First!.Value;
                 textBytes -= old.Bytes;
-                if (old.Image != null) { images--; imageBytes -= old.Image.Length; }
+                if (old.Image != null) Release(old.Image);
                 entries.RemoveFirst();
             }
         }
@@ -62,9 +87,10 @@ public sealed partial class Assistant
                     if (part?["image_url"]?["url"] is JsonValue url) seen.Add(url.GetValue<string>());
             var parts = new JsonArray();
             int remaining = count - seen.Count;
-            for (var node = entries.Last; node != null; node = node.Previous)
+            var snapshot = Snapshot();
+            for (int i = snapshot.Length - 1; i >= 0; i--)
             {
-                var item = node.Value;
+                var item = snapshot[i];
                 if ((grants & item.Grants) != item.Grants) continue;
                 if (item.Image is string image && remaining > 0 && bytes + image.Length <= budget && seen.Add(image))
                 {

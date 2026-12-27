@@ -555,8 +555,6 @@ public sealed partial class Assistant : IDisposable
                     }
                     receipt = BatchReceipt(results, count);
                 }
-                if (previewCall) previews += count;
-                else operations += count;
                 if (renew) return transcript.ToString();
                 messages.Add((JsonNode)new JsonObject { ["role"] = "tool", ["tool_call_id"] = id, ["content"] = receipt });
 
@@ -566,6 +564,9 @@ public sealed partial class Assistant : IDisposable
                     string output;
                     string? requested = name;
                     if (failed) return """{"isError":true,"error":"Skipped after preceding failure. Recheck state before proceeding."}""";
+                    // Charge only dispatched operations, including a partial batch prefix.
+                    if (previewCall) previews++;
+                    else operations++;
                     if (name != null) toolStatus?.Invoke(name, null);
                     if (!extended && name != null)
                         name = name switch

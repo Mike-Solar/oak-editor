@@ -289,9 +289,12 @@ public sealed class AssistantHistory(string root, string projectKey, string endp
         int count = Math.Clamp(settings.FrameLimit, 1, AiSettings.MaxFrames);
         int remaining = budget, slots = count;
         var images = new string?[items.Length];
-        for (int i = items.Length - 1; i >= 0 && slots > 0; i--)
+        var verified = new Dictionary<string, string>(StringComparer.Ordinal);
+        for (int i = items.Length - 1; i >= 0; i--)
         {
             if (items[i]?.Digest is not { Length: 64 } digest || !digest.All(char.IsAsciiHexDigit)) continue;
+            if (verified.TryGetValue(digest, out var cached)) { images[i] = cached; continue; }
+            if (slots == 0) continue;
             try
             {
                 using var stream = File.OpenRead(ImagePath(id, digest));
@@ -301,7 +304,7 @@ public sealed class AssistantHistory(string root, string projectKey, string endp
                 stream.ReadExactly(data);
                 if (Convert.ToHexString(SHA256.HashData(data)) != digest) continue;
                 string url = PngPrefix + Convert.ToBase64String(data);
-                images[i] = url;
+                images[i] = verified[digest] = url;
                 remaining -= url.Length;
                 slots--;
             }
