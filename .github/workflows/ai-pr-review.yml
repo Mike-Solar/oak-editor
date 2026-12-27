@@ -1,10 +1,9 @@
 name: AI PR Review
 
 on:
-  pull_request_target:
-    branches:
-      - main
-    types: [opened, synchronize, reopened, ready_for_review]
+  workflow_run:
+    workflows: ["PR Preflight"]
+    types: [completed]
   issue_comment:
     types: [created]
 
@@ -20,11 +19,13 @@ jobs:
     continue-on-error: true
     permissions:
       contents: read
+      pull-requests: read
     if: >-
-      (github.event_name == 'pull_request_target'
-        && github.event.pull_request.draft == false
-        && github.event.pull_request.user.type != 'Bot'
-        && github.event.pull_request.head.repo.full_name == github.repository)
+      (github.event_name == 'workflow_run'
+        && github.event.workflow_run.event == 'pull_request'
+        && github.event.workflow_run.conclusion == 'success'
+        && github.event.workflow_run.head_repository.full_name == github.repository
+        && github.event.workflow_run.pull_requests[0].base.ref == 'main')
       ||
       (github.event_name == 'issue_comment'
         && github.event.issue.pull_request != null

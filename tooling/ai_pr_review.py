@@ -297,10 +297,25 @@ def parse_trigger(
     sender = event.get("sender") or {}
     sender_login = str(sender.get("login") or "")
 
-    if event_name == "pull_request_target":
-        pr = event.get("pull_request")
-        if not isinstance(pr, dict):
-            return None, False, "Missing pull_request payload."
+    if event_name == "workflow_run":
+        # Only use GitHub metadata, never files, caches or artifacts from the triggering run.
+        run = event.get("workflow_run") or {}
+        links = run.get("pull_requests") or []
+        if (run.get("event") != "pull_request" or run.get("conclusion") != "success"
+                or run.get("path") != ".github/workflows/pr-preflight.yml"
+                or (run.get("head_repository") or {}).get("full_name") != repo
+                or len(links) != 1 or not isinstance(links[0].get("number"), int)):
+            return None, False, "Expected one same-repository PR with a successful preflight."
+        sender = run.get("actor") or {}
+        sender_login = str(sender.get("login") or "")
+        if not sender_login:
+            return None, False, "Missing preflight actor."
+        pr = fetch_pr_state(repo, links[0]["number"], gh_token)
+        head, base = pr.get("head") or {}, pr.get("base") or {}
+        if (pr.get("number") != links[0]["number"] or base.get("ref") != "main"
+                or (base.get("repo") or {}).get("full_name") != repo
+                or not run.get("head_sha") or head.get("sha") != run["head_sha"]):
+            return None, False, "Stale preflight or unexpected PR target."
         if pr.get("state") != "open":
             return None, False, "PR is not open."
         if pr.get("draft") is True:
@@ -532,7 +547,7 @@ def record_usage_audit(
     safe_trigger = sanitize_actor(triggering_actor) if triggering_actor else safe_actor
     safe_run_id = sanitize_digits(run_id)
     safe_attempt = sanitize_digits(run_attempt)
-    safe_event = event_name if event_name in ("pull_request_target", "issue_comment") else "other"
+    safe_event = event_name if event_name in ("workflow_run", "issue_comment") else "other"
     p_tok = usage.get("prompt_tokens")
     c_tok = usage.get("completion_tokens")
     t_tok = usage.get("total_tokens")
@@ -1003,6 +1018,9 @@ def run_review(args: argparse.Namespace) -> int:
         return 0
 
     head_sha = str((pr.get("head") or {}).get("sha") or "")
+    if event_name == "workflow_run" and head_sha != event["workflow_run"]["head_sha"]:
+        print("Skipping superseded preflight.")
+        return 0
     base_sha = str((pr.get("base") or {}).get("sha") or "")
     base_ref = str((pr.get("base") or {}).get("ref") or "main")
     if not re.fullmatch(r"[0-9a-f]{40}", head_sha):
