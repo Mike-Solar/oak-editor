@@ -18,4 +18,9 @@ else
 fi
 (cd "$work" && patch -s -p1 --fuzz=0 < ../../subsurface.patch)
 (cd "$work" && patch -s -p1 --fuzz=0 < ../../shutdown.patch)
+# Publish only after both patches succeeded. Each build can still pin its
+# own tree via Src. The IDE discovers the last successful preparation.
+printf '<Project><PropertyGroup><Src>$(MSBuildThisFileDirectory)%s/src</Src></PropertyGroup></Project>\n' \
+    "${work##*/}" > "$work/active.props"
+mv -f "$work/active.props" artifacts/active.props
 printf '%s\n' "$work/src"

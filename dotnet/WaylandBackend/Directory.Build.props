@@ -1,0 +1,8 @@
+<Project>
+  <Import Project="artifacts/active.props"
+          Condition="'$(Src)' == '' and Exists('$(MSBuildThisFileDirectory)artifacts/active.props')" />
+  <Target Name="CheckAvaloniaSources" BeforeTargets="PrepareForBuild"
+          Condition="'$(DesignTimeBuild)' != 'true' and !Exists('$(Src)/Shared/SourceGeneratorAttributes.cs')">
+    <Error Text="Run dotnet/WaylandBackend/prepare.sh from the repository root, then reload Oak.sln, or set Src to the patched Avalonia src directory." />
+  </Target>
+</Project>

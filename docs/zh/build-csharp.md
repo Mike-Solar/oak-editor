@@ -1,6 +1,6 @@
 # 从干净仓库构建 Oak C# 分支
 
-本文适用于 `migration/avalonia-nativeaot`。Linux 使用 `Oak.Editor` 和带补丁的 Avalonia Wayland 后端。Windows 和 macOS 使用 [Oak.Desktop](#windows-和-macos)，不需要准备 Wayland 源码。
+本文适用于 `main`。Linux 使用 `Oak.Editor` 和带补丁的 Avalonia Wayland 后端。Windows 和 macOS 使用 [Oak.Desktop](#windows-和-macos)，不需要准备 Wayland 源码。
 
 | 目标 | 需要做的步骤 |
 | --- | --- |
@@ -13,7 +13,7 @@
 Linux 示例使用 x86_64 和 Bash。安装 Git、curl、tar、gzip、patch 和 **.NET SDK 10.0.114**，并确保能访问 GitHub 和 NuGet。当前 [CI](../../.github/workflows/managed.yml) 的桌面发布任务使用这个 SDK，匹配仓库锁定的 NativeAOT 编译器 10.0.14。
 
 ```bash
-git clone --branch migration/avalonia-nativeaot --single-branch \
+git clone --branch main --single-branch \
   https://github.com/OakVideoEditorCommunity/oak-editor.git
 cd oak-editor
 export OAK_ROOT="$PWD"
@@ -42,12 +42,13 @@ export Src
 test -f "$Src/Shared/SourceGeneratorAttributes.cs"
 test -f "$Src/../build/avalonia.snk"
 
-dotnet restore Oak.Editor -r linux-x64 --locked-mode -p:Src="$Src"
-dotnet build Oak.Editor -c Release -r linux-x64 --no-restore -p:Src="$Src"
-test -f Oak.Editor/bin/Release/net10.0/linux-x64/oak-editor.dll
+dotnet build ../Oak.sln -c Release -p:Platform=Wayland -p:RestoreLockedMode=true
+test -f Oak.Editor/bin/Release/net10.0/oak-editor.dll
 ```
 
-[prepare.sh](../../dotnet/WaylandBackend/prepare.sh) 下载指定提交的 Avalonia 源码，提取生成器、共享文件、签名密钥和后端，应用两份补丁，然后输出 **`src` 目录的绝对路径**。变量名是 `Src`，大小写要一致。不要把它设成 Oak 的源码目录。新开终端时重新执行准备步骤，或复用同一版本已打补丁的目录。用 IDE 时，可从已导出 `Src` 的终端启动 IDE。
+[prepare.sh](../../dotnet/WaylandBackend/prepare.sh) 提取固定提交的 Avalonia 源码、生成器和签名密钥，应用子表面与退出补丁。两份补丁都成功后才更新本机的 `WaylandBackend/artifacts/active.props`。[Directory.Build.props](../../dotnet/WaylandBackend/Directory.Build.props) 让生成器和后端自动读取同一份源码。显式设置的 `Src` 优先。更新补丁或清理 artifacts 后重新运行脚本，在 Rider 中重载 `Oak.sln`。
+
+解决方案列出全部十个项目。默认平台编译 Oak.Desktop 和公共库、测试，不依赖外部源码。Linux 原生窗口请选择 Wayland 平台和 Oak.Editor 启动项目。Debug 和 Release 均可用。编译完成后，运行仍需第 3 节的本机引擎。发布脚本单独处理目标运行时和 NativeAOT。
 
 已有本地 Avalonia Git 仓库时，可在运行准备脚本前设置 `export AVALONIA_REPO=/path/to/Avalonia`。脚本会通过 `git archive` 提取固定提交，浅克隆需要先获取该提交。直接使用未打补丁的 Avalonia 工作目录会漏掉 Oak 的修改。
 
