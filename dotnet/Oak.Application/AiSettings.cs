@@ -22,13 +22,14 @@ public sealed record AiSettings
     public string ApiKeyEndpoint { get; init; }
     public bool ApiKeyFromEnvironment { get; init; }
     public string EffectiveModel => string.IsNullOrWhiteSpace(Model) ? Assistant.DefaultModel : Model.Trim();
-    public Uri Endpoint => Assistant.ResolveEndpoint(BaseUrl);
-    public Uri ModelsEndpoint => Assistant.ResolveModelsEndpoint(BaseUrl);
+    public bool UseChatGpt { get; init; }
+    public Uri Endpoint => UseChatGpt ? ChatGptLogin.Endpoint : Assistant.ResolveEndpoint(BaseUrl);
+    public Uri ModelsEndpoint => Assistant.ResolveModelsEndpoint(Endpoint.AbsoluteUri);
 
     public string CredentialFor(Uri endpoint)
     {
         ArgumentNullException.ThrowIfNull(endpoint);
-        return ApiKey.Length != 0 && ApiKeyEndpoint == endpoint.AbsoluteUri ? ApiKey : "";
+        return !UseChatGpt && ApiKey.Length != 0 && ApiKeyEndpoint == endpoint.AbsoluteUri ? ApiKey : "";
     }
 
     public AiSettings ChangeEndpoint(string? baseUrl)
@@ -72,6 +73,7 @@ public static class AiSettingsStore
                 throw new InvalidDataException("Invalid AI settings");
             var settings = new AiSettings((string?)json["baseUrl"] ?? "", (string?)json["model"],
                 (string?)json["apiKey"] ?? "", (string?)json["apiKeyEndpoint"] ?? "");
+            if ((bool?)json["chatGpt"] == true) return new AiSettings(ChatGptLogin.Endpoint.AbsoluteUri, settings.Model) { UseChatGpt = true };
             return WithoutMismatchedCredential(settings);
         }
         // Oversized, foreign-version or malformed files fall back to defaults so
@@ -89,6 +91,7 @@ public static class AiSettingsStore
     {
         ArgumentNullException.ThrowIfNull(settings);
         ArgumentNullException.ThrowIfNull(environment);
+        if (settings.UseChatGpt) return settings;
         settings = WithoutMismatchedCredential(settings);
         if (settings.CredentialFor(settings.Endpoint).Length != 0) return settings;
         string key = environment("OAK_AI_API_KEY")?.Trim() ?? "";
@@ -108,7 +111,7 @@ public static class AiSettingsStore
         if (string.IsNullOrWhiteSpace(settings.Model) || settings.Model.Length > 256 ||
             settings.Model.Any(char.IsControl)) throw new ArgumentException("OAK_AI_MODEL");
         string key = settings.ApiKeyFromEnvironment ? "" : settings.CredentialFor(endpoint);
-        if (key.Length == 0 && !settings.ApiKeyFromEnvironment && settings.ApiKey?.Trim() is { Length: > 0 } entered &&
+        if (!settings.UseChatGpt && key.Length == 0 && !settings.ApiKeyFromEnvironment && settings.ApiKey?.Trim() is { Length: > 0 } entered &&
             string.IsNullOrEmpty(settings.ApiKeyEndpoint)) key = Assistant.ValidateKey(entered);
         if (key.Length != 0) Assistant.ValidateKey(key);
         string target = Path.GetFullPath(file);
@@ -116,11 +119,18 @@ public static class AiSettingsStore
         var json = new JsonObject
         {
             ["version"] = 1,
-            ["baseUrl"] = settings.BaseUrl ?? "",
+            ["chatGpt"] = settings.UseChatGpt,
+            ["baseUrl"] = settings.UseChatGpt ? endpoint.AbsoluteUri : settings.BaseUrl ?? "",
             ["model"] = settings.Model,
             ["apiKey"] = key,
             ["apiKeyEndpoint"] = key.Length == 0 ? "" : endpoint.AbsoluteUri
         }.ToJsonString();
+        WritePrivate(target, json);
+    }
+
+    /// <summary>Publish complete settings and token records with owner-only Unix permissions.</summary>
+    internal static void WritePrivate(string target, string json)
+    {
         string temporary = Path.Combine(Path.GetDirectoryName(target)!, $".{Path.GetFileName(target)}.{Guid.NewGuid():N}.tmp");
         try
         {
