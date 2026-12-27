@@ -10,15 +10,16 @@ public sealed record Recording(string Path, int Rate, int Samples)
 
     /// <summary>All operations on the input stream, including destruction, run on
     /// the same worker. Stop drains the queue. Cancellation discards the take.</summary>
-    public static Task<Recording> Start(string path, string device, CancellationToken stop, CancellationToken cancel) =>
-        Task.Factory.StartNew(() => Capture(System.IO.Path.GetFullPath(path), device, stop, cancel),
+    public static Task<Recording> Start(string path, string device, CancellationToken stop, CancellationToken cancel, ExportReplacement? replacement = null) =>
+        Task.Factory.StartNew(() => Capture(System.IO.Path.GetFullPath(path), device, stop, cancel, replacement),
             cancel, TaskCreationOptions.LongRunning, TaskScheduler.Default);
 
     /// <summary>Record from the selected device into a staged audio file.</summary>
-    private static unsafe Recording Capture(string path, string device, CancellationToken stop, CancellationToken cancel)
+    private static unsafe Recording Capture(string path, string device, CancellationToken stop, CancellationToken cancel, ExportReplacement? replacement)
     {
-        if (!string.Equals(System.IO.Path.GetExtension(path), ".wav", StringComparison.OrdinalIgnoreCase) ||
-            File.Exists(path) || Directory.Exists(path)) throw new IOException("Choose a new .wav file");
+        if (!string.Equals(System.IO.Path.GetExtension(path), ".wav", StringComparison.OrdinalIgnoreCase))
+            throw new IOException("Expected a .wav file");
+        ExportReplacement.Validate(path, replacement);
         var name = Encoding.UTF8.GetBytes(device);
         var temp = path + "." + Guid.NewGuid().ToString("N") + ".wav";
         bool complete = false;
@@ -63,7 +64,7 @@ public sealed record Recording(string Path, int Rate, int Samples)
             file.Dispose();
             cancel.ThrowIfCancellationRequested();
             complete = true;
-            Publish(temp, path);
+            Publish(temp, path, replacement);
             return new(path, rate, samples);
         }
         finally { file.Dispose(); if (!complete) File.Delete(temp); }
@@ -72,9 +73,9 @@ public sealed record Recording(string Path, int Rate, int Samples)
     // A competing save may have claimed the requested name during capture.
     // Preserve the finalized WAV under its unique name in that case.
     /// <summary>Move the finished recording into place and clean up on failure.</summary>
-    internal static void Publish(string temp, string path)
+    internal static void Publish(string temp, string path, ExportReplacement? replacement = null)
     {
-        try { File.Move(temp, path); }
+        try { ExportReplacement.Publish(temp, path, replacement, CancellationToken.None); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
             throw new IOException($"Could not rename the completed recording. Saved at {temp}", e);

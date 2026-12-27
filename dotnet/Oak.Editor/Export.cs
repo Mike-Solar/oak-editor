@@ -57,7 +57,7 @@ internal sealed partial class Workspace
     }
 
     /// <summary>Capture the existing target identity when the user approves replacement.</summary>
-    private async Task<ExportReplacement?> ConfirmExportReplacement(string path)
+    private async Task<ExportReplacement?> ConfirmExportReplacement(string path, Window? owner = null)
     {
         string target = Path.GetFullPath(path);
         if (Directory.Exists(target)) throw new IOException(Labels.Translate("ui.Export.specify_a_file_name", "Specify a file name."));
@@ -82,13 +82,13 @@ internal sealed partial class Workspace
             Margin = new Avalonia.Thickness(18), Spacing = 12,
             Children =
             {
-                new TextBlock { Text = Labels.Translate("ui.Export.this_file_already_exists_replace_it", "This file already exists. Replace it after a successful export?"),
+                new TextBlock { Text = Labels.Translate("ui.Export.this_file_already_exists_replace_it", "This file already exists. Replace it?"),
                     TextWrapping = Avalonia.Media.TextWrapping.Wrap },
                 new TextBlock { Text = target, TextWrapping = Avalonia.Media.TextWrapping.Wrap },
                 Row(cancel, replace)
             }
         };
-        if (!await prompt.ShowDialog<bool>(this) || windowClosed) throw new OperationCanceledException();
+        if (!await prompt.ShowDialog<bool>(owner ?? this) || windowClosed) throw new OperationCanceledException();
         return candidate;
     }
 

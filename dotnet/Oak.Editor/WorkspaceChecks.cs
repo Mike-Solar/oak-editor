@@ -4239,9 +4239,16 @@ internal sealed partial class Workspace
             await opening!;
             using (var check = EditorSession.RestoreOve(File.ReadAllBytes(exported)))
                 if (check.VideoSequences().Single().Name != "Import") throw new Exception("Library export");
+            File.WriteAllText(exported, "previous");
             RowMenu(2);
+            ConfirmButton(true);
             await opening!;
-            if (status.Text != "Choose a new .ove file") throw new Exception("Export replaced existing file");
+            if (File.ReadAllText(exported) != "previous") throw new Exception("Cancelled library replacement");
+            RowMenu(2);
+            ConfirmButton(false);
+            await opening!;
+            using (var check = EditorSession.RestoreOve(File.ReadAllBytes(exported)))
+                if (check.VideoSequences().Single().Name != "Import") throw new Exception("Library overwrite");
             chooseFile = ChooseFile;
             SelectProject(visibleProjectRows.Single(r => r.Uuid == rowId));
             PressHub(projectDelete);
@@ -5267,6 +5274,35 @@ internal sealed partial class Workspace
                 if (!requested.SequenceEqual([op]))
                     throw new Exception($"Timeline operation {string.Join(',', requested)}");
             }
+            foreach (var op in new[] { Operation.Otio, Operation.Fcpxml, Operation.Save })
+            {
+                path = Path.Combine(dir.FullName, op == Operation.Save ? "out.ove" :
+                    op == Operation.Otio ? "out.otio" : "out.fcpxml");
+                File.WriteAllText(path, "previous");
+                foreach (bool replace in new[] { false, true })
+                {
+                    Pick(op);
+                    for (int i = 0; i < 200 && !OwnedWindows.Any(w => Equals(w.Tag, "export-overwrite")); i++)
+                        await Task.Delay(20);
+                    var prompt = OwnedWindows.Single(w => Equals(w.Tag, "export-overwrite"));
+                    prompt.UpdateLayout();
+                    Press(Tagged<Button>(prompt, replace ? "export-overwrite-confirm" : "export-overwrite-cancel"));
+                    for (int i = 0; i < 200 && picking; i++) await Task.Delay(40);
+                    if (picking || (File.ReadAllText(path) == "previous") == replace)
+                        throw new Exception($"Overwrite {op} {replace}: {status.Text}");
+                }
+                if (op == Operation.Save)
+                {
+                    document.Save();
+                    using var reopened = EditorSession.RestoreOve(File.ReadAllBytes(path));
+                    if (reopened.VideoSequences().Count != 1) throw new Exception("Invalid replacement project");
+                }
+                else
+                {
+                    using var reopened = await EditorSession.ImportTimelineAsync(path);
+                }
+            }
+            path = Path.Combine(dir.FullName, "out.fcpxml");
             var current = document;
             var previous = selected?.Id;
             Choose(((MenuItem)menu.Items[0]!).Items.OfType<MenuItem>()
@@ -5885,6 +5921,15 @@ internal sealed partial class Workspace
             await opening!;
             if (document?.Sequences.Single().Name != "Saved during contention" || liveRevision.Sequence <= original.Sequence)
                 throw new Exception("Retry opened an obsolete version " + status.Text);
+            string exchange = Path.Combine(WorkspaceState, "library-export.ove");
+            File.WriteAllText(exchange, "old");
+            var lease = writerSession;
+            FileAction(Operation.Save, exchange, replacement: new ExportReplacement(exchange));
+            if (!HasWriterLease || lease != writerSession || document.SavedPath != null || RevertPath != null)
+                throw new Exception("Exchange export detached the library");
+            using (var exported = EditorSession.RestoreOve(File.ReadAllBytes(exchange)))
+                if (exported.VideoSequences().Single().Name != "Saved during contention")
+                    throw new Exception("Wrong exchange snapshot");
             var previousName = document.ProjectName;
             var savedHead = liveRevision;
             await RenameLiveProject("编辑中的项目");

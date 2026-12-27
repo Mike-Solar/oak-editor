@@ -156,8 +156,8 @@ public sealed partial class ProjectDocument : IDisposable
         Change(() => session.PlaceRecording(sequence, track, start, take));
 
     /// <summary>Insert a file-backed reference tone at the requested sequence position.</summary>
-    public void PlaceTestTone(ulong sequence, long start, string path) =>
-        Change(() => session.PlaceTestTone(sequence, start, path));
+    public void PlaceTestTone(ulong sequence, long start, string path, ExportReplacement? replacement = null) =>
+        Change(() => session.PlaceTestTone(sequence, start, path, replacement));
 
     /// <summary>Place generated video over the specified interval, allowing automatic track
     /// choice.</summary>
@@ -592,24 +592,30 @@ public sealed partial class ProjectDocument : IDisposable
         if (!extensionGroup && Revision == revision && SavedPath == null) dirty = false;
     }
 
+    public void ExportOve(string path, ExportReplacement? replacement)
+    {
+        if (extensionGroup) throw new InvalidOperationException("Uncommitted extension edits");
+        journal.ExportOve(path, replacement);
+    }
+
     /// <summary>Write the committed document to a caller-specified path through the recovery
     /// journal.</summary>
-    public void SaveCopy(string path)
+    public void SaveCopy(string path, ExportReplacement? replacement = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
-        SaveCore(path);
+        SaveCore(path, replacement);
     }
 
     /// <summary>Persist to the destination already known to the journal.</summary>
     public void Save() => SaveCore(null);
 
     /// <summary>Keep dirty state until the journal successfully saves the complete transaction.</summary>
-    private void SaveCore(string? path)
+    private void SaveCore(string? path, ExportReplacement? replacement = null)
     {
         if (extensionGroup) throw new InvalidOperationException("Uncommitted extension edits");
         ObserveProxy();
         if (path == null) journal.Save();
-        else journal.SaveCopy(path);
+        else journal.SaveCopy(path, replacement);
         dirty = false;
     }
 

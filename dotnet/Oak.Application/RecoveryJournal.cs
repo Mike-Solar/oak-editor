@@ -89,21 +89,35 @@ public sealed class RecoveryJournal : IDisposable
     }
 
     // A file opened from disk or the library never becomes a write target.
-    // Only a successful exclusive Save Copy gives this session permission to update it.
+    // Only a successful Save Copy establishes the target for subsequent saves.
     public string? SavedPath { get; private set; }
     private byte[]? savedDigest;
     private SafeFileHandle? savedFile;
     public string? RetainedBackup { get; private set; }
 
-    /// <summary>Never overwrite an existing project when saving a copy.</summary>
-    public void SaveCopy(string path)
+    private string OveDestination(string path)
     {
         ObjectDisposedException.ThrowIf(closed, this);
         if (!string.Equals(Path.GetExtension(path), ".ove", StringComparison.OrdinalIgnoreCase))
             throw new ArgumentException("Expected an .ove path", nameof(path));
-        string target = Path.GetFullPath(path);
+        return Path.GetFullPath(path);
+    }
+
+    /// <summary>Replace an existing copy only when the user approved that version.</summary>
+    public void SaveCopy(string path, ExportReplacement? replacement = null)
+    {
+        string target = OveDestination(path);
         byte[] snapshot = editor.CaptureOve();
-        SaveFile(target, snapshot, update: false);
+        SaveFile(target, snapshot, update: false, replacement);
+    }
+
+    // An exchange snapshot must not change the active project or its dirty state.
+    internal void ExportOve(string path, ExportReplacement? replacement)
+    {
+        string target = OveDestination(path);
+        string temp = Stage(target, editor.CaptureOve());
+        try { ExportReplacement.Publish(temp, target, replacement, CancellationToken.None); }
+        catch { File.Delete(temp); throw; }
     }
 
     /// <summary>Save back to the known destination while checking for external changes.</summary>
@@ -143,7 +157,7 @@ public sealed class RecoveryJournal : IDisposable
     }
 
     /// <summary>Track the content digest used to detect external changes on the next save.</summary>
-    private void SaveFile(string target, byte[] data, bool update)
+    private void SaveFile(string target, byte[] data, bool update, ExportReplacement? replacement = null)
     {
         var digest = SHA256.HashData(data);
         string temp = Stage(target, data);
@@ -152,7 +166,7 @@ public sealed class RecoveryJournal : IDisposable
         {
             staged = ProjectFileIdentity.Pin(temp);
             RetainedBackup = null;
-            if (!update) File.Move(temp, target);
+            if (!update) ExportReplacement.Publish(temp, target, replacement, CancellationToken.None);
             else
             {
                 if (new FileInfo(target).LinkTarget != null || !Matches(target))
