@@ -10,6 +10,7 @@ public sealed partial class MainWindow
     internal void CheckProject(string audioPath)
     {
         vm.SetComposition("Test", 320, 180, 3, 24, "New project");
+        CheckEffects();
         vm.Add(Demo.Object(new
         {
             id = 1,
@@ -83,6 +84,7 @@ public sealed partial class MainWindow
             if (samples.All(x => x == 0))
                 throw new Exception("Empty mix");
         }
+        CheckExport();
         // Attenuate the test impulse before exercising the output device.
         vm.Edit(ls => ls[0]!["audio"]!["gain_db"] = -120);
         string? problem = null;
@@ -150,5 +152,61 @@ public sealed partial class InspectorDialog
         Commit();
         if (vm.Selected!["blend"]!.ToString() != "screen" || vm.Selected["expressions"]!["rotation"]!["constant"]!.ToString() != "15")
             throw new Exception("Inspector failed to commit");
+    }
+}
+
+public sealed partial class MainWindow
+{
+    sealed class ExportProgress(Action<double> report) : IProgress<double>
+    {
+        public void Report(double value) => report(value);
+    }
+    void CheckExport()
+    {
+        var folder = Directory.CreateTempSubdirectory("oak-export-");
+        string path = Path.Combine(folder.FullName, "output.mp4");
+        try
+        {
+            using var player = Editor.Player(vm.Json, vm.Bindings);
+            using var token = new CancellationTokenSource();
+            try
+            {
+                player.ExportVideo(path, 24, 1, token.Token, new ExportProgress(_ => token.Cancel()));
+                throw new Exception("Export cancellation was ignored");
+            }
+            catch (OperationCanceledException) { }
+            if (folder.EnumerateFileSystemInfos().Any())
+                throw new Exception("Cancelled export left temporary files");
+            double progress = 0;
+            player.ExportVideo(path, 24, 1, default, new ExportProgress(v =>
+            {
+                if (v < progress || v > 1)
+                    throw new Exception("Invalid export progress");
+                progress = v;
+            }));
+            if (progress != 1 || new FileInfo(path).Length == 0)
+                throw new Exception("Export incomplete");
+            Console.WriteLine("Cancelled export cleaned up; MP4 completed");
+        }
+        finally { folder.Delete(true); }
+    }
+    void CheckEffects()
+    {
+        vm.Add(Demo.Shape(vm.NextId, vm.Width, vm.Height));
+        for (int i = 0; i < vm.Effects.Length; i++)
+        {
+            vm.EffectIndex = i;
+            AddEffect(null, new Avalonia.Interactivity.RoutedEventArgs());
+            if (vm.Stack.Count != 1)
+                throw new Exception("Effect creation failed: " + vm.Status);
+            using var player = Editor.Player(vm.Json, vm.Bindings);
+            if (player.Backend == "CPU")
+                throw new Exception("Hardware compositor required");
+            player.Render(0, 1, new byte[player.FrameBytes]);
+            Console.WriteLine("Rendered " + vm.Effects[i]);
+            vm.History(true);
+        }
+        vm.History(true);
+        vm.EffectIndex = 0;
     }
 }

@@ -40,7 +40,7 @@ public sealed partial class Editor
     {
         var data = JsonSerializer.Deserialize<ProjectFile>(bytes) ?? throw new InvalidDataException("Empty project");
         if (data.Version != 1 || data.Scenes is not { Length: > 0 } || data.Selected < 0 || data.Selected >= data.Scenes.Length ||
-            data.Media == null || data.Report == null || data.Quality is < 0 or > 3)
+            data.Media == null || data.Media.Values.Any(value => value == null) || data.Report == null || data.Quality is < 0 or > 3)
             throw new InvalidDataException("Invalid Oak Effects project");
         foreach (var scene in data.Scenes)
         {

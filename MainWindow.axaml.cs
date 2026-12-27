@@ -37,6 +37,11 @@ public sealed partial class MainWindow : Window
     {
         InitializeComponent();
         DataContext = vm = editor;
+        try
+        {
+            EditorSession.ResetColorConfig();
+        }
+        catch (InvalidOperationException ex) { vm.Status = ex.Message; }
         vm.TimelineChanged += () => { Tracks.InvalidateMeasure(); Tracks.InvalidateVisual(); Paths.Refresh(); };
         vm.Paused += () => { audio?.Dispose(); audio = null; timer.Stop(); };
         timer.Tick += (_, _) =>

@@ -111,7 +111,7 @@ Use disposable output paths and authorized local fixtures.
   switching and comparison. Writes additional inspector and path screenshots.
 - `--check-project /path/to/non-silent.wav` checks on-disk project round trips,
   nested scenes, offline and authorized bindings, import isolation, audio mix
-  and device consumption. Requires an active output device and signal in the
+  and device consumption, all 22 effect selections, export progress and cancellation. Requires an active output device and signal in the
   first second. The output test attenuates the signal by 120 dB.
 - `--check-aep /path/to/fixtures/*.aep` selects each scene and layer and
   initializes vector dialogs without opening referenced media. This checks
