@@ -19,7 +19,7 @@ public sealed class EffectInput(int effect, string key, string value)
     public string Value { get; set; } = value;
 }
 
-public sealed class Editor : INotifyPropertyChanged, IDisposable
+public sealed partial class Editor : INotifyPropertyChanged, IDisposable
 {
     private static readonly string[] Colors = ["#BAA4FF", "#69CEBA", "#78A6EE", "#FFB76B", "#DB8FB9"];
     private readonly Stack<(string Json, int Selected)> undo = new(), redo = new();
@@ -40,14 +40,8 @@ public sealed class Editor : INotifyPropertyChanged, IDisposable
     // must not hide an unsaved change in another composition.
     readonly Dictionary<int, string> baselines = new();
     readonly HashSet<int> dirty = new();
-    public bool HasChanges => dirty.Count > 0;
-    public string DisplayName => dirty.Contains(sceneIndex) ? DocumentName + " *" : DocumentName;
-
-    public void MarkSaved(string saved)
-    {
-        baselines[sceneIndex] = saved;
-        UpdateDirty();
-    }
+    public bool HasChanges => projectChanged || dirty.Count > 0;
+    public string DisplayName => HasChanges ? DocumentName + " *" : DocumentName;
 
     void UpdateDirty()
     {
@@ -58,7 +52,11 @@ public sealed class Editor : INotifyPropertyChanged, IDisposable
         Notify(nameof(DisplayName));
     }
 
-    public Editor() => Reload();
+    public Editor()
+    {
+        scenes.Add((DocumentName, doc, Fps));
+        Reload();
+    }
     public void Dispose() => Playing = false;
     void Notify(params string[] fields)
     {
@@ -71,7 +69,7 @@ public sealed class Editor : INotifyPropertyChanged, IDisposable
     public int Height => Root["size"]![1]!.GetValue<int>();
     public double Fps { get; private set; } = 30;
     public double Duration => Seconds(Root["duration"]!);
-    public int Count => Math.Max(1, (int)Math.Ceiling(Duration * Fps));
+    public int Count => (int)Math.Clamp(Math.Ceiling(Duration * Fps), 1, int.MaxValue);
     public string Dimensions => $"{Width} × {Height}    /    {Fps:0.###} fps";
     public string FrameInfo => $"Frame {Frame + 1} / {Count}     ·     {Duration:0.###} s";
     public string Timecode
@@ -107,6 +105,7 @@ public sealed class Editor : INotifyPropertyChanged, IDisposable
                 return;
             quality = value;
             Notify(nameof(Quality));
+            TimelineChanged?.Invoke();
             RenderRequested?.Invoke();
         }
     }
@@ -137,13 +136,18 @@ public sealed class Editor : INotifyPropertyChanged, IDisposable
         }
     }
     public bool HasError => error.Length != 0;
+    public bool HasAudio => AudioPreview.Audible(Root);
+    public event Action? Paused;
     public bool Playing
     {
         get => playing;
         set
         {
             playing = value;
+            if (!value)
+                Paused?.Invoke();
             Notify(nameof(PlayIcon));
+            TimelineChanged?.Invoke();
             if (!value)
                 Fields();
         }
@@ -222,8 +226,8 @@ public sealed class Editor : INotifyPropertyChanged, IDisposable
         var name = l["name"]?.ToString();
         var kind = l["source"] is JsonObject s ? s.First().Key : "null";
         var start = l["start"] is { } t ? Seconds(t) : 0;
-        var keys = l["curves"]?.AsObject().SelectMany(k => k.Value!.AsArray())
-            .Select(k => start + Seconds(k!["time"]!)).Distinct().ToArray() ?? [];
+        var keys = TracksOf(l).SelectMany(track => track)
+            .Select(k => start + Seconds(k!["time"]!)).Distinct().ToArray();
         return new(i, string.IsNullOrWhiteSpace(name) ? $"Layer {l["id"]}" : name,
             CultureInfo.InvariantCulture.TextInfo.ToTitleCase(kind), Brush.Parse(Colors[i % Colors.Length]),
             Brush.Parse(l["enabled"]?.GetValue<bool>() == false ? "#555963" : "#D4D9E7"), start,
@@ -234,6 +238,7 @@ public sealed class Editor : INotifyPropertyChanged, IDisposable
         Version++;
         UpdateDirty();
         playing = false;
+        Paused?.Invoke();
         selection = Math.Clamp(selection, 0, Math.Max(0, Layers.Count - 1));
         frame = Math.Min(frame, Count - 1);
         Rows = Layers.Reverse().Select(Row).ToArray();
@@ -286,6 +291,7 @@ public sealed class Editor : INotifyPropertyChanged, IDisposable
         var list = new List<(string, JsonObject, double)>();
         string message = "Opened " + name;
         string warnings = "";
+        var assets = new Dictionary<string, string>();
         if (aep)
         {
             var report = JsonNode.Parse(Composition.ImportAep(bytes))!;
@@ -294,6 +300,8 @@ public sealed class Editor : INotifyPropertyChanged, IDisposable
                 double f = c!["fps"]?.GetValue<double>() ?? 30;
                 list.Add(($"{c["name"]}  ·  #{c["id"]}", c["document"]!.DeepClone().AsObject(), f is >= 1 and <= 240 ? f : 30));
             }
+            foreach (var a in report["assets"]!.AsArray())
+                assets[a!["binding"]!.ToString()] = (a["path_hint"] ?? a["name"])?.ToString() ?? "";
             warnings = string.Join("\n\n", report["warnings"]!.AsArray().Select(w => w!.ToString()));
             message = $"{list.Count} compositions · {report["warnings"]!.AsArray().Count} import warnings · Relink media manually";
         }
@@ -306,6 +314,11 @@ public sealed class Editor : INotifyPropertyChanged, IDisposable
         Notify(nameof(ImportReport), nameof(HasReport));
         baselines.Clear();
         dirty.Clear();
+        ProjectPath = null;
+        projectChanged = false;
+        hints.Clear();
+        foreach (var (key, value) in assets)
+            hints[key] = value;
         files.Clear();
         scenes.Clear();
         scenes.AddRange(list);
@@ -342,12 +355,15 @@ public sealed class Editor : INotifyPropertyChanged, IDisposable
     public void Bind(string id, string path)
     {
         files[id] = path;
+        projectChanged = true;
         Reload();
     }
     public void Add(JsonObject item) => Edit(ls => ls.Add(item), 0);
     internal static (int, int) Time(double seconds)
     {
-        int scale = Math.Abs(seconds) < 2100 ? 1000000 : 1000;
+        int scale = 1000000;
+        while (scale > 1 && Math.Abs(seconds) * scale > int.MaxValue)
+            scale /= 10;
         return (checked((int)Math.Round(seconds * scale)), scale);
     }
     public void SetInput(EffectInput input)

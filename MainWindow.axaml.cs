@@ -19,6 +19,7 @@ public sealed partial class MainWindow : Window
     readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromMilliseconds(12) };
     readonly Stopwatch clock = new();
     int origin;
+    AudioPreview? audio;
     CancellationTokenSource? export;
     CompositionPlayer? player;
     long loaded = -1;
@@ -36,7 +37,8 @@ public sealed partial class MainWindow : Window
     {
         InitializeComponent();
         DataContext = vm = editor;
-        vm.TimelineChanged += () => { Tracks.InvalidateMeasure(); Tracks.InvalidateVisual(); };
+        vm.TimelineChanged += () => { Tracks.InvalidateMeasure(); Tracks.InvalidateVisual(); Paths.Refresh(); };
+        vm.Paused += () => { audio?.Dispose(); audio = null; timer.Stop(); };
         timer.Tick += (_, _) =>
         {
             if (!vm.Playing)
@@ -44,10 +46,15 @@ public sealed partial class MainWindow : Window
                 timer.Stop();
                 return;
             }
-            vm.Frame = (origin + (int)(clock.Elapsed.TotalSeconds * vm.Fps)) % vm.Count;
+            vm.Frame = (origin + (int)((audio?.Seconds ?? clock.Elapsed.TotalSeconds) * vm.Fps)) % vm.Count;
         };
         Closing += async (_, e) =>
         {
+            if (saving)
+            {
+                e.Cancel = true;
+                return;
+            }
             if (export != null)
             {
                 export.Cancel();
@@ -153,6 +160,12 @@ public sealed partial class MainWindow : Window
         Viewer.InvalidateVisual();
     }
 
+    void ShowPaths(object? s, RoutedEventArgs e)
+    {
+        vm.Playing = false;
+        Paths.IsVisible = !Paths.IsVisible;
+        Paths.Refresh();
+    }
     void Seek(int frame)
     {
         vm.Playing = false;
@@ -167,14 +180,62 @@ public sealed partial class MainWindow : Window
         origin = vm.Frame;
         clock.Restart();
         if (vm.Playing)
+        {
+            if (vm.HasAudio && Mute.IsChecked != true)
+                audio = new AudioPreview(vm, message =>
+                {
+                    audio?.Dispose();
+                    audio = null;
+                    origin = vm.Frame;
+                    clock.Restart();
+                    vm.Status = "Silent preview · " + message;
+                });
             timer.Start();
+        }
         else
             timer.Stop();
     }
     protected override void OnKeyDown(KeyEventArgs e)
     {
         base.OnKeyDown(e);
-        if (!e.Handled && e.Key == Key.Space && e.Source is not TextBox)
+        if (e.Key == Key.S && (e.KeyModifiers & (KeyModifiers.Control | KeyModifiers.Meta)) != 0)
+        {
+            e.Handled = true;
+            _ = SaveProject(e.KeyModifiers.HasFlag(KeyModifiers.Shift));
+            return;
+        }
+        if (e.Handled || e.Source is TextBox)
+            return;
+        if ((e.KeyModifiers & (KeyModifiers.Control | KeyModifiers.Meta)) != 0)
+        {
+            switch (e.Key)
+            {
+                case Key.Z:
+                    vm.History(!e.KeyModifiers.HasFlag(KeyModifiers.Shift));
+                    break;
+                case Key.Y:
+                    vm.History(false);
+                    break;
+                case Key.D:
+                    if (vm.HasLayer)
+                        Change(vm.Duplicate);
+                    break;
+                case Key.O:
+                    Open(this, e);
+                    break;
+                default:
+                    return;
+            }
+            e.Handled = true;
+            return;
+        }
+        if (e.Key == Key.Left || e.Key == Key.Right)
+        {
+            Seek(vm.Frame + (e.Key == Key.Left ? -1 : 1));
+            e.Handled = true;
+            return;
+        }
+        if (e.Key == Key.Space)
         {
             Play(this, e);
             e.Handled = true;
@@ -224,33 +285,19 @@ public sealed partial class MainWindow : Window
     {
         try
         {
-            if (await Pick("Composition", "*.json", "*.aep") is { } path)
+            if (await Pick("Project or composition", "*.oakfx", "*.json", "*.aep") is { } path)
             {
                 var bytes = await File.ReadAllBytesAsync(path);
-                if (await CanDiscard())
-                    vm.Open(bytes, Path.GetFileNameWithoutExtension(path), path.EndsWith(".aep", StringComparison.OrdinalIgnoreCase));
-            }
-        }
-        catch (Exception ex) { vm.Status = ex.Message; }
-    }
-    async void Save(object? s, RoutedEventArgs e)
-    {
-        try
-        {
-            if (await Destination("json") is { } path)
-            {
-                var json = vm.Json;
-                var version = vm.Version;
-                var temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
-                try
+                if (!await CanDiscard())
+                    return;
+                if (path.EndsWith(".oakfx", StringComparison.OrdinalIgnoreCase))
                 {
-                    await File.WriteAllTextAsync(temp, json);
-                    File.Move(temp, path, true);
+                    var project = Editor.ReadProject(bytes);
+                    bool allow = project.Media.Count > 0 && await new AssetsDialog(project).ShowDialog<bool>(this);
+                    vm.Restore(project, path, allow);
                 }
-                finally { File.Delete(temp); }
-                if (vm.Version == version)
-                    vm.MarkSaved(json);
-                vm.Status = "Saved current composition · Relink local media on reopen";
+                else
+                    vm.Open(bytes, Path.GetFileNameWithoutExtension(path), path.EndsWith(".aep", StringComparison.OrdinalIgnoreCase));
             }
         }
         catch (Exception ex) { vm.Status = ex.Message; }
@@ -283,6 +330,43 @@ public sealed partial class MainWindow : Window
         catch (OperationCanceledException) { vm.Status = "Export cancelled"; }
         catch (Exception ex) { vm.Status = ex.Message; }
         finally { export = null; vm.Exporting = false; }
+    }
+    void ToggleMute(object? s, RoutedEventArgs e)
+    {
+        if (!vm.Playing)
+            return;
+        vm.Playing = false;
+        Play(s, e);
+    }
+
+    async void AddAudio(object? s, RoutedEventArgs e)
+    {
+        try
+        {
+            if (await Pick("Audio track", "*") is not { } path)
+                return;
+            var key = Guid.NewGuid().ToString("N");
+            vm.Add(Demo.Object(new
+            {
+                id = vm.NextId,
+                name = Path.GetFileName(path),
+                source = new
+                {
+                    audio = new
+                    {
+                        name = key
+                    }
+                },
+                audio = new
+                {
+                    gain_db = 0,
+                    pan = 0,
+                    mute = false
+                }
+            }));
+            vm.Bind(key, path);
+        }
+        catch (Exception ex) { vm.Status = ex.Message; }
     }
     async void AddMedia(object? s, RoutedEventArgs e)
     {
@@ -329,10 +413,15 @@ public sealed partial class MainWindow : Window
     }
     void Undo(object? s, RoutedEventArgs e) => vm.History(true);
     void Redo(object? s, RoutedEventArgs e) => vm.History(false);
-    void AddText(object? s, RoutedEventArgs e) => Change(() => vm.Add(Demo.Title(vm.NextId)));
-    void AddVector(object? s, RoutedEventArgs e) => Change(() => vm.Add(Demo.Shape(vm.NextId)));
+    void AddText(object? s, RoutedEventArgs e) => Change(() => vm.Add(Demo.Title(vm.NextId, vm.Width, vm.Height)));
+    void AddVector(object? s, RoutedEventArgs e) => Change(() => vm.Add(Demo.Shape(vm.NextId, vm.Width, vm.Height)));
     void Delete(object? s, RoutedEventArgs e) => Change(() => vm.Edit(ls => ls.RemoveAt(vm.Index)));
     void Keyframe(object? s, RoutedEventArgs e) => Change(vm.Apply);
+    async void Properties(object? s, RoutedEventArgs e)
+    {
+        vm.Playing = false;
+        await new InspectorDialog(vm).ShowDialog(this);
+    }
     async void Vertices(object? s, RoutedEventArgs e)
     {
         vm.Playing = false;

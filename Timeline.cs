@@ -59,6 +59,11 @@ public sealed class Timeline : Control
                     dc.FillRectangle(Brushes.White, new Rect(-3, -3, 6, 6));
             }
         }
+        if (drag != null)
+        {
+            double pos = At(anchor + delta);
+            dc.DrawLine(new Pen(Brushes.Cyan, 2), new(pos, 0), new(pos, Bounds.Height));
+        }
         double head = At(e.Frame / e.Fps);
         dc.DrawLine(new Pen(CursorBrush, 1.5), new(head, 15), new(head, Bounds.Height));
         dc.DrawRectangle(CursorBrush, null, new Rect(head - 5, 14, 10, 13), 2, 2);
@@ -70,20 +75,93 @@ public sealed class Timeline : Control
         e.Playing = false;
         e.Frame = (int)Math.Round(Math.Clamp((x - Left) / Span, 0, 1) * e.Duration * e.Fps);
     }
+    string? drag;
+    double anchor, origin, delta;
+    long version;
+    int selection;
     protected override void OnPointerPressed(PointerPressedEventArgs e)
     {
+        if (DataContext is not Editor editor)
+            return;
         var p = e.GetPosition(this);
-        if (p.Y >= Ruler && DataContext is Editor editor)
-            editor.Selection = (int)((p.Y - Ruler) / Row);
+        int index = (int)Math.Floor((p.Y - Ruler) / Row);
+        editor.Playing = false;
+        if (index >= 0 && index < editor.Rows.Count)
+            editor.Selection = index;
         if (p.X < Left)
             return;
+        drag = null;
+        if (index >= 0 && index < editor.Rows.Count)
+        {
+            var row = editor.Rows[index];
+            double t = (p.X - Left) / Span * editor.Duration;
+            double distance = 6 * editor.Duration / Span;
+            double key = row.Keys.DefaultIfEmpty(double.PositiveInfinity).MinBy(k => Math.Abs(k - t));
+            bool edge = Math.Abs((p.Y - Ruler) % Row - Row / 2) > 5;
+            if (!edge && Math.Abs(key - t) <= distance)
+            {
+                drag = "Key";
+                anchor = key;
+            }
+            else if (Math.Abs(t - row.Start) <= distance)
+            {
+                drag = "In";
+                anchor = row.Start;
+            }
+            else if (Math.Abs(t - row.End) <= distance)
+            {
+                drag = "Out";
+                anchor = row.End;
+            }
+            else if (e.KeyModifiers.HasFlag(KeyModifiers.Shift) && t >= row.Start && t < row.End)
+            {
+                drag = "Move";
+                anchor = row.Start;
+            }
+            version = editor.Version;
+            selection = editor.Selection;
+            origin = p.X;
+            delta = 0;
+        }
         e.Pointer.Capture(this);
-        Seek(p.X);
+        if (drag == null)
+            Seek(p.X);
     }
     protected override void OnPointerMoved(PointerEventArgs e)
     {
-        if (e.Pointer.Captured == this)
-            Seek(e.GetPosition(this).X);
+        if (e.Pointer.Captured != this || DataContext is not Editor vm)
+            return;
+        double x = e.GetPosition(this).X;
+        if (drag == null)
+        {
+            Seek(x);
+            return;
+        }
+        delta = Math.Round((x - origin) / Span * vm.Duration * vm.Fps) / vm.Fps;
+        vm.Status = $"{drag} · {anchor + delta:0.###} s";
+        InvalidateVisual();
     }
-    protected override void OnPointerReleased(PointerReleasedEventArgs e) => e.Pointer.Capture(null);
+    protected override void OnPointerReleased(PointerReleasedEventArgs e)
+    {
+        if (e.Pointer.Captured != this)
+            return;
+        if (drag != null && DataContext is Editor vm && vm.Version == version && vm.Selection == selection)
+        {
+            try
+            {
+                if (delta == 0)
+                    Seek(e.GetPosition(this).X);
+                else
+                    vm.Retime(drag, delta, anchor);
+                vm.Status = "Ready";
+            }
+            catch (Exception ex) { vm.Status = ex.Message; }
+        }
+        e.Pointer.Capture(null);
+    }
+    protected override void OnPointerCaptureLost(PointerCaptureLostEventArgs e)
+    {
+        drag = null;
+        InvalidateVisual();
+    }
 }

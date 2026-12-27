@@ -5,7 +5,7 @@
         WindowStartupLocation="CenterOwner">
   <StackPanel Spacing="16" Margin="24">
     <TextBlock Classes="heading" Text="Discard unsaved changes?"/>
-    <TextBlock TextWrapping="Wrap" Text="One or more compositions have unsaved edits. Choose Keep editing to save each changed composition with Save as."/>
+    <TextBlock TextWrapping="Wrap" Text="One or more compositions have unsaved edits. Choose Keep editing to save the entire project with Save."/>
     <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="10">
       <Button Content="Discard changes" Click="Discard"/>
       <Button Content="Keep editing" IsCancel="True" Classes="primary" Click="Keep"/>

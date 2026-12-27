@@ -27,36 +27,66 @@ internal static class Demo
         };
     private static object Art(object[] shapes, int width = 1280) => new { vector = new { size = new[] { width, 720 }, shapes } };
 
-    public static JsonObject Title(ulong id, string text = "Title") => Object(new
+    public static JsonObject Title(ulong id, int width = 1280, int height = 720) => Object(new
     {
         id,
-        name = text,
+        name = "Title",
         source = new
         {
             text = new
             {
-                size = new[] { 1080, 146 },
-                text,
-                points = 64,
+                size = new[] { Math.Max(1, width * 4 / 5), Math.Max(1, height / 4) },
+                text = "Title",
+                points = Math.Clamp(height / 12, 1, 512),
                 rgba = new[] { 255, 245, 222, 255 }
             }
         },
         curves = new
         {
-            x = new[] { Point(0, 100) },
-            y = new[] { Point(0, 110) }
+            x = new[] { Point(0, width / 10) },
+            y = new[] { Point(0, height / 8) }
         }
     });
-    public static JsonObject Shape(ulong id) => Object(new
+    public static JsonObject Shape(ulong id, int width = 1280, int height = 720)
     {
-        id,
-        name = "Diamond",
-        source = Art([new {
-            contours=new[]{Contour(V(640,200),V(800,360),V(640,520),V(480,360))},
-            fill=Gradient([254,213,157,255],[239,92,132,255],200),
-            stroke=new {brush=new {solid=new[]{255,243,211,255}},width=4,join="round"}
-        }])
-    });
+        int x = width / 2, y = height / 2, r = Math.Max(1, Math.Min(width, height) * 2 / 9);
+        var diamond = new
+        {
+            contours = new[] { Contour(V(x, y - r), V(x + r, y), V(x, y + r), V(x - r, y)) },
+            fill = new
+            {
+                linear = new
+                {
+                    from = new[] { x, y - r },
+                    to = new[] { x, y + r },
+                    stops = new object[]{
+                new object[]{0,new[]{254,213,157,255}},new object[]{1,new[]{239,92,132,255}}}
+                }
+            },
+            stroke = new
+            {
+                brush = new
+                {
+                    solid = new[] { 255, 243, 211, 255 }
+                },
+                width = 4,
+                join = "round"
+            }
+        };
+        return Object(new
+        {
+            id,
+            name = "Diamond",
+            source = new
+            {
+                vector = new
+                {
+                    size = new[] { width, height },
+                    shapes = new[] { diamond }
+                }
+            }
+        });
+    }
 
     public static JsonObject Project()
     {

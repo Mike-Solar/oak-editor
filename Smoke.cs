@@ -13,6 +13,19 @@ public sealed partial class MainWindow
     {
         var original = vm.Json;
         vm.Add(Demo.Shape(vm.NextId));
+        Paths.IsVisible = true;
+        using (var layout = this.CaptureRenderedFrame())
+            Paths.Refresh();
+        var center = new Avalonia.Point(Paths.Bounds.Width / 2, Paths.Bounds.Height / 2);
+        var scale = Math.Min(Paths.Bounds.Width / 1280, Paths.Bounds.Height / 720);
+        var tip = center - new Avalonia.Point(0, 160 * scale);
+        if (!Paths.Begin(tip, 0))
+            throw new Exception("Cannot grab vertex: " + vm.Status);
+        Paths.Move(tip + new Avalonia.Point(20 * scale, 0));
+        Paths.Commit();
+        Paths.IsVisible = false;
+        if (Math.Abs(vm.Selected!["source"]!["vector"]!["shapes"]![0]!["contours"]![0]!["keys"]![0]!["vertices"]![0]![0]!.GetValue<double>() - 660) > 0.001)
+            throw new Exception("Incorrect vertex displacement");
         var dialog = new VertexDialog(vm);
         dialog.Show(this);
         using (var shot = dialog.CaptureRenderedFrame())
@@ -27,6 +40,12 @@ public sealed partial class MainWindow
             throw new Exception("Missing dirty state");
         if (!vm.Json.Contains("618"))
             throw new Exception("Vertex edit failed");
+        vm.AddMask();
+        vm.Retime("Key", 0.5, 0);
+        if (!vm.Rows[0].Keys.Contains(0.5))
+            throw new Exception("Path keys did not move");
+        vm.History(true);
+        vm.History(true);
         vm.X = "42";
         vm.Apply();
         AddEffect(null, new RoutedEventArgs());
@@ -41,6 +60,14 @@ public sealed partial class MainWindow
         vm.History(false);
         using (var edited = Editor.Player(vm.Json, vm.Bindings))
             edited.Render(0, 1, new byte[edited.PreviewBytes(2)], 2);
+        var inspector = new InspectorDialog(vm);
+        inspector.Show(this);
+        using (var shot = inspector.CaptureRenderedFrame())
+            shot!.Save(file + ".inspector.png", PngBitmapEncoderOptions.Default);
+        inspector.CheckEditing();
+        inspector.Close();
+        using (var sample = Editor.Player(vm.Json, vm.Bindings))
+            sample.Render(1, 1, new byte[sample.PreviewBytes(2)], 2);
         while (vm.CanUndo)
             vm.History(true);
         if (vm.HasChanges || vm.Json != original)
@@ -50,6 +77,8 @@ public sealed partial class MainWindow
         preview.Render(0, 1, pixels);
         var next = new byte[pixels.Length];
         preview.Render(2, 1, next);
+        if (!ComparePixels(pixels, pixels, vm.Width, vm.Height).StartsWith("Exact") || ComparePixels(next, pixels, vm.Width, vm.Height).StartsWith("Exact"))
+            throw new Exception("Reference comparison failed");
         if (next.SequenceEqual(pixels))
             throw new Exception("No motion");
         vm.Open(System.Text.Encoding.UTF8.GetBytes(original), "Solstice", false);
@@ -64,6 +93,12 @@ public sealed partial class MainWindow
             throw new Exception("Stale preview after scrub");
         this.CaptureRenderedFrame()!.Save(file, PngBitmapEncoderOptions.Default);
         Console.WriteLine(vm.Backend);
+        vm.Selection = 1;
+        Paths.IsVisible = true;
+        Paths.Refresh();
+        using (var shot = this.CaptureRenderedFrame())
+            shot!.Save(file + ".paths.png", PngBitmapEncoderOptions.Default);
+        Paths.IsVisible = false;
         if (aep != null)
         {
             vm.Open(File.ReadAllBytes(aep), "Imported", true);

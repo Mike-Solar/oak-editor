@@ -13,8 +13,27 @@
                 Data="M 1,13 C 1,4 10,0 23,1 C 24,14 19,23 8,23 L 20,5 L 4,21 Z"/>
           <TextBlock Text="Oak Effects" FontSize="17" FontWeight="Bold" VerticalAlignment="Center"/>
           <Border Width="1" Height="20" Background="{StaticResource LineBrush}" Margin="10,0"/>
+          <Button Classes="flat" Content="Project ▾">
+            <Button.Flyout>
+              <MenuFlyout>
+                <MenuItem Header="New project…" Tag="New project" Click="ProjectAction"/>
+                <MenuItem Header="Import compositions…" Tag="Import" Click="ProjectAction"/>
+                <MenuItem Header="Save project as…" Tag="Save as" Click="ProjectAction"/>
+                <MenuItem Header="Export current scene JSON…" Tag="JSON" Click="ProjectAction"/>
+                <MenuItem Header="Manage media…" Tag="Media" Click="ProjectAction"/>
+                <MenuItem Header="Compare current frame with AE…" Click="Compare"/>
+                <Separator/>
+                <MenuItem Header="New composition…" Tag="New composition" Click="ProjectAction"/>
+                <MenuItem Header="Composition settings…" Tag="Settings" Click="ProjectAction"/>
+                <MenuItem Header="Duplicate composition…" Tag="Duplicate" Click="ProjectAction"/>
+                <MenuItem Header="Delete composition" IsEnabled="{Binding MultipleScenes}">
+                  <MenuItem Header="Confirm deletion" Tag="Remove" Click="ProjectAction"/>
+                </MenuItem>
+              </MenuFlyout>
+            </Button.Flyout>
+          </Button>
           <Button Classes="flat" Content="Open…" Click="Open" ToolTip.Tip="Open composition JSON or read an After Effects project"/>
-          <Button Classes="flat" Content="Save as…" Click="Save"/>
+          <Button Classes="flat" Content="Save" Click="Save"/>
           <Button Classes="flat" Content="Import report" IsVisible="{Binding HasReport}">
             <Button.Flyout>
               <Flyout Placement="Bottom">
@@ -84,6 +103,20 @@
               <Button Content="+ Text" HorizontalAlignment="Stretch" Click="AddText"/>
               <Button Grid.Column="1" Content="+ Vector" HorizontalAlignment="Stretch" Click="AddVector"/>
             </Grid>
+            <Button Content="More layers…" HorizontalAlignment="Stretch">
+              <Button.Flyout>
+                <Flyout>
+                  <StackPanel Width="220" Spacing="8">
+                    <Button Content="Solid" Tag="solid" Click="LayerAction"/>
+                    <Button Content="Ellipse" Tag="ellipse" Click="LayerAction"/>
+                    <Button Content="Null" Tag="null" Click="LayerAction"/>
+                    <ComboBox x:Name="NestChoice" ItemsSource="{Binding SceneNames}" SelectedIndex="0" HorizontalAlignment="Stretch"/>
+                    <Button Content="Nest composition copy" Tag="Nest" Click="ProjectAction"/>
+                  </StackPanel>
+                </Flyout>
+              </Button.Flyout>
+            </Button>
+            <Button Content="Import audio…" Click="AddAudio" HorizontalAlignment="Stretch"/>
             <Button Content="Import media…" Click="AddMedia" HorizontalAlignment="Stretch"/>
           </StackPanel>
         </Grid>
@@ -93,12 +126,16 @@
       <Grid Grid.Column="1" RowDefinitions="44,*,48">
         <Border Classes="panel bar">
           <Grid ColumnDefinitions="*,Auto">
-            <TextBlock Classes="heading" Text="Composition" VerticalAlignment="Center"/>
+            <StackPanel Orientation="Horizontal" Spacing="10">
+              <TextBlock Classes="heading" Text="Composition" VerticalAlignment="Center"/>
+              <ToggleButton Content="Paths" Click="ShowPaths" ToolTip.Tip="Drag vertices. Shift or Alt drag creates outgoing or incoming handles."/>
+            </StackPanel>
             <TextBlock Grid.Column="1" Classes="quiet" Text="{Binding Dimensions}" VerticalAlignment="Center"/>
           </Grid>
         </Border>
         <Grid Grid.Row="1" Margin="22">
           <Image x:Name="Viewer" Stretch="Uniform" RenderOptions.BitmapInterpolationMode="HighQuality"/>
+          <local:PathCanvas x:Name="Paths" IsVisible="False" ClipToBounds="True"/>
           <Border IsVisible="{Binding HasError}" Background="#EE271F28" CornerRadius="8" Padding="16"
                   HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="450">
             <TextBlock Text="{Binding Error}" TextWrapping="Wrap" Foreground="#FFAD9D"/>
@@ -109,6 +146,7 @@
             <TextBlock Text="{Binding Timecode}" Foreground="{StaticResource AccentBrush}" FontWeight="SemiBold"
                        LetterSpacing="1.2" VerticalAlignment="Center"/>
             <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+              <ToggleButton x:Name="Mute" Content="Mute" Click="ToggleMute" ToolTip.Tip="Mute preview only"/>
               <Button Classes="flat" Click="Start" ToolTip.Tip="Start">
                 <Path Fill="White" Data="M0,0 H2 V12 H0 Z M13,0 L4,6 13,12 Z"/>
               </Button>
@@ -136,6 +174,11 @@
           </Border>
           <ScrollViewer Grid.Row="1">
             <StackPanel Margin="16" Spacing="12" IsEnabled="{Binding HasLayer}">
+              <Grid ColumnDefinitions="*,*,*" ColumnSpacing="6">
+                <Button Content="Up" Tag="Up" Click="LayerAction"/>
+                <Button Grid.Column="1" Content="Down" Tag="Down" Click="LayerAction"/>
+                <Button Grid.Column="2" Content="Copy" Tag="Duplicate" Click="LayerAction"/>
+              </Grid>
               <TextBox Text="{Binding LayerName,Mode=TwoWay}" PlaceholderText="Layer name"/>
               <TextBox Text="{Binding Caption,Mode=TwoWay}" IsVisible="{Binding IsText}" PlaceholderText="Text"/>
               <Button Content="Relink media…" Click="Relink" IsVisible="{Binding IsMedia}"/>
@@ -181,6 +224,8 @@
                   </DataTemplate>
                 </ItemsControl.ItemTemplate>
               </ItemsControl>
+              <Button Content="Layer properties…" Click="Properties" HorizontalAlignment="Stretch" ToolTip.Tip="Timing, parent, matte, audio, paths, animation and expressions"/>
+              <Button Content="+ Mask" Tag="Mask" Click="LayerAction" HorizontalAlignment="Stretch"/>
               <Button Content="Edit Bézier vertices…" Click="Vertices" IsVisible="{Binding IsVector}" HorizontalAlignment="Stretch"/>
               <Button Content="Edit layer JSON…" Click="EditLayer" HorizontalAlignment="Stretch"/>
               <Button Classes="flat" Content="Delete layer" Click="Delete" HorizontalAlignment="Stretch"/>
@@ -200,7 +245,7 @@
           </Grid>
         </Border>
         <ScrollViewer Grid.Row="1" HorizontalScrollBarVisibility="Disabled">
-          <local:Timeline x:Name="Tracks" ClipToBounds="True"/>
+          <local:Timeline ToolTip.Tip="Drag a diamond to retime keys, a bar edge to trim, or Shift-drag the bar to move a layer" x:Name="Tracks" ClipToBounds="True"/>
         </ScrollViewer>
       </Grid>
     </Border>

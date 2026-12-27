@@ -1,0 +1,26 @@
+<Window xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:local="using:OakEffects" x:Class="OakEffects.AssetsDialog"
+        Title="Project media" Width="730" Height="435" MinWidth="540" MinHeight="310" WindowStartupLocation="CenterOwner">
+  <Grid Margin="20" RowDefinitions="Auto,*,Auto" RowSpacing="14">
+    <TextBlock x:Name="Summary" TextWrapping="Wrap" Text="Media across all compositions, including nested layers"/>
+    <ListBox x:Name="List" Grid.Row="1" SelectedIndex="0" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+      <ListBox.ItemTemplate>
+        <DataTemplate x:DataType="local:MediaEntry">
+          <StackPanel Spacing="5">
+            <StackPanel Orientation="Horizontal" Spacing="10">
+              <TextBlock Text="{Binding Key}" FontWeight="SemiBold"/>
+              <TextBlock IsVisible="{Binding Linked}" Text="Linked" Foreground="#89D7BC"/>
+            </StackPanel>
+            <TextBlock Text="{Binding Path}" TextWrapping="Wrap" Classes="quiet"/>
+          </StackPanel>
+        </DataTemplate>
+      </ListBox.ItemTemplate>
+    </ListBox>
+    <StackPanel Grid.Row="2" Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
+      <Button x:Name="UnlinkButton" Content="Unlink" Click="Unlink"/>
+      <Button x:Name="LinkButton" Content="Relink…" Click="Link"/>
+      <Button x:Name="Offline" Content="Open offline" Click="Skip"/>
+      <Button x:Name="Done" Classes="primary" Content="Done" Click="Finish"/>
+    </StackPanel>
+  </Grid>
+</Window>
