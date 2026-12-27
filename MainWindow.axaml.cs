@@ -1,3 +1,4 @@
+using Avalonia.VisualTree;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text.Json.Nodes;
@@ -29,7 +30,8 @@ public sealed partial class MainWindow : Window
 
     public MainWindow() : this(new Editor())
     {
-        if (Design.IsDesignMode) return;
+        if (Design.IsDesignMode)
+            return;
         vm.RenderRequested += Request;
         Opened += (_, _) => Request();
     }
@@ -38,13 +40,20 @@ public sealed partial class MainWindow : Window
     {
         InitializeComponent();
         DataContext = vm = editor;
-        if (Design.IsDesignMode) return;
+        if (Design.IsDesignMode)
+            return;
         try
         {
             EditorSession.ResetColorConfig();
         }
         catch (InvalidOperationException ex) { vm.Status = ex.Message; }
         vm.TimelineChanged += () => { Tracks.InvalidateMeasure(); Tracks.InvalidateVisual(); Paths.Refresh(); };
+        vm.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName == nameof(Editor.ChannelIndex))
+                Dispatcher.UIThread.Post(() => Tracks.Reveal(vm));
+        };
+        AddHandler(PointerReleasedEvent, SliderReleased, RoutingStrategies.Bubble, true);
         vm.Paused += () => { audio?.Dispose(); audio = null; timer.Stop(); };
         timer.Tick += (_, _) =>
         {
@@ -66,7 +75,7 @@ public sealed partial class MainWindow : Window
             {
                 export.Cancel();
                 e.Cancel = true;
-                vm.Status = "Cancelling export. Close again after cleanup.";
+                vm.Status = L.T("Cancelling export. Close again after cleanup.");
                 return;
             }
             if (confirmed || !vm.HasChanges)
@@ -195,7 +204,7 @@ public sealed partial class MainWindow : Window
                     audio = null;
                     origin = vm.Frame;
                     clock.Restart();
-                    vm.Status = "Silent preview · " + message;
+                    vm.Status = L.T("Silent preview · ") + message;
                 });
             timer.Start();
         }
@@ -217,6 +226,12 @@ public sealed partial class MainWindow : Window
         {
             switch (e.Key)
             {
+                case Key.C:
+                    vm.CopyKey();
+                    break;
+                case Key.V:
+                    Change(vm.PasteKey);
+                    break;
                 case Key.Z:
                     vm.History(!e.KeyModifiers.HasFlag(KeyModifiers.Shift));
                     break;
@@ -233,6 +248,12 @@ public sealed partial class MainWindow : Window
                 default:
                     return;
             }
+            e.Handled = true;
+            return;
+        }
+        if (e.Key == Key.Delete && vm.OnKey)
+        {
+            Keyframe(this, e);
             e.Handled = true;
             return;
         }
@@ -254,8 +275,8 @@ public sealed partial class MainWindow : Window
         vm.Playing = false;
         var items = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
         {
-            Title = title,
-            FileTypeFilter = [new FilePickerFileType(title) { Patterns = patterns }]
+            Title = L.T(title),
+            FileTypeFilter = [new FilePickerFileType(L.T(title)) { Patterns = patterns }]
         });
         return items.FirstOrDefault()?.TryGetLocalPath();
     }
@@ -326,13 +347,13 @@ public sealed partial class MainWindow : Window
             var json = vm.Json;
             var files = vm.Bindings;
             int rate = (int)Math.Round(vm.Fps * 1000);
-            var progress = new Progress<double>(p => { if (export == cancel) vm.Status = $"Exporting {p:P0}"; });
+            var progress = new Progress<double>(p => { if (export == cancel) vm.Status = L.Format("Exporting {0:P0}", p); });
             await Task.Run(() =>
             {
                 using var renderer = Editor.Player(json, files);
                 renderer.ExportVideo(path, rate, 1000, cancel.Token, progress);
             });
-            vm.Status = "Exported " + path;
+            vm.Status = L.Format("Exported {0}", path);
         }
         catch (OperationCanceledException) { vm.Status = "Export cancelled"; }
         catch (Exception ex) { vm.Status = ex.Message; }
@@ -423,7 +444,37 @@ public sealed partial class MainWindow : Window
     void AddText(object? s, RoutedEventArgs e) => Change(() => vm.Add(Demo.Title(vm.NextId, vm.Width, vm.Height)));
     void AddVector(object? s, RoutedEventArgs e) => Change(() => vm.Add(Demo.Shape(vm.NextId, vm.Width, vm.Height)));
     void Delete(object? s, RoutedEventArgs e) => Change(() => vm.Edit(ls => ls.RemoveAt(vm.Index)));
-    void Keyframe(object? s, RoutedEventArgs e) => Change(vm.Apply);
+    void SliderReleased(object? sender, PointerReleasedEventArgs e)
+    {
+        var slider = (e.Source as Avalonia.Visual)?.GetSelfAndVisualAncestors().OfType<Slider>().FirstOrDefault();
+        if (slider?.Tag is not Channel channel || !channel.HasSlider || Math.Abs(slider.Value - channel.Initial) < 1e-7)
+            return;
+        channel.Value = slider.Value.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture);
+        Change(() => vm.ChangeChannel(channel, false));
+    }
+    void SetLane(object? sender, RoutedEventArgs e) => Change(() =>
+    {
+        var c = vm.SelectedChannel;
+        c.Value = LaneValue.Text ?? "";
+        vm.ChangeChannel(c, false);
+    });
+    void ApplyText(object? s, RoutedEventArgs e) => Change(vm.ApplyText);
+    void Keyframe(object? s, RoutedEventArgs e) => Change(() => vm.ChangeChannel(vm.Channels.ElementAt(vm.ChannelIndex), true));
+    void NextKey(object? s, RoutedEventArgs e) => vm.JumpKey(1);
+    void PrevKey(object? s, RoutedEventArgs e) => vm.JumpKey(-1);
+    void CycleMode(object? s, RoutedEventArgs e) => Change(() => vm.Interpolation((vm.ModeIndex + 1) % 3));
+    void SetChannel(object? s, RoutedEventArgs e) => Change(() => vm.ChangeChannel((Channel)((Control)s!).Tag!, false));
+    void ToggleKey(object? s, RoutedEventArgs e) => Change(() => vm.ChangeChannel((Channel)((Control)s!).Tag!, true));
+    void ValueKey(object? s, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter)
+        {
+            e.Handled = true;
+            SetChannel(s, e);
+        }
+    }
+    void EffectUp(object? s, RoutedEventArgs e) => Change(() => vm.MoveEffect(((EffectRow)((Control)s!).Tag!).Index, -1));
+    void EffectDown(object? s, RoutedEventArgs e) => Change(() => vm.MoveEffect(((EffectRow)((Control)s!).Tag!).Index, 1));
     async void Properties(object? s, RoutedEventArgs e)
     {
         vm.Playing = false;

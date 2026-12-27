@@ -8,8 +8,20 @@ namespace OakEffects;
 public sealed class PropertyRow(string label)
 {
     public string Label => label;
+    public string DisplayLabel => L.T(label);
+    public string DisplayAction => L.T(ActionLabel);
     public string Value { get; set; } = "";
     public string[] Choices { get; init; } = [];
+    public string[] DisplayChoices => Choices.Select(L.T).ToArray();
+    public int ChoiceIndex
+    {
+        get => Array.IndexOf(Choices, Choice);
+        set
+        {
+            if (value >= 0 && value < Choices.Length)
+                Choice = Choices[value];
+        }
+    }
     public string? Choice
     {
         get; set;
@@ -67,9 +79,9 @@ public sealed partial class InspectorDialog : Window
         Problem.Text = "";
         Form.ItemsSource = null;
         rows.Clear();
-        Heading.Text = string.Join("  /  ", pages.Reverse().Select(p => p.Title));
+        Heading.Text = string.Join("  /  ", pages.Reverse().Select(p => L.T(p.Title)));
         Return.IsEnabled = pages.Count > 1;
-        Hint.Text = "Changes stay in this dialog until you apply the layer.";
+        Hint.Text = L.T("Changes stay in this dialog until you apply the layer.");
         pages.Peek().Draw();
         Form.ItemsSource = rows.ToArray();
         Scroller.ScrollToHome();

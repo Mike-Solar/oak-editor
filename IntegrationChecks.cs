@@ -66,9 +66,8 @@ public sealed partial class MainWindow
             throw new Exception("Project round trip failed");
         vm.SceneIndex = 0;
         vm.Add(Demo.Shape(vm.NextId, vm.Width, vm.Height));
-        vm.X = "25";
-        vm.Y = "10";
-        vm.Apply();
+        vm.TransformRows[0].Value = "25";
+        vm.ChangeChannel(vm.TransformRows[0], false);
         vm.AddMask();
         var inspector = new InspectorDialog(vm);
         inspector.Close();

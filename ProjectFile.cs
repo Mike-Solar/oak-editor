@@ -73,7 +73,7 @@ public sealed partial class Editor
         SceneIndex = data.Selected;
         Frame = data.Frame;
         Notify(nameof(SceneNames), nameof(SceneIndex), nameof(MultipleScenes), nameof(HasReport), nameof(ImportReport), nameof(Quality));
-        Status = $"{scenes.Count} compositions · {files.Count} linked media";
+        Status = L.Format("{0} compositions · {1} linked media", scenes.Count, files.Count);
     }
     static IEnumerable<string> MediaKeys(JsonNode scene)
     {
@@ -173,7 +173,7 @@ public sealed partial class Editor
         projectChanged = true;
         SceneIndex = first;
         Notify(nameof(SceneNames), nameof(SceneIndex), nameof(MultipleScenes), nameof(ImportReport), nameof(HasReport));
-        Status = $"Imported {added.Count} compositions · Relink media in Project";
+        Status = L.Format("Imported {0} compositions · Relink media in Project", added.Count);
     }
     public void RemoveComposition()
     {

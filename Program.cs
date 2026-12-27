@@ -14,7 +14,7 @@ public sealed partial class App : Application
     [STAThread]
     public static int Main(string[] args)
     {
-        if (args is ["--smoke" or "--check-aep" or "--check-project", var file, ..])
+        if (args is ["--edit-check" or "--smoke" or "--check-aep" or "--check-project", var file, ..])
         {
             AppBuilder.Configure<App>().WithInterFont().UseSkia().UseHarfBuzz()
                 .UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false })
@@ -22,7 +22,9 @@ public sealed partial class App : Application
             using var editor = new Editor();
             var window = new MainWindow(editor);
             window.Show();
-            if (args[0] == "--check-project")
+            if (args[0] == "--edit-check")
+                window.CheckEditing(file);
+            else if (args[0] == "--check-project")
                 window.CheckProject(file);
             else if (args[0] == "--check-aep")
                 window.CheckImports(args[1..]);
@@ -34,7 +36,11 @@ public sealed partial class App : Application
         return BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
     }
 
-    public override void Initialize() => AvaloniaXamlLoader.Load(this);
+    public override void Initialize()
+    {
+        AvaloniaXamlLoader.Load(this);
+        L.Initialize(this);
+    }
 
     public override void OnFrameworkInitializationCompleted()
     {

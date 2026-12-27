@@ -16,9 +16,26 @@ public sealed class Timeline : Control
     static readonly Pen GridPen = new(Brush.Parse("#323642"));
     readonly Typeface font = new(FontFamily.Default);
     double Span => Math.Max(1, Bounds.Width - Left - 18);
+    record Lane(LayerRow Layer, ChannelSpec? Property);
+    static IEnumerable<Lane> Lanes(Editor e)
+    {
+        foreach (var row in e.Rows)
+        {
+            yield return new(row, null);
+            if (row.Index == e.Selection)
+                foreach (var spec in e.VisibleSpecs)
+                    yield return new(row, spec);
+        }
+    }
     protected override Size MeasureOverride(Size available) =>
-        new(0, Ruler + Row * ((DataContext as Editor)?.Rows.Count ?? 0));
-
+        new(0, Ruler + Row * (DataContext is Editor e ? Lanes(e).Count() : 0));
+    string? property;
+    public void Reveal(Editor e)
+    {
+        var i = Lanes(e).ToList().FindIndex(l => l.Property?.Id == e.ActiveId);
+        if (i >= 0)
+            this.BringIntoView(new Rect(0, Ruler + i * Row, Left, Row));
+    }
     public override void Render(DrawingContext dc)
     {
         if (DataContext is not Editor e)
@@ -27,7 +44,7 @@ public sealed class Timeline : Control
         void Text(string text, double x, double y, IBrush color) =>
             dc.DrawText(new FormattedText(text, CultureInfo.InvariantCulture, FlowDirection.LeftToRight, font, 12, color), new Point(x, y));
         double At(double sec) => Left + Math.Clamp(sec / e.Duration, 0, 1) * Span;
-        Text("LAYER", 18, 8, Muted);
+        Text(L.T("Layer / property"), 18, 8, Muted);
         int divisions = Math.Clamp((int)(Span / 90), 2, 12);
         for (int i = 0; i <= divisions; i++)
         {
@@ -41,9 +58,54 @@ public sealed class Timeline : Control
                     dc.DrawLine(GridPen, new(minor, 23), new(minor, Ruler));
                 }
         }
-        foreach (var row in e.Rows)
+        int line = 0;
+        if (!e.HasLayer)
+            Text(L.T("Add a layer to begin"), 20, 48, Muted);
+        foreach (var lane in Lanes(e))
         {
-            double y = Ruler + row.Index * Row;
+            var row = lane.Layer;
+            double y = Ruler + line++ * Row;
+            if (lane.Property is { } prop)
+            {
+                bool selected = prop.Id == e.ActiveId;
+                if (selected)
+                    dc.FillRectangle(Brush.Parse("#35304D"), new Rect(0, y, Bounds.Width, Row));
+                dc.DrawLine(GridPen, new(0, y), new(Bounds.Width, y));
+                var channel = e.Channels.First(c => c.Spec == prop);
+                Text(channel.KeyIcon, 23, y + 8, row.Color);
+                Text(channel.Name, 47, y + 8, selected ? Brushes.White : Muted);
+                if (!e.Playing)
+                    using (dc.PushClip(new Rect(150, y, 66, Row)))
+                        Text(channel.Value, 151, y + 8, row.Color);
+                var keys = e.KeysOf(prop.Id);
+                if (keys == null)
+                    continue;
+                double mid = y + Row / 2;
+                if (keys.Count > 1)
+                    dc.DrawLine(new Pen(row.Color, 1.25), new(At(row.Start + Editor.Seconds(keys[0]!["time"]!)), mid), new(At(row.Start + Editor.Seconds(keys[^1]!["time"]!)), mid));
+                foreach (var key in keys)
+                {
+                    double t = row.Start + Editor.Seconds(key!["time"]!);
+                    if (t < 0 || t > e.Duration)
+                        continue;
+                    double pos = At(t);
+                    var brush = selected && Math.Round(t * e.Fps) == e.Frame ? Brushes.Gold : row.Color;
+                    switch (key["mode"]?.ToString())
+                    {
+                        case "hold":
+                            dc.FillRectangle(brush, new Rect(pos - 5, mid - 5, 10, 10));
+                            break;
+                        case "bezier":
+                            dc.DrawEllipse(brush, null, new Point(pos, mid), 6, 6);
+                            break;
+                        default:
+                            using (dc.PushTransform(Matrix.CreateRotation(Math.PI / 4) * Matrix.CreateTranslation(pos, mid)))
+                                dc.FillRectangle(brush, new Rect(-4, -4, 8, 8));
+                            break;
+                    }
+                }
+                continue;
+            }
             if (row.Index == e.Selection)
                 dc.FillRectangle(Brush.Parse("#2B293E"), new Rect(0, y, Bounds.Width, Row));
             dc.DrawLine(GridPen, new(0, y), new(Bounds.Width, y));
@@ -85,23 +147,53 @@ public sealed class Timeline : Control
             return;
         var p = e.GetPosition(this);
         int index = (int)Math.Floor((p.Y - Ruler) / Row);
+        var lane = index < 0 ? null : Lanes(editor).ElementAtOrDefault(index);
         editor.Playing = false;
-        if (index >= 0 && index < editor.Rows.Count)
-            editor.Selection = index;
+        if (lane != null)
+            editor.Selection = lane.Layer.Index;
+        property = lane?.Property?.Id;
+        if (lane?.Property is { } spec)
+        {
+            editor.ChannelIndex = Array.IndexOf(Editor.Specs, spec);
+            if (p.X < Left)
+            {
+                if (p.X < 43)
+                    try
+                    {
+                        editor.ChangeChannel(editor.Channels.ElementAt(editor.ChannelIndex), true);
+                    }
+                    catch (Exception ex) { editor.Status = ex.Message; }
+                return;
+            }
+        }
         if (p.X < Left)
             return;
         drag = null;
-        if (index >= 0 && index < editor.Rows.Count)
+        if (lane != null)
         {
-            var row = editor.Rows[index];
+            var row = lane.Layer;
             double t = (p.X - Left) / Span * editor.Duration;
             double distance = 6 * editor.Duration / Span;
-            double key = row.Keys.DefaultIfEmpty(double.PositiveInfinity).MinBy(k => Math.Abs(k - t));
+            var times = property == null ? row.Keys : editor.KeysOf(property)?.Select(k => row.Start + Editor.Seconds(k!["time"]!)).ToArray() ?? [];
+            double key = times.DefaultIfEmpty(double.PositiveInfinity).MinBy(k => Math.Abs(k - t));
             bool edge = Math.Abs((p.Y - Ruler) % Row - Row / 2) > 5;
             if (!edge && Math.Abs(key - t) <= distance)
             {
                 drag = "Key";
                 anchor = key;
+            }
+            else if (property != null)
+            {
+                if (e.ClickCount == 2)
+                {
+                    Seek(p.X);
+                    try
+                    {
+                        editor.ChangeChannel(editor.Channels.ElementAt(editor.ChannelIndex), true);
+                    }
+                    catch (Exception ex) { editor.Status = ex.Message; }
+                    return;
+                }
             }
             else if (Math.Abs(t - row.Start) <= distance)
             {
@@ -138,7 +230,7 @@ public sealed class Timeline : Control
             return;
         }
         delta = Math.Round((x - origin) / Span * vm.Duration * vm.Fps) / vm.Fps;
-        vm.Status = $"{drag} · {anchor + delta:0.###} s";
+        vm.Status = $"{L.T(drag)} · {anchor + delta:0.###} s";
         InvalidateVisual();
     }
     protected override void OnPointerReleased(PointerReleasedEventArgs e)
@@ -149,10 +241,12 @@ public sealed class Timeline : Control
         {
             try
             {
-                if (delta == 0)
+                if (delta != 0)
+                    vm.Retime(drag, delta, anchor, property);
+                if (drag == "Key")
+                    vm.Frame = (int)Math.Round((anchor + delta) * vm.Fps);
+                else if (delta == 0)
                     Seek(e.GetPosition(this).X);
-                else
-                    vm.Retime(drag, delta, anchor);
                 vm.Status = "Ready";
             }
             catch (Exception ex) { vm.Status = ex.Message; }

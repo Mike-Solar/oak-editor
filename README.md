@@ -1,8 +1,18 @@
 # Oak Effects
 
 Desktop motion graphics editor built with .NET 10, Avalonia XAML and Quercus.
-Open **OakEffects.sln** in Rider or Visual Studio. The app starts with an
-editable sample. Use **Project → New project** to start with an empty canvas.
+Open **OakEffects.sln** in Rider or Visual Studio. The 0.1 preview starts with a
+blank composition. **Project → Open sample** opens the optional example.
+
+## Languages
+
+Switch between English and Simplified Chinese from the toolbar. Oak Editor's
+LanguagePacks loads the embedded flat YAML files in assets/i18n. To override
+individual strings, put a file such as zh-CN.yaml under the local application
+data directory in oak-effects/i18n. OAK_EFFECTS_LANGUAGE overrides the saved
+preference for the process. The system UI culture is used on first launch.
+Project data, property IDs and user text stay unchanged. Native diagnostics
+and some import warnings can appear in English.
 
 ## Build
 
@@ -11,8 +21,8 @@ copy of the audio driver is embedded here.
 
 | Checkout | Tested revision | Used for |
 | --- | --- | --- |
-| [quercus-engine PR 90](https://github.com/OakVideoEditorCommunity/quercus-engine/pull/90) | `321d91f296f264f1572bf857844ab62cb9754290` | native library and matching Composition.cs |
-| [oak-editor](https://github.com/OakVideoEditorCommunity/oak-editor) | `5a76ca01dae4b627e31eea27422efd44948b8a86` | dotnet/Quercus.NET SDK including AudioOutput |
+| [quercus-engine PR 90](https://github.com/OakVideoEditorCommunity/quercus-engine/pull/90) | `44944163e07aeef675ccf20d462c85e4d71e4b80` | native library and matching Composition.cs |
+| [oak-editor](https://github.com/OakVideoEditorCommunity/oak-editor) | `5a76ca01dae4b627e31eea27422efd44948b8a86` | dotnet/Quercus.NET and dotnet/Oak.Application/LanguagePacks.cs |
 
 Use sibling directories named quercus-engine and oak-editor, or set the
 MSBuild properties QuercusDir and OakSdkDir to absolute paths. OakSdkDir
@@ -61,10 +71,18 @@ required compute features. The UI receives the completed RGBA preview.
 
 - Select layers in the stack or timeline. Use Up, Down, Copy and Delete.
   Add solid, ellipse, null, media, audio, text, vector and precomposition layers.
-- Set keyframe commits the name, caption and nonempty transform fields.
-  Between keys blank fields preserve the engine interpolation.
-  Drag a diamond to move all coincident keys. Drag a bar edge to trim or
-  Shift-drag a bar to move. Trimming the start offsets source in and keys.
+- Add a text layer and apply multiline text, family, point size and RGB or
+  RGBA hex color in the inspector.
+- Select a property lane to edit its current value. Set inserts or updates a
+  key. The diamond toggles a key and the arrows jump between keys. Click the
+  interpolation button at a key to cycle linear, hold and Bézier. Drag a
+  property key independently. Ctrl/Cmd+C and V copy and paste within the same
+  property. Delete removes the active key outside text inputs.
+- Animate exposure, saturation and blur directly. Reorder, bypass or remove
+  effects in the stack. Filter the timeline to animated properties plus the
+  active lane. Drag the layer row's summary marker to move coincident keys.
+  Drag a bar edge to trim or Shift-drag a bar to move. Trimming the start
+  offsets source in and keys.
 - Layer properties edits source dimensions, color, fonts, parenting, visibility,
   timing, blend and matte. A matte consumes the layer immediately below the
   selected row in the displayed stack.
@@ -106,6 +124,9 @@ No AE-rendered golden frames are bundled or certified here.
 Run these switches after `dotnet run --no-build --project OakEffects.csproj --`.
 Use disposable output paths and authorized local fixtures.
 
+- `--edit-check /tmp/edit.png` starts blank, edits bilingual text, drags a
+  property key, checks interpolation and effect pixels, reopens the project,
+  checks language switching and captures the window.
 - `--smoke /tmp/oak.png [optional.aep]` renders the sample and exercises path
   dragging, numeric edits, animation, masks, expressions, history, resolution
   switching and comparison. Writes additional inspector and path screenshots.

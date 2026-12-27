@@ -30,13 +30,13 @@ internal static class Demo
     public static JsonObject Title(ulong id, int width = 1280, int height = 720) => Object(new
     {
         id,
-        name = "Title",
+        name = L.T("Title"),
         source = new
         {
             text = new
             {
-                size = new[] { Math.Max(1, width * 4 / 5), Math.Max(1, height / 4) },
-                text = "Title",
+                size = new[] { Math.Max(1, width * 4 / 5), Math.Max(1, height / 2) },
+                text = L.T("Title"),
                 points = Math.Clamp(height / 12, 1, 512),
                 rgba = new[] { 255, 245, 222, 255 }
             }

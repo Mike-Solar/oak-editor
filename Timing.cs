@@ -22,7 +22,7 @@ public sealed partial class Editor
         var (n, d) = Time(time);
         return new JsonArray(n, d);
     }
-    internal void Retime(string mode, double delta, double key)
+    internal void Retime(string mode, double delta, double key, string? channel = null)
     {
         if (!HasLayer || Math.Abs(delta) < 1e-9)
             return;
@@ -32,7 +32,7 @@ public sealed partial class Editor
             var layer = ls[Index]!;
             if (mode == "Key")
             {
-                foreach (var track in TracksOf(layer))
+                foreach (var track in channel == null ? TracksOf(layer) : new[] { layer["curves"]![channel]!.AsArray() })
                 {
                     var item = track.FirstOrDefault(k => Math.Abs(Seconds(k!["time"]!) + row.Start - key) < 1e-6);
                     if (item == null)

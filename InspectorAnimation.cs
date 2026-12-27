@@ -16,7 +16,7 @@ public sealed partial class InspectorDialog
     }
     void Animation(JsonObject o)
     {
-        Hint.Text = "Layer-local seconds. Scale and opacity are ratios. Source time overrides the source in point.";
+        Hint.Text = L.T("Layer-local seconds. Scale and opacity are ratios. Source time overrides the source in point.");
         var curves = o["curves"] ??= new JsonObject();
         foreach (string prop in Properties)
         {
@@ -25,7 +25,7 @@ public sealed partial class InspectorDialog
                 var keys = (curves[prop] ??= new JsonArray()).AsArray();
                 Push(prop, () =>
                 {
-                    Hint.Text = "Add at the playhead. Edit the time to move a key. Bézier handles are relative time and value offsets.";
+                    Hint.Text = L.T("Add at the playhead. Edit the time to move a key. Bézier handles are relative time and value offsets.");
                     List(keys, "Key", () => NewKey(prop is "scale_x" or "scale_y" or "opacity" or "saturation" ? 1 : 0), n =>
                     {
                         var key = n.AsObject();
@@ -43,7 +43,7 @@ public sealed partial class InspectorDialog
     }
     void Expressions(JsonObject o)
     {
-        Hint.Text = "Expressions override scalar curves. Property references read raw curves without recursion.";
+        Hint.Text = L.T("Expressions override scalar curves. Property references read raw curves without recursion.");
         var expressions = (o["expressions"] ??= new JsonObject()).AsObject();
         foreach (var name in Properties)
             Section(expressions, name, name, () => JsonValue.Create("value")!, _ => Expression(expressions, name));
@@ -96,7 +96,7 @@ public sealed partial class InspectorDialog
     }
     void EffectFields(JsonObject o)
     {
-        Hint.Text = "Use native input IDs. Vectors contain comma-separated components. Only use trusted, installed OpenFX IDs.";
+        Hint.Text = L.T("Use native input IDs. Vectors contain comma-separated components. Only use trusted, installed OpenFX IDs.");
         Text(o, "type_id", "Effect ID");
         Text(o, "input", "Input name", "Source");
         Flag(o, "enabled", "Enabled", true);

@@ -14,6 +14,10 @@ public sealed partial class MainWindow
             var command = (s as Control)?.Tag?.ToString() ?? "Settings";
             switch (command)
             {
+                case "Sample":
+                    if (await CanDiscard())
+                        vm.Open(System.Text.Encoding.UTF8.GetBytes(Demo.Project().ToJsonString()), "Solstice", false);
+                    return;
                 case "New project":
                     if (!await CanDiscard())
                         return;
@@ -85,7 +89,7 @@ public sealed partial class MainWindow
             finally { File.Delete(temp); }
             if (vm.Version == version && ext == "oakfx")
                 vm.SavedProject(path);
-            vm.Status = "Saved " + path;
+            vm.Status = L.Format("Saved {0}", path);
         }
         finally { saving = false; }
     }

@@ -16,9 +16,9 @@ public sealed partial class AssetsDialog : Window
     internal AssetsDialog(ProjectFile project) : this()
     {
         LinkButton.IsVisible = UnlinkButton.IsVisible = false;
-        Summary.Text = "This project refers to local files. Only allow these paths if you trust the project. Offline projects can be relinked later.";
+        Summary.Text = L.T("This project refers to local files. Only allow these paths if you trust the project. Offline projects can be relinked later.");
         List.ItemsSource = project.Media.Select(p => new MediaEntry(p.Key, p.Value, false)).ToList();
-        Done.Content = "Allow listed media";
+        Done.Content = L.T("Allow listed media");
     }
     void Reload()
     {
@@ -26,7 +26,7 @@ public sealed partial class AssetsDialog : Window
         List.ItemsSource = editor!.Assets();
         List.SelectedIndex = Math.Max(0, index);
         if (List.ItemCount == 0)
-            Summary.Text = "No media in this project.";
+            Summary.Text = L.T("No media in this project.");
     }
     void Finish(object? s, RoutedEventArgs e) => Close(true);
     void Skip(object? s, RoutedEventArgs e) => Close(false);
@@ -46,7 +46,7 @@ public sealed partial class AssetsDialog : Window
         {
             var result = await StorageProvider.OpenFilePickerAsync(new()
             {
-                Title = "Relink " + entry.Key
+                Title = L.T("Relink ") + entry.Key
             });
             if (result.FirstOrDefault()?.TryGetLocalPath() is { } path)
             {

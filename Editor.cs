@@ -28,7 +28,7 @@ public sealed partial class Editor : INotifyPropertyChanged, IDisposable
     private int sceneIndex, selection, frame, quality;
     private string error = "", backend = "", status = "Ready";
     private bool playing, exporting;
-    private JsonObject doc = Demo.Project();
+    private JsonObject doc = Demo.Object(new { version = 1, root = new { size = new[] { 1920, 1080 }, duration = new[] { 10, 1 }, layers = Array.Empty<object>() } });
     private JsonObject Root => doc["root"]!.AsObject();
     private JsonArray Layers => Root["layers"]!.AsArray();
     public JsonObject? Selected => selection >= 0 && selection < Layers.Count ? Layers[Layers.Count - 1 - selection]!.AsObject() : null;
@@ -54,24 +54,30 @@ public sealed partial class Editor : INotifyPropertyChanged, IDisposable
 
     public Editor()
     {
+        DocumentName = L.T("Untitled");
         scenes.Add((DocumentName, doc, Fps));
         Reload();
     }
-    public void Dispose() => Playing = false;
+    public void Dispose()
+    {
+        playing = false;
+        Paused?.Invoke();
+        sampling?.Dispose();
+    }
     void Notify(params string[] fields)
     {
         foreach (var f in fields)
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(f));
     }
 
-    public string DocumentName { get; private set; } = "Solstice";
+    public string DocumentName { get; private set; } = "Untitled";
     public int Width => Root["size"]![0]!.GetValue<int>();
     public int Height => Root["size"]![1]!.GetValue<int>();
     public double Fps { get; private set; } = 30;
     public double Duration => Seconds(Root["duration"]!);
     public int Count => (int)Math.Clamp(Math.Ceiling(Duration * Fps), 1, int.MaxValue);
     public string Dimensions => $"{Width} × {Height}    /    {Fps:0.###} fps";
-    public string FrameInfo => $"Frame {Frame + 1} / {Count}     ·     {Duration:0.###} s";
+    public string FrameInfo => L.Format("Frame {0} / {1} · {2:0.###} s", Frame + 1, Count, Duration);
     public string Timecode
     {
         get
@@ -91,7 +97,7 @@ public sealed partial class Editor : INotifyPropertyChanged, IDisposable
             frame = n;
             Notify(nameof(Frame), nameof(FrameInfo), nameof(Timecode));
             if (!Playing)
-                Fields();
+                SampleChannels();
             TimelineChanged?.Invoke();
             RenderRequested?.Invoke();
         }
@@ -109,7 +115,7 @@ public sealed partial class Editor : INotifyPropertyChanged, IDisposable
             RenderRequested?.Invoke();
         }
     }
-    public string[] Resolutions { get; } = ["Full", "Half", "Quarter", "Eighth"];
+    public string[] Resolutions => new[] { "Full", "Half", "Quarter", "Eighth" }.Select(L.T).ToArray();
     public uint Divider => 1u << quality;
     public string Backend
     {
@@ -121,7 +127,7 @@ public sealed partial class Editor : INotifyPropertyChanged, IDisposable
     }
     public string Status
     {
-        get => status; set
+        get => L.T(status); set
         {
             status = value;
             Notify(nameof(Status));
@@ -149,7 +155,7 @@ public sealed partial class Editor : INotifyPropertyChanged, IDisposable
             Notify(nameof(PlayIcon));
             TimelineChanged?.Invoke();
             if (!value)
-                Fields();
+                SampleChannels();
         }
     }
     public Geometry PlayIcon => Geometry.Parse(Playing ? "M0,0 H4 V14 H0 Z M9,0 H13 V14 H9 Z" : "M2,0 L14,7 L2,14 Z");
@@ -161,21 +167,18 @@ public sealed partial class Editor : INotifyPropertyChanged, IDisposable
             Notify(nameof(ExportLabel));
         }
     }
-    public string ExportLabel => Exporting ? "Cancel export" : "Export MP4";
+    public string ExportLabel => L.T(Exporting ? "Cancel export" : "Export MP4");
     public IReadOnlyList<LayerRow> Rows { get; private set; } = [];
     public IReadOnlyList<EffectRow> Stack { get; private set; } = [];
     public string LayerCount => Layers.Count.ToString();
     public bool HasLayer => Selected != null;
+    public bool Empty => !HasLayer;
     public bool IsVector => Selected?["source"] is JsonObject s && s["vector"] != null;
     public bool IsText => Selected?["source"] is JsonObject s && s["text"] != null;
     public bool IsMedia => MediaKey != null;
     public string? MediaKey => Selected?["source"] is JsonObject s ? (s["media"] ?? s["audio"])?["name"]?.ToString() : null;
     public string LayerName { get; set; } = "";
     public string Caption { get; set; } = "";
-    public string X { get; set; } = "";
-    public string Y { get; set; } = "";
-    public string Angle { get; set; } = "";
-    public string Opacity { get; set; } = "";
     public string[] Effects { get; } = ["Gamma", "Blur", "Sharpen", "Saturation", "Invert", "EdgeDetect", "Mirror", "Flip", "MosaicFilter", "Dilate", "Erode", "Swirl", "WhiteBalance", "Wave", "Ripple", "DirBlur", "ChromaKey", "Despill", "Stroke", "Grade", "Clamp", "Opacity"];
     public int EffectIndex
     {
@@ -229,7 +232,7 @@ public sealed partial class Editor : INotifyPropertyChanged, IDisposable
         var keys = TracksOf(l).SelectMany(track => track)
             .Select(k => start + Seconds(k!["time"]!)).Distinct().ToArray();
         return new(i, string.IsNullOrWhiteSpace(name) ? $"Layer {l["id"]}" : name,
-            CultureInfo.InvariantCulture.TextInfo.ToTitleCase(kind), Brush.Parse(Colors[i % Colors.Length]),
+            L.T(CultureInfo.InvariantCulture.TextInfo.ToTitleCase(kind)), Brush.Parse(Colors[i % Colors.Length]),
             Brush.Parse(l["enabled"]?.GetValue<bool>() == false ? "#555963" : "#D4D9E7"), start,
             l["end"] is { } end ? Seconds(end) : Duration, keys);
     }
@@ -248,33 +251,22 @@ public sealed partial class Editor : INotifyPropertyChanged, IDisposable
         TimelineChanged?.Invoke();
         RenderRequested?.Invoke();
     }
-    private string Scalar(string key, double fallback, double factor = 1)
-    {
-        var track = Selected?["curves"]?[key]?.AsArray();
-        if (track == null || track.Count == 0)
-            return (fallback * factor).ToString(CultureInfo.InvariantCulture);
-        double time = Frame / Fps - Rows[selection].Start;
-        // Do not approximate the engine's interpolation in the inspector.
-        var k = track.Count == 1 ? track[0] : track.FirstOrDefault(p => Math.Abs(Seconds(p!["time"]!) - time) < 1e-6);
-        return k == null ? "" : (double.Parse(k["value"]!.ToString(), CultureInfo.InvariantCulture) * factor).ToString("G12", CultureInfo.InvariantCulture);
-    }
     private void Fields()
     {
         LayerName = HasLayer ? Rows[selection].Name : "";
         Caption = IsText ? Selected!["source"]!["text"]!["text"]!.ToString() : "";
-        X = Scalar("x", 0);
-        Y = Scalar("y", 0);
-        Angle = Scalar("rotation", 0);
-        Opacity = Scalar("opacity", 1, 100);
+        SampleChannels();
+        TextFields();
         Stack = Selected?["effects"]?.AsArray().Select((e, i) =>
         {
             var inputs = e!["params"]?.AsObject()
                 .Select(pair => new EffectInput(i, pair.Key, pair.Value!.ToString())).ToArray() ?? [];
-            return new EffectRow(i, e["type_id"]!.ToString().Split('.').Last(),
+            var id = e["type_id"]!.ToString().Split('.').Last();
+            return new EffectRow(i, L.T(Effects.FirstOrDefault(name => name.Equals(id, StringComparison.OrdinalIgnoreCase)) ?? id),
                 e["enabled"]?.GetValue<bool>() ?? true, inputs);
         }).ToArray() ?? [];
-        Notify(nameof(HasLayer), nameof(IsVector), nameof(IsText), nameof(IsMedia), nameof(LayerName), nameof(Caption),
-               nameof(X), nameof(Y), nameof(Angle), nameof(Opacity), nameof(Stack));
+        Notify(nameof(Empty), nameof(HasLayer), nameof(IsVector), nameof(IsText), nameof(IsMedia), nameof(LayerName), nameof(Caption),
+               nameof(Stack));
     }
     public string Json => doc.ToJsonString();
     public byte[] Bindings => JsonSerializer.SerializeToUtf8Bytes(files);
@@ -289,7 +281,7 @@ public sealed partial class Editor : INotifyPropertyChanged, IDisposable
     public void Open(byte[] bytes, string name, bool aep)
     {
         var list = new List<(string, JsonObject, double)>();
-        string message = "Opened " + name;
+        string message = L.Format("Opened {0}", name);
         string warnings = "";
         var assets = new Dictionary<string, string>();
         if (aep)
@@ -303,7 +295,7 @@ public sealed partial class Editor : INotifyPropertyChanged, IDisposable
             foreach (var a in report["assets"]!.AsArray())
                 assets[a!["binding"]!.ToString()] = (a["path_hint"] ?? a["name"])?.ToString() ?? "";
             warnings = string.Join("\n\n", report["warnings"]!.AsArray().Select(w => w!.ToString()));
-            message = $"{list.Count} compositions · {report["warnings"]!.AsArray().Count} import warnings · Relink media manually";
+            message = L.Format("{0} compositions · {1} import warnings · Relink media manually", list.Count, report["warnings"]!.AsArray().Count);
         }
         else
             list.Add((name, JsonNode.Parse(bytes)!.AsObject(), 30));
@@ -374,37 +366,4 @@ public sealed partial class Editor : INotifyPropertyChanged, IDisposable
         Edit(ls => ls[Index]!["effects"]![input.Effect]!["params"]![input.Key] = value);
     }
 
-    public void Apply()
-    {
-        var local = Frame / Fps - Rows[selection].Start;
-        Edit(ls =>
-        {
-            var l = ls[Index]!;
-            l["name"] = LayerName;
-            if (IsText)
-                l["source"]!["text"]!["text"] = Caption;
-            foreach (var (key, text, factor) in new[] { ("x", X, 1), ("y", Y, 1), ("rotation", Angle, 1), ("opacity", Opacity, 100) })
-            {
-                if (string.IsNullOrWhiteSpace(text))
-                    continue;
-                var value = double.Parse(text, CultureInfo.InvariantCulture) / factor;
-                var curves = l["curves"] ??= new JsonObject();
-                var keys = (curves[key] ??= new JsonArray()).AsArray();
-                var existing = keys.FirstOrDefault(k => Math.Abs(Seconds(k!["time"]!) - local) < 1e-6);
-                if (existing != null)
-                    existing["value"] = value;
-                else
-                {
-                    int i = 0;
-                    while (i < keys.Count && Seconds(keys[i]!["time"]!) < local)
-                        i++;
-                    keys.Insert(i, Demo.Object(new
-                    {
-                        time = new[] { Time(local).Item1, Time(local).Item2 },
-                        value
-                    }));
-                }
-            }
-        });
-    }
 }

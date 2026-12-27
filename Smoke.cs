@@ -11,6 +11,7 @@ public sealed partial class MainWindow
 {
     internal void Smoke(string file, string? aep)
     {
+        vm.Open(System.Text.Encoding.UTF8.GetBytes(Demo.Project().ToJsonString()), "Solstice", false);
         var original = vm.Json;
         vm.Add(Demo.Shape(vm.NextId));
         Paths.IsVisible = true;
@@ -46,8 +47,8 @@ public sealed partial class MainWindow
             throw new Exception("Path keys did not move");
         vm.History(true);
         vm.History(true);
-        vm.X = "42";
-        vm.Apply();
+        vm.TransformRows[0].Value = "42";
+        vm.ChangeChannel(vm.TransformRows[0], false);
         AddEffect(null, new RoutedEventArgs());
         if (vm.Stack.Count != 1)
             throw new Exception(vm.Status);
