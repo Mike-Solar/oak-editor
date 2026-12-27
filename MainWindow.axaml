@@ -15,6 +15,18 @@
           <Border Width="1" Height="20" Background="{StaticResource LineBrush}" Margin="10,0"/>
           <Button Classes="flat" Content="Open…" Click="Open" ToolTip.Tip="Open composition JSON or read an After Effects project"/>
           <Button Classes="flat" Content="Save as…" Click="Save"/>
+          <Button Classes="flat" Content="Import report" IsVisible="{Binding HasReport}">
+            <Button.Flyout>
+              <Flyout Placement="Bottom">
+                <StackPanel Width="460" Spacing="12">
+                  <TextBlock Classes="heading" Text="AEP import warnings"/>
+                  <ScrollViewer MaxHeight="370">
+                    <SelectableTextBlock Text="{Binding ImportReport}" TextWrapping="Wrap"/>
+                  </ScrollViewer>
+                </StackPanel>
+              </Flyout>
+            </Button.Flyout>
+          </Button>
           <Button Classes="flat" Content="Undo" Click="Undo" IsEnabled="{Binding CanUndo}"/>
           <Button Classes="flat" Content="Redo" Click="Redo" IsEnabled="{Binding CanRedo}"/>
         </StackPanel>

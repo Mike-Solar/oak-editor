@@ -68,6 +68,7 @@ public sealed partial class MainWindow
             for (int i = 0; i < vm.SceneNames.Length; i++)
                 vm.SceneIndex = i;
             Console.WriteLine(vm.Status);
+            Console.WriteLine(vm.ImportReport);
             WaitForPreview();
         }
     }

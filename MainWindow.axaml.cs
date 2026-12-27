@@ -23,6 +23,7 @@ public sealed partial class MainWindow : Window
     CompositionPlayer? player;
     long loaded = -1;
     WriteableBitmap? bitmap;
+    byte[] previewBuffer = [];
     bool busy, pending, closed;
 
     public MainWindow() : this(new Editor())
@@ -94,15 +95,17 @@ public sealed partial class MainWindow : Window
                             player = Editor.Player(json, files!);
                             loaded = version;
                         }
-                        var bytes = new byte[player!.PreviewBytes(divider)];
+                        int length = player!.PreviewBytes(divider);
+                        if (previewBuffer.Length != length)
+                            previewBuffer = new byte[length];
                         var (n, d) = Editor.Time(frame / fps);
-                        player.Render(n, d, bytes, divider);
-                        return (bytes, player.Backend);
+                        player.Render(n, d, previewBuffer, divider);
+                        return player.Backend;
                     });
                     if (closed || version != vm.Version || divider != vm.Divider || (!vm.Playing && frame != vm.Frame))
                         continue;
-                    Present(result.bytes);
-                    vm.Backend = result.Backend;
+                    Present(previewBuffer);
+                    vm.Backend = result;
                     vm.Error = "";
                 }
                 catch (Exception ex)

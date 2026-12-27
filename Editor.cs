@@ -255,18 +255,23 @@ public sealed class Editor : INotifyPropertyChanged, IDisposable
         using var scene = Composition.Load(Encoding.UTF8.GetBytes(json));
         return scene.CreatePlayer(bindings, 128);
     }
+    public string ImportReport { get; private set; } = "";
+    public bool HasReport => ImportReport.Length > 0;
+
     public void Open(byte[] bytes, string name, bool aep)
     {
         var list = new List<(string, JsonObject, double)>();
         string message = "Opened " + name;
+        string warnings = "";
         if (aep)
         {
             var report = JsonNode.Parse(Composition.ImportAep(bytes))!;
             foreach (var c in report["compositions"]!.AsArray())
             {
                 double f = c!["fps"]?.GetValue<double>() ?? 30;
-                list.Add((c["name"]!.ToString(), c["document"]!.DeepClone().AsObject(), f is >= 1 and <= 240 ? f : 30));
+                list.Add(($"{c["name"]}  ·  #{c["id"]}", c["document"]!.DeepClone().AsObject(), f is >= 1 and <= 240 ? f : 30));
             }
+            warnings = string.Join("\n\n", report["warnings"]!.AsArray().Select(w => w!.ToString()));
             message = $"{list.Count} compositions · {report["warnings"]!.AsArray().Count} import warnings · Relink media manually";
         }
         else
@@ -274,6 +279,8 @@ public sealed class Editor : INotifyPropertyChanged, IDisposable
         if (list.Count == 0)
             throw new InvalidDataException("No supported composition");
         using var check = Composition.Load(Encoding.UTF8.GetBytes(list[0].Item2.ToJsonString()));
+        ImportReport = warnings;
+        Notify(nameof(ImportReport), nameof(HasReport));
         files.Clear();
         scenes.Clear();
         scenes.AddRange(list);
