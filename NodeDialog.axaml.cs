@@ -192,7 +192,7 @@ public sealed partial class NodeDialog : Window
         string action = ((Button)s!).Tag!.ToString()!;
         if (action == "add")
         {
-            stack.Add(MainWindow.NewEffect(vm.Effects[Effects.SelectedIndex]));
+            stack.Add(MainWindow.NewEffect(vm.Effects[Effects.SelectedIndex], vm));
             ShowEffect(stack.Count - 1);
             return;
         }

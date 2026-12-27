@@ -21,7 +21,7 @@ public sealed partial class MainWindow : Window
     readonly Stopwatch clock = new();
     int origin;
     AudioPreview? audio;
-    CancellationTokenSource? export;
+
     CompositionPlayer? player;
     long loaded = -1;
     uint previewBudget = 128;
@@ -36,6 +36,8 @@ public sealed partial class MainWindow : Window
             4 => 1024,
             _ => 128
         };
+        if (DiskCache.IsChecked == true)
+            previewBudget |= CompositionPlayer.DiskCacheFlag;
         cacheEpoch++;
         Request();
     }
@@ -85,7 +87,7 @@ public sealed partial class MainWindow : Window
                 timer.Stop();
                 return;
             }
-            vm.Frame = (origin + (int)((audio?.Seconds ?? clock.Elapsed.TotalSeconds) * vm.Fps)) % vm.Count;
+            vm.Frame = vm.LoopStart + (origin - vm.LoopStart + (int)((audio?.Seconds ?? clock.Elapsed.TotalSeconds) * vm.Fps)) % (vm.LoopEnd - vm.LoopStart);
         };
         Closing += async (_, e) =>
         {
@@ -94,9 +96,9 @@ public sealed partial class MainWindow : Window
                 e.Cancel = true;
                 return;
             }
-            if (export != null)
+            if (jobs.Any(j => j.Cancel != null))
             {
-                export.Cancel();
+                CancelJobs(this, new RoutedEventArgs());
                 e.Cancel = true;
                 vm.Status = L.T("Cancelling export. Close again after cleanup.");
                 return;
@@ -114,7 +116,7 @@ public sealed partial class MainWindow : Window
         {
             closed = true;
             timer.Stop();
-            export?.Cancel();
+            CancelJobs(this, new RoutedEventArgs());
             if (!busy)
                 player?.Dispose();
             bitmap?.Dispose();
@@ -238,6 +240,7 @@ public sealed partial class MainWindow : Window
     void ShowPaths(object? s, RoutedEventArgs e)
     {
         vm.Playing = false;
+        Paths.Motion = false;
         Paths.IsVisible = !Paths.IsVisible;
         Paths.Refresh();
     }
@@ -251,6 +254,8 @@ public sealed partial class MainWindow : Window
     void Next(object? s, RoutedEventArgs e) => Seek(vm.Frame + 1);
     void Play(object? s, RoutedEventArgs e)
     {
+        if (!vm.Playing && (vm.Frame < vm.LoopStart || vm.Frame >= vm.LoopEnd))
+            vm.Frame = vm.LoopStart;
         vm.Playing = !vm.Playing;
         origin = vm.Frame;
         clock.Restart();
@@ -285,11 +290,17 @@ public sealed partial class MainWindow : Window
         {
             switch (e.Key)
             {
+                case Key.F9:
+                    Change(() => vm.Batch("out"));
+                    break;
+                case Key.A:
+                    vm.MarkAll();
+                    break;
                 case Key.C:
-                    vm.CopyKey();
+                    vm.CopyKeys();
                     break;
                 case Key.V:
-                    Change(vm.PasteKey);
+                    Change(vm.PasteKeys);
                     break;
                 case Key.Z:
                     vm.History(!e.KeyModifiers.HasFlag(KeyModifiers.Shift));
@@ -307,6 +318,40 @@ public sealed partial class MainWindow : Window
                 default:
                     return;
             }
+            e.Handled = true;
+            return;
+        }
+        if (vm.HasLayer && e.Key is Key.B or Key.N)
+        {
+            Change(() => vm.SetRange(e.Key == Key.B ? "begin" : "end"));
+            e.Handled = true;
+            return;
+        }
+        if (e.Key == Key.F9)
+        {
+            Change(() => vm.Batch(e.KeyModifiers.HasFlag(KeyModifiers.Shift) ? "in" : "ease"));
+            e.Handled = true;
+            return;
+        }
+        if (e.Key == Key.Delete && vm.Marked.Count > 0)
+        {
+            Change(() => vm.Batch("remove"));
+            e.Handled = true;
+            return;
+        }
+        if (e.Key is Key.P or Key.S or Key.R or Key.T or Key.U)
+        {
+            if (e.Key == Key.U)
+                vm.AnimatedOnly = !vm.AnimatedOnly;
+            else
+                vm.ChannelIndex = e.Key switch
+                {
+                    Key.P => 0,
+                    Key.S => 2,
+                    Key.R => 4,
+                    _ => 5
+                };
+            Tracks.Reveal(vm);
             e.Handled = true;
             return;
         }
@@ -389,35 +434,6 @@ public sealed partial class MainWindow : Window
         }
         catch (Exception ex) { vm.Status = ex.Message; }
     }
-    async void Export(object? s, RoutedEventArgs e)
-    {
-        if (export != null)
-        {
-            export.Cancel();
-            return;
-        }
-        try
-        {
-            if (await Destination("mp4") is not { } path)
-                return;
-            using var cancel = new CancellationTokenSource();
-            export = cancel;
-            vm.Exporting = true;
-            var json = vm.Json;
-            var files = vm.Bindings;
-            int rate = (int)Math.Round(vm.Fps * 1000);
-            var progress = new Progress<double>(p => { if (export == cancel) vm.Status = L.Format("Exporting {0:P0}", p); });
-            await Task.Run(() =>
-            {
-                using var renderer = Editor.Player(json, files, 0);
-                renderer.ExportVideo(path, rate, 1000, cancel.Token, progress);
-            });
-            vm.Status = L.Format("Exported {0}", path);
-        }
-        catch (OperationCanceledException) { vm.Status = "Export cancelled"; }
-        catch (Exception ex) { vm.Status = ex.Message; }
-        finally { export = null; vm.Exporting = false; }
-    }
     void ToggleMute(object? s, RoutedEventArgs e)
     {
         if (!vm.Playing)
@@ -493,8 +509,8 @@ public sealed partial class MainWindow : Window
     {
         try
         {
-            action();
             vm.Status = "Ready";
+            action();
         }
         catch (Exception ex) { vm.Status = ex.Message; }
     }
@@ -558,11 +574,17 @@ public sealed partial class MainWindow : Window
                 layer["enabled"] = !(layer["enabled"]?.GetValue<bool>() ?? true);
             }));
     }
-    internal static JsonObject NewEffect(string name)
+    internal static JsonObject NewEffect(string name, Editor? editor = null)
     {
         name = name.ToLowerInvariant();
         object values = name switch
         {
+            "chromakey" => new { lower_tolerance_in = 0.05, upper_tolerance_in = 0.25, mask_only_in = 0, invert_in = 0 },
+            "colordifferencekey" => new { shadows_in = 0, highlights_in = 1, mask_only_in = 0 },
+            "colormatrix" => Enumerable.Range(0, 16).ToDictionary(i => "m" + i, i => i % 5 == 0 ? 1 : 0),
+            "dropshadow" => new { distance_in = 10, angle_in = 45, radius_in = 6, opacity_in = 0.7 },
+            "crop" => new { left_in = 0.05, right_in = 0.05, top_in = 0.05, bottom_in = 0.05, feather_in = 0 },
+            "noise" => new { strength_in = 0.3 },
             "gamma" => new { gamma_in = 1.25 },
             "blur" => new { radius_in = 5 },
             "stroke" or "dilate" or "erode" => new { radius_in = 3 },
@@ -572,16 +594,28 @@ public sealed partial class MainWindow : Window
             "sharpen" => new { amount_in = 1 },
             _ => new { }
         };
-        return Demo.Object(new
+        var fx = Demo.Object(new
         {
             type_id = "org.olivevideoeditor.Olive." + name,
             @params = values
         });
+        if (name is "keymix" or "merge")
+        {
+            if (editor == null || editor.Index < 1)
+                throw new InvalidOperationException(L.T("Add a lower source layer first"));
+            fx["sources"] = new JsonObject { ["blend_in"] = editor.Layers[editor.Index - 1]!["id"]!.DeepClone() };
+        }
+        if (name == "chromakey")
+            fx["vectors"] = Demo.Object(new
+            {
+                color_key = new[] { 0, 1, 0, 1 }
+            });
+        return fx;
     }
     void AddEffect(object? s, RoutedEventArgs e) => Change(() => vm.Edit(ls =>
     {
         var effects = (ls[vm.Index]!["effects"] ??= new JsonArray()).AsArray();
-        effects.Add(NewEffect(vm.Effects[vm.EffectIndex]));
+        effects.Add(NewEffect(vm.Effects[vm.EffectIndex], vm));
     }));
     void SetInput(object? s, RoutedEventArgs e)
     {

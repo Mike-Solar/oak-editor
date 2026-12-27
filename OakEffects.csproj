@@ -31,6 +31,9 @@
     <Exec Command="sh &quot;$(NativeStage)build-gpu.sh&quot;"/>
   </Target>
   <ItemGroup>
+    <Compile Include="$(OakSdkDir)/ExportQueue.cs" Link="Oak/ExportQueue.cs" />
+    <Compile Include="$(OakSdkDir)/../Oak.Application/LibrarySnapshot.cs" Link="Oak/LibrarySnapshot.cs" />
+    <Compile Include="$(OakSdkDir)/../Oak.Application/ProjectFileIdentity.cs" Link="Oak/ProjectFileIdentity.cs" />
     <Compile Include="$(OakSdkDir)/../Oak.Application/DisplayPolicy.cs" Link="Oak/DisplayPolicy.cs" />
     <PackageReference Include="YamlDotNet" Version="16.3.0" />
     <Compile Include="$(OakSdkDir)/../Oak.Application/LanguagePacks.cs" Link="Oak/LanguagePacks.cs" />

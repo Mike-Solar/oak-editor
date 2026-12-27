@@ -47,7 +47,7 @@ public sealed partial class Editor
 
 // Graph coordinates are composition seconds and raw channel units.
 // Quercus uses a quadratic segment for a single Bézier endpoint.
-public sealed class CurveView : Control
+public sealed partial class CurveView : Control
 {
     record Hit(int Index, string Part, Point P);
     readonly List<Hit> hits = [];
@@ -85,6 +85,11 @@ public sealed class CurveView : Control
         double V(int i) => Moving(i, "key") ? ValueAt(cursor) : double.Parse(keys[i]!["value"]!.ToString(), CultureInfo.InvariantCulture);
         string Mode(int i) => keys[i]!["mode"]?.ToString() ?? "linear";
         double Offset(int i, string part, int n) => keys[i]![part]?[n] is { } v ? double.Parse(v.ToString(), CultureInfo.InvariantCulture) : 0;
+        if (Speed)
+        {
+            DrawSpeed(dc, vm, keys, Text);
+            return;
+        }
         if (drag == null)
         {
             low = high = V(0);
@@ -224,7 +229,10 @@ public sealed class CurveView : Control
             if (h.Part == "key")
                 t = Math.Min(vm.Count - 1, Math.Round(t * vm.Fps)) / vm.Fps;
             if (((Vector)(cursor - h.P)).Length > 2)
-                vm.AdjustCurve(h.Index, h.Part, t - start, ValueAt(cursor));
+                if (Speed)
+                    vm.SetSpeed(h.Index, h.Part, t - start, ValueAt(cursor));
+                else
+                    vm.AdjustCurve(h.Index, h.Part, t - start, ValueAt(cursor));
             if (h.Part == "key")
                 vm.Frame = (int)Math.Round(t * vm.Fps);
         }

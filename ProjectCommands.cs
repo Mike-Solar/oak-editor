@@ -45,6 +45,9 @@ public sealed partial class MainWindow
                 case "Save as":
                     await SaveProject(true);
                     return;
+                case "Portable":
+                    await SaveFile("oakfx", null, true);
+                    return;
                 case "JSON":
                     await SaveFile("json", null);
                     return;
@@ -59,14 +62,26 @@ public sealed partial class MainWindow
     async void Save(object? sender, RoutedEventArgs e) => await SaveProject(false);
     async Task SaveProject(bool choose)
     {
+        if (saving)
+            return;
+        vm.Playing = false;
+        saving = true;
+        IsEnabled = false;
         try
         {
-            await SaveFile("oakfx", choose ? null : vm.ProjectPath);
+            var name = choose ? L.Format("{0} (copy)", vm.DocumentName) : vm.DocumentName;
+            var checkout = await library.Save(name, vm.SerializeProject(), choose ? null : vm.Checkout);
+            vm.SavedToLibrary(checkout);
+            vm.Status = L.Format("Saved {0}", library.Location);
+            if (MediaPane.IsVisible)
+                await ReloadProjects();
         }
+        catch (Quercus.LibraryOperationException ex) when (ex.Code is Quercus.LibraryDeleteFeedback.StateCode or Quercus.LibraryDeleteFeedback.NotFoundCode) { vm.Status = L.T("Library changed") + " · " + ex.Message; }
         catch (Exception ex) { vm.Status = ex.Message; }
+        finally { IsEnabled = true; saving = false; }
     }
     bool saving;
-    async Task SaveFile(string ext, string? destination)
+    async Task SaveFile(string ext, string? destination, bool portable = false)
     {
         if (saving)
             return;
@@ -87,7 +102,7 @@ public sealed partial class MainWindow
                 File.Move(temp, path, true);
             }
             finally { File.Delete(temp); }
-            if (vm.Version == version && ext == "oakfx")
+            if (!portable && vm.Version == version && ext == "oakfx")
                 vm.SavedProject(path);
             vm.Status = L.Format("Saved {0}", path);
         }
@@ -112,6 +127,7 @@ public sealed partial class MainWindow
         {
             "solid" => new { solid = new { size = new[] { vm.Width, vm.Height }, rgba = new[] { 48, 43, 82, 255 } } },
             "ellipse" => new { ellipse = new { size = new[] { Math.Max(1, vm.Width / 3), Math.Max(1, vm.Height / 3) }, rgba = new[] { 250, 180, 110, 255 } } },
+            "adjustment" => "adjustment",
             _ => "null"
         };
         vm.Add(Demo.Object(new

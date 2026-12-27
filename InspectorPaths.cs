@@ -14,6 +14,25 @@ public sealed partial class InspectorDialog
     }
     void Shape(JsonObject o)
     {
+        Section(o, "operators", "Shape operators", () => new JsonArray(), list => List(list.AsArray(), "Operator", () => Demo.Object(new { kind = "trim", amount = 100 }), node =>
+        {
+            var op = node.AsObject();
+            Text(op, "kind", "Operation", "trim", "trim", "repeat", "union", "subtract", "intersect", "xor", "offset", "round", "wiggle", "pucker", "twist", "zig_zag");
+            Number(op, "amount", "Amount · end % / px / degrees");
+            Section(op, "keys", "Animation", () => new JsonArray(), keys => List(keys.AsArray(), "Key", () => NewKey(Parse(op["amount"]!.ToString())), n =>
+            {
+                var k = n.AsObject();
+                Time(k, "time", "Time · seconds");
+                Number(k, "value", "Value");
+                Text(k, "mode", "Interpolation", "linear", "linear", "hold", "bezier");
+                Tuple(k, "incoming", "In · Δt, Δvalue", "0, 0");
+                Tuple(k, "outgoing", "Out · Δt, Δvalue", "0, 0");
+            }, false));
+            Number(op, "speed", "Change per second");
+            Number(op, "count", "Copies or ridges", 1);
+            Number(op, "x", "X · center / step / trim start %");
+            Number(op, "y", "Y · center / step");
+        }));
         Flag(o, "even_odd", "Even–odd fill");
         Tuple(o, "transform", "a, b, c, d, tx, ty", "1, 0, 0, 1, 0, 0");
         Section(o, "fill", "Fill", Solid, b => Brush(b.AsObject()));

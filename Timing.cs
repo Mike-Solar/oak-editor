@@ -9,13 +9,24 @@ public sealed partial class Editor
         if (layer["curves"] is JsonObject curves)
             foreach (var track in curves)
                 yield return track.Value!.AsArray();
+        if (layer["effects"] is JsonArray effects)
+            foreach (var effect in effects)
+                if (effect!["curves"] is JsonObject tracks)
+                    foreach (var curve in tracks)
+                        yield return curve.Value!.AsArray();
         if (layer["masks"] is JsonArray masks)
             foreach (var mask in masks)
                 yield return mask!["keys"]!.AsArray();
         if (layer["source"] is JsonObject source && source["vector"]?["shapes"] is JsonArray shapes)
             foreach (var shape in shapes)
+            {
+                if (shape!["operators"] is JsonArray ops)
+                    foreach (var op in ops)
+                        if (op!["keys"] is JsonArray track)
+                            yield return track;
                 foreach (var contour in shape!["contours"]!.AsArray())
                     yield return contour!["keys"]!.AsArray();
+            }
     }
     static JsonArray Stamp(double time)
     {
@@ -52,6 +63,9 @@ public sealed partial class Editor
             layer["end"] = Stamp(end);
             if (mode == "In")
             {
+                if (layer["markers"] is JsonArray marks)
+                    for (int i = 0; i < marks.Count; i++)
+                        marks[i] = Stamp(Seconds(marks[i]!) - delta);
                 double offset = layer["source_in"] is { } source ? Seconds(source) : 0;
                 layer["source_in"] = Stamp(offset + delta);
                 foreach (var track in TracksOf(layer))

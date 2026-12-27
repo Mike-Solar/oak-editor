@@ -26,9 +26,11 @@ public sealed partial class Editor
         return JsonSerializer.Serialize(new ProjectFile(1, scenes.Select(s => new SceneFile(s.Name, s.Fps, s.Doc)).ToArray(),
             SceneIndex, Frame, Quality, used, ImportReport));
     }
-    public void SavedProject(string path)
+    public void SavedProject(string? path)
     {
         ProjectPath = path;
+        if (path != null)
+            Checkout = null;
         projectChanged = false;
         baselines.Clear();
         dirty.Clear();
@@ -67,6 +69,7 @@ public sealed partial class Editor
         }
         sceneIndex = -1;
         ImportReport = data.Report;
+        Checkout = null;
         ProjectPath = path;
         projectChanged = false;
         quality = data.Quality;

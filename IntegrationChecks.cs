@@ -191,6 +191,7 @@ public sealed partial class MainWindow
     }
     void CheckEffects()
     {
+        vm.Add(Demo.Title(vm.NextId, vm.Width, vm.Height));
         vm.Add(Demo.Shape(vm.NextId, vm.Width, vm.Height));
         for (int i = 0; i < vm.Effects.Length; i++)
         {
@@ -205,6 +206,7 @@ public sealed partial class MainWindow
             Console.WriteLine("Rendered " + vm.Effects[i]);
             vm.History(true);
         }
+        vm.History(true);
         vm.History(true);
         vm.EffectIndex = 0;
     }

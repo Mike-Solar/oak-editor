@@ -58,6 +58,9 @@ public sealed class Timeline : Control
                     dc.DrawLine(GridPen, new(minor, 23), new(minor, Ruler));
                 }
         }
+        dc.DrawLine(new Pen(CursorBrush, 2), new(At(e.LoopStart / e.Fps), Ruler - 2), new(At(e.LoopEnd / e.Fps), Ruler - 2));
+        foreach (double t in e.Markers())
+            dc.DrawEllipse(Brushes.Gold, null, new(At(t), Ruler - 6), 4, 4);
         int line = 0;
         if (!e.HasLayer)
             Text(L.T("Add a layer to begin"), 20, 48, Muted);
@@ -89,7 +92,7 @@ public sealed class Timeline : Control
                     if (t < 0 || t > e.Duration)
                         continue;
                     double pos = At(t);
-                    var brush = selected && Math.Round(t * e.Fps) == e.Frame ? Brushes.Gold : row.Color;
+                    var brush = e.Marked.Contains((prop.Id, Editor.Seconds(key["time"]!))) ? Brushes.Cyan : selected && Math.Round(t * e.Fps) == e.Frame ? Brushes.Gold : row.Color;
                     switch (key["mode"]?.ToString())
                     {
                         case "hold":
@@ -115,13 +118,17 @@ public sealed class Timeline : Control
             double x = At(row.Start), w = Math.Max(0, At(row.End) - x);
             using (dc.PushOpacity(row.Index == e.Selection ? 0.82 : 0.45))
                 dc.DrawRectangle(row.Color, null, new Rect(x, y + 5, w, Row - 10), 4, 4);
+            foreach (double marker in e.Markers(e.Layers[e.Layers.Count - 1 - row.Index]))
+                dc.DrawEllipse(Brushes.Gold, null, new(At(row.Start + marker), y + 5), 4, 4);
             foreach (var k in row.Keys.Where(k => k >= 0 && k <= e.Duration))
             {
                 using (dc.PushTransform(Matrix.CreateRotation(Math.PI / 4) * Matrix.CreateTranslation(At(k), y + Row / 2)))
                     dc.FillRectangle(Brushes.White, new Rect(-3, -3, 6, 6));
             }
         }
-        if (drag != null)
+        if (drag == "Box")
+            dc.DrawRectangle(Brush.Parse("#307672F7"), new Pen(Brushes.Cyan), new Rect(boxStart, boxEnd).Normalize());
+        else if (drag != null)
         {
             double pos = At(anchor + delta);
             dc.DrawLine(new Pen(Brushes.Cyan, 2), new(pos, 0), new(pos, Bounds.Height));
@@ -137,7 +144,7 @@ public sealed class Timeline : Control
         e.Playing = false;
         e.Frame = (int)Math.Round(Math.Clamp((x - Left) / Span, 0, 1) * e.Duration * e.Fps);
     }
-    string? drag;
+    string? drag; Point boxStart, boxEnd;
     double anchor, origin, delta;
     long version;
     int selection;
@@ -181,11 +188,34 @@ public sealed class Timeline : Control
             {
                 drag = "Key";
                 anchor = key;
+                if (property != null)
+                {
+                    var time = editor.KeysOf(property)!.Select(k => Editor.Seconds(k!["time"]!)).MinBy(t => Math.Abs(t + row.Start - key));
+                    var mark = (property, time);
+                    bool extend = (e.KeyModifiers & (KeyModifiers.Shift | KeyModifiers.Control)) != 0;
+                    if (!extend && !editor.Marked.Contains(mark))
+                        editor.Marked.Clear();
+                    if (extend && !editor.Marked.Add(mark))
+                    {
+                        editor.Marked.Remove(mark);
+                        InvalidateVisual();
+                        return;
+                    }
+                    editor.Marked.Add(mark);
+                }
+                else
+                    editor.Marked.Clear();
+                InvalidateVisual();
             }
             else if (property != null)
             {
+                if (!e.KeyModifiers.HasFlag(KeyModifiers.Shift))
+                    editor.Marked.Clear();
+                drag = "Box";
+                boxStart = boxEnd = p;
                 if (e.ClickCount == 2)
                 {
+                    drag = null;
                     Seek(p.X);
                     try
                     {
@@ -223,6 +253,12 @@ public sealed class Timeline : Control
     {
         if (e.Pointer.Captured != this || DataContext is not Editor vm)
             return;
+        if (drag == "Box")
+        {
+            boxEnd = e.GetPosition(this);
+            InvalidateVisual();
+            return;
+        }
         double x = e.GetPosition(this).X;
         if (drag == null)
         {
@@ -241,11 +277,35 @@ public sealed class Timeline : Control
         {
             try
             {
-                if (delta != 0)
+                if (drag == "Box")
+                {
+                    var rect = new Rect(boxStart, e.GetPosition(this)).Normalize();
+                    if (rect.Width < 3)
+                        Seek(boxStart.X);
+                    else
+                    {
+                        int index = 0;
+                        foreach (var lane in Lanes(vm))
+                        {
+                            double y = Ruler + Row * (index++ + 0.5);
+                            if (lane.Property is not { } spec || vm.KeysOf(spec.Id) is not { } keys || vm.Selected?["expressions"]?[spec.Id] != null)
+                                continue;
+                            foreach (var key in keys)
+                            {
+                                double t = Editor.Seconds(key!["time"]!);
+                                if (rect.Contains(new Point(Left + Span * (lane.Layer.Start + t) / vm.Duration, y)))
+                                    vm.Marked.Add((spec.Id, t));
+                            }
+                        }
+                    }
+                }
+                else if (delta != 0 && drag == "Key" && property != null)
+                    vm.Batch("move", delta);
+                else if (delta != 0)
                     vm.Retime(drag, delta, anchor, property);
                 if (drag == "Key")
                     vm.Frame = (int)Math.Round((anchor + delta) * vm.Fps);
-                else if (delta == 0)
+                else if (delta == 0 && drag != "Box")
                     Seek(e.GetPosition(this).X);
                 vm.Status = "Ready";
             }

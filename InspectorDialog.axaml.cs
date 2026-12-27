@@ -182,7 +182,7 @@ public sealed partial class InspectorDialog : Window
             Push(title, () => draw(child));
         });
         if (o[key] != null)
-            row.Remove = () => o.Remove(key);
+            row.Remove = () => { o.Remove(key); if (key == "params") o.Remove("curves"); };
     }
     void List(JsonArray list, string title, Func<JsonNode> create, Action<JsonNode> draw, bool movable = true)
     {
@@ -212,7 +212,13 @@ public sealed partial class InspectorDialog : Window
         Time(o, "start", "Start · seconds");
         Time(o, "end", "End · seconds", vm.Duration);
         Time(o, "source_in", "Source in · seconds");
-        Text(o, "blend", "Blend", "normal", "normal", "multiply", "screen", "add");
+        Text(o, "blend", "Blend", "normal", "normal", "multiply", "screen", "add", "darken", "color_burn", "linear_burn", "darker_color", "lighten", "color_dodge", "linear_dodge", "lighter_color", "overlay", "soft_light", "hard_light", "linear_light", "vivid_light", "pin_light", "hard_mix", "difference", "exclusion", "subtract", "divide", "hue", "saturation", "color", "luminosity", "dissolve", "dancing_dissolve", "classic_color_burn", "classic_color_dodge", "classic_difference", "stencil_alpha", "stencil_luma", "silhouette_alpha", "silhouette_luma", "alpha_add", "luminescent_premul");
+        if (o["source"]?.ToString() != "adjustment" && o["source"]?.ToString() != "null")
+            Section(o, "shutter", "Motion blur", () => Demo.Object(new { seconds = 0.5 / vm.Fps, samples = 8 }), n =>
+            {
+                Number(n.AsObject(), "seconds", "Shutter · seconds");
+                Number(n.AsObject(), "samples", "Samples · 2–32");
+            });
         Field("Track matte", o["matte"]?.ToString() ?? "None", v => { if (v == "None") o.Remove("matte"); else o["matte"] = v; },
             "None", "alpha", "inverted_alpha", "luma", "inverted_luma");
         var siblings = o.Parent!.AsArray();
@@ -248,6 +254,21 @@ public sealed partial class InspectorDialog : Window
             Text(o, "text", "Text");
             Text(o, "font", "Font family");
             Number(o, "points", "Point size");
+            Number(o, "spacing", "Tracking · em");
+            Number(o, "leading", "Line height", 1.2);
+            Section(o, "animator", "Text animator", () => Demo.Object(new { motion = "Fade", unit = "Grapheme", duration = 1000 }), node =>
+            {
+                var a = node.AsObject();
+                Text(a, "motion", "Animation", "Fade", "Fade", "Slide", "Reveal", "Highlight", "Still");
+                Text(a, "unit", "Range selector", "Grapheme", "Grapheme", "Word", "Line");
+                Number(a, "duration", "Duration · ms", 1000);
+                Number(a, "first", "First index");
+                Number(a, "last", "End index · exclusive", 65536);
+                Flag(a, "reverse", "Reverse");
+                Flag(a, "smooth", "Smooth", true);
+                Number(a, "distance", "Slide · width ratio", 0.1);
+                Tuple(a, "color", "Highlight RGBA", "255, 212, 0, 255");
+            });
         }
         if (kind is "audio" or "media")
             Text(o, "name", "Media binding");

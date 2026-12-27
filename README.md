@@ -21,7 +21,7 @@ copy of the audio driver is embedded here.
 
 | Checkout | Tested revision | Used for |
 | --- | --- | --- |
-| [quercus-engine PR 90](https://github.com/OakVideoEditorCommunity/quercus-engine/pull/90) | `8d74683616595324b5f47f51c248e51ab6abbffb` | native library and matching Composition.cs |
+| [quercus-engine PR 90](https://github.com/OakVideoEditorCommunity/quercus-engine/pull/90) | `e545e0bc7e2941e2a034fbcc1d96a0bbb22bbdd8` | native library and matching Composition.cs |
 | [oak-editor](https://github.com/OakVideoEditorCommunity/oak-editor) | `3fc4a993b14b6627afbd7cc5cdbf2f6e0cfc5ee9` | Quercus.NET, Oak.Application, WaylandBackend and Oak.WaylandProbe |
 
 Use sibling directories named quercus-engine and oak-editor, or set the
@@ -54,8 +54,16 @@ required compute features. The UI receives the completed RGBA preview.
 
 ### Project and media
 
-- Save or Ctrl/Cmd+S writes an Oak Effects project (.oakfx) through a temporary
-  sibling. Save as uses a new destination. Projects store all compositions,
+- Save or Ctrl/Cmd+S writes to the SQLite project library in
+  `<LocalApplicationData>/oak-effects/library.db`. Open the Media page to
+  refresh, select or open a project. Save as new library project creates a
+  separate UUID. A stale revision is rejected. Save a copy to keep edits
+  before opening the latest revision. The editor uses Oak's library snapshot
+  and commit APIs and stores the composition payload in the project setting
+  `oakeffects_v1`. Oak Video Editor integration and shared editing are pending.
+- Open existing .oakfx files and save to create a library entry. Export portable
+  copy writes a separate .oakfx without changing the active library entry or
+  its saved state. Projects store all compositions,
   names, rates, active frame, preview resolution, import report and external
   media paths. Review media paths before sharing. Media is not embedded.
 - Opening a project with paths asks whether to allow them or open offline.
@@ -86,10 +94,20 @@ one undo step. Cancel discards them.
   operation buttons. Drag an output onto an input to copy the branch.
   Cycles are rejected. The project stores the expression tree. Card
   positions are temporary and branches are independent after copying.
-- **Effects** shows the selected layer's ordered single-input GPU chain.
-  Add, bypass, remove or reorder nodes and set numeric parameters. Vector
-  inputs remain in Layer properties. Multi-input image routing is outside
-  the v1 composition model.
+- **Effects** shows the ordered GPU chain. Reorder, bypass, animate numeric
+  parameters or route an earlier layer into Merge or KeyMix. Use Layer
+  properties for vector parameters, typography, shape operators and shutter.
+- **Motion tools** includes signed speed curves, canvas trajectories, work
+  area (B/N), layer and composition markers and .oakmotion presets. Shift
+  select keys across properties on one layer. Use F9 for ease, Shift+F9
+  and Ctrl+F9 for directional easing. Shutter samples transform and opacity,
+  with source, masks and effects evaluated at the center time.
+- **Edit** trims the selected layer at the playhead, including the current
+  frame when trimming the end. **Color** uses the same effect stack.
+  **Deliver** shares the MP4 queue and cancellation controls. Each job
+  captures a composition snapshot. All five pages keep one editor session.
+- Optional disk caching reuses preview frames for the current snapshot only.
+  Replacing or closing the player releases that cache.
 - **Preview cache** in the status bar sets a session budget (default 128
   MiB, up to 1024 MiB, zero disables it). Apply and clear resets cached
   frames and readers. Snapshot changes also invalidate all resolutions
@@ -114,7 +132,7 @@ one undo step. Cancel discards them.
   children and matte pairs. The group retains the current canvas and duration.
   **Open precomp** edits that embedded instance in place. **Up one level**
   returns to the previous selection and frame. Undo and redo restore the edit
-  context. Saving .oakfx inside a group saves the entire project. Reopening
+  context. Saving inside a group saves the entire project. Reopening
   starts at the top level. Preview, JSON and MP4 target the open composition.
   Copies are independent. External blend interactions can change when grouped.
 
@@ -148,7 +166,7 @@ one undo step. Cancel discards them.
   keys it inserts a key. Use Layer properties for topology, shape order,
   transforms, compound contours, winding, gradient stops, stroke and mask
   options. Singular transforms cannot be dragged.
-- The effects picker exposes the 22 native shader IDs accepted by the
+- The effects picker exposes the 35 native shader IDs accepted by the
   composition backend. Reorder, disable and remove entries, edit numeric
   and vector parameters, or enter trusted registered effect IDs and inputs.
   Some nodes require OCIO or a configured host plugin executor. No plugin
@@ -188,7 +206,7 @@ Use disposable output paths and authorized local fixtures.
   switching and comparison. Writes additional inspector and path screenshots.
 - `--check-project /path/to/non-silent.wav` checks on-disk project round trips,
   nested scenes, offline and authorized bindings, import isolation, audio mix
-  and device consumption, all 22 effect selections, export progress and cancellation. Requires an active output device and signal in the
+  and device consumption, all 35 effect selections, export progress and cancellation. Requires an active output device and signal in the
   first second. The output test attenuates the signal by 120 dB.
 - `--check-aep /path/to/fixtures/*.aep` selects each scene and layer and
   initializes vector dialogs without opening referenced media. This checks
@@ -216,3 +234,11 @@ The ICC transform only touches a copy for display. Export remains SDR.
 Run with --display-check in a Wayland session to exercise presentation,
 HDR negotiation and path editing. On X11 pass --display-check /absolute/profile.icc
 with a non-sRGB monitor profile to test conversion and isolation.
+
+
+### Additional checks
+
+- `--library-check test` uses a temporary SQLite database to test two checkouts,
+  stale writes, independent copies, workspace changes, trim, color and save.
+- `--motion-check preview.png` exercises keys, motion, presets, disk cache,
+  queue cancellation and continuation. Run in both locales.

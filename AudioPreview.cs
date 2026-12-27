@@ -25,8 +25,9 @@ internal sealed class AudioPreview : IDisposable
     {
         string json = vm.Json;
         byte[] files = vm.Bindings;
-        long first = (long)Math.Round(vm.Frame / vm.Fps * Rate);
-        long duration = Math.Max(1, (long)Math.Round(vm.Count / vm.Fps * Rate));
+        long low = (long)Math.Round(vm.LoopStart / vm.Fps * Rate);
+        long first = Math.Max(0, (long)Math.Round(vm.Frame / vm.Fps * Rate) - low);
+        long duration = Math.Max(1, (long)Math.Round(vm.LoopEnd / vm.Fps * Rate) - low);
         var thread = new Thread(() =>
         {
             try
@@ -60,7 +61,7 @@ internal sealed class AudioPreview : IDisposable
                         long from = (first + sent) % duration;
                         int frames = (int)Math.Min(960, duration - from);
                         var block = samples.AsSpan(0, frames * 2);
-                        player.Audio(from, block);
+                        player.Audio(low + from, block);
                         if (stopped)
                             return;
                         output.Push(block);

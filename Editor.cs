@@ -34,10 +34,10 @@ public sealed partial class Editor : INotifyPropertyChanged, IDisposable
     private readonly List<(string Name, JsonObject Doc, double Fps)> scenes = new();
     private int sceneIndex, selection, frame, quality;
     private string error = "", backend = "", status = "Ready";
-    private bool playing, exporting;
+    private bool playing;
     private JsonObject doc = Demo.Object(new { version = 1, root = new { size = new[] { 1920, 1080 }, duration = new[] { 10, 1 }, layers = Array.Empty<object>() } });
     private JsonObject Root => Resolve(doc);
-    private JsonArray Layers => Root["layers"]!.AsArray();
+    internal JsonArray Layers => Root["layers"]!.AsArray();
     public JsonObject? Selected => selection >= 0 && selection < Layers.Count ? Layers[Layers.Count - 1 - selection]!.AsObject() : null;
     public event PropertyChangedEventHandler? PropertyChanged;
     public event Action? RenderRequested;
@@ -166,15 +166,6 @@ public sealed partial class Editor : INotifyPropertyChanged, IDisposable
         }
     }
     public Geometry PlayIcon => Geometry.Parse(Playing ? "M0,0 H4 V14 H0 Z M9,0 H13 V14 H9 Z" : "M2,0 L14,7 L2,14 Z");
-    public bool Exporting
-    {
-        get => exporting; set
-        {
-            exporting = value;
-            Notify(nameof(ExportLabel));
-        }
-    }
-    public string ExportLabel => L.T(Exporting ? "Cancel export" : "Export MP4");
     public IReadOnlyList<LayerRow> Rows { get; private set; } = [];
     public IReadOnlyList<EffectRow> Stack { get; private set; } = [];
     public string LayerCount => Layers.Count.ToString();
@@ -186,7 +177,7 @@ public sealed partial class Editor : INotifyPropertyChanged, IDisposable
     public string? MediaKey => Selected?["source"] is JsonObject s ? (s["media"] ?? s["audio"])?["name"]?.ToString() : null;
     public string LayerName { get; set; } = "";
     public string Caption { get; set; } = "";
-    public string[] Effects { get; } = ["Gamma", "Blur", "Sharpen", "Saturation", "Invert", "EdgeDetect", "Mirror", "Flip", "MosaicFilter", "Dilate", "Erode", "Swirl", "WhiteBalance", "Wave", "Ripple", "DirBlur", "ChromaKey", "Despill", "Stroke", "Grade", "Clamp", "Opacity"];
+    public string[] Effects { get; } = ["Gamma", "Blur", "Sharpen", "Saturation", "Invert", "EdgeDetect", "Mirror", "Flip", "MosaicFilter", "Dilate", "Erode", "Swirl", "WhiteBalance", "Wave", "Ripple", "DirBlur", "ChromaKey", "Despill", "Stroke", "Grade", "Clamp", "Opacity", "DropShadow", "ThreeWayColor", "ColorDifferenceKey", "ColorMatrix", "ColorCorrect", "Tile", "Crop", "CornerPin", "Ramp", "Noise", "Checkerboard", "Merge", "KeyMix"];
     public int EffectIndex
     {
         get; set;
@@ -220,6 +211,7 @@ public sealed partial class Editor : INotifyPropertyChanged, IDisposable
         {
             if (value < 0 || value >= Layers.Count || value == selection)
                 return;
+            Marked.Clear();
             selection = value;
             Fields();
             Notify(nameof(Selection));
@@ -235,7 +227,7 @@ public sealed partial class Editor : INotifyPropertyChanged, IDisposable
     {
         var l = item!.AsObject();
         var name = l["name"]?.ToString();
-        var kind = l["source"] is JsonObject s ? s.First().Key : "null";
+        var kind = l["source"] is JsonObject s ? s.First().Key : l["source"]!.ToString();
         var start = l["start"] is { } t ? Seconds(t) : 0;
         var keys = TracksOf(l).SelectMany(track => track)
             .Select(k => start + Seconds(k!["time"]!)).Distinct().ToArray();
@@ -249,6 +241,7 @@ public sealed partial class Editor : INotifyPropertyChanged, IDisposable
     }
     private void Reload()
     {
+        Marked.Clear();
         Version++;
         UpdateDirty();
         playing = false;
@@ -319,6 +312,7 @@ public sealed partial class Editor : INotifyPropertyChanged, IDisposable
         baselines.Clear();
         dirty.Clear();
         ProjectPath = null;
+        Checkout = null;
         projectChanged = false;
         hints.Clear();
         foreach (var (key, value) in assets)

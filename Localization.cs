@@ -87,7 +87,7 @@ public sealed partial class Editor
             Rows = Layers.Reverse().Select(Row).ToArray();
             Fields();
             Notify(nameof(Status), nameof(LanguageIndex), nameof(ChannelNames), nameof(ModeName), nameof(Resolutions), nameof(FrameInfo),
-                nameof(EffectNames), nameof(ExportLabel), nameof(Rows), nameof(Selection), nameof(Quality), nameof(ChannelIndex));
+                nameof(EffectNames), nameof(Rows), nameof(Selection), nameof(Quality), nameof(ChannelIndex));
             EffectIndex = current;
             Notify(nameof(EffectIndex));
             TimelineChanged?.Invoke();

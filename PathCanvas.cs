@@ -10,7 +10,7 @@ namespace OakEffects;
 
 // Matrices come from Quercus after expression evaluation and parenting.
 // Only the viewport and the local shape transform belong to the editor.
-public sealed class PathCanvas : Control
+public sealed partial class PathCanvas : Control
 {
     sealed record Outline(JsonObject Path, JsonArray Points, Matrix Transform, bool Closed, double Time);
     sealed record Handle(Outline Shape, int Vertex, int Offset);
@@ -52,6 +52,9 @@ public sealed class PathCanvas : Control
     public void Refresh()
     {
         active = null;
+        trajectory.Clear();
+        points.Clear();
+        moving = null;
         outlines.Clear();
         InvalidateVisual();
         if (!IsVisible || DataContext is not Editor vm || vm.Playing || vm.Selected is null || Bounds.Width <= 0 || Bounds.Height <= 0)
@@ -68,6 +71,11 @@ public sealed class PathCanvas : Control
             var local = frame / vm.Fps - start;
             var (n, d) = Editor.Time(frame / vm.Fps);
             using var scene = Composition.Load(Encoding.UTF8.GetBytes(vm.Json));
+            if (Motion)
+            {
+                BuildTrajectory(vm, scene);
+                return;
+            }
             var transforms = JsonNode.Parse(scene.Transforms(n, d))!;
             var m = transforms[vm.Index]![1]!;
             var world = new Matrix(Number(m[0]![0]), Number(m[1]![0]), Number(m[0]![1]), Number(m[1]![1]), Number(m[0]![2]), Number(m[1]![2]));
@@ -104,6 +112,11 @@ public sealed class PathCanvas : Control
     public override void Render(DrawingContext dc)
     {
         dc.FillRectangle(Brushes.Transparent, new Rect(Bounds.Size));
+        if (Motion)
+        {
+            DrawTrajectory(dc);
+            return;
+        }
         foreach (var shape in outlines)
         {
             Point P(int i, int o = 0) => Position(new(shape, i, o));
@@ -132,6 +145,8 @@ public sealed class PathCanvas : Control
     }
     internal bool Begin(Point p, KeyModifiers modifiers)
     {
+        if (Motion)
+            return BeginPosition(p, modifiers);
         foreach (var shape in outlines.AsEnumerable().Reverse())
             for (int i = 0; i < shape.Points.Count; i++)
                 foreach (int offset in new[] { 0, 2, 4 })
@@ -149,6 +164,12 @@ public sealed class PathCanvas : Control
     }
     internal void Move(Point p)
     {
+        if (Motion)
+        {
+            cursor = p;
+            InvalidateVisual();
+            return;
+        }
         if (active is not { } a)
             return;
         var v = a.Shape.Points[a.Vertex]!;
@@ -161,6 +182,11 @@ public sealed class PathCanvas : Control
     }
     internal void Commit()
     {
+        if (Motion)
+        {
+            CommitPosition();
+            return;
+        }
         if (active is not { } a || DataContext is not Editor vm)
             return;
         active = null;
@@ -203,7 +229,7 @@ public sealed class PathCanvas : Control
     }
     protected override void OnPointerCaptureLost(PointerCaptureLostEventArgs e)
     {
-        if (active != null)
+        if (active != null || moving != null)
             Refresh();
     }
 }

@@ -28,14 +28,17 @@ public sealed partial class App : Application
         // NVIDIA EGL 620 can unload before the Wayland thread runs its TLS
         // destructors. Hold a process-lifetime reference only if already loaded.
         const int lazy = 1, noLoad = 4;
-        try { _ = dlopen("libEGL_nvidia.so.0", lazy | noLoad); }
+        try
+        {
+            _ = dlopen("libEGL_nvidia.so.0", lazy | noLoad);
+        }
         catch (DllNotFoundException) { } // Linux without glibc
     }
 #endif
     [STAThread]
     public static int Main(string[] args)
     {
-        if (args is ["--nodes-check" or "--edit-check" or "--smoke" or "--check-aep" or "--check-project", var file, ..])
+        if (args is ["--library-check" or "--motion-check" or "--nodes-check" or "--edit-check" or "--smoke" or "--check-aep" or "--check-project", var file, ..])
         {
             AppBuilder.Configure<App>().WithInterFont().UseSkia().UseHarfBuzz()
                 .UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false })
@@ -43,7 +46,11 @@ public sealed partial class App : Application
             using var editor = new Editor();
             var window = new MainWindow(editor);
             window.Show();
-            if (args[0] == "--nodes-check")
+            if (args[0] == "--library-check")
+                window.CheckLibrary();
+            else if (args[0] == "--motion-check")
+                window.CheckMotion(file);
+            else if (args[0] == "--nodes-check")
                 window.CheckNodes(file);
             else if (args[0] == "--edit-check")
                 window.CheckEditing(file);

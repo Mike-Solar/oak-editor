@@ -18,7 +18,7 @@ public sealed partial class InspectorDialog
     {
         Hint.Text = L.T("Layer-local seconds. Scale and opacity are ratios. Source time overrides the source in point.");
         var curves = o["curves"] ??= new JsonObject();
-        foreach (string prop in Properties)
+        foreach (string prop in o["type_id"] == null ? Properties : o["params"]!.AsObject().Select(p => p.Key).ToArray())
         {
             var row = ButtonRow(prop, $"{curves[prop]?.AsArray().Count ?? 0} keys  ›", () =>
             {
@@ -26,7 +26,7 @@ public sealed partial class InspectorDialog
                 Push(prop, () =>
                 {
                     Hint.Text = L.T("Add at the playhead. Edit the time to move a key. Bézier handles are relative time and value offsets.");
-                    List(keys, "Key", () => NewKey(prop is "scale_x" or "scale_y" or "opacity" or "saturation" ? 1 : 0), n =>
+                    List(keys, "Key", () => NewKey(o["type_id"] != null ? Parse(o["params"]![prop]!.ToString()) : prop is "scale_x" or "scale_y" or "opacity" or "saturation" ? 1 : 0), n =>
                     {
                         var key = n.AsObject();
                         Time(key, "time", "Time · seconds");
@@ -100,6 +100,60 @@ public sealed partial class InspectorDialog
         Text(o, "type_id", "Effect ID");
         Text(o, "input", "Input name", "Source");
         Flag(o, "enabled", "Enabled", true);
+        if (o["params"] is JsonObject { Count: > 0 })
+            Page("Animation", () => Animation(o));
+        var effect = o["type_id"]!.ToString().Split('.').Last();
+        if (effect == "colormatrix")
+        {
+            foreach (string preset in new[] { "Identity matrix", "Swap red and blue", "Show alpha", "Grayscale" })
+            {
+                ButtonRow("Source channels", preset, () =>
+                {
+                    var matrix = new JsonObject();
+                    for (int i = 0; i < 16; i++)
+                    {
+                        int row = i / 4, col = i % 4;
+                        double value = preset switch
+                        {
+                            "Swap red and blue" => col == (row == 0 ? 2 : row == 2 ? 0 : row) ? 1 : 0,
+                            "Show alpha" => col == 3 ? 1 : 0,
+                            "Grayscale" when row < 3 => new[] { 0.27222872, 0.67408177, 0.05368952, 0 }[col],
+                            _ => row == col ? 1 : 0
+                        };
+                        matrix["m" + i] = value;
+                    }
+                    o["params"] = matrix;
+                    Refresh();
+                });
+            }
+        }
+        if (effect is "chromakey" or "colordifferencekey")
+        {
+            var p = (o["params"] ??= new JsonObject()).AsObject();
+            Field("Key output", Parse(p["mask_only_in"]?.ToString() ?? "0") != 0 ? "Matte only" : "Color output", v => p["mask_only_in"] = v == "Matte only" ? 1 : 0, "Color output", "Matte only");
+        }
+        if (effect is "merge" or "keymix" or "chromakey" or "colordifferencekey")
+        {
+            var choices = vm.Layers.Take(vm.Index).Select(l => $"{l!["id"]} · {l["name"]}").ToArray();
+            string[] slots = effect switch
+            {
+                "merge" => ["blend_in"],
+                "keymix" => ["blend_in", "mask_in"],
+                _ => ["core_in", "garbage_in"]
+            };
+            foreach (var slot in slots)
+            {
+                var id = o["sources"]?[slot]?.ToString();
+                Field(slot, choices.FirstOrDefault(x => x.Split(' ')[0] == id) ?? "None", v =>
+                {
+                    var sources = (o["sources"] ??= new JsonObject()).AsObject();
+                    if (v == "None")
+                        sources.Remove(slot);
+                    else
+                        sources[slot] = ulong.Parse(v.Split(' ')[0]);
+                }, ["None", .. choices]);
+            }
+        }
         foreach (var kind in new[] { "params", "vectors" })
         {
             Section(o, kind, kind == "params" ? "Numeric inputs" : "Vector inputs", () => new JsonObject(), p =>
@@ -111,7 +165,7 @@ public sealed partial class InspectorDialog
                         Number(map, name, name);
                     else
                         Tuple(map, name, name);
-                    rows[^1].Remove = () => map.Remove(name);
+                    rows[^1].Remove = () => { map.Remove(name); if (kind == "params") o["curves"]?.AsObject().Remove(name); };
                 }
                 var key = Add(new("Input ID"));
                 ButtonRow("New input", "+ Add", () =>
