@@ -42,7 +42,12 @@ internal sealed partial class Workspace
         foreach (var entry in assistantBrushes) entry.Brush.Color = light ? entry.Light : entry.Dark;
     }
 
-    private readonly Oak.Views.AssistantView assistantView = new();
+    private readonly Oak.Views.AssistantView assistantView = new()
+    {
+        DataContext = new Oak.Views.AssistantModel(Labels.Translate("ui.AssistantPanel.model", "Model"), Labels.AiPrompt, assistantTextBrush,
+            assistantMutedBrush, assistantComposerBrush, assistantBorderBrush, Labels.Translate("avalonia.AiNodes",
+                Local("允许发送内置节点和 OpenFX 插件清单", "Share built-in node and OpenFX plugin lists")))
+    };
     private TextBox question => assistantView.PromptBox;
     private SelectableTextBlock answer = new() { TextWrapping = TextWrapping.Wrap };
     private CheckBox shareProject => assistantView.ShareProject;
@@ -77,10 +82,9 @@ internal sealed partial class Workspace
     private Control? assistantPanel;
     private TextBlock assistantTarget = null!;
     private ComboBox assistantModelChoices = null!;
-    private bool assistantModelsRefreshing;
     private readonly List<string> assistantScannedModels = [];
     private string? assistantDisplayedEndpoint;
-    private string? assistantSessionModel;
+    private Oak.Views.AssistantModel assistantState => (Oak.Views.AssistantModel)assistantView.DataContext!;
     private AiSettings? assistantSessionSettings;
     // Never share historical frames between chats.
     private Assistant.Continuation? assistantContinuation;
@@ -163,17 +167,9 @@ internal sealed partial class Workspace
         string modelLabel = Labels.Translate("ui.AssistantPanel.model", "Model");
         AutomationProperties.SetName(assistantModelChoices, modelLabel);
         ToolTip.SetTip(assistantModelChoices, Labels.Translate("ui.AssistantPanel.choose_a_model_for_this_session", "Choose a model for this session. Manual entry and scanning are available in Preferences."));
-        assistantModelChoices.SelectionChanged += (_, _) =>
-        {
-            if (!assistantModelsRefreshing && assistantModelChoices.SelectedItem is string selected)
-                assistantSessionModel = selected;
-        };
         var configureAi = ActionButton(Labels.Translate("ui.AssistantPanel.ai_settings", "AI settings"), ShowAssistantSetup);
         configureAi.FontSize = 11;
         configureAi.Padding = new Thickness(9, 4);
-        layout.DataContext = new Oak.Views.AssistantModel(modelLabel, Labels.AiPrompt, assistantTextBrush,
-            assistantMutedBrush, assistantComposerBrush, assistantBorderBrush, Labels.Translate("avalonia.AiNodes",
-                Local("允许发送内置节点和 OpenFX 插件清单", "Share built-in node and OpenFX plugin lists")));
         var modelBar = layout.Models;
         Grid.SetColumn(configureAi, 2);
         modelBar.Children.Add(configureAi);
@@ -213,24 +209,12 @@ internal sealed partial class Workspace
         UpdateEditGrant();
         var contextOptionsScroll = layout.OptionsScroll;
         contextToggle = layout.ContextToggle;
-        shareProject.IsCheckedChanged += (_, _) =>
+        assistantState.GrantsChanged += () =>
         {
             UpdateEditGrant();
             SaveGrants();
         };
-        shareFrame.IsCheckedChanged += (_, _) => SaveGrants();
-        shareAnyFrame.IsCheckedChanged += (_, _) => SaveGrants();
-        shareShots.IsCheckedChanged += (_, _) => SaveGrants();
-        shareMedia.IsCheckedChanged += (_, _) => SaveGrants();
-        shareNodes.IsCheckedChanged += (_, _) => SaveGrants();
-        autoEdit.IsCheckedChanged += (_, _) =>
-        {
-            UpdateEditGrant();
-            SaveGrants();
-        };
-        shareSpeech.IsCheckedChanged += (_, _) => SaveGrants();
         ToolTip.SetTip(autoEdit, Labels.Translate("ui.AssistantPanel.access_this_project_media_frames_and", "Access this project, media, frames and effects. Edits are undoable."));
-        allowEdit.IsCheckedChanged += (_, _) => SaveGrants();
         UpdateAssistantContextSummary();
         ConfigureAssistantYolo();
         RefreshGenerationDestination();
@@ -369,18 +353,16 @@ internal sealed partial class Workspace
     private void UpdateAssistantModelChoices(string? selected = null)
     {
         if (assistantModelChoices == null) return;
-        selected ??= assistantSessionModel;
+        selected ??= assistantState.SessionModel;
         if (string.IsNullOrWhiteSpace(selected))
         {
             try { selected = ReadAssistantSettings().EffectiveModel; }
             catch (Exception ex) when (ex is ArgumentException or InvalidOperationException) { selected = Assistant.DefaultModel; }
         }
         var models = assistantScannedModels.Concat([selected]).Distinct(StringComparer.Ordinal).ToArray();
-        assistantModelsRefreshing = true;
         assistantModelChoices.ItemsSource = models;
         assistantModelChoices.SelectedItem = selected;
-        assistantSessionModel = assistantModelChoices.SelectedItem as string ?? selected;
-        assistantModelsRefreshing = false;
+        assistantState.SessionModel = assistantModelChoices.SelectedItem as string ?? selected;
     }
 
     /// <summary>Identify the service independently of the displayed model.</summary>
@@ -894,7 +876,7 @@ internal sealed partial class Workspace
                 answerBlock.Text = Labels.AiConfig;
                 return;
             }
-            if (!string.IsNullOrWhiteSpace(assistantSessionModel)) settings = settings with { Model = assistantSessionModel };
+            if (!string.IsNullOrWhiteSpace(assistantState.SessionModel)) settings = settings with { Model = assistantState.SessionModel };
             // Load media off the UI thread only on the first send after reopening a chat.
             if (continuation == null && id != null)
             {

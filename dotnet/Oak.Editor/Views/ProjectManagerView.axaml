@@ -30,6 +30,15 @@
       <Button Grid.Column="1" x:Name="ImportButton" IsEnabled="False"/>
       <Button Grid.Column="2" x:Name="CreateButton" Tag="manager-create" Background="#226BCC" Foreground="White"/>
     </Grid>
+    <Grid Grid.Row="1" x:Name="FilterBar" IsVisible="False" ColumnDefinitions="*,Auto,Auto,Auto,Auto" ColumnSpacing="10">
+      <TextBlock x:Name="ProjectCount" Foreground="{Binding Muted}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+      <TextBox Grid.Column="1" x:Name="Search" Tag="project-search" MinWidth="100" Width="260" HorizontalAlignment="Right"
+               Text="{Binding Query, Mode=TwoWay}" PlaceholderText="{Binding SearchHint}" AutomationProperties.Name="{Binding SearchHint}"/>
+      <ComboBox Grid.Column="2" x:Name="Sort" Tag="project-sort" Width="146" ItemsSource="{Binding Orders}"
+                SelectedIndex="{Binding SortOrder, Mode=TwoWay}" AutomationProperties.Name="{Binding SortHint}" ToolTip.Tip="{Binding SortHint}"/>
+      <Button Grid.Column="3" x:Name="ListMode"/>
+      <Button Grid.Column="4" x:Name="GridMode"/>
+    </Grid>
     <Grid Grid.Row="2" x:Name="ListArea">
       <ScrollViewer x:Name="Projects"/>
       <TextBlock x:Name="EmptyMessage" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="{Binding Muted}"/>

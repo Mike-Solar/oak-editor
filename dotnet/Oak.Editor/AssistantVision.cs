@@ -11,16 +11,7 @@ internal sealed partial class Workspace
     private bool loadingGrants;
     private string? loadedGrantsEndpoint;
     private static string GrantDirectory => Path.Combine(OakPaths.Current.Config, "assistant-context");
-    private AssistantGrants Grants =>
-        (shareProject.IsChecked == true ? AssistantGrants.Project : 0) |
-        (shareMedia.IsChecked == true ? AssistantGrants.Media : 0) |
-        (shareNodes.IsChecked == true ? AssistantGrants.Nodes : 0) |
-        (allowEdit.IsChecked == true ? AssistantGrants.Suggest : 0) |
-        (shareFrame.IsChecked == true ? AssistantGrants.Frame : 0) |
-        (shareAnyFrame.IsChecked == true ? AssistantGrants.AnyFrame : 0) |
-        (shareShots.IsChecked == true ? AssistantGrants.Shots : 0) |
-        (autoEdit.IsChecked == true ? AssistantGrants.Autonomous : 0) |
-        (shareSpeech.IsChecked == true ? AssistantGrants.Speech : 0);
+    private AssistantGrants Grants => assistantState.Grants;
 
     /// <summary>Restore context permissions associated with the active service.</summary>
     private void LoadGrants(string? endpoint)

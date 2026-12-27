@@ -1,3 +1,4 @@
+using Oak.Application;
 using Avalonia.Controls;
 using Avalonia.Media;
 namespace Oak.Views;
@@ -10,6 +11,25 @@ public sealed record MediaPanelModel(string SearchHint)
 public sealed record AssistantModel(string ModelLabel, string Prompt, IBrush TextBrush, IBrush MutedBrush,
     IBrush ComposerBrush, IBrush BorderBrush, string ShareNodesText)
 {
+    public string? SessionModel { get; set; }
+    public AssistantGrants Grants { get; private set; }
+    public event Action? GrantsChanged;
+    private void SetGrant(AssistantGrants grant, bool enabled)
+    {
+        var next = enabled ? Grants | grant : Grants & ~grant;
+        if (next == Grants) return;
+        Grants = next;
+        GrantsChanged?.Invoke();
+    }
+    public bool ShareProject { get => Grants.HasFlag(AssistantGrants.Project); set => SetGrant(AssistantGrants.Project, value); }
+    public bool ShareMedia { get => Grants.HasFlag(AssistantGrants.Media); set => SetGrant(AssistantGrants.Media, value); }
+    public bool ShareNodes { get => Grants.HasFlag(AssistantGrants.Nodes); set => SetGrant(AssistantGrants.Nodes, value); }
+    public bool AllowEdit { get => Grants.HasFlag(AssistantGrants.Suggest); set => SetGrant(AssistantGrants.Suggest, value); }
+    public bool ShareFrame { get => Grants.HasFlag(AssistantGrants.Frame); set => SetGrant(AssistantGrants.Frame, value); }
+    public bool ShareAnyFrame { get => Grants.HasFlag(AssistantGrants.AnyFrame); set => SetGrant(AssistantGrants.AnyFrame, value); }
+    public bool ShareShots { get => Grants.HasFlag(AssistantGrants.Shots); set => SetGrant(AssistantGrants.Shots, value); }
+    public bool AutoEdit { get => Grants.HasFlag(AssistantGrants.Autonomous); set => SetGrant(AssistantGrants.Autonomous, value); }
+    public bool ShareSpeech { get => Grants.HasFlag(AssistantGrants.Speech); set => SetGrant(AssistantGrants.Speech, value); }
     public string Welcome => Labels.Translate("ui.AssistantPanel.how_can_i_help", "How can I help?");
     public string Hint => Labels.Translate("ui.AssistantPanel.ask_about_edits_media_or_nodes", "Ask about edits, media or nodes");
     public string ShareFrameText => Labels.Translate("ui.AssistantVision.send_the_sequence_frame_at_the", "Send the sequence frame at the playhead");
@@ -147,7 +167,25 @@ public sealed partial class EditorMenu : Menu
 }
 
 public sealed record ManagerModel(string Title, string Libraries, string Files, IBrush Muted, IBrush Line,
-    IBrush Surface, IBrush Sidebar, IBrush Active, IBrush Danger);
+    IBrush Surface, IBrush Sidebar, IBrush Active, IBrush Danger)
+{
+    private static string T(string key, string zh, string en) => Labels.Translate("manager." + key, Labels.Chinese ? zh : en);
+    public string SearchHint => T("search", "搜索项目名称", "Search projects");
+    public string SortHint => T("sort", "排序", "Sort");
+    public string[] Orders { get; } = [T("sort.recent", "最近修改", "Recently modified"),
+        T("sort.name_asc", "名称（升序）", "Name (A–Z)"), T("sort.name_desc", "名称（降序）", "Name (Z–A)")];
+    public event Action? FilterChanged;
+    public string? Query
+    {
+        get;
+        set { if (field != value) { field = value; FilterChanged?.Invoke(); } }
+    }
+    public int SortOrder
+    {
+        get;
+        set { if (value >= 0 && field != value) { field = value; FilterChanged?.Invoke(); } }
+    }
+}
 
 public sealed partial class ProjectManagerView : Grid
 {

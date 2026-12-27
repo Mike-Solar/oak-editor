@@ -353,7 +353,7 @@ internal sealed partial class Workspace
                 // later starts from the new service's consent state.
                 LoadGrants(assistantDisplayedEndpoint);
             }
-            assistantSessionModel = null;
+            assistantState.SessionModel = null;
             if (assistantPanel != null) RefreshAssistantConfiguration();
         }
         // Dismiss the draft without applying the edited configuration.

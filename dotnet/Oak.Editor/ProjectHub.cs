@@ -41,10 +41,9 @@ internal sealed partial class Workspace
         Labels.Translate("manager." + key, fallback);
 
     /// <summary>Bind an action to the selected project.</summary>
-    private Button ProjectActionButton(string key, string zh, string en, string tag, Action action, Button? target = null)
+    private Button ProjectActionButton(string key, string zh, string en, string tag, Action action, Button button)
     {
         string text = ManagerText(key, Local(zh, en));
-        var button = target ?? new Button();
         button.Content = text;
         button.Click += (_, _) => Try(action);
         button.Tag = tag;
@@ -55,31 +54,12 @@ internal sealed partial class Workspace
     /// <summary>Construct the library landing page.</summary>
     private void BuildProjectHub()
     {
-        string search = ManagerText("search", Local("搜索项目名称", "Search projects"));
-        string sort = ManagerText("sort", Local("排序", "Sort"));
         activeLibrary = managerView.LibraryLabel;
         projectSelection = managerView.SelectionLabel;
-        projectCount = new TextBlock
-        {
-            Foreground = HubMuted,
-            TextWrapping = TextWrapping.Wrap,
-            Margin = new Thickness(12, 0, 0, 0)
-        };
-        projectSearch = new TextBox { Tag = "project-search", MinWidth = 100, Width = 260, HorizontalAlignment = HorizontalAlignment.Right, PlaceholderText = search };
-        projectSort = new ComboBox
-        {
-            Tag = "project-sort",
-            Width = 146,
-            ItemsSource = new[]
-            {
-                ManagerText("sort.recent", Local("最近修改", "Recently modified")),
-                ManagerText("sort.name_asc", Local("名称（升序）", "Name (A–Z)")),
-                ManagerText("sort.name_desc", Local("名称（降序）", "Name (Z–A)"))
-            },
-            SelectedIndex = 0
-        };
-        AutomationProperties.SetName(projectSearch, search);
-        AutomationProperties.SetName(projectSort, sort);
+        projectCount = managerView.ProjectCount;
+        projectHub = managerView.FilterBar;
+        projectSearch = managerView.Search;
+        projectSort = managerView.Sort;
         AutomationProperties.SetName(projects, Labels.Translate("ui.ProjectHub.projects", "Projects"));
 
         projectOpen = ProjectActionButton("open", "打开 / 编辑", "Open / Edit", "project-open", () => OpenProject(selectedProject), managerView.OpenButton);
@@ -89,8 +69,8 @@ internal sealed partial class Workspace
             () => InvokeSelectedProjectAction(DuplicateProjectAction), managerView.DuplicateButton);
         projectDelete = ProjectActionButton("delete", "删除", "Delete", "project-delete",
             () => InvokeSelectedProjectAction(DeleteProjectAction), managerView.DeleteButton);
-        projectListMode = ProjectActionButton("list", "列表", "List", "project-list", () => SetProjectLayout(false));
-        projectGridMode = ProjectActionButton("grid", "网格", "Grid", "project-grid", () => SetProjectLayout(true));
+        projectListMode = ProjectActionButton("list", "列表", "List", "project-list", () => SetProjectLayout(false), managerView.ListMode);
+        projectGridMode = ProjectActionButton("grid", "网格", "Grid", "project-grid", () => SetProjectLayout(true), managerView.GridMode);
         ToolTip.SetTip(projectOpen, Labels.Translate("ui.ProjectHub.enter_or_double_click_to_open", "Enter or double-click to open"));
         ToolTip.SetTip(projectRename, Labels.Translate("ui.ProjectHub.f2_to_rename", "F2 to rename"));
         ToolTip.SetTip(projectDelete, Labels.Translate("ui.ProjectHub.delete_to_remove_after_confirmation", "Delete to remove after confirmation"));
@@ -99,15 +79,6 @@ internal sealed partial class Workspace
         projectGridMode.Content = HubIcon("M0,0 H8 V8 H0 Z M11,0 H19 V8 H11 Z M0,11 H8 V19 H0 Z M11,11 H19 V19 H11 Z");
         ToolTip.SetTip(projectListMode, Labels.Translate("ui.ProjectHub.list_view", "List view"));
         ToolTip.SetTip(projectGridMode, Labels.Translate("ui.ProjectHub.grid_view", "Grid view"));
-        ToolTip.SetTip(projectSort, sort);
-        projectCount.VerticalAlignment = VerticalAlignment.Center;
-        projectCount.Margin = default;
-        projectCount.TextWrapping = TextWrapping.NoWrap;
-        projectCount.TextTrimming = TextTrimming.CharacterEllipsis;
-        projectHub = HubLineup("*,Auto,Auto,Auto,Auto", projectCount, projectSearch, projectSort, projectListMode, projectGridMode);
-        projectHub.IsVisible = false;
-        projectSearch.TextChanged += (_, _) => Try(ApplyProjectView);
-        projectSort.SelectionChanged += (_, _) => Try(ApplyProjectView);
     }
 
     /// <summary>Begin populating a fresh project list.</summary>
@@ -217,11 +188,11 @@ internal sealed partial class Workspace
     private void ApplyProjectView()
     {
         if (!projectHub.IsVisible || projectHeader == null) return;
-        string query = projectSearch.Text?.Trim() ?? "";
+        string query = managerModel.Query?.Trim() ?? "";
         IEnumerable<ProjectHubRow> rows = projectRows.Where(row =>
             query.Length == 0 || row.Name.Contains(query, StringComparison.OrdinalIgnoreCase) ||
             row.Uuid.Contains(query, StringComparison.OrdinalIgnoreCase));
-        rows = projectSort.SelectedIndex switch
+        rows = managerModel.SortOrder switch
         {
             1 => rows.OrderBy(row => row.Name, StringComparer.CurrentCultureIgnoreCase)
                 .ThenBy(row => row.Uuid, StringComparer.Ordinal),

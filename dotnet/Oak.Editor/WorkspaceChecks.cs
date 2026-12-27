@@ -1058,17 +1058,6 @@ internal sealed partial class Workspace
         }
         await VerifyTransportButtons(sourceViewer, withAudio);
         await VerifyTransportButtons(sequenceViewer, withAudio);
-        if (withAudio)
-        {
-            SelectPage("effects");
-            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-            await Task.Run(() =>
-            {
-                using var lease = new PreviewDevice(timeout.Token);
-                lease.Device.Stop();
-            });
-            SelectPage("edit");
-        }
         await VerifyTimelineSpace();
         new ScopeView().VerifySparseHistogram();
         for (int mode = 1; mode <= 3; mode++)
@@ -1279,6 +1268,16 @@ internal sealed partial class Workspace
         await transport.Completion.WaitAsync(TimeSpan.FromSeconds(4));
         if (sequenceViewer.Position != 9 || transport.Queued != 0 || transport.Active != null)
             throw new Exception("Marked audio range");
+        {
+            SelectPage("effects");
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            await Task.Run(() =>
+            {
+                using var lease = new PreviewDevice(timeout.Token);
+                lease.Device.Stop();
+            });
+            SelectPage("edit");
+        }
         sequenceViewer.Seek(lastFrame);
         var target = timeline.GetVisualDescendants().OfType<Avalonia.Controls.Primitives.ToggleButton>()
             .Single(b => b.Content as string == "V1");
@@ -1295,9 +1294,11 @@ internal sealed partial class Workspace
             throw new Exception("Playback split fixture failed to create frame lag");
         SendKey(target, Key.K);
         var cuts = document.Tracks(selected!.Value.Id).Single(t => t.Media == TrackMedia.Video && t.Index == 0);
-        if (transport.Active != null || timeline.BlockCount != 3 || sequenceViewer.Position != 12 ||
+        var audioCuts = document.Tracks(selected.Value.Id).Single(t => t.Media == TrackMedia.Audio && t.Index == 0);
+        if (transport.Active != null || timeline.BlockCount != 4 || sequenceViewer.Position != 12 ||
+            audioCuts.Blocks.Count != 2 || FrameTime.Count(audioCuts.Blocks[1].Start, selected.Value.FrameRate) != 12 ||
             cuts.Blocks.Count != 2 || FrameTime.Count(cuts.Blocks[1].Start, selected.Value.FrameRate) != 12)
-            throw new Exception($"Playback cut {status.Text}");
+            throw new Exception($"Playback cut {status.Text}, frame={sequenceViewer.Position} video={cuts.Blocks.Count} audio={audioCuts.Blocks.Count}");
         undo.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
         // Resume with just 10 ms of tone left. No full meter window can complete.
         var held = new System.Diagnostics.Stopwatch();

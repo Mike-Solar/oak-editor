@@ -8,6 +8,7 @@ using Quercus;
 
 internal sealed partial class Workspace
 {
+    private Oak.Views.ManagerModel managerModel = null!;
     private readonly Oak.Views.ProjectManagerView managerView = new();
     private TextBlock managerEmpty => managerView.EmptyMessage;
     private Button managerImport => managerView.ImportButton;
@@ -61,11 +62,13 @@ internal sealed partial class Workspace
     {
         using var image = typeof(Workspace).Assembly.GetManifestResourceStream("Oak.Manager.Icon")!;
         var root = managerView;
-        root.DataContext = new Oak.Views.ManagerModel(ManagerText("title", Local("项目管理器", "Project manager")),
+        managerModel = new Oak.Views.ManagerModel(ManagerText("title", Local("项目管理器", "Project manager")),
                 Labels.Translate("ui.ManagerLayout.project_libraries", "Project libraries"),
                 Labels.Translate("ui.ManagerLayout.files", "Files"), HubMuted, HubLine,
                 HubInk("#17191E", "#FAFBFD"), HubInk("#202329", "#EBEFF5"), HubInk("#233954", "#DBEBFE"),
                 HubInk("#FDA8A8", "#A02328"));
+        root.DataContext = managerModel;
+        managerModel.FilterChanged += () => Try(ApplyProjectView);
         root.Logo.Source = new Bitmap(image);
         void Link(Button button, string text, string icon, Action action, string? tip = null)
         {
@@ -100,8 +103,6 @@ internal sealed partial class Workspace
         ToolTip.SetTip(managerImport, Labels.Translate("ui.ManagerLayout.import_writes_to_this_library_and", "Import writes to this library and may upgrade its format"));
         root.Projects.Content = projects;
         managerEmpty.Text = Labels.Translate("ui.ManagerLayout.open_a_library_or_create_a", "Open a library or create a project");
-        Grid.SetRow(projectHub, 1);
-        root.MainArea.Children.Insert(1, projectHub);
         UpdateProjectSelection();
         return root;
     }
