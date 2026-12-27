@@ -2396,3 +2396,4 @@
 "avalonia.AutoProxy": "导入时自动生成代理"
 "avalonia.ProxyMedia": "代理媒体"
 "avalonia.ProxyFolder": "打开代理所在文件夹"
+"audio.normalize.measure": "测量响度"

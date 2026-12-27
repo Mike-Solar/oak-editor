@@ -2396,3 +2396,4 @@
 "avalonia.AutoProxy": "読み込み時にプロキシを自動生成"
 "avalonia.ProxyMedia": "プロキシメディア"
 "avalonia.ProxyFolder": "プロキシのフォルダーを開く"
+"audio.normalize.measure": "ラウドネスを測定"

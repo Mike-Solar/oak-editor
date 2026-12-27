@@ -2396,3 +2396,4 @@
 "avalonia.AutoProxy": "Generate proxies on import"
 "avalonia.ProxyMedia": "Proxy media"
 "avalonia.ProxyFolder": "Open proxy folder"
+"audio.normalize.measure": "Measure Loudness"

@@ -2396,3 +2396,4 @@
 "avalonia.AutoProxy": "Создавать прокси при импорте"
 "avalonia.ProxyMedia": "Прокси-медиа"
 "avalonia.ProxyFolder": "Открыть папку прокси"
+"audio.normalize.measure": "Измерить громкость"
