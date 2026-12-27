@@ -86,9 +86,11 @@ public sealed partial class Assistant
     /// <summary>Dispatch only complete calls. Encrypted reasoning stays inside the tool loop.</summary>
     internal static JsonObject ResponsesMessage(JsonNode? response)
     {
-        if (response?["status"] is { } status && (string?)status != "completed" || response?["output"] is not JsonArray output)
+        const string invalid = "Invalid Responses output";
+        if (response is not JsonObject) throw new JsonException(invalid);
+        if (response["status"] is { } status && StreamString(status, invalid) != "completed" || response["output"] is not JsonArray output)
         {
-            if (response?["error"] is { } error && IsContextError(error.ToJsonString())) throw new ContextRejected();
+            if (response["error"] is { } error && IsContextError(error.ToJsonString())) throw new ContextRejected();
             throw new JsonException("Incomplete Responses output");
         }
         var calls = new JsonArray();
@@ -96,23 +98,28 @@ public sealed partial class Assistant
         var text = new System.Text.StringBuilder();
         foreach (var item in output)
         {
-            switch ((string?)item?["type"])
+            if (item is not JsonObject) throw new JsonException(invalid);
+            switch (StreamString(item["type"], invalid) ?? throw new JsonException(invalid))
             {
                 case "message":
-                    foreach (var part in item!["content"]!.AsArray())
-                        text.Append((string?)part?["text"] ?? (string?)part?["refusal"]);
+                    if (item["content"] is not JsonArray parts) throw new JsonException(invalid);
+                    foreach (var part in parts)
+                    {
+                        if (part is not JsonObject) throw new JsonException(invalid);
+                        text.Append(StreamString(part["text"], invalid) ?? StreamString(part["refusal"], invalid));
+                    }
                     break;
-                case "reasoning" when item!["encrypted_content"] != null:
+                case "reasoning" when item["encrypted_content"] != null:
                     opaque.Add(item.DeepClone());
                     break;
                 case "function_call":
                     calls.Add((JsonNode)new JsonObject
                     {
-                        ["id"] = (string?)item!["call_id"], ["type"] = "function",
+                        ["id"] = StreamString(item["call_id"], invalid), ["type"] = "function",
                         ["function"] = new JsonObject
                         {
-                            ["name"] = (string?)item["name"],
-                            ["arguments"] = (string?)item["arguments"]
+                            ["name"] = StreamString(item["name"], invalid),
+                            ["arguments"] = StreamString(item["arguments"], invalid)
                         }
                     });
                     break;

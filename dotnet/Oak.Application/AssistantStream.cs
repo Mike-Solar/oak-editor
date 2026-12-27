@@ -125,7 +125,7 @@ public sealed partial class Assistant
         var token = timeout.Token;
         try
         {
-            if (Responses) payload = ResponsesPayload(JsonNode.Parse(payload)!.AsObject(), chatGpt).ToJsonString();
+            if (Responses) payload = ResponsesPayload(JsonNode.Parse(payload)!.AsObject(), chatGpt).ToJsonString(WireJson);
             using var response = await SendWithRetryAsync(payload, timeout).ConfigureAwait(false);
             timeout.CancelAfter(IdleTimeout);
             bool jsonBody = response.Content.Headers.ContentType?.MediaType?.EndsWith("json", StringComparison.OrdinalIgnoreCase) == true;
@@ -186,31 +186,30 @@ public sealed partial class Assistant
                 if (chunk["error"] is { } error && IsContextError(error.ToJsonString())) throw new ContextRejected();
                 if (Responses)
                 {
-                    switch ((string?)chunk["type"])
+                    switch (StreamString(chunk["type"], "Invalid Responses event") ?? throw new JsonException("Missing Responses event"))
                     {
                         case "response.output_text.delta":
                         case "response.refusal.delta":
-                            string part = (string?)chunk["delta"] ?? "";
+                            string part = StreamString(chunk["delta"], "Invalid Responses delta") ?? "";
                             Charge(part.Length);
                             delta?.Invoke(part);
                             break;
                         case "response.reasoning_summary_text.delta":
-                            string summary = (string?)chunk["delta"] ?? "";
+                            string summary = StreamString(chunk["delta"], "Invalid Responses delta") ?? "";
                             Charge(summary.Length);
                             ReasoningReceived?.Invoke(summary);
                             break;
                         case "response.function_call_arguments.delta":
                         case "response.reasoning_text.delta":
                         case "response.custom_tool_call_input.delta":
-                            if (chunk["delta"] is JsonValue value && value.TryGetValue<string>(out var fragment) && fragment.Length > 0)
-                                timeout.CancelAfter(IdleTimeout);
+                            Charge(StreamString(chunk["delta"], "Invalid Responses delta")?.Length ?? 0);
                             break;
                         case "response.in_progress":
                         case "response.created":
                         case "response.output_item.added":
                         case "response.output_item.done":
                         case "response.content_part.added":
-                            timeout.CancelAfter(IdleTimeout);
+                            Charge(1);
                             break;
                         case "response.completed":
                             completed = ResponsesMessage(chunk["response"]);

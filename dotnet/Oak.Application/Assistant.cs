@@ -88,6 +88,11 @@ public sealed partial class Assistant : IDisposable
         using var response = await client.SendAsync(request, cancel).ConfigureAwait(false);
         if (!response.IsSuccessStatusCode) throw new HttpRequestException($"HTTP {(int)response.StatusCode}");
         var json = JsonNode.Parse(await response.Content.ReadAsByteArrayAsync(cancel).ConfigureAwait(false));
+        return ParseModels(json, cancel);
+    }
+
+    internal IReadOnlyList<string> ParseModels(JsonNode? json, CancellationToken cancel)
+    {
         if ((json?[chatGpt ? "models" : "data"]) is not JsonArray data) throw new JsonException("Missing model list");
         modelLabels.Clear();
         var models = new HashSet<string>(StringComparer.Ordinal);
