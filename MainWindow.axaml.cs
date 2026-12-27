@@ -29,6 +29,7 @@ public sealed partial class MainWindow : Window
 
     public MainWindow() : this(new Editor())
     {
+        if (Design.IsDesignMode) return;
         vm.RenderRequested += Request;
         Opened += (_, _) => Request();
     }
@@ -37,6 +38,7 @@ public sealed partial class MainWindow : Window
     {
         InitializeComponent();
         DataContext = vm = editor;
+        if (Design.IsDesignMode) return;
         try
         {
             EditorSession.ResetColorConfig();

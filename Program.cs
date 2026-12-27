@@ -7,13 +7,16 @@ namespace OakEffects;
 
 public sealed partial class App : Application
 {
+    // The Avalonia designer calls this convention-based entry point without Main.
+    public static AppBuilder BuildAvaloniaApp() =>
+        AppBuilder.Configure<App>().UsePlatformDetect().WithInterFont();
+
     [STAThread]
     public static int Main(string[] args)
     {
-        var builder = AppBuilder.Configure<App>().WithInterFont();
         if (args is ["--smoke" or "--check-aep" or "--check-project", var file, ..])
         {
-            builder.UseSkia().UseHarfBuzz()
+            AppBuilder.Configure<App>().WithInterFont().UseSkia().UseHarfBuzz()
                 .UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false })
                 .SetupWithoutStarting();
             using var editor = new Editor();
@@ -28,7 +31,7 @@ public sealed partial class App : Application
             window.Close();
             return 0;
         }
-        return builder.UsePlatformDetect().StartWithClassicDesktopLifetime(args);
+        return BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
     }
 
     public override void Initialize() => AvaloniaXamlLoader.Load(this);
