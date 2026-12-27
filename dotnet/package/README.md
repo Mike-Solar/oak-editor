@@ -2,10 +2,10 @@
 
 此脚本只打本地测试包。使用静态 FFmpeg 构建的 Quercus 迁移 SDK，先按迁移计划运行 `Oak.SdkTests/verify.sh` 和 `Oak.Editor/publish.sh`，保留同一次发布的 obj、NuGet 缓存和调试符号。需要 makepkg、desktop-file-utils、binutils、bubblewrap、KWin、Vulkan 驱动和测试所需的 FFmpeg。
 
-在 dotnet 目录运行以下命令。将 AVALONIA_LICENSE 指向 WaylandBackend/prepare.sh 固定版本的源码许可证。
+在 dotnet 目录运行以下命令。将 AVALONIA_LICENSE 指向 Avalonia 子模块固定版本的源码许可证。
 
 ```bash
-export AVALONIA_LICENSE=/path/to/Avalonia/licence.md
+export AVALONIA_LICENSE=$PWD/../third_party/Avalonia/licence.md
 out=$(mktemp -d "${TMPDIR:-$HOME}/oak-preview.XXXXXXXX")
 (umask 077 && ./package/arch.sh Oak.Editor "$out")
 (cd "$out" && sha256sum -c *.sha256)

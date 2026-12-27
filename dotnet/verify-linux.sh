@@ -42,10 +42,7 @@ trap 'exit 143' TERM
         echo 'Overlay tests require OAK_TEST_OFX=1' >&2
         exit 2
     fi
-    if [[ -n ${Src:-} ]]; then Src=$(realpath -e "$Src"); fi
     cd "$(dirname "$0")"
-    Src=${Src:-$(./WaylandBackend/prepare.sh)}
-    export Src
     dotnet tool restore
     dotnet build ../Oak.sln -c Release -p:Platform=Wayland -p:RestoreLockedMode=true
     dotnet test Oak.UnitTests -c Release --no-build

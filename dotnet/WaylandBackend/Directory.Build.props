@@ -1,8 +1,10 @@
 <Project>
-  <Import Project="artifacts/active.props"
-          Condition="'$(Src)' == '' and Exists('$(MSBuildThisFileDirectory)artifacts/active.props')" />
+  <!-- Both Wayland and its generator must compile the same pinned source tree. -->
+  <PropertyGroup>
+    <AvaloniaSource>$(MSBuildThisFileDirectory)../../third_party/Avalonia/src</AvaloniaSource>
+  </PropertyGroup>
   <Target Name="CheckAvaloniaSources" BeforeTargets="PrepareForBuild"
-          Condition="'$(DesignTimeBuild)' != 'true' and !Exists('$(Src)/Shared/SourceGeneratorAttributes.cs')">
-    <Error Text="Run dotnet/WaylandBackend/prepare.sh from the repository root, then reload Oak.sln, or set Src to the patched Avalonia src directory." />
+          Condition="'$(DesignTimeBuild)' != 'true' and (!Exists('$(AvaloniaSource)/Shared/SourceGeneratorAttributes.cs') or !Exists('$(AvaloniaSource)/Avalonia.Wayland/WaylandSubsurfaceControl.cs'))">
+    <Error Text="From the Oak repository root run git submodule update --init third_party/Avalonia and reload Oak.sln." />
   </Target>
 </Project>

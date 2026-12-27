@@ -1,10 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")"
-export Src=${Src:-$(../WaylandBackend/prepare.sh)}
-test -f "$Src/Avalonia.Wayland/WaylandSubsurfaceControl.cs"
 dotnet publish -c Release -r linux-x64 -p:PublishAotUsingRuntimePack=true \
-    -p:NETCoreSdkRuntimeIdentifier=linux-x64 -p:Src="$Src" -p:RestoreLockedMode=true -o artifacts/aot
+    -p:NETCoreSdkRuntimeIdentifier=linux-x64 -p:RestoreLockedMode=true -o artifacts/aot
 ./build-plane.sh
 if [[ ${OAK_ISOLATED:-0} == 1 ]]; then export OAK_TEST_WAYLAND=0; fi
 ../Oak.DisplayProbe/verify.sh "$@"
