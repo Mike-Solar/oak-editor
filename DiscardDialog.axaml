@@ -1,0 +1,14 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="OakEffects.DiscardDialog" Title="Unsaved compositions"
+        SizeToContent="Height" Width="440" CanResize="False"
+        WindowStartupLocation="CenterOwner">
+  <StackPanel Spacing="16" Margin="24">
+    <TextBlock Classes="heading" Text="Discard unsaved changes?"/>
+    <TextBlock TextWrapping="Wrap" Text="One or more compositions have unsaved edits. Choose Keep editing to save each changed composition with Save as."/>
+    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="10">
+      <Button Content="Discard changes" Click="Discard"/>
+      <Button Content="Keep editing" IsCancel="True" Classes="primary" Click="Keep"/>
+    </StackPanel>
+  </StackPanel>
+</Window>

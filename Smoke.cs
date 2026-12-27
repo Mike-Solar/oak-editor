@@ -23,6 +23,8 @@ public sealed partial class MainWindow
         dialog.Close();
         dialog.Paths[0].Vertices[0].X = "618";
         dialog.Commit();
+        if (!vm.HasChanges)
+            throw new Exception("Missing dirty state");
         if (!vm.Json.Contains("618"))
             throw new Exception("Vertex edit failed");
         vm.X = "42";
@@ -41,7 +43,7 @@ public sealed partial class MainWindow
             edited.Render(0, 1, new byte[edited.PreviewBytes(2)], 2);
         while (vm.CanUndo)
             vm.History(true);
-        if (vm.Json != original)
+        if (vm.HasChanges || vm.Json != original)
             throw new Exception("Undo failed");
         using var preview = Editor.Player(vm.Json, vm.Bindings);
         var pixels = new byte[preview.FrameBytes];

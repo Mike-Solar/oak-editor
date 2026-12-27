@@ -36,6 +36,28 @@ public sealed class Editor : INotifyPropertyChanged, IDisposable
     public event Action? RenderRequested;
     public event Action? TimelineChanged;
 
+    // Keep one baseline per edited composition. Switching the AEP selector
+    // must not hide an unsaved change in another composition.
+    readonly Dictionary<int, string> baselines = new();
+    readonly HashSet<int> dirty = new();
+    public bool HasChanges => dirty.Count > 0;
+    public string DisplayName => dirty.Contains(sceneIndex) ? DocumentName + " *" : DocumentName;
+
+    public void MarkSaved(string saved)
+    {
+        baselines[sceneIndex] = saved;
+        UpdateDirty();
+    }
+
+    void UpdateDirty()
+    {
+        if (baselines.TryGetValue(sceneIndex, out var saved) && saved != Json)
+            dirty.Add(sceneIndex);
+        else
+            dirty.Remove(sceneIndex);
+        Notify(nameof(DisplayName));
+    }
+
     public Editor() => Reload();
     public void Dispose() => Playing = false;
     void Notify(params string[] fields)
@@ -210,6 +232,7 @@ public sealed class Editor : INotifyPropertyChanged, IDisposable
     private void Reload()
     {
         Version++;
+        UpdateDirty();
         playing = false;
         selection = Math.Clamp(selection, 0, Math.Max(0, Layers.Count - 1));
         frame = Math.Min(frame, Count - 1);
@@ -281,6 +304,8 @@ public sealed class Editor : INotifyPropertyChanged, IDisposable
         using var check = Composition.Load(Encoding.UTF8.GetBytes(list[0].Item2.ToJsonString()));
         ImportReport = warnings;
         Notify(nameof(ImportReport), nameof(HasReport));
+        baselines.Clear();
+        dirty.Clear();
         files.Clear();
         scenes.Clear();
         scenes.AddRange(list);
@@ -294,7 +319,9 @@ public sealed class Editor : INotifyPropertyChanged, IDisposable
         var next = doc.DeepClone().AsObject();
         change(next["root"]!["layers"]!.AsArray());
         using var check = Composition.Load(Encoding.UTF8.GetBytes(next.ToJsonString()));
-        undo.Push((Json, selection));
+        var previous = Json;
+        baselines.TryAdd(sceneIndex, previous);
+        undo.Push((previous, selection));
         redo.Clear();
         doc = next;
         selection = select ?? selection;

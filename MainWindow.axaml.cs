@@ -24,7 +24,7 @@ public sealed partial class MainWindow : Window
     long loaded = -1;
     WriteableBitmap? bitmap;
     byte[] previewBuffer = [];
-    bool busy, pending, closed;
+    bool busy, pending, closed, discarding, confirmed;
 
     public MainWindow() : this(new Editor())
     {
@@ -46,13 +46,23 @@ public sealed partial class MainWindow : Window
             }
             vm.Frame = (origin + (int)(clock.Elapsed.TotalSeconds * vm.Fps)) % vm.Count;
         };
-        Closing += (_, e) =>
+        Closing += async (_, e) =>
         {
-            if (export == null)
+            if (export != null)
+            {
+                export.Cancel();
+                e.Cancel = true;
+                vm.Status = "Cancelling export. Close again after cleanup.";
                 return;
-            export.Cancel();
+            }
+            if (confirmed || !vm.HasChanges)
+                return;
             e.Cancel = true;
-            vm.Status = "Cancelling export. Close again after cleanup.";
+            if (await CanDiscard())
+            {
+                confirmed = true;
+                Dispatcher.UIThread.Post(Close);
+            }
         };
         Closed += (_, _) =>
         {
@@ -195,12 +205,31 @@ public sealed partial class MainWindow : Window
             throw new InvalidDataException("Choose a ." + ext + " file");
         return path;
     }
+    async Task<bool> CanDiscard()
+    {
+        if (!vm.HasChanges)
+            return true;
+        if (discarding)
+            return false;
+        discarding = true;
+        vm.Playing = false;
+        try
+        {
+            return await new DiscardDialog().ShowDialog<bool>(this);
+        }
+        finally { discarding = false; }
+    }
+
     async void Open(object? s, RoutedEventArgs e)
     {
         try
         {
             if (await Pick("Composition", "*.json", "*.aep") is { } path)
-                vm.Open(await File.ReadAllBytesAsync(path), Path.GetFileNameWithoutExtension(path), path.EndsWith(".aep", StringComparison.OrdinalIgnoreCase));
+            {
+                var bytes = await File.ReadAllBytesAsync(path);
+                if (await CanDiscard())
+                    vm.Open(bytes, Path.GetFileNameWithoutExtension(path), path.EndsWith(".aep", StringComparison.OrdinalIgnoreCase));
+            }
         }
         catch (Exception ex) { vm.Status = ex.Message; }
     }
@@ -210,7 +239,17 @@ public sealed partial class MainWindow : Window
         {
             if (await Destination("json") is { } path)
             {
-                await File.WriteAllTextAsync(path, vm.Json);
+                var json = vm.Json;
+                var version = vm.Version;
+                var temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+                try
+                {
+                    await File.WriteAllTextAsync(temp, json);
+                    File.Move(temp, path, true);
+                }
+                finally { File.Delete(temp); }
+                if (vm.Version == version)
+                    vm.MarkSaved(json);
                 vm.Status = "Saved current composition · Relink local media on reopen";
             }
         }

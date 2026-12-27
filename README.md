@@ -26,8 +26,8 @@ With an external Cargo target directory, point the loader at its release directo
 
 ## Review and test
 
-- Start with `MainWindow.axaml`, `App.axaml`, `VertexDialog.axaml` and
-  `LayerDialog.axaml` for the view, templates and styles.
+- Start with `MainWindow.axaml`, `App.axaml`, `VertexDialog.axaml`,
+  `LayerDialog.axaml` and `DiscardDialog.axaml` for the view, templates and styles.
 - `Editor.cs` owns validated scene snapshots, selection and undo history.
   `Timeline.cs` draws time-dependent geometry and handles pointer scrubbing.
   The main window schedules one preview at a time and uses an independent

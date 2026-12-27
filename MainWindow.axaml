@@ -30,7 +30,7 @@
           <Button Classes="flat" Content="Undo" Click="Undo" IsEnabled="{Binding CanUndo}"/>
           <Button Classes="flat" Content="Redo" Click="Redo" IsEnabled="{Binding CanRedo}"/>
         </StackPanel>
-        <TextBlock Grid.Column="1" Text="{Binding DocumentName}" Classes="quiet"
+        <TextBlock Grid.Column="1" Text="{Binding DisplayName}" Classes="quiet"
                    VerticalAlignment="Center" HorizontalAlignment="Center" TextTrimming="CharacterEllipsis"/>
         <Button Grid.Column="2" Classes="primary" Content="{Binding ExportLabel}" Click="Export"/>
       </Grid>
