@@ -5,13 +5,12 @@ cd "$(dirname "$0")"
 lib="$QUERCUS_LIB/libquercus_engine.so"
 test -r "$lib"
 python3 -B ../Quercus.NET/check-exports.py "$lib"
-src=${Src:-$(../WaylandBackend/prepare.sh)}
 rid=${RID:-linux-x64}
 lock=packages.lock.json
 if [[ $rid != linux-x64 ]]; then lock="packages.$rid.lock.json"; fi
 dotnet publish -c Release -r "$rid" -o artifacts/aot \
     -p:PublishAotUsingRuntimePack=true -p:NETCoreSdkRuntimeIdentifier="$rid" \
-    -p:RestoreLockedMode=true -p:NuGetLockFilePath="$lock" -p:Src="$src"
+    -p:RestoreLockedMode=true -p:NuGetLockFilePath="$lock"
 install -m 755 "$lib" artifacts/aot/libquercus_engine.so
 install -m 755 "$QUERCUS_LIB/quercus-worker" artifacts/aot/quercus-worker
 sh -x ../Oak.WaylandProbe/build-gpu.sh

@@ -42,13 +42,10 @@ trap 'exit 143' TERM
         echo 'Overlay tests require OAK_TEST_OFX=1' >&2
         exit 2
     fi
-    if [[ -n ${Src:-} ]]; then Src=$(realpath -e "$Src"); fi
     cd "$(dirname "$0")"
-    Src=${Src:-$(./WaylandBackend/prepare.sh)}
-    export Src
     dotnet tool restore
-    dotnet restore Oak.UnitTests --locked-mode
-    dotnet test Oak.UnitTests -c Release --no-restore
+    dotnet build ../Oak.sln -c Release -p:Platform=Wayland -p:RestoreLockedMode=true
+    dotnet test Oak.UnitTests -c Release --no-build
     ./Oak.SdkTests/verify.sh
     ./Oak.Editor/publish.sh
     LD_LIBRARY_PATH="$QUERCUS_LIB${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" ./Oak.SdkTests/audio-test.sh

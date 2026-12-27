@@ -11,6 +11,8 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
+    <!-- Match the checked-in Linux lock file during solution and IDE restores. -->
+    <RuntimeIdentifiers Condition="'$(RuntimeIdentifier)' == '' and '$(RuntimeIdentifiers)' == ''">linux-x64</RuntimeIdentifiers>
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
   </PropertyGroup>
   <ItemGroup>
@@ -21,4 +23,18 @@
     <PackageReference Include="Avalonia.HarfBuzz" Version="12.2.2" />
     <ProjectReference Include="../WaylandBackend/Wayland.csproj" />
   </ItemGroup>
+  <!-- Make a solution build runnable with a prebuilt SDK. NativeAOT
+       publication stages its own runtime-specific files in publish.sh. -->
+  <ItemGroup>
+    <PreviewSource Include="../Oak.WaylandProbe/build-gpu.sh;../Oak.WaylandProbe/gpu.c;../Oak.WaylandProbe/feedback-test.c;../Oak.WaylandProbe/*.h" />
+  </ItemGroup>
+  <Target Name="BuildPreviewLibrary" Inputs="@(PreviewSource)"
+          Outputs="../Oak.WaylandProbe/artifacts/aot/liboakgpu.so">
+    <Exec Command="sh ../Oak.WaylandProbe/build-gpu.sh" />
+  </Target>
+  <Target Name="StageEditorRuntime" AfterTargets="Build" DependsOnTargets="BuildPreviewLibrary"
+          Condition="'$(BuildingSolutionFile)' == 'true' and '$(QUERCUS_LIB)' != '' and '$(DesignTimeBuild)' != 'true' and $([MSBuild]::IsOSPlatform('Linux'))">
+    <Copy SourceFiles="$(QUERCUS_LIB)/libquercus_engine.so;$(QUERCUS_LIB)/quercus-worker;../Oak.WaylandProbe/artifacts/aot/liboakgpu.so"
+          DestinationFolder="$(TargetDir)" SkipUnchangedFiles="true" />
+  </Target>
 </Project>

@@ -1,3 +1,7 @@
 [submodule "quercus-engine"]
 	path = quercus-engine
 	url = https://github.com/OakVideoEditorCommunity/quercus-engine.git
+[submodule "third_party/Avalonia"]
+	path = third_party/Avalonia
+	url = https://github.com/OakVideoEditorCommunity/Avalonia.git
+	shallow = true

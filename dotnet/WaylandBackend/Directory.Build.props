@@ -1,0 +1,10 @@
+<Project>
+  <!-- Both Wayland and its generator must compile the same pinned source tree. -->
+  <PropertyGroup>
+    <AvaloniaSource>$(MSBuildThisFileDirectory)../../third_party/Avalonia/src</AvaloniaSource>
+  </PropertyGroup>
+  <Target Name="CheckAvaloniaSources" BeforeTargets="PrepareForBuild"
+          Condition="'$(DesignTimeBuild)' != 'true' and (!Exists('$(AvaloniaSource)/Shared/SourceGeneratorAttributes.cs') or !Exists('$(AvaloniaSource)/Avalonia.Wayland/WaylandSubsurfaceControl.cs'))">
+    <Error Text="From the Oak repository root run git submodule update --init third_party/Avalonia and reload Oak.sln." />
+  </Target>
+</Project>

@@ -98,7 +98,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
         with:
-          submodules: recursive
+          submodules: true
 
       - name: Pin HOME for container toolchains
         if: matrix.container != ''
@@ -312,7 +312,7 @@ jobs:
         if: matrix.distro == 'arch'
         shell: bash
         run: |
-          export AVALONIA_LICENSE="$(dirname "$(dotnet/WaylandBackend/prepare.sh)")/licence.md"
+          export AVALONIA_LICENSE="$PWD/third_party/Avalonia/licence.md"
           useradd -m builder
           mkdir -p target/arch
           install -m644 "$AVALONIA_LICENSE" target/arch/licence.md

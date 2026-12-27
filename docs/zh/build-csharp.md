@@ -1,6 +1,6 @@
 # 从干净仓库构建 Oak C# 分支
 
-本文适用于 `migration/avalonia-nativeaot`。Linux 使用 `Oak.Editor` 和带补丁的 Avalonia Wayland 后端。Windows 和 macOS 使用 [Oak.Desktop](#windows-和-macos)，不需要准备 Wayland 源码。
+本文适用于 `main`。Linux 使用 `Oak.Editor` 和带补丁的 Avalonia Wayland 后端。Windows 和 macOS 使用 [Oak.Desktop](#windows-和-macos)，不需要准备 Wayland 源码。
 
 | 目标 | 需要做的步骤 |
 | --- | --- |
@@ -10,10 +10,10 @@
 
 ## 1. 检出仓库并选择 SDK
 
-Linux 示例使用 x86_64 和 Bash。安装 Git、curl、tar、gzip、patch 和 **.NET SDK 10.0.114**，并确保能访问 GitHub 和 NuGet。当前 [CI](../../.github/workflows/managed.yml) 的桌面发布任务使用这个 SDK，匹配仓库锁定的 NativeAOT 编译器 10.0.14。
+Linux 示例使用 x86_64 和 Bash。安装 Git 和 **.NET SDK 10.0.114**，并确保能访问 GitHub 和 NuGet。当前 [CI](../../.github/workflows/managed.yml) 的桌面发布任务使用这个 SDK，匹配仓库锁定的 NativeAOT 编译器 10.0.14。
 
 ```bash
-git clone --branch migration/avalonia-nativeaot --single-branch \
+git clone --branch main --single-branch --recurse-submodules=third_party/Avalonia \
   https://github.com/OakVideoEditorCommunity/oak-editor.git
 cd oak-editor
 export OAK_ROOT="$PWD"
@@ -37,19 +37,14 @@ dotnet --version    # 预期 10.0.114
 
 ```bash
 set -e
-Src="$(./WaylandBackend/prepare.sh)"
-export Src
-test -f "$Src/Shared/SourceGeneratorAttributes.cs"
-test -f "$Src/../build/avalonia.snk"
-
-dotnet restore Oak.Editor -r linux-x64 --locked-mode -p:Src="$Src"
-dotnet build Oak.Editor -c Release -r linux-x64 --no-restore -p:Src="$Src"
-test -f Oak.Editor/bin/Release/net10.0/linux-x64/oak-editor.dll
+git -C .. submodule update --init third_party/Avalonia
+dotnet build ../Oak.sln -c Release -p:Platform=Wayland -p:RestoreLockedMode=true
+test -f Oak.Editor/bin/Release/net10.0/oak-editor.dll
 ```
 
-[prepare.sh](../../dotnet/WaylandBackend/prepare.sh) 下载指定提交的 Avalonia 源码，提取生成器、共享文件、签名密钥和后端，应用两份补丁，然后输出 **`src` 目录的绝对路径**。变量名是 `Src`，大小写要一致。不要把它设成 Oak 的源码目录。新开终端时重新执行准备步骤，或复用同一版本已打补丁的目录。用 IDE 时，可从已导出 `Src` 的终端启动 IDE。
+全新克隆时上面的 `git clone` 已获取 Avalonia，已有仓库或切换版本后用 `submodule update` 对齐提交。[Directory.Build.props](../../dotnet/WaylandBackend/Directory.Build.props) 让后端和生成器直接编译 [Avalonia Fork](https://github.com/OakVideoEditorCommunity/Avalonia) 的源码。无需另行下载源码、设置 `Src` 或执行 `prepare.sh`。不要对子模块使用 `--remote`，应以 Oak 记录的提交为准。
 
-已有本地 Avalonia Git 仓库时，可在运行准备脚本前设置 `export AVALONIA_REPO=/path/to/Avalonia`。脚本会通过 `git archive` 提取固定提交，浅克隆需要先获取该提交。直接使用未打补丁的 Avalonia 工作目录会漏掉 Oak 的修改。
+解决方案列出全部十个项目。默认平台编译 Oak.Desktop 和公共库、测试，不依赖外部源码。Linux 原生窗口请选择 Wayland 平台和 Oak.Editor 启动项目。Debug 和 Release 均可用。编译时如设置了 `QUERCUS_LIB`，请同时安装下节所述的 GPU 开发依赖。
 
 单元测试可以独立执行，三个平台均适用。在仓库的 `dotnet/` 目录执行：
 
@@ -60,7 +55,15 @@ dotnet test Oak.UnitTests -c Release --no-restore
 
 ## 3. 准备 Linux 原生引擎
 
-已有匹配当前 Oak 提交的 Quercus SDK 时，将 `QUERCUS_LIB` 设为包含 `libquercus_engine.so` 和 `quercus-worker` 的目录的绝对路径，跳到第 4 节。
+已有匹配当前 Oak 提交的 Quercus SDK 时，将 `QUERCUS_LIB` 设为包含 `libquercus_engine.so` 和 `quercus-worker` 的目录的绝对路径。要从解决方案直接运行，请安装 C 编译器、pkg-config、wayland-scanner 和 wayland-protocols、wayland-client、Vulkan、libplacebo 的开发文件。
+
+```bash
+export QUERCUS_LIB=/absolute/path/to/quercus/lib
+dotnet build ../Oak.sln -c Debug -p:Platform=Wayland -p:RestoreLockedMode=true
+./Oak.Editor/bin/Debug/net10.0/oak-editor
+```
+
+构建会编译预览桥并将 `liboakgpu.so`、引擎和 worker 放进输出目录。若只需要开发版，到此即可。制作 NativeAOT 包请跳到第 4 节。
 
 从源码构建时，先安装 Rust stable、Cargo 和 Python 3。下面从 Oak 的 CI 文件读取配套的引擎提交，单独检出到 Oak 旁边的 `oak-quercus`。已有同名目录时请另选空目录。请先查阅引擎的 `tooling/install-deps.sh`，它会调用系统包管理器安装依赖，可能需要管理员权限。
 
@@ -98,7 +101,7 @@ pkg-config --exists wayland-protocols wayland-client vulkan libplacebo
 ./Oak.Editor/publish.sh
 ```
 
-[发布脚本](../../dotnet/Oak.Editor/publish.sh) 会校验引擎导出符号、发布 NativeAOT 程序、复制引擎和 worker，并编译 `liboakgpu.so`。未设置 `Src` 时脚本会自动调用 `prepare.sh`。可选的旧项目读取器和语音识别库分别由 `OAK_OPP_READER` 和 `QUERCUS_SPEECH_LIB` 指定。
+[发布脚本](../../dotnet/Oak.Editor/publish.sh) 会校验引擎导出符号、发布 NativeAOT 程序、复制引擎和 worker，并编译 `liboakgpu.so`。可选的旧项目读取器和语音识别库分别由 `OAK_OPP_READER` 和 `QUERCUS_SPEECH_LIB` 指定。
 
 在带 Vulkan 驱动的 Wayland 桌面会话中启动，保留整个输出目录：
 
@@ -126,7 +129,7 @@ dotnet publish Oak.Desktop -c Release -p:RuntimeIdentifier=osx-arm64 -o artifact
 
 | 现象 | 处理 |
 | --- | --- |
-| `CS2001: /Shared/SourceGeneratorAttributes.cs` | [Gen.csproj](../../dotnet/WaylandBackend/generator/Gen.csproj) 拼接了空的 `$(Src)`。回到第 2 节，检查 `printf '%s\n' "$Src"` 的输出和两个文件检查。无需在系统根目录创建 `/Shared`。 |
+| 找不到 `SourceGeneratorAttributes.cs` 或 `WaylandSubsurfaceControl.cs` | 在仓库根目录执行 `git submodule update --init third_party/Avalonia` 并重载解决方案。 |
 | `NU1004` 提到 runtime identifiers | 在还原和编译时都传入 `-r linux-x64`。 |
 | `NU1004` 提到 ILCompiler 从 10.0.14 变成其他版本 | 在执行命令的目录检查 `dotnet --version`。按第 1 节选定 SDK，保留仓库的锁文件。 |
 | 找不到 `libquercus_engine.so` 或存在未解析的符号 | 确认引擎提交与 CI 一致，执行 `ldd "$QUERCUS_LIB/libquercus_engine.so"` 检查缺失依赖，再重新发布。 |
