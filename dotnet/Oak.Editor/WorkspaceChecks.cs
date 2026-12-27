@@ -5221,8 +5221,14 @@ internal sealed partial class Workspace
             await Wait();
             if (requested.Last() != Operation.ImportSequences || document != current ||
                 selected?.Id != previous || document.Sequences.Count != 2 || document.Sources.Count != 2 ||
-                (bins.SelectedItem as Folder)?.Id == null)
+                (bins.SelectedItem as Folder)?.Id == null || previous is not ulong host)
                 throw new Exception($"Import into project failed: {status.Text}");
+            var imported = document.Sequences.Single(s => s.Id != host).Id;
+            var lane = document.Tracks(host).First(t => t.Media == TrackMedia.Video);
+            DropSequence(imported, lane, 30);
+            var nested = document.Tracks(host).Single(t => t.Id == lane.Id).Blocks.Last();
+            if (!OpenClip(nested.Id) || selected?.Id != imported)
+                throw new Exception("Cannot edit the nested sequence");
             Console.WriteLine("EXCHANGE_UI_OK");
             Close();
         }

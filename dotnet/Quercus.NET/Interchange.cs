@@ -73,6 +73,14 @@ public sealed unsafe partial class EditorSession
         }
     }
 
+    // The engine follows the clip texture chain, including effects before the sequence.
+    public ulong? NestedSequence(ulong clip)
+    {
+        CheckAccess();
+        ulong id = Native.editor_multicam_connected_sequence(session, clip);
+        return Native.node_id_is_valid(id) != 0 ? id : null;
+    }
+
     /// <summary>Export an isolated timeline snapshot under the destination replacement policy.</summary>
     public Task ExportTimelineAsync(string destination, CancellationToken cancel = default, ExportReplacement? replacement = null)
     {

@@ -110,7 +110,7 @@ internal sealed partial class TimelineView
             PrimaryClip = clip.Id;
             PaintSelection();
             Inspect?.Invoke(clip.Id);
-            EditTitle?.Invoke(clip.Id);
+            ActivateClip?.Invoke(clip.Id);
             return true;
         }
         if (ToolKey == Key.T) Transition?.Invoke(clip.Id, point.X < (X(clip.Start) + X(clip.End)) / 2);

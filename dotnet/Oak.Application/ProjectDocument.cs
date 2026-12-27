@@ -62,6 +62,8 @@ public sealed partial class ProjectDocument : IDisposable
 
     private Task? export, exchange;
 
+    public ulong? NestedSequence(ulong clip) => session.NestedSequence(clip);
+
     public ulong ImportSequences(EditorSession.ImportResult source, string name, ulong? parent)
     {
         // A rejected source (for example an empty OVE) must not dirty the project.
