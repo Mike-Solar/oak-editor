@@ -52,3 +52,8 @@ local media manually. Changing compositions clears undo history.
 omits file paths and the editor frame rate. JSON opens at 30 fps.
 Preview currently has no sound. Export uses a new MP4 path and the
 engine's audio mix where available. OCIO-dependent nodes need host setup.
+
+For a batch of local AEP fixtures, run
+`dotnet run --no-build -- --check-aep /path/to/fixtures/*.aep`.
+This selects each composition and layer and initializes vector dialogs.
+It does not resolve referenced media or check visual fidelity.

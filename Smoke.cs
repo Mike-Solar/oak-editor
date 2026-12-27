@@ -73,6 +73,35 @@ public sealed partial class MainWindow
         }
     }
 
+    // Imported scenes may reference unbound footage. Exercise the editor
+    // without opening files referenced by project data or rendering placeholders.
+    internal void CheckImports(string[] projects)
+    {
+        int scenes = 0, layers = 0;
+        foreach (string path in projects)
+        {
+            vm.Open(File.ReadAllBytes(path), Path.GetFileName(path), true);
+            Console.WriteLine($"{Path.GetFileName(path)} · {vm.Status}");
+            for (int i = 0; i < vm.SceneNames.Length; i++)
+            {
+                vm.SceneIndex = i;
+                scenes++;
+                for (int n = 0; n < vm.Rows.Count; n++)
+                {
+                    vm.Selection = n;
+                    layers++;
+                    if (vm.IsVector)
+                    {
+                        var dialog = new VertexDialog(vm);
+                        dialog.Close();
+                    }
+                }
+                using var frame = this.CaptureRenderedFrame();
+            }
+        }
+        Console.WriteLine($"{projects.Length} projects, {scenes} compositions, {layers} layers");
+    }
+
     void WaitForPreview()
     {
         var timeout = Stopwatch.StartNew();

@@ -11,7 +11,7 @@ public sealed partial class App : Application
     public static int Main(string[] args)
     {
         var builder = AppBuilder.Configure<App>().WithInterFont();
-        if (args is ["--smoke", var file, ..])
+        if (args is ["--smoke" or "--check-aep", var file, ..])
         {
             builder.UseSkia().UseHarfBuzz()
                 .UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false })
@@ -19,7 +19,10 @@ public sealed partial class App : Application
             using var editor = new Editor();
             var window = new MainWindow(editor);
             window.Show();
-            window.Smoke(file, args.ElementAtOrDefault(2));
+            if (args[0] == "--check-aep")
+                window.CheckImports(args[1..]);
+            else
+                window.Smoke(file, args.ElementAtOrDefault(2));
             window.Close();
             return 0;
         }
