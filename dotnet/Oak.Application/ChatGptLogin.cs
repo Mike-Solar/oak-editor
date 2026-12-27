@@ -50,6 +50,24 @@ public sealed class ChatGptLogin
     /// <summary>Use independent high-entropy values for CSRF, replay and PKCE protection.</summary>
     private static string RandomValue() => Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(32));
 
+    // Treat an unusable profile as a fresh registration. Compare the original
+    // file again before writing so a second editor cannot lose a newer login.
+    private static JsonObject? PriorSession(string? raw)
+    {
+        if (raw == null) return null;
+        try
+        {
+            if (JsonNode.Parse(raw) is not JsonObject record) return null;
+            Required(record, "client_id");
+            Required(record, "sub");
+            return record;
+        }
+        catch (Exception e) when (e is System.Text.Json.JsonException or InvalidOperationException or InvalidDataException)
+        {
+            return null;
+        }
+    }
+
     /// <summary>Bind the loopback callback before launching the system browser.</summary>
     public async Task SignInAsync(Action<string> open, CancellationToken cancel)
     {
@@ -58,13 +76,14 @@ public sealed class ChatGptLogin
         var token = deadline.Token;
         string hostFile = Path.Combine(directory, "chatgpt-host");
         string host;
-        JsonNode? prior;
+        string? original;
         using (await LockAsync(token))
         {
             if (!File.Exists(hostFile)) AiSettingsStore.WritePrivate(hostFile, "urn:uuid:" + Guid.NewGuid());
             host = File.ReadAllText(hostFile);
-            prior = SignedIn ? JsonNode.Parse(File.ReadAllText(Profile)) : null;
+            original = SignedIn ? File.ReadAllText(Profile) : null;
         }
+        var prior = PriorSession(original);
         string client = prior == null ? Register : Required(prior, "client_id");
         using var probe = new TcpListener(IPAddress.Loopback, 0);
         probe.Start();
@@ -86,10 +105,13 @@ public sealed class ChatGptLogin
         if (prior == null) fields["agent_name_hint"] = "Oak";
         using var form = new FormUrlEncodedContent(fields);
         open(Accounts + "authorize?" + await form.ReadAsStringAsync(token));
+        using var stopListener = token.Register(listener.Stop);
         string code;
         while (true)
         {
-            var callback = await listener.GetContextAsync().WaitAsync(token).ConfigureAwait(false);
+            HttpListenerContext callback;
+            try { callback = await listener.GetContextAsync().ConfigureAwait(false); }
+            catch (Exception) when (token.IsCancellationRequested) { throw new OperationCanceledException(token); }
             using var response = callback.Response;
             // HTTP.sys can reset an outstanding chunked response when the one-shot
             // listener stops. Send a finite response and close the connection after it.
@@ -104,13 +126,16 @@ public sealed class ChatGptLogin
             }
             response.Headers["Cache-Control"] = "no-store";
             response.ContentType = "text/plain; charset=utf-8";
-            var page = "Oak — You can return to the editor."u8.ToArray();
-            response.ContentLength64 = page.Length;
-            await response.OutputStream.WriteAsync(page, token);
             code = query["code"] ?? "";
             string issued = query["client_id"] ?? client;
-            if (query["error"] != null || code.Length == 0 || issued is "" or Register ||
-                (prior != null && issued != client)) throw new InvalidOperationException("OAuth denied");
+            bool denied = query["error"] != null || code.Length == 0 || issued is "" or Register ||
+                (prior != null && issued != client);
+            response.StatusCode = denied ? 400 : 200;
+            var page = denied ? "Oak — Sign-in denied. Return to the editor."u8.ToArray()
+                : "Oak — You can return to the editor."u8.ToArray();
+            response.ContentLength64 = page.Length;
+            await response.OutputStream.WriteAsync(page, token);
+            if (denied) throw new InvalidOperationException("OAuth denied");
             client = issued;
             break;
         }
@@ -125,7 +150,8 @@ public sealed class ChatGptLogin
         if (prior != null && subject != Required(prior, "sub")) throw new InvalidDataException("Account mismatch");
         record["sub"] = subject;
         using var locked = await LockAsync(token);
-        if (SignedIn != (prior != null) || SignedIn && Required(JsonNode.Parse(File.ReadAllText(Profile))!, "client_id") != client)
+        record.Remove("id_token");
+        if ((SignedIn ? File.ReadAllText(Profile) : null) != original)
             throw new InvalidOperationException("Account changed");
         AiSettingsStore.WritePrivate(Profile, record.ToJsonString());
     }
@@ -172,8 +198,9 @@ public sealed class ChatGptLogin
             ["client_id"] = client, ["scope"] = scope, ["access_token"] = Required(data, "access_token"),
             ["expires"] = DateTimeOffset.UtcNow.ToUnixTimeSeconds() + (long)data["expires_in"]!,
             ["refresh_token"] = (string?)data["refresh_token"] ?? (string?)prior?["refresh_token"],
-            ["id_token"] = (string?)prior?["id_token"] ?? (string?)data["id_token"], ["sub"] = (string?)prior?["sub"]
+            ["sub"] = (string?)prior?["sub"]
         };
+        if (prior == null) record["id_token"] = Required(data, "id_token");
         Required(record, "refresh_token");
         return record;
     }
@@ -195,19 +222,29 @@ public sealed class ChatGptLogin
         return Required(profile, "access_token");
     }
 
-    /// <summary>Revoke renewable access before removing the local credential record.</summary>
+    /// <summary>Local logout must work even if the server cannot revoke the token.</summary>
     public async Task SignOutAsync(CancellationToken cancel)
     {
         using var locked = await LockAsync(cancel).ConfigureAwait(false);
         if (!SignedIn) return;
-        var profile = JsonNode.Parse(File.ReadAllText(Profile))!;
-        using var form = new FormUrlEncodedContent(new Dictionary<string, string>
+        try
         {
-            ["client_id"] = Required(profile, "client_id"), ["token"] = Required(profile, "refresh_token"),
-            ["token_type_hint"] = "refresh_token"
-        });
-        using var response = await http.PostAsync(Accounts + "oauth/revoke", form, cancel).ConfigureAwait(false);
-        response.EnsureSuccessStatusCode();
+            if (JsonNode.Parse(File.ReadAllText(Profile)) is JsonObject profile)
+            {
+                using var form = new FormUrlEncodedContent(new Dictionary<string, string>
+                {
+                    ["client_id"] = Required(profile, "client_id"), ["token"] = Required(profile, "refresh_token"),
+                    ["token_type_hint"] = "refresh_token"
+                });
+                using var response = await http.PostAsync(Accounts + "oauth/revoke", form, cancel).ConfigureAwait(false);
+            }
+        }
+        catch (Exception e) when (e is HttpRequestException or OperationCanceledException or System.Text.Json.JsonException
+            or IOException or UnauthorizedAccessException or InvalidOperationException or InvalidDataException)
+        {
+            // Best effort only. Explicit cancellation and local deletion errors still propagate.
+        }
+        cancel.ThrowIfCancellationRequested();
         File.Delete(Profile);
     }
 }

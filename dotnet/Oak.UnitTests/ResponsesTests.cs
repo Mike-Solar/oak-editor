@@ -39,9 +39,10 @@ public sealed class ResponsesTests
             Assert.Contains(body["tools"]!.AsArray(), t => (string?)t!["name"] == "project_get_overview");
             if (++round == 1)
                 return """
-                    data: {"type":"response.completed","response":{"output":[{"type":"function_call","name":"project_get_overview","arguments":"{}","call_id":"xyz"}]}}
+                    data: {"type":"response.completed","response":{"output":[{"type":"reasoning","encrypted_content":"fixture"},{"type":"function_call","name":"project_get_overview","arguments":"{}","call_id":"xyz"}]}}
                     """ + "\n\n";
             var input = body["input"]!.AsArray();
+            Assert.Contains(input, item => (string?)item?["encrypted_content"] == "fixture");
             Assert.Equal("function_call", (string?)input[^2]!["type"]);
             Assert.Equal("function_call_output", (string?)input[^1]!["type"]);
             Assert.Equal("xyz", (string?)input[^1]!["call_id"]);
@@ -75,6 +76,17 @@ public sealed class ResponsesTests
         await Assert.ThrowsAsync<JsonException>(() => service.AskAsync("test", true, false, _ => "{}", default, toolStatus: (_, _) => throw new Exception()));
     }
 
+    [Fact]
+    public void PlanCatalogUsesVisibleSlugsAndLabels()
+    {
+        using var service = new Assistant(new AiSettings(Route, "demo") { UseChatGpt = true });
+        var models = service.ParseModels(JsonNode.Parse("""
+            {"models":[{"slug":"a","visibility":"list","display_name":"Shown"},{"slug":"b","visibility":"hide"}]}
+            """), default);
+        Assert.Equal(["a"], models);
+        Assert.Equal("Shown", service.ModelLabels["a"]);
+    }
+
     /// <summary>Plan requests use namespaced tools, developer instructions and inline images.</summary>
     [Fact]
     public void PlanPayload()
@@ -106,9 +118,68 @@ public sealed class ResponsesTests
         finally { dir.Delete(true); }
     }
 
-    /// <summary>Exercise loopback state, PKCE, identity binding, refresh rotation and revocation locally.</summary>
+    [Theory]
+    [InlineData("{")]
+    [InlineData("null")]
+    [InlineData("{\"client_id\":42}")]
+    [InlineData("{\"client_id\":\"client\",\"refresh_token\":\"token\"}")]
+    public async Task OfflineLogoutRemovesEvenDamagedProfiles(string data)
+    {
+        var dir = Directory.CreateTempSubdirectory();
+        try
+        {
+            using var offline = new HttpClient(new Handler((_, _) => throw new HttpRequestException()));
+            var login = new ChatGptLogin(dir.FullName, offline);
+            File.WriteAllText(Path.Combine(dir.FullName, "chatgpt-session.json"), data);
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => login.SignOutAsync(new(true)));
+            Assert.True(login.SignedIn);
+            await login.SignOutAsync(default);
+            Assert.False(login.SignedIn);
+        }
+        finally { dir.Delete(true); }
+    }
+
+    [Theory]
+    [InlineData("{\"type\":\"response.failed\"}")]
+    [InlineData("{\"type\":\"response.incomplete\"}")]
+    [InlineData("{\"type\":23}")]
+    [InlineData("{\"type\":\"response.completed\",\"response\":{\"output\":[{\"type\":\"message\"}]}}")]
+    public async Task InvalidEventsAreClassifiedAsBadResponses(string data)
+    {
+        using var service = new Assistant(new AiSettings(Route, "fixture", "key", Route),
+            new Handler((_, _) => "data: " + data + "\n\n"));
+        await Assert.ThrowsAsync<JsonException>(() => service.AskAsync("test", true, false, _ => "{}", default));
+    }
+
     [Fact]
-    public async Task LoginLifecycle()
+    public async Task DeniedRegistrationLeavesExistingProfileAlone()
+    {
+        var dir = Directory.CreateTempSubdirectory();
+        try
+        {
+            using var server = new HttpClient(new Handler((_, _) => throw new Exception("Unexpected exchange")));
+            var login = new ChatGptLogin(dir.FullName, server);
+            string path = Path.Combine(dir.FullName, "chatgpt-session.json");
+            File.WriteAllText(path, """{"client_id":"issued","sub":"existing"}""");
+            using var browser = new HttpClient(new HttpClientHandler { UseProxy = false });
+            using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            var url = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var pending = login.SignInAsync(url.SetResult, stop.Token);
+            var query = HttpUtility.ParseQueryString(new Uri(await url.Task.WaitAsync(stop.Token)).Query);
+            Assert.Equal("issued", query["client_id"]);
+            using var denied = await browser.GetAsync(query["redirect_uri"] + "?error=access_denied&state=" + query["state"], stop.Token);
+            Assert.Equal(HttpStatusCode.BadRequest, denied.StatusCode);
+            await Assert.ThrowsAsync<InvalidOperationException>(() => pending);
+            Assert.True(login.SignedIn);
+        }
+        finally { dir.Delete(true); }
+    }
+
+    /// <summary>Exercise loopback state, PKCE, identity binding, refresh rotation and revocation locally.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task LoginLifecycle(bool concurrentChange)
     {
         using var rsa = RSA.Create(2048);
         var key = rsa.ExportParameters(false);
@@ -147,6 +218,8 @@ public sealed class ResponsesTests
         try
         {
             var profile = new ChatGptLogin(dir.FullName, server);
+            string session = Path.Combine(dir.FullName, "chatgpt-session.json");
+            File.WriteAllText(session, "{");
             using var browser = new HttpClient(new HttpClientHandler { UseProxy = false });
             using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(10));
             var url = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -158,10 +231,18 @@ public sealed class ResponsesTests
             string callback = query["redirect_uri"] + "?client_id=issued&code=fixture&state=";
             using var rejected = await browser.GetAsync(callback + "wrong", stop.Token);
             Assert.Equal(HttpStatusCode.BadRequest, rejected.StatusCode);
+            if (concurrentChange) File.WriteAllText(session, "replaced");
             using var accepted = await browser.GetAsync(callback + query["state"], stop.Token);
             Assert.Equal(HttpStatusCode.OK, accepted.StatusCode);
             Assert.Equal("Oak — You can return to the editor.", await accepted.Content.ReadAsStringAsync(stop.Token));
+            if (concurrentChange)
+            {
+                await Assert.ThrowsAsync<InvalidOperationException>(() => pending);
+                Assert.Equal("replaced", File.ReadAllText(session));
+                return;
+            }
             await pending;
+            Assert.DoesNotContain("id_token", File.ReadAllText(session));
             Assert.Throws<InvalidDataException>(() => ChatGptLogin.Verify(jwt, jwks, "issued", "wrong"));
             Assert.Throws<InvalidDataException>(() => ChatGptLogin.Verify(jwt, jwks, "wrong", nonce));
             Assert.Equal("valid", await profile.AccessAsync(stop.Token));

@@ -254,7 +254,7 @@ internal sealed partial class Workspace
 
         void Validate()
         {
-            if (plan && (signing != null || ChatGptLogin.Current.SignedIn && string.IsNullOrWhiteSpace(model.Text)))
+            if (plan && (signing != null || string.IsNullOrWhiteSpace(model.Text)))
                 throw new ArgumentException(Labels.AiConfig);
             if (GenerationDraft() is { } generation && generation != initialGeneration) GenerationStore.Validate(generation);
         }
