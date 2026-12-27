@@ -63,6 +63,23 @@ public sealed class ResponsesTests
         Assert.Equal("https://example.invalid/v1/models", service.ModelsEndpoint.AbsoluteUri);
     }
 
+    [Fact]
+    public async Task ResponsesImageNearBudgetUsesCompactWireEncoding()
+    {
+        var settings = new AiSettings(Route, "fixture", "key", Route) { RequestBudgetMiB = 1 };
+        using var service = new Assistant(settings, new Handler((_, body) =>
+        {
+            Assert.Contains("++++", body);
+            Assert.InRange(Encoding.UTF8.GetByteCount(body), 520000, 1024 * 1024);
+            return """
+                data: {"type":"response.completed","response":{"output":[{"type":"message","content":[{"text":"OK"}]}]}}
+                """ + "\n\n";
+        }));
+        var bytes = Convert.FromBase64String(new string('+', 520000));
+        Assert.Equal("OK", await service.AskAsync("检查图片", true, false, _ => "{}", default,
+            frames: [new AssistantFrame("00:00", bytes)]));
+    }
+
     /// <summary>Never run a tool based on an intermediate event followed by a disconnect.</summary>
     [Fact]
     public async Task TruncatedCallIsNotExecuted()

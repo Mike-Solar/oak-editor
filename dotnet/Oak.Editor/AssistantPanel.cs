@@ -117,6 +117,8 @@ internal sealed partial class Workspace
     private string? assistantDisplayedEndpoint;
     private string? assistantSessionModel;
     private AiSettings? assistantSessionSettings;
+    // Never share historical frames between chats.
+    private Assistant.Continuation? assistantContinuation;
     private CancellationTokenSource? assistantCancel;
     private Func<string, string?> assistantSetting = Environment.GetEnvironmentVariable;
     private Func<HttpMessageHandler?> assistantTransport = () => null;
@@ -694,6 +696,7 @@ internal sealed partial class Workspace
     {
         if (assistantCancel != null) return;
         activeChat = null;
+        assistantContinuation = null;
         newChatScope = null;
         conversation.Children.Clear();
         assistantFollow = true;
@@ -932,6 +935,7 @@ internal sealed partial class Workspace
         var reasoningTimer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(125) };
         int access = (int)grants;
         var prior = activeChat?.Turns ?? [];
+        var continuation = activeChat == null ? new Assistant.Continuation() : assistantContinuation;
         string pending = Guid.NewGuid().ToString("N");
         string? id = activeChat?.Id;
         bool completed = false;
@@ -944,7 +948,7 @@ internal sealed partial class Workspace
             string savedId = saving.Result.Id;
             var update = new AssistantTurn(prompt, answerBlock.Text == Labels.AiBusy ? "" : answerBlock.Text ?? "",
                 calls.ToArray(), access, pending, reasoning.Snapshot(), queued?.Parts);
-            saving = Task.Run(() => ChatStore(scope).Checkpoint(savedId, pending, update));
+            saving = Task.Run(() => ChatStore(scope).Checkpoint(savedId, pending, update, continuation));
         }
         string WithPartial(string notice) => answerBlock.Text is { Length: > 0 } partial &&
             partial != Labels.AiBusy && partial != Labels.AiStopped
@@ -981,6 +985,14 @@ internal sealed partial class Workspace
                 return;
             }
             if (!string.IsNullOrWhiteSpace(assistantSessionModel)) settings = settings with { Model = assistantSessionModel };
+            // Load media off the UI thread only on the first send after reopening a chat.
+            if (continuation == null && id != null)
+            {
+                continuation = await Task.Run(() => ChatStore(scope).LoadContinuation(id, settings));
+                if (!Current() || ChatScope() != scope) return;
+                stop.Token.ThrowIfCancellationRequested();
+            }
+            assistantContinuation = continuation;
             using var service = new Assistant(settings, assistantTransport());
             service.ReasoningReceived += reasoning.Append;
             reasoningTimer.Tick += (_, _) =>
@@ -1084,7 +1096,7 @@ internal sealed partial class Workspace
                     Checkpoint();
                     return true;
                 }
-                var (frames, frameNotices) = await AssistantFrames(grants, position, stop.Token, direct);
+                var (frames, frameNotices) = await AssistantFrames(grants, position, stop.Token, direct, settings);
                 if (!Current()) return;
                 if (frameNotices.Count != 0)
                 {
@@ -1101,7 +1113,8 @@ internal sealed partial class Workspace
                 var text = await TypeAnswer(delta => service.AskAsync(requestPrompt, overview, media, project.AssistantRead,
                     stop.Token, resolve, nodes, extended: true, delta: delta, frames: frames,
                     autonomous: direct ? host : null, preview: active != null ? Inspect : null,
-                    history: prior, toolStatus: ReportTool, permissions: permissions, environment: environment), answerBlock, Current, stop.Token, Checkpoint);
+                    history: prior, toolStatus: ReportTool, permissions: permissions, environment: environment,
+                    continuation: continuation), answerBlock, Current, stop.Token, Checkpoint);
                 if (!Current()) return;
                 if (accessGranted && !stop.IsCancellationRequested)
                 {
@@ -1156,7 +1169,7 @@ internal sealed partial class Workspace
                         var draft = await saving;
                         var turn = new AssistantTurn(prompt, answerBlock.Text ?? "", calls.ToArray(), access,
                             completed ? null : pending, reasoning.Snapshot(), queued?.Parts);
-                        var saved = await Task.Run(() => ChatStore(scope).Checkpoint(draft.Id, pending, turn));
+                        var saved = await Task.Run(() => ChatStore(scope).Checkpoint(draft.Id, pending, turn, continuation));
                         if (Current() && ChatScope() == scope)
                         {
                             activeChat = saved;
