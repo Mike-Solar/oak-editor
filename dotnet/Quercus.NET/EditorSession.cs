@@ -132,7 +132,7 @@ public sealed unsafe partial class EditorSession : IDisposable
         }
     }
 
-    /// <summary>Create a video sequence with explicit dimensions and rate.</summary>
+    /// <summary>Create a sequence using the engine defaults.</summary>
     public ulong CreateSequence(string name) =>
         RunEdit(EditOperation.CreateSequence, default, name).primary;
 

@@ -52,7 +52,7 @@ internal sealed partial class Workspace
     private StackPanel AudioCanvasActions(AudioChain chain, int index)
     {
         var effect = chain.Effects[index];
-        // Bind an action to its enabled state and callback.
+        // Size the button and bind its accessible label and click handler.
         Button Action(string glyph, string hint, Action apply)
         {
             var button = ActionButton(glyph, apply, hint);

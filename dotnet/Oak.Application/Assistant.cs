@@ -97,7 +97,7 @@ public sealed partial class Assistant : IDisposable
             .ThenBy(id => id, StringComparer.Ordinal).Take(512).ToArray();
     }
 
-    /// <summary>Describe a named read operation using the shared tool schema.</summary>
+    /// <summary>Describe a read or edit proposal using the shared tool schema.</summary>
     private static JsonObject Tool(string name)
     {
         using var input = typeof(Assistant).Assembly.GetManifestResourceStream(name)!;

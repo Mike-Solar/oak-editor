@@ -159,7 +159,7 @@ internal sealed partial class Workspace
             effectStack.Children.Add(fields);
             AddParameters(view, node, fields);
             ExpandEffect(id);
-            // Reveal the requested effect in the parameter stack.
+            // Restore the parameter row visibility from the saved collapse state.
             void ExpandEffect(ulong key)
             {
                 fields.IsVisible = !collapsedEffects.Contains(key);
@@ -340,7 +340,7 @@ internal sealed partial class Workspace
     }
 
     private Button launchPlugins = null!;
-    /// <summary>Create an entry bound to a specific plug-in identifier.</summary>
+    /// <summary>Create the button that requests trust before enabling OpenFX plug-ins.</summary>
     private Button PluginButton()
     {
         var button = ActionButton(Labels.TrustPlugins, () =>
