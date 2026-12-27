@@ -45,6 +45,7 @@ public sealed partial class AutonomousTools
         revision = document.Revision;
         previous = Snapshot();
         RegisterTimeline();
+        RegisterBin();
         RegisterClips();
         RegisterTitles();
         RegisterEffects();
