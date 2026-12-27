@@ -9,6 +9,6 @@
     </WrapPanel>
     <TextBox x:Name="SearchBox" PlaceholderText="{Binding SearchHint}" Text="{Binding Query, Mode=TwoWay}"/>
   </StackPanel>
-  <WrapPanel x:Name="SelectionActions" DockPanel.Dock="Bottom"/>
-  <ScrollViewer x:Name="MediaViewport" HorizontalScrollBarVisibility="Disabled"/>
+  <StackPanel x:Name="BottomActions" DockPanel.Dock="Bottom"><WrapPanel x:Name="SelectionActions"/></StackPanel>
+  <ScrollViewer x:Name="MediaViewport" Focusable="True" HorizontalScrollBarVisibility="Disabled"/>
 </DockPanel>

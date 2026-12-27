@@ -28,6 +28,7 @@ internal sealed partial class Workspace
         assistantYolo.IsCheckedChanged += OnAssistantYoloCheckedChanged;
     }
 
+    /// <summary>Confirm entry into automatic approval while allowing immediate opt-out.</summary>
     private async void OnAssistantYoloCheckedChanged(object? sender, RoutedEventArgs e)
     {
         if (yoloSyncing) return;
@@ -52,6 +53,7 @@ internal sealed partial class Workspace
         SetAssistantYoloChecked(enabled);
     }
 
+    /// <summary>Explain skipped permission prompts and potential third-party charges.</summary>
     private async Task<bool> ConfirmAssistantYolo()
     {
         var enable = new Button
@@ -117,6 +119,7 @@ internal sealed partial class Workspace
         return accepted;
     }
 
+    /// <summary>Update the checkbox without recursively reopening the warning.</summary>
     private void SetAssistantYoloChecked(bool value)
     {
         yoloSyncing = true;

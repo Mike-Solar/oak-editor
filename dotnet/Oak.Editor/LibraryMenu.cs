@@ -8,10 +8,14 @@ internal sealed partial class Workspace
 {
     // Bind commands to this snapshot and file identity, not to the same row
     // number in a library selected after a modal prompt has opened.
+    /// <summary>Build actions for the current library entry.</summary>
     private ContextMenu LibraryMenu(Button button, LibraryTarget target, LibraryEntry entry, LibrarySnapshot? snapshot = null, int index = -1)
     {
+        // Resolve the row targeted by this menu.
         bool Current() => projects.Children.Contains(button) && library == snapshot && targetLibrary == target && document == null && !picking;
+        // Translate a row action label.
         string Label(string key, string fallback) => Labels.Translate("manager." + key, fallback);
+        // Prompt for a replacement project name.
         void Rename()
         {
             if (!Current()) return;
@@ -21,6 +25,7 @@ internal sealed partial class Workspace
                     opening = WriteLibrary(target.Path, "rename", entry.Uuid, name: name, expected: entry.Name);
             });
         }
+        // Confirm deletion for the selected library entry.
         async Task ConfirmDelete()
         {
             if (!Current()) return;
@@ -85,6 +90,7 @@ internal sealed partial class Workspace
 
     // Deriving stats can replay the project journal. Do this only for a
     // requested row, off the UI thread and while its snapshot is pinned.
+    /// <summary>Show stored project metadata.</summary>
     private async Task ShowDetails(LibrarySnapshot? snapshot, int index, LibraryTarget target, LibraryEntry row, Button button)
     {
         picking = true;
@@ -96,6 +102,7 @@ internal sealed partial class Workspace
             var info = snapshot != null ? await Task.Run(() => snapshot.Details(index))
                 : await RemoteRead(target, "details", row.Uuid, r =>
                     new LibraryDetails(r.ReadInt64(), r.ReadInt64(), r.ReadInt32(), r.ReadInt32(), r.ReadInt32()));
+            // Align one field in the details view.
             string Column(string key, string fallback) => Labels.Translate("manager.col." + key, fallback);
             long seconds = Math.Max(0, info.DurationMilliseconds) / 1000;
             string duration = $"{seconds / 3600:D2}:{seconds / 60 % 60:D2}:{seconds % 60:D2}";
@@ -112,6 +119,7 @@ internal sealed partial class Workspace
         finally { picking = false; menu.IsEnabled = shellBody.IsEnabled = true; }
     }
 
+    /// <summary>Export a library entry to a standalone file.</summary>
     private async Task ExportLibraryRow(LibrarySnapshot? snapshot, int index, LibraryTarget target, LibraryEntry entry)
     {
         picking = true;
@@ -120,10 +128,23 @@ internal sealed partial class Workspace
         {
             var path = await chooseFile(Operation.Save);
             if (path == null) return;
-            if (snapshot != null) await Task.Run(() => snapshot.ExportProject(index, path));
-            else await ApplyRow(target, "export", entry.Uuid, null, path, null);
+            if (!Path.GetExtension(path).Equals(".ove", StringComparison.OrdinalIgnoreCase))
+                throw new IOException(Labels.ExportProject + " (.ove)");
+            var replacement = await ConfirmExportReplacement(path);
+            // Both library writers require a fresh file. Publish their completed
+            // output beside the destination only after rechecking the approval.
+            string staged = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(path))!, $".oak-{Guid.NewGuid():N}.ove");
+            try
+            {
+                if (snapshot != null) await Task.Run(() => snapshot.ExportProject(index, staged));
+                else await ApplyRow(target, "export", entry.Uuid, null, staged, null);
+                if (new FileInfo(staged).Length == 0) throw new IOException(Labels.NoData);
+                ExportReplacement.Publish(staged, path, replacement, CancellationToken.None);
+            }
+            finally { File.Delete(staged); }
             status.Text = $"{Labels.Saved}   {path}";
         }
+        catch (OperationCanceledException) { status.Text = Labels.Cancelled; }
         catch (Exception error) { status.Text = error.Message; }
         finally { picking = false; menu.IsEnabled = shellBody.IsEnabled = true; }
     }

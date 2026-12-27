@@ -17,6 +17,7 @@ internal sealed class App : Avalonia.Application
     private static bool? recovery;
     private static Workspace? workspace;
 
+    /// <summary>Record startup progress for plug-in diagnostics.</summary>
     private static void Stage(string step)
     {
         if (UseOpenFxWorker || NoOpenFx || recovery.HasValue)
@@ -33,6 +34,7 @@ internal sealed class App : Avalonia.Application
 
     internal static bool UseOpenFxWorker { get; private set; }
 
+    /// <summary>Configure plug-in hosting for this launch.</summary>
     internal static int EnablePlugins()
     {
         if (!EditorSession.BindOpenFxDialogs())
@@ -47,6 +49,7 @@ internal sealed class App : Avalonia.Application
     // handling runs. Probe the same installation in a disposable process
     // before letting the editor construct its own in-process descriptors.
     private const int ProbeSuccess = 42;
+    /// <summary>Check recovery state before initializing OpenFX.</summary>
     private static void CheckOpenFxStartup()
     {
         var start = Workspace.EditorProcess();
@@ -65,6 +68,7 @@ internal sealed class App : Avalonia.Application
             throw new IOException($"OpenFX discovery failed ({child.ExitCode})");
     }
 
+    /// <summary>Start the desktop lifetime with the requested recovery options.</summary>
     [STAThread]
     public static int Main(string[] args)
     {
@@ -183,12 +187,14 @@ internal sealed class App : Avalonia.Application
         return result == 0 ? 1 : result;
     }
 
+    /// <summary>Set the new workspace as the desktop main window.</summary>
     internal static void Adopt(Workspace next, IClassicDesktopStyleApplicationLifetime desktop)
     {
         workspace = next;
         desktop.MainWindow = next;
     }
 
+    /// <summary>Initialize application resources.</summary>
     public override void Initialize()
     {
         RequestedThemeVariant = ThemeVariant.Dark;
@@ -208,6 +214,7 @@ internal sealed class App : Avalonia.Application
         });
     }
 
+    /// <summary>Create the initial window once the desktop lifetime is available.</summary>
     public override void OnFrameworkInitializationCompleted()
     {
         if (ApplicationLifetime is not IClassicDesktopStyleApplicationLifetime desktop)
@@ -274,6 +281,7 @@ internal sealed class App : Avalonia.Application
                     else if (media == "cameras") await window.VerifyCameras();
                     else if (media == "captions") await window.VerifyCaptions();
                     else if (media == "tracks") await window.VerifyTracks();
+                    else if (media == "bin-proxies") await window.VerifyBinProxies();
                     else if (media == "assistant") await window.VerifyAssistant();
                     else if (media == "extension") await window.VerifyExtension();
                     else if (media == "exchange") await window.VerifyExchange();
@@ -340,6 +348,7 @@ internal sealed partial class Workspace : Window
     private ProjectDocument document = null!;
     private ulong? selection;
     private bool timelineClosed;
+    /// <summary>Detach the active sequence from the workspace.</summary>
     private void CloseSequence()
     {
         if (selected == null) return;
@@ -358,6 +367,7 @@ internal sealed partial class Workspace : Window
     private LibrarySnapshot? library;
     private CancellationTokenSource? copying;
 
+    /// <summary>Construct the editing surface and connect its commands.</summary>
     public Workspace()
     {
         var shell = new Oak.Views.Shell();
@@ -455,12 +465,14 @@ internal sealed partial class Workspace : Window
         Closed += (_, _) => StopClients();
     }
 
+    /// <summary>Display recovery information about plug-in startup.</summary>
     internal void ShowOpenFxWarning(string warning)
     {
         string message = $"{warning} Use \"{Labels.TrustPlugins}\" to retry.";
         status.Text = string.IsNullOrWhiteSpace(status.Text) ? message : $"{status.Text} · {message}";
     }
 
+    /// <summary>Drain preview work during shutdown.</summary>
     private async Task DrainPreview()
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
@@ -471,6 +483,7 @@ internal sealed partial class Workspace : Window
         }
     }
 
+    /// <summary>Resume window closure after preview teardown.</summary>
     private async void CloseAfterPreview()
     {
         picking = true;
@@ -484,12 +497,14 @@ internal sealed partial class Workspace : Window
     // Also called if the desktop loop unwinds before Closed is delivered.
     private readonly ClientShutdown shutdown = new();
 
+    /// <summary>Check whether audio work has finished.</summary>
     internal bool AudioDrained()
     {
         try { return transport.Drained.Wait(TimeSpan.FromSeconds(5)); }
         catch (AggregateException error) { Console.Error.WriteLine(error.Message); return false; }
     }
 
+    /// <summary>Stop clients that can still issue document requests.</summary>
     internal bool StopClients()
     {
         foreach (var job in exports.Values.ToArray()) job.Cancel();
@@ -506,12 +521,14 @@ internal sealed partial class Workspace : Window
             ReleaseLibrary, DetachLibrary, () => targetLibrary?.Dispose(), () => document?.Dispose());
     }
 
+    /// <summary>Report UI command failures in the status area.</summary>
     private void Try(Action action)
     {
         try { action(); }
         catch (Exception error) { status.Text = error.Message; }
     }
 
+    /// <summary>Create a button for a synchronous workspace command.</summary>
     private Button ActionButton(string label, Action action, string? shortcut = null)
     {
         var button = new Button { Content = label };
@@ -520,6 +537,7 @@ internal sealed partial class Workspace : Window
         return button;
     }
 
+    /// <summary>Attach a menu action to the workspace error handler.</summary>
     private MenuItem Item(string caption, Action action, string? shortcut = null)
     {
         var item = new MenuItem { Header = caption };
@@ -533,6 +551,7 @@ internal sealed partial class Workspace : Window
         return item;
     }
 
+    /// <summary>Apply a clip operation to the active timeline selection.</summary>
     private void EditSelection(ClipAction operation)
     {
         var clips = timeline.Selection();
@@ -540,11 +559,13 @@ internal sealed partial class Workspace : Window
             Change(() => document.EditClips(seq.Id, clips, operation));
     }
 
+    /// <summary>Open the requested page in the system browser.</summary>
     private static void OpenWeb(string url)
     {
         using var process = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(url) { UseShellExecute = true });
     }
 
+    /// <summary>Rebuild menu state for the current workspace.</summary>
     private void UpdateMenu()
     {
         menu.Items.Clear();
@@ -560,6 +581,7 @@ internal sealed partial class Workspace : Window
         {
             file.Items.Add(new Separator());
             file.Items.Add(Item(Labels.Import, () => Pick(Operation.Import), "Ctrl+I"));
+            file.Items.Add(Item(Labels.ImportSequences, () => Pick(Operation.ImportSequences)));
             exportMenu = new MenuItem { Header = Labels.Translate("ui.ExportDialogs.export", "Export") };
             exportSubtitleMenu.Header = Labels.Translate("ui.Program.subtitles", "Subtitles…");
             exportMenu.Items.Add(Item(Labels.Translate("ui.Program.sequence", "Sequence…"), SequenceExportDialog, "Ctrl+M"));
@@ -572,7 +594,7 @@ internal sealed partial class Workspace : Window
             file.Items.Add(revertItem);
             if (targetLibrary != null)
                 file.Items.Add(Item(Labels.Translate("ui.LibraryCommands.save_as_new_library_project", "Save as new library project"), CopyToLibrary));
-            file.Items.Add(Item(Labels.SaveCopy, () => Pick(Operation.Save), "Ctrl+Shift+S"));
+            file.Items.Add(Item(Labels.ExportProject, () => Pick(Operation.Save), "Ctrl+Shift+S"));
         }
         file.Items.Add(new Separator());
         if (document == null) file.Items.Add(Item(Labels.Translate("menu.view.preferences", "Preferences"), () => Preferences(false)));
@@ -594,6 +616,7 @@ internal sealed partial class Workspace : Window
             edit.Items.Add(Item(Labels.ToggleLinks, () => EditSelection(ClipAction.ToggleLinks), "Ctrl+L"));
             edit.Items.Add(Item(Labels.DeleteClips, () => timeline.DeleteSelection()));
             menu.Items.Add(edit);
+            // Collect related commands under a menu heading.
             MenuItem Group(string header, params (string Name, Action Run)[] commands)
             {
                 var group = new MenuItem { Header = header };
@@ -601,6 +624,7 @@ internal sealed partial class Workspace : Window
                 menu.Items.Add(group);
                 return group;
             }
+            // Forward activation to the existing button and honor its enabled state.
             MenuItem Linked(string label, Button button)
             {
                 var entry = Item(label, () =>
@@ -638,6 +662,7 @@ internal sealed partial class Workspace : Window
             playback.Items.Add(sequenceViewer.ResolutionOptions());
             menu.Items.Add(playback);
             var windowMenu = Group(Labels.WindowMenu);
+            // Register a dock activation command in the Window menu.
             void Panel(string id, string label, Action select) =>
                 windowMenu.Items.Add(BindCommand(id, Item(label, select)));
             Panel("focussourceviewer", Labels.Source, () => left.FocusPanel(0));
@@ -663,6 +688,7 @@ internal sealed partial class Workspace : Window
         }
     }
 
+    /// <summary>Lay out controls in one row.</summary>
     private static StackPanel Row(params Control[] controls)
     {
         var panel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
@@ -670,12 +696,14 @@ internal sealed partial class Workspace : Window
         return panel;
     }
 
+    /// <summary>Pair a caption with its input and accessible name.</summary>
     private static StackPanel Field(string label, Control input)
     {
         Avalonia.Automation.AutomationProperties.SetName(input, label);
         return new() { Spacing = 5, Children = { new TextBlock { Text = label }, input } };
     }
 
+    /// <summary>Attach the editing session and initialize document views.</summary>
     private void Begin(EditorSession session, string? libraryName = null)
     {
         timelineClosed = false;
@@ -693,6 +721,7 @@ internal sealed partial class Workspace : Window
         StartPluginTimer();
     }
 
+    /// <summary>Schedule plug-in callbacks only when OpenFX is enabled.</summary>
     private void StartPluginTimer()
     {
         if (EditorSession.OpenFxEnabled && !pluginTimer.IsEnabled)
@@ -723,6 +752,7 @@ internal sealed partial class Workspace : Window
         }
     }
 
+    /// <summary>Synchronize command state and views after a document change.</summary>
     private void Refresh(bool keepSequenceFields = false)
     {
         effectsView?.Synchronize();
@@ -739,6 +769,7 @@ internal sealed partial class Workspace : Window
             keepSequenceFields, () => ReloadBrowser(sequences, sources));
     }
 
+    /// <summary>Open footage in the source viewer and select its browser item.</summary>
     private void ShowSource(Footage item)
     {
         ChooseMedia(item);
@@ -747,6 +778,7 @@ internal sealed partial class Workspace : Window
             item.Width > 0 ? FrameTime.SourceLength(item.Length, item.Rate) : item.Length, item.HasAudio, item.Width > 0 ? SourceProxy(item.Id) : null);
     }
 
+    /// <summary>Append one source to the active sequence.</summary>
     private void AppendMedia(Footage item)
     {
         var seq = selected ?? throw new InvalidOperationException(Labels.Select);
@@ -760,6 +792,7 @@ internal sealed partial class Workspace : Window
 
     private static readonly Sequence DefaultFormat = new(0, Labels.SequenceName, 1920, 1080, new Rational(30, 1));
 
+    /// <summary>Bind sequence views while optionally retaining uncommitted form values.</summary>
     private void Fill(Sequence? value, bool keepSequenceFields = false, Action? beforePreview = null)
     {
         ResetCameras();
@@ -796,6 +829,7 @@ internal sealed partial class Workspace : Window
         else sequenceViewer.Clear();
     }
 
+    /// <summary>Find the preset corresponding to the edited dimensions.</summary>
     private void MatchResolutionPreset()
     {
         if (updatingSequenceFields) return;
@@ -808,6 +842,7 @@ internal sealed partial class Workspace : Window
         finally { updatingSequenceFields = false; }
     }
 
+    /// <summary>Find the preset corresponding to the edited rate.</summary>
     private void MatchFrameRatePreset()
     {
         if (updatingSequenceFields) return;
@@ -821,6 +856,7 @@ internal sealed partial class Workspace : Window
         finally { updatingSequenceFields = false; }
     }
 
+    /// <summary>Reload editable sequence fields from the document.</summary>
     private void ResetSequenceFields(Sequence seq)
     {
         // A field's local undo history must not reach into a different sequence.
@@ -846,6 +882,7 @@ internal sealed partial class Workspace : Window
         }
     }
 
+    /// <summary>Commit pending changes before another command consumes them.</summary>
     private void EnsureApplied()
     {
         EnsureCueApplied();
@@ -853,6 +890,7 @@ internal sealed partial class Workspace : Window
         EnsureSequenceApplied();
     }
 
+    /// <summary>Apply pending sequence settings before editing its contents.</summary>
     private void EnsureSequenceApplied()
     {
         var seq = selected ?? DefaultFormat;
@@ -866,9 +904,12 @@ internal sealed partial class Workspace : Window
     // unchanged. All routes still use the same command and journal hooks.
     private enum RefreshScope { Project, Mixer, AudioSwitch, VideoEffect }
 
+    /// <summary>Refresh affected views after an audio edit.</summary>
     private void ChangeAudio(Action command) => Change(command, scope: RefreshScope.Mixer);
+    /// <summary>Refresh affected views after a video effect edit.</summary>
     private void ChangeVideoEffect(Action command) => Change(command, scope: RefreshScope.VideoEffect);
 
+    /// <summary>Reconcile inspector changes with the preview.</summary>
     private void RefreshInspectorEdit(RefreshScope scope)
     {
         if (scope == RefreshScope.Project || selected is not { } sequence)
@@ -891,6 +932,7 @@ internal sealed partial class Workspace : Window
         }
     }
 
+    /// <summary>Execute a document change and refresh dependent views according to its origin.</summary>
     private void Change(Action command, bool fromForm = false, bool fromCue = false, bool fromLayout = false,
         RefreshScope scope = RefreshScope.Project)
     {
@@ -910,20 +952,24 @@ internal sealed partial class Workspace : Window
         else RefreshInspectorEdit(scope);
     }
 
+    /// <summary>Parse sequence properties into a document value.</summary>
     private Sequence Format() => new(selected?.Id ?? 0, title.Text?.Trim() ?? "",
         int.Parse(width.Text!), int.Parse(height.Text!), new Rational(int.Parse(numerator.Text!),
         int.Parse(denominator.Text!)), interlaced.IsChecked == true);
 
+    /// <summary>Create and select a sequence from the form.</summary>
     private void Create()
     {
         var f = Format();
         Change(() => selection = document.Create(f), true);
     }
 
+    /// <summary>Write form values to the active sequence.</summary>
     private void Apply() => Change(() => document.Apply(Format()), true);
 
-    private enum Operation { Open, Otio, Fcpxml, Save, Video, CleanVideo, ProRes, Wave, TestTone, Import, Library, LibraryImport, ImportCaptions, ExportCaptions }
+    private enum Operation { Open, ImportSequences, Otio, Fcpxml, Save, Video, CleanVideo, ProRes, Wave, TestTone, Import, Library, LibraryImport, ImportCaptions, ExportCaptions }
 
+    /// <summary>Clear the hub before releasing its library handle.</summary>
     private void ReleaseLibrary()
     {
         ClearProjectHub();
@@ -935,6 +981,7 @@ internal sealed partial class Workspace : Window
 
     private Task? opening;
 
+    /// <summary>Open a project from the displayed snapshot.</summary>
     private async Task OpenEntry(LibrarySnapshot snapshot, int index)
     {
         if (picking || document != null) return;
@@ -959,6 +1006,7 @@ internal sealed partial class Workspace : Window
         }
     }
 
+    /// <summary>Read the selected library and optionally remember its location.</summary>
     private async Task LoadLibrary(string path, bool remember = true)
     {
         status.Text = Labels.Reading;
@@ -1017,6 +1065,7 @@ internal sealed partial class Workspace : Window
 
     private Func<Operation, Task<string?>> chooseFile;
 
+    /// <summary>Choose a path using the file type required by the operation.</summary>
     private async Task<string?> ChooseFile(Operation op)
     {
         if (IsExport(op)) return await ChooseExport(op);
@@ -1025,7 +1074,7 @@ internal sealed partial class Workspace : Window
             using var tone = await StorageProvider.SaveFilePickerAsync(new()
             {
                 Title = Labels.Translate("ui.Program.new_test_tone_file_1_khz", "New test tone file (1 kHz, −20 dBFS)"),
-                SuggestedFileName = "tone-1kHz.wav", DefaultExtension = "wav",
+                SuggestedFileName = "tone-1kHz.wav", DefaultExtension = "wav", ShowOverwritePrompt = false,
                 FileTypeChoices = [new FilePickerFileType("WAV") { Patterns = ["*.wav"] }]
             });
             if (tone == null) return null;
@@ -1056,14 +1105,15 @@ internal sealed partial class Workspace : Window
         }
         var ove = new FilePickerFileType("Oak") { Patterns = ["*.ove"] };
         using var item = op == Operation.Save
-            ? await StorageProvider.SaveFilePickerAsync(new() { Title = Labels.ChooseNew, DefaultExtension = "ove", FileTypeChoices = [ove] })
+            ? await StorageProvider.SaveFilePickerAsync(new() { Title = Labels.ExportProject, ShowOverwritePrompt = false, DefaultExtension = "ove", FileTypeChoices = [ove] })
             : (await StorageProvider.OpenFilePickerAsync(new() { AllowMultiple = false,
-                FileTypeFilter = op == Operation.LibraryImport ? [ove] : op == Operation.Open ? [new FilePickerFileType("OVE / OTIO / FCPXML")
+                FileTypeFilter = op == Operation.LibraryImport ? [ove] : op is Operation.Open or Operation.ImportSequences ? [new FilePickerFileType("OVE / OTIO / FCPXML")
                     { Patterns = ["*.ove", "*.OVE", "*.otio", "*.OTIO", "*.fcpxml", "*.FCPXML"] }] : null })).FirstOrDefault();
         if (item == null) return null;
         return item.TryGetLocalPath() ?? throw new IOException(Labels.LocalOnly);
     }
 
+    /// <summary>Collect multiple source files for import.</summary>
     private async Task<string[]?> ChooseImportFiles()
     {
         var files = await StorageProvider.OpenFilePickerAsync(new() { AllowMultiple = true });
@@ -1078,6 +1128,7 @@ internal sealed partial class Workspace : Window
         }
     }
 
+    /// <summary>Dispatch the requested picker operation.</summary>
     private async void Pick(Operation op, Guid? trackId = null, bool current = false)
     {
         if (picking) return;
@@ -1104,7 +1155,7 @@ internal sealed partial class Workspace : Window
                 sequenceViewer.EndOverlay();
                 transport.Stop();
             }
-            if (op is Operation.Save or Operation.Import or Operation.ImportCaptions or Operation.ExportCaptions) EnsureApplied();
+            if (op is Operation.Save or Operation.ImportSequences or Operation.Import or Operation.ImportCaptions or Operation.ExportCaptions) EnsureApplied();
             if (op == Operation.Save) sequenceViewer.EndOverlay();
             if (op == Operation.Save && HasWriterLease)
             {
@@ -1123,21 +1174,22 @@ internal sealed partial class Workspace : Window
             if (op == Operation.Import && chooseFile == ChooseFile)
             {
                 string[]? paths = await ChooseImportFiles();
-                if (paths is { Length: > 0 }) ImportFiles(paths);
+                if (paths is { Length: > 0 }) await ImportFiles(paths);
                 return;
             }
             string? existing = op == Operation.Save && current ? document.SavedPath : null;
             string? path = existing ?? await chooseFile(op);
             if (path == null) return;
             ExportReplacement? replacement = null;
-            if (IsExport(op) || op is Operation.Otio or Operation.Fcpxml or Operation.ExportCaptions)
+            if (IsExport(op) || op is Operation.Otio or Operation.Fcpxml or Operation.ExportCaptions or Operation.TestTone ||
+                (op == Operation.Save && existing == null))
                 replacement = await ConfirmExportReplacement(path);
             if (IsExport(op))
             {
                 if (!await WaitForExportPreview()) return;
                 _ = Export(selected!.Value.Id, path, op, replacement);
             }
-            else if (op is Operation.Otio or Operation.Fcpxml ||
+            else if (op is Operation.Otio or Operation.Fcpxml or Operation.ImportSequences ||
                 op == Operation.Open && Path.GetExtension(path).ToLowerInvariant() is ".otio" or ".fcpxml")
             {
                 using var cancel = new CancellationTokenSource();
@@ -1145,11 +1197,21 @@ internal sealed partial class Workspace : Window
                 status.Text = Labels.ExchangeBusy;
                 try
                 {
-                    if (op == Operation.Open)
+                    if (op is Operation.Open or Operation.ImportSequences)
                     {
                         using var result = await EditorSession.ImportTimelineAsync(path, cancel.Token);
                         cancel.Token.ThrowIfCancellationRequested();
-                        Begin(result.Open());
+                        if (op == Operation.ImportSequences)
+                        {
+                            transport.Stop();
+                            await DrainPreview();
+                            cancel.Token.ThrowIfCancellationRequested();
+                            ulong folder = 0;
+                            Change(() => folder = document.ImportSequences(result, Path.GetFileNameWithoutExtension(path),
+                                (bins.SelectedItem as Folder)?.Id));
+                            SelectBinFolder(folder);
+                        }
+                        else Begin(result.Open());
                     }
                     else
                     {
@@ -1159,9 +1221,15 @@ internal sealed partial class Workspace : Window
                             throw new IOException(Labels.TimelineExport + " " + expected);
                         await document.ExportTimelineAsync(path, cancel.Token, replacement);
                     }
-                    status.Text = $"{Labels.ExchangeNotice}   {path}";
+                    status.Text = Path.GetExtension(path).Equals(".ove", StringComparison.OrdinalIgnoreCase)
+                        ? $"{Labels.Changed}   {path}" : $"{Labels.ExchangeNotice}   {path}";
                 }
                 catch (OperationCanceledException) { status.Text = Labels.Cancelled; }
+                catch (InvalidDataException) when (op == Operation.ImportSequences)
+                {
+                    status.Text = Labels.Translate("avalonia.ImportSequencesFailed",
+                        "Cannot import sequences. Check the file and destination folder.");
+                }
                 finally { copying = null; }
             }
             else if (op == Operation.Library) await LoadLibrary(path);
@@ -1174,7 +1242,7 @@ internal sealed partial class Workspace : Window
                     transport.Stop();
                     await DrainPreview();
                 }
-                FileAction(op, path, existing != null);
+                FileAction(op, path, existing != null, replacement);
             }
         }
         catch (OperationCanceledException) { status.Text = Labels.Cancelled; }
@@ -1182,7 +1250,8 @@ internal sealed partial class Workspace : Window
         finally { picking = false; menu.IsEnabled = shellBody.IsEnabled = true; }
     }
 
-    private void FileAction(Operation op, string path, bool current = false)
+    /// <summary>Route a file command through the active document.</summary>
+    private void FileAction(Operation op, string path, bool current = false, ExportReplacement? replacement = null)
     {
         switch (op)
         {
@@ -1195,18 +1264,27 @@ internal sealed partial class Workspace : Window
                 break;
             case Operation.TestTone:
                 if (selected is not { } seq) throw new InvalidOperationException(Labels.Select);
-                Change(() => document.PlaceTestTone(seq.Id, sequenceViewer.Position, path));
+                Change(() => document.PlaceTestTone(seq.Id, sequenceViewer.Position, path, replacement));
                 break;
             case Operation.Import:
                 Change(() => document.Import(path));
                 if (document.Sources.LastOrDefault(item => item.Path == path) is { Id: not 0 } source)
+                {
                     ShowSource(source);
+                    if (preferences.AutoProxy && source.Width > 0 && !source.IsStill) _ = EncodeProxy(source.Id);
+                }
                 status.Text = $"{Labels.Imported}   {Path.GetFileName(path)}";
                 break;
             case Operation.Save:
                 EnsureApplied();
                 if (current) document.Save();
-                else { document.SaveCopy(path); DetachLibrary(); }
+                else if (HasWriterLease)
+                {
+                    document.ExportOve(path, replacement);
+                    status.Text = $"{Labels.Saved}   {path}";
+                    break;
+                }
+                else document.SaveCopy(path, replacement);
                 revertItem.IsEnabled = true;
                 RememberProject(path);
                 status.Text = document.RetainedBackup is { } backup
@@ -1216,11 +1294,13 @@ internal sealed partial class Workspace : Window
         }
     }
 
+    /// <summary>Determine whether timeline commands own keyboard focus.</summary>
     private bool TimelineKeyboardContext(object? sender) =>
         timeline.IsKeyboardFocusWithin ||
         sender is Window window && !ReferenceEquals(window, this) &&
         ReferenceEquals(TopLevel.GetTopLevel(timeline), window);
 
+    /// <summary>Protect native text and picker editing gestures.</summary>
     private static bool TextOrPickerHasFocus(KeyEventArgs e)
     {
         if (e.Source is TextBox or ComboBox or Slider) return true;
@@ -1229,12 +1309,14 @@ internal sealed partial class Workspace : Window
         return top?.FocusManager?.GetFocusedElement() is TextBox or ComboBox or Slider;
     }
 
+    /// <summary>Route window key events to workspace commands.</summary>
     protected override void OnKeyDown(KeyEventArgs e)
     {
         base.OnKeyDown(e);
         if (!compositor.IsVisible) HandleShortcut(this, e);
     }
 
+    /// <summary>Resolve shortcuts according to focus, modifiers and active work.</summary>
     internal void HandleShortcut(object? sender, KeyEventArgs e)
     {
         if (e.Key == Key.Escape && caching != null)

@@ -10,8 +10,10 @@ public class MoveTests
         new(3, 10, 18, 23, true, true), new(4, 11, 20, 28, false, false)
     ];
 
+    /// <summary>Build the proposed group move.</summary>
     private static ClipMove Plan(params ulong[] ids) => new(1, new(30, 1), Items, ids);
 
+    /// <summary>Preserve fractional title timing across lanes.</summary>
     [Fact]
     public void FractionalTitleMovesAcrossTracksWithoutRoundingItsSnapshot()
     {
@@ -34,6 +36,7 @@ public class MoveTests
         Assert.Equal(0L, plan.Preview(-1, 0, 0, new(2, 11)));
     }
 
+    /// <summary>Apply snapping and clamping to the group as a whole.</summary>
     [Fact]
     public void GroupClampSnapAndCollision()
     {
@@ -53,6 +56,7 @@ public class MoveTests
         Assert.Throws<ArgumentOutOfRangeException>(() => plan.Preview(1, 0, -1));
     }
 
+    /// <summary>Validate the destination even on vertical-only moves.</summary>
     [Fact]
     public void TransferChecksDestinationEvenWhenTimeDoesNotChange()
     {
@@ -64,6 +68,7 @@ public class MoveTests
             new(13, TrackMedia.Video, 2, [], false, false, false) { Locked = true },
             new(14, TrackMedia.Video, 3, [], false, false, false)
         ];
+        // Create the destination track layout.
         ClipMove WithTracks(params ulong[] ids) => new(1, new(30, 1), Items, ids, tracks: tracks);
         var single = WithTracks(1);
         Assert.Equal(0L, single.Preview(0, 6, 3, new(1, 14)));
@@ -75,6 +80,7 @@ public class MoveTests
         Assert.Null(WithTracks(1, 2).Preview(5, 6, 0, new(1, 11)));
     }
 
+    /// <summary>Retain lane spacing within a media kind.</summary>
     [Fact]
     public void TransferPreservesSpacingAcrossTracksOfTheSameKind()
     {
@@ -88,6 +94,7 @@ public class MoveTests
         Assert.Null(plan.Preview(3, 0, 0, new(1, 12)));
     }
 
+    /// <summary>Limit fractional audio occupancy to intersected frames.</summary>
     [Fact]
     public void NonIntegralAudioBlocksOnlyTheFramesItTouches()
     {
@@ -100,6 +107,7 @@ public class MoveTests
             ClipMove.Spans([audio], new(25, 1), new HashSet<ulong> { 1 }));
     }
 
+    /// <summary>Reject invalid groups and unsupported subframe input.</summary>
     [Fact]
     public void RejectInvalidGroupsAndSubframes()
     {
@@ -110,6 +118,7 @@ public class MoveTests
         Assert.Throws<InvalidOperationException>(() => Plan(1, 3));
         Assert.Throws<InvalidOperationException>(() => Plan(4));
         Assert.Throws<InvalidOperationException>(() => Plan(2, 99));
+        // Create a track for movement tests.
         TimelineTrack Track(Rational start) => new(1, TrackMedia.Audio, 0,
             [new(1, "", start, new(1, 1), true)], false, false, false);
         foreach (var start in new Rational[] { default, new(-1, 30), new(1, 90) })

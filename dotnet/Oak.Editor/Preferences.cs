@@ -12,6 +12,7 @@ internal sealed partial class Workspace
     /// <summary>The selected language is applied before constructing controls at the next launch.</summary>
     private void Preferences(bool proxies, bool audioTab = false, bool aiTab = false)
     {
+        // Localize preference controls.
         string T(string key, string zh, string en) => Labels.Translate(key, Local(zh, en));
         var packs = new LanguagePacks(App.Smoke ? [] : LanguagePacks.Directories(), preferences.Language);
         var codes = new[] { "" }.Concat(packs.Codes).ToArray();
@@ -36,6 +37,7 @@ internal sealed partial class Workspace
                 T("proxydialog.resolution.eighth", "原始尺寸的 1/8", "Eighth") },
             SelectedIndex = Array.IndexOf(new[] { 1, 2, 4, 8 }, preferences.Divider)
         };
+        // Create a numeric preference editor.
         static NumericUpDown Number(int value, int min, int max, int step) => new()
             { Minimum = min, Maximum = max, Value = value, Increment = step, Width = 135, FormatString = "0" };
         var w = Number(preferences.Width, 16, 8192, 2);
@@ -44,6 +46,7 @@ internal sealed partial class Workspace
         w.IsEnabled = h.IsEnabled = size.SelectedIndex == 0;
         size.SelectionChanged += (_, _) => w.IsEnabled = h.IsEnabled = size.SelectedIndex == 0;
         var audio = new CheckBox { Content = Labels.Translate("ui.Preferences.include_audio", "Include audio"), IsChecked = preferences.Audio };
+        var autoProxy = new CheckBox { Content = Labels.Translate("avalonia.AutoProxy", "Generate proxies on import"), IsChecked = preferences.AutoProxy };
         var use = new CheckBox { Content = Labels.Translate("ui.Preferences.enable_newly_generated_proxies", "Enable newly generated proxies"), IsChecked = preferences.EnableGenerated };
         var previewProxy = new CheckBox { Content = T("preferences.proxy.enable", "使用代理媒体", "Use proxy media"),
             IsChecked = preferences.UseProxyMedia };
@@ -51,12 +54,15 @@ internal sealed partial class Workspace
             previewProxy,
             Field(T("proxydialog.resolution", "代理分辨率", "Proxy resolution"), size),
             Row(Field(T("proxydialog.width", "宽度", "Width"), w), Field(T("proxydialog.height", "高度", "Height"), h)),
-            Field(T("proxydialog.crf", "质量 CRF", "CRF"), crf), audio, use,
+            Field(T("proxydialog.crf", "质量 CRF", "CRF"), crf), audio, use, autoProxy,
             new TextBlock { Text = Labels.Translate("ui.Preferences.applies_to_future_proxies_custom_dimensions", "Applies to future proxies. Custom dimensions must be even.") } } };
         var keyboard = KeyboardPreferences();
         var devices = AudioPreferences();
         var save = new Button { Content = Labels.Apply };
-        var dialog = new Window { Width = 550, Height = 500, Title = T("preferences.title", "偏好设置", "Preferences"),
+        // Keep the AI limits visible where possible, leaving room for window decorations on scaled displays.
+        var screen = Screens.ScreenFromWindow(this) ?? Screens.Primary;
+        var height = screen == null ? 500 : Math.Clamp(screen.WorkingArea.Height / screen.Scaling - 64, 320, 760);
+        var dialog = new Window { Width = 550, Height = height, Title = T("preferences.title", "偏好设置", "Preferences"),
             WindowStartupLocation = WindowStartupLocation.CenterOwner };
         var error = new TextBlock { TextWrapping = Avalonia.Media.TextWrapping.Wrap };
         var ai = AiPreferences(dialog, save, error);
@@ -146,6 +152,7 @@ internal sealed partial class Workspace
         {
             try
             {
+                // Read a numeric setting from the form.
                 static int Read(NumericUpDown field) => field.Value is decimal n && decimal.Truncate(n) == n
                     ? (int)n : throw new ArgumentException(Labels.Translate("ui.Preferences.enter_whole_numbers", "Enter whole numbers"));
                 var nextAi = ai.Draft();
@@ -157,7 +164,8 @@ internal sealed partial class Workspace
                     previewProxy.IsChecked == true, cacheRoot.Text ?? "", Read(snapshot),
                     transition.Value ?? throw new ArgumentException(Labels.NoData),
                     useIcc.IsChecked == true, iccPath.Text ?? "", backend.SelectedIndex == 1, bookmark.Text ?? "",
-                    service.Text ?? "", preferences.LibraryUser, preferences.LibraryDatabase, preferences.LibraryUseService);
+                    service.Text ?? "", preferences.LibraryUser, preferences.LibraryDatabase, preferences.LibraryUseService,
+                    autoProxy.IsChecked == true);
                 if (canMap && next.UseDisplayProfile && next.DisplayProfilePath.Length != 0 &&
                     (next.DisplayProfilePath != preferences.DisplayProfilePath || !preferences.UseDisplayProfile))
                     Quercus.DisplayProfile.Open(next.DisplayProfilePath).Dispose();
@@ -177,6 +185,7 @@ internal sealed partial class Workspace
         _ = dialog.ShowDialog(this);
     }
 
+    /// <summary>Apply the selected theme and update saved defaults.</summary>
     private void SetLightTheme(bool light)
     {
         var next = preferences with { Light = light };
@@ -194,5 +203,6 @@ internal sealed partial class Workspace
         DrawBrowser();
     }
 
+    /// <summary>Restore editor defaults during startup.</summary>
     internal static EditorPreferences ReadDefaults() => EditorPreferences.Read(SettingsFile);
 }

@@ -7,6 +7,7 @@ using Oak.Application;
 
 internal sealed partial class Workspace
 {
+    /// <summary>Translate a provider failure into actionable generation feedback.</summary>
     private static string GenerationError(string code) => code switch
     {
         "import" => Labels.Translate("ui.AssistantGeneration.media_returned_but_import_did_not", "Media returned but import did not finish. Check the project and disk space before paying for another request."),
@@ -22,6 +23,7 @@ internal sealed partial class Workspace
             (code.StartsWith("HTTP ", StringComparison.Ordinal) ? " " + code : "")
     };
 
+    /// <summary>Show the proposed generation and import before incurring a service charge.</summary>
     private async Task<byte[]?> ConfirmGeneration(GenerationProfile profile, GenerationRequest request,
         CancellationToken token)
     {
@@ -36,6 +38,7 @@ internal sealed partial class Workspace
         return await new GenerationClient(http).GenerateAsync(profile, adjusted, timeout.Token);
     }
 
+    /// <summary>Resolve automatic confirmation or ask for an explicit decision.</summary>
     private async Task<bool> ApproveGeneration(GenerationProfile profile, GenerationRequest request,
         GenerationRequest adjusted, CancellationToken token)
     {
@@ -44,6 +47,7 @@ internal sealed partial class Workspace
         var submit = new Button { Content = Labels.Translate("ui.AssistantGeneration.generate_and_import", "Generate and import"), Tag = "generate-confirm" };
         var decline = new Button { Content = Labels.Discard, IsCancel = true };
         var body = new StackPanel { Margin = new Thickness(16), Spacing = 10 };
+        // Add a labelled request detail to the approval view.
         void Line(string value) => body.Children.Add(new TextBlock { Text = value, TextWrapping = TextWrapping.Wrap });
         Line(new Uri(profile.BaseUrl).Authority + " · " + profile.Model);
         if (adjusted != request)

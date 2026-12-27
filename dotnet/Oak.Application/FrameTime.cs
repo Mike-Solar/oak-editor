@@ -22,6 +22,8 @@ public static class FrameTime
 
     // Container ticks may be coarser than a frame boundary. Round at the
     // original video rate first, then cover that duration on the target grid.
+    /// <summary>Recover the nearest whole native frame duration, with a one-frame minimum for positive
+    /// footage.</summary>
     public static Rational SourceLength(Rational duration, Rational nativeRate)
     {
         if (!Positive(duration) || !Positive(nativeRate)) return default;
@@ -31,6 +33,8 @@ public static class FrameTime
         return new(checked(frames * nativeRate.Denominator), nativeRate.Numerator);
     }
 
+    /// <summary>Count every frame touched by a positive duration, including a partially covered last
+    /// frame.</summary>
     public static long Count(Rational duration, Rational rate)
     {
         if (!Positive(duration) || !Positive(rate)) return 0;
@@ -41,10 +45,13 @@ public static class FrameTime
 
     // PlaceFootage uses the sequence grid for both media offset and duration.
     // Round the two boundaries independently, keeping the out point exclusive.
+    /// <summary>Map a half-open source selection onto the sequence grid. The optional limit is in target
+    /// frames.</summary>
     public static (long Offset, long Length) SourceRange(long first, long end, Rational source, Rational target, long sourceLength = long.MaxValue)
     {
         if (first < 0 || end <= first || sourceLength <= 0 || !Positive(source) || !Positive(target))
             throw new ArgumentException("Invalid source range");
+        // Use the same ceiling rule at adjacent cuts so their mapped boundaries coincide.
         long Map(long frame) => Count(new(checked(frame * source.Denominator), source.Numerator), target);
         long offset = Map(first);
         long length = Math.Min(Map(end), sourceLength) - offset;
@@ -54,8 +61,10 @@ public static class FrameTime
 
     // The sample just before a fractional frame boundary still belongs to
     // the previous frame. Resume at the first sample inside the target frame.
+    /// <summary>Find the first 48 kHz audio frame at or after a video boundary.</summary>
     public static long FirstSample(long frame, Rational rate) =>
         Count(new(checked(frame * rate.Denominator), rate.Numerator), new(48000, 1));
 
+    /// <summary>Require a usable positive ratio before taking a reciprocal or counting frames.</summary>
     private static bool Positive(Rational time) => time.Numerator > 0 && time.Denominator > 0;
 }

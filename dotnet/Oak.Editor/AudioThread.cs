@@ -16,6 +16,8 @@ internal sealed class AudioThread : IDisposable
     private readonly TaskCompletionSource finished = new(TaskCreationOptions.RunContinuationsAsynchronously);
     internal Task Finished => finished.Task;
 
+    /// <summary>Serialize device access on one background thread and signal completion after the queue
+    /// drains.</summary>
     public AudioThread()
     {
         owner = new Thread(() =>
@@ -31,6 +33,8 @@ internal sealed class AudioThread : IDisposable
         owner.Start();
     }
 
+    /// <summary>Optionally switch devices, restart or push audio, then report queued frames without
+    /// blocking the dispatcher.</summary>
     internal Task<long> Exchange(float[]? block, bool restart,
         EditorPreferences? select, CancellationToken cancel)
     {
@@ -64,6 +68,7 @@ internal sealed class AudioThread : IDisposable
         return result.Task;
     }
 
+    /// <summary>Queue a stop behind earlier writes, releasing the device only when requested.</summary>
     internal void Stop(bool release = false)
     {
         if (disposed) return;
@@ -79,6 +84,8 @@ internal sealed class AudioThread : IDisposable
         });
     }
 
+    /// <summary>Enqueue the final device release before closing the queue. Finished tracks the asynchronous
+    /// drain.</summary>
     public void Dispose()
     {
         if (disposed) return;

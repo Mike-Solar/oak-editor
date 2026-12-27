@@ -5,6 +5,8 @@ public enum OpenFxStartup { Automatic, Required, Disabled }
 public sealed record EditorOptions(string? ReadManifest, string[] Remaining, bool AllowEdits = false,
     bool SdrPreview = false, OpenFxStartup OpenFx = OpenFxStartup.Automatic, bool UseOpenFxWorker = false)
 {
+    /// <summary>Interpret launch switches before selecting interactive, diagnostic or helper
+    /// behavior.</summary>
     public static EditorOptions Parse(string[] args)
     {
         string? manifest = null;

@@ -12,8 +12,10 @@ internal sealed partial class Workspace
     private Action<ExportJob?>? refreshQueueWindow;
 
     // The window observes jobs owned by the workspace. Closing it never cancels a render.
+    /// <summary>Refresh queue rows and any open details view.</summary>
     private void UpdateExportQueue() => refreshQueueWindow?.Invoke(null);
 
+    /// <summary>Localize a job state for display.</summary>
     private static string QueueStateText(ExportState state) => state switch
     {
         ExportState.Waiting => Labels.Translate("ui.ExportQueueView.queued", "Queued"),
@@ -25,9 +27,12 @@ internal sealed partial class Workspace
         _ => throw new ArgumentOutOfRangeException(nameof(state))
     };
 
+    /// <summary>Summarize output settings and job progress.</summary>
     private static void DescribeExport(PropertyDetails panel, ExportJob job)
     {
+        // Format elapsed time for the details view.
         static string Seconds(Rational time) => $"{(decimal)time.Numerator / time.Denominator:0.###} s";
+        // Format job timestamps for local display.
         static string Date(DateTime when) => when.ToLocalTime().ToString("G");
 
         panel.Children.Clear();
@@ -83,6 +88,7 @@ internal sealed partial class Workspace
         if (job.Finished is { } end) panel.Detail(Labels.Translate("ui.ExportQueueView.finished", "Finished"), Date(end));
     }
 
+    /// <summary>Show export history with actions for the selected job.</summary>
     private void ShowExportQueue(ExportJob? selected = null)
     {
         if (queueWindow is { } existing)
@@ -117,6 +123,7 @@ internal sealed partial class Workspace
         var bar = new ProgressBar { Minimum = 0, Maximum = 1, Height = 5, Tag = "export-queue-progress" };
         AutomationProperties.SetName(bar, Labels.Translate("ui.ExportQueueView.export_progress", "Export progress"));
         var header = new StackPanel { Spacing = 10, Children = { stateLabel, bar } };
+        // Resolve selection against live jobs.
         ExportJob? Selection() => (list.SelectedItem as ListBoxItem)?.Tag as ExportJob;
         var cancel = ActionButton(Labels.Translate("ui.ExportQueueView.cancel_job", "Cancel job"), () =>
         {
@@ -147,6 +154,7 @@ internal sealed partial class Workspace
         var rows = new List<(ExportJob Job, ListBoxItem Item, TextBlock Status, ProgressBar Progress, ExportState? State)>();
         ExportJob? displayed = null;
         ExportState? displayedState = null;
+        // Update details and actions after a selection change.
         void UpdateDetails()
         {
             var job = Selection();
@@ -167,6 +175,7 @@ internal sealed partial class Workspace
         }
         list.SelectionChanged += (_, _) => UpdateDetails();
 
+        // Rebuild the list while preserving the selected job.
         void Refresh(ExportJob? focus)
         {
             var previous = focus ?? Selection();

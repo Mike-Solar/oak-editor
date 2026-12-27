@@ -8,9 +8,11 @@ internal sealed partial class Workspace
     private readonly StackPanel exportRows = new() { Spacing = 3 };
     private readonly ScrollViewer exportPanel = new() { MaxHeight = 150, IsVisible = false };
 
+    /// <summary>Identify operations that require an export destination.</summary>
     private static bool IsExport(Operation op) =>
         op is Operation.Video or Operation.CleanVideo or Operation.ProRes or Operation.Wave;
 
+    /// <summary>Map a command to its encoder preset and caption policy.</summary>
     private static (ExportPreset Preset, bool Captions, string Title) Profile(Operation op) => op switch
     {
         Operation.Video => (ExportPreset.H264, true, Labels.VideoExport),
@@ -20,6 +22,7 @@ internal sealed partial class Workspace
         _ => throw new ArgumentOutOfRangeException(nameof(op))
     };
 
+    /// <summary>Describe the selected output format and subtitle treatment.</summary>
     private static string ExportTitle(ExportPreset preset, bool captions) => preset switch
     {
         ExportPreset.H264 => captions ? Labels.VideoExport : Labels.CleanExport,
@@ -32,12 +35,14 @@ internal sealed partial class Workspace
         _ => throw new ArgumentOutOfRangeException(nameof(preset))
     };
 
+    /// <summary>Choose a file using the command defaults.</summary>
     private Task<string?> ChooseExport(Operation operation, Window? owner = null)
     {
         var (preset, captions, _) = Profile(operation);
         return ChooseExport(preset, captions, owner);
     }
 
+    /// <summary>Filter the save dialog by the selected preset.</summary>
     private async Task<string?> ChooseExport(ExportPreset preset, bool captions, Window? owner = null)
     {
         string title = ExportTitle(preset, captions);
@@ -51,7 +56,8 @@ internal sealed partial class Workspace
         return file.TryGetLocalPath() ?? throw new IOException(Labels.LocalOnly);
     }
 
-    private async Task<ExportReplacement?> ConfirmExportReplacement(string path)
+    /// <summary>Capture the existing target identity when the user approves replacement.</summary>
+    private async Task<ExportReplacement?> ConfirmExportReplacement(string path, Window? owner = null)
     {
         string target = Path.GetFullPath(path);
         if (Directory.Exists(target)) throw new IOException(Labels.Translate("ui.Export.specify_a_file_name", "Specify a file name."));
@@ -76,16 +82,17 @@ internal sealed partial class Workspace
             Margin = new Avalonia.Thickness(18), Spacing = 12,
             Children =
             {
-                new TextBlock { Text = Labels.Translate("ui.Export.this_file_already_exists_replace_it", "This file already exists. Replace it after a successful export?"),
+                new TextBlock { Text = Labels.Translate("ui.Export.this_file_already_exists_replace_it", "This file already exists. Replace it?"),
                     TextWrapping = Avalonia.Media.TextWrapping.Wrap },
                 new TextBlock { Text = target, TextWrapping = Avalonia.Media.TextWrapping.Wrap },
                 Row(cancel, replace)
             }
         };
-        if (!await prompt.ShowDialog<bool>(this) || windowClosed) throw new OperationCanceledException();
+        if (!await prompt.ShowDialog<bool>(owner ?? this) || windowClosed) throw new OperationCanceledException();
         return candidate;
     }
 
+    /// <summary>Forward command defaults to the configurable export path.</summary>
     private Task Export(ulong sequence, string path, Operation operation, ExportReplacement? replacement)
     {
         var (preset, captions, _) = Profile(operation);
@@ -120,6 +127,7 @@ internal sealed partial class Workspace
 
     private readonly List<ExportJob> exportHistory = [];
 
+    /// <summary>Start waiting jobs without restarting completed entries.</summary>
     private void StartQueue()
     {
         foreach (var job in exportHistory)
@@ -127,6 +135,7 @@ internal sealed partial class Workspace
         UpdateExportQueue();
     }
 
+    /// <summary>Request cancellation once and keep the job visible until it stops.</summary>
     private void CancelJob(ExportJob job)
     {
         if (job.Done || job.State == ExportState.Stopping) return;
@@ -135,12 +144,15 @@ internal sealed partial class Workspace
         UpdateExportQueue();
     }
 
+    /// <summary>Only discard history rows whose work has ended.</summary>
     private void RemoveJob(ExportJob job)
     {
         if (job.Done) exportHistory.Remove(job);
         UpdateExportQueue();
     }
 
+    /// <summary>Run the sequence export while tracking progress, cancellation and output
+    /// replacement.</summary>
     private async Task Export(ulong sequence, string path, ExportPreset preset, bool burnCaptions,
         VideoQuality? quality, ExportSettings? settings = null, bool queueOnly = false, ExportReplacement? replacement = null, OakEffects.CompositionExport? composition = null)
     {

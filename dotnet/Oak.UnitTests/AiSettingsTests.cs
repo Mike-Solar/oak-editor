@@ -11,6 +11,7 @@ public sealed class AiSettingsTests : IDisposable
         private int calls;
         public int Calls => Volatile.Read(ref calls);
 
+        /// <summary>Capture model discovery traffic.</summary>
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
         {
             Interlocked.Increment(ref calls);
@@ -21,14 +22,17 @@ public sealed class AiSettingsTests : IDisposable
     private readonly string root = Path.Combine(Path.GetTempPath(), "oak-ai-tests-" + Guid.NewGuid().ToString("N"));
     private string File => Path.Combine(root, AiSettingsStore.FileName);
 
+    /// <summary>Clean up the temporary settings store.</summary>
     public void Dispose()
     {
         if (Directory.Exists(root)) Directory.Delete(root, true);
     }
 
+    /// <summary>Build a configured service fixture.</summary>
     private static AiSettings Configured(string url = "https://example.invalid/v1", string key = "fixture") =>
         new(url, "manual-model", key, Assistant.ResolveEndpoint(url).AbsoluteUri);
 
+    /// <summary>Normalize both endpoint forms.</summary>
     [Theory]
     [InlineData("https://example.invalid/v1")]
     [InlineData("https://example.invalid/v1/")]
@@ -40,6 +44,7 @@ public sealed class AiSettingsTests : IDisposable
         Assert.Equal("https://example.invalid/v1/models", Assistant.ResolveModelsEndpoint(url).AbsoluteUri);
     }
 
+    /// <summary>Propagate authentication and cancellation to discovery.</summary>
     [Fact]
     public async Task ScansModelsWithAuthenticatedCancellableGet()
     {
@@ -59,6 +64,7 @@ public sealed class AiSettingsTests : IDisposable
         Assert.Equal(1, handler.Calls);
     }
 
+    /// <summary>Stop the actual HTTP request on cancellation.</summary>
     [Fact]
     public async Task ModelScanCancellationReachesTransport()
     {
@@ -78,6 +84,7 @@ public sealed class AiSettingsTests : IDisposable
         Assert.Equal(1, handler.Calls);
     }
 
+    /// <summary>Keep credentials on the configured origin and errors sanitized.</summary>
     [Fact]
     public async Task ModelScanDoesNotFollowRedirectsOrExposeResponseSecrets()
     {
@@ -93,6 +100,7 @@ public sealed class AiSettingsTests : IDisposable
         Assert.Equal(1, handler.Calls);
     }
 
+    /// <summary>Avoid embedding provider payloads in validation errors.</summary>
     [Theory]
     [InlineData("null")]
     [InlineData("{}")]
@@ -105,6 +113,7 @@ public sealed class AiSettingsTests : IDisposable
         await Assert.ThrowsAnyAsync<JsonException>(() => client.ScanModelsAsync(default));
     }
 
+    /// <summary>Check atomic writes and private file modes.</summary>
     [Fact]
     public void PersistsSeparatelyWithOwnerOnlyPermissionsAndAtomicReplacement()
     {
@@ -121,12 +130,14 @@ public sealed class AiSettingsTests : IDisposable
         Assert.DoesNotContain("saved-secret", loaded.ToString());
     }
 
+    /// <summary>Prevent credential reuse across service changes.</summary>
     [Fact]
     public void ChangingEndpointDropsSavedAndEnvironmentCredentials()
     {
         AiSettingsStore.Save(File, Configured(key: "saved-secret"));
         var changed = AiSettingsStore.Read(File).ChangeEndpoint("https://other.invalid/v1");
         Assert.Empty(changed.CredentialFor(changed.Endpoint));
+        // Simulate endpoint-specific environment settings.
         string? Environment(string key) => key switch
         {
             "OAK_AI_BASE_URL" => "https://example.invalid/v1",
@@ -139,9 +150,11 @@ public sealed class AiSettingsTests : IDisposable
             new FakeHandler((_, _) => throw new InvalidOperationException("No request expected"))));
     }
 
+    /// <summary>Keep process overrides out of saved preferences.</summary>
     [Fact]
     public void EnvironmentConfigurationStillWorksWithoutBeingCopiedToDisk()
     {
+        // Supply transient configuration values.
         string? Environment(string key) => key switch
         {
             "OAK_AI_BASE_URL" => "https://example.invalid/v1/chat/completions",
@@ -157,5 +170,19 @@ public sealed class AiSettingsTests : IDisposable
         Assert.Equal("environment-model", resolved.Model);
         Assert.Equal("environment-secret", resolved.CredentialFor(resolved.Endpoint));
         Assert.DoesNotContain("environment-secret", resolved.ToString());
+    }
+
+    /// <summary>Keep execution limits independent of the credential source.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void BatchLimitsSurviveRestart(bool plan)
+    {
+        AiSettingsStore.Save(File, new AiSettings { FrameLimit = 65, RequestBudgetMiB = 77, ToolLimit = 42, UseChatGpt = plan });
+        var restored = AiSettingsStore.Resolve(File, k => k == "OAK_AI_API_KEY" ? "fixture" : null);
+        Assert.Equal(77, restored.RequestBudgetMiB);
+        Assert.Equal(65, restored.FrameLimit);
+        Assert.Equal(42, restored.ToolLimit);
+        Assert.Equal(plan, restored.UseChatGpt);
     }
 }

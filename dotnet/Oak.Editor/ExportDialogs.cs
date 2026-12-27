@@ -18,6 +18,7 @@ internal sealed partial class Workspace
         VideoQualityMode.Mebibytes,
     ];
 
+    /// <summary>Configure a sequence export against the current edit state.</summary>
     private void SequenceExportDialog()
     {
         if (selected is not { } seq)
@@ -40,6 +41,7 @@ internal sealed partial class Workspace
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
         };
 
+        // Build a tagged export selector with the requested initial choice.
         static ComboBox Options(string tag, int index, params string[] items) => new()
         {
             Tag = tag, Name = tag, ItemsSource = items, SelectedIndex = index,
@@ -156,16 +158,20 @@ internal sealed partial class Workspace
         root.Children.Add(footer);
         dialog.Content = root;
 
+        // Resolve the encoder preset associated with the format control.
         ExportPreset ProfileForFormat() => format.SelectedIndex switch
         {
             0 => ExportPreset.H264, 1 => ExportPreset.ProRes, 2 => ExportPreset.Wave,
             3 => ExportPreset.Hevc, 4 => ExportPreset.H264Mkv, 5 => ExportPreset.Flac, 6 => ExportPreset.M4a,
             _ => throw new InvalidOperationException(Labels.Translate("ui.ExportDialogs.select_an_export_format", "Select an export format."))
         };
+        // Read the current encoding parameters.
         ExportSettings Settings() => new(ProfileForFormat() is ExportPreset.Wave or ExportPreset.Flac or ExportPreset.M4a || audio.IsChecked == true,
             rates[aac.SelectedIndex], range.SelectedIndex == 1 ? area : null);
+        // Format a preview position in sequence time.
         string Time(Rational time) => Timecode.Format(FrameTime.Count(time, seq.FrameRate), seq.FrameRate);
         int qualityMode = 0;
+        // Reflect the effective export settings in the summary.
         void UpdateSummary()
         {
             var settings = Settings();
@@ -210,6 +216,7 @@ internal sealed partial class Workspace
         bool updating = false, captionsWanted = true, audioWanted = true;
         string? previousExtension = null;
         destination.TextChanging += (_, _) => ToolTip.SetTip(destination, destination.Text);
+        // Synchronize format-dependent controls and preview.
         void Refresh()
         {
             updating = true;
@@ -245,6 +252,7 @@ internal sealed partial class Workspace
             UpdateSummary();
             updating = false;
         }
+        // Switch from a preset to custom values.
         void Customize()
         {
             if (updating) return;
@@ -318,6 +326,7 @@ internal sealed partial class Workspace
             catch (Exception ex) { error.Text = ex.Message; }
             finally { browse.IsEnabled = apply.IsEnabled = enqueue.IsEnabled = true; }
         };
+        // Validate the destination and options before scheduling work.
         void Submit(bool queueOnly)
         {
             try
@@ -365,12 +374,14 @@ internal sealed partial class Workspace
         _ = dialog.ShowDialog(this);
     }
 
+    /// <summary>Style explanatory text consistently across export sections.</summary>
     private static TextBlock ExportLabel(string text) => new()
     {
         Text = text, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center,
         Foreground = Panels.Muted
     };
 
+    /// <summary>Pair a field caption with its editor.</summary>
     private static Grid ExportField(TextBlock label, Control field)
     {
         var row = new Grid { ColumnDefinitions = new("106,*"), ColumnSpacing = 8 };
@@ -381,6 +392,7 @@ internal sealed partial class Workspace
         return row;
     }
 
+    /// <summary>Group related output controls under a heading.</summary>
     private static Border ExportSection(string title, params Control[] fields)
     {
         var stack = new StackPanel { Spacing = 7 };
@@ -393,6 +405,7 @@ internal sealed partial class Workspace
         };
     }
 
+    /// <summary>Map encoder and caption choices back to a workspace operation.</summary>
     private static Operation ExportOperation(ExportPreset preset, bool burnCaptions) => preset switch
     {
         ExportPreset.H264 or ExportPreset.Hevc or ExportPreset.H264Mkv => burnCaptions ? Operation.Video : Operation.CleanVideo,
@@ -401,6 +414,7 @@ internal sealed partial class Workspace
         _ => throw new ArgumentOutOfRangeException(nameof(preset)),
     };
 
+    /// <summary>Wait for preview work to settle before handing off the sequence.</summary>
     private async Task<bool> WaitForExportPreview()
     {
         if (!document.PreviewPending) return true;
@@ -422,6 +436,7 @@ internal sealed partial class Workspace
         finally { copying = null; }
     }
 
+    /// <summary>Start a configured export for the selected sequence.</summary>
     private async Task StartSequenceExport(ulong sequence, ExportPreset preset, bool burnCaptions,
         VideoQuality? quality, ExportSettings settings, string? target, bool queueOnly)
     {
@@ -450,6 +465,7 @@ internal sealed partial class Workspace
         }
     }
 
+    /// <summary>Choose the interchange format and destination for timeline data.</summary>
     private void TimelineExportDialog()
     {
         if (document == null) return;

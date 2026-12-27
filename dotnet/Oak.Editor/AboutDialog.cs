@@ -19,6 +19,7 @@ internal sealed partial class Workspace
 
     internal static string AboutVersionText => "Oak Video Editor " + UpdateCheck.Current;
 
+    /// <summary>Build a named external link for the about panel.</summary>
     private static Button AboutLink(string label, string url)
     {
         var link = new Button
@@ -38,6 +39,7 @@ internal sealed partial class Workspace
         return link;
     }
 
+    /// <summary>Show product information owned by the current editor window.</summary>
     internal Window ShowAboutDialog()
     {
         string title = Labels.Translate("about.title", "About Oak");
@@ -136,10 +138,12 @@ internal sealed partial class Workspace
         return dialog;
     }
 
+    /// <summary>Expose the about action to the workspace menu.</summary>
     private void ShowAbout() => _ = ShowAboutDialog();
 
     // Opens the real dialog and verifies its copy, live version and links
     // without launching a browser or accessing the network.
+    /// <summary>Check that the about dialog presents the expected localized content.</summary>
     internal void VerifyAbout()
     {
         Console.WriteLine($"UI_LANG={System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName}");
@@ -150,6 +154,7 @@ internal sealed partial class Workspace
         {
             if (dialog.Title != title) throw new Exception("About dialog title");
             if (!OwnedWindows.Contains(dialog)) throw new Exception("About dialog is not modal");
+            // Collect the displayed text for the about-dialog check.
             string Text(string id)
             {
                 var block = dialog.GetVisualDescendants().OfType<TextBlock>()

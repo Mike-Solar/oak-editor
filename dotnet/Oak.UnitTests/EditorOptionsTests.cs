@@ -3,6 +3,7 @@ using Xunit;
 
 public class EditorOptionsTests
 {
+    /// <summary>Keep ordinary startup independent of extensions.</summary>
     [Fact]
     public void DefaultDoesNotLaunchAnExtension()
     {
@@ -12,6 +13,7 @@ public class EditorOptionsTests
         Assert.Equal(["--ofx", "file.toml"], options.Remaining);
     }
 
+    /// <summary>Treat the manifest path literally.</summary>
     [Fact]
     public void OneExplicitPathIsResolvedWithoutShellExpansion()
     {
@@ -21,6 +23,7 @@ public class EditorOptionsTests
         Assert.Equal(["--ofx", "tail"], options.Remaining);
     }
 
+    /// <summary>Retain unrelated options when selecting SDR.</summary>
     [Fact]
     public void SdrIsExplicitAndPreservesOtherOptions()
     {
@@ -32,6 +35,7 @@ public class EditorOptionsTests
         Assert.Throws<ArgumentException>(() => EditorOptions.Parse(["--opp-edit", "--sdr-preview"]));
     }
 
+    /// <summary>Require explicit edit capability.</summary>
     [Fact]
     public void EditingRequiresOneExplicitSwitch()
     {
@@ -42,6 +46,7 @@ public class EditorOptionsTests
         Assert.Throws<ArgumentException>(() => EditorOptions.Parse(["--opp-edit"]));
     }
 
+    /// <summary>Reject incomplete or ambiguous launch arguments.</summary>
     [Fact]
     public void MissingAmbiguousOrRepeatedOptionsFailClosed()
     {
@@ -51,6 +56,7 @@ public class EditorOptionsTests
         Assert.Throws<ArgumentException>(() => EditorOptions.Parse(["--opp-read", "a", "--opp-read", "b"]));
     }
 
+    /// <summary>Enable discovery for ordinary desktop launches.</summary>
     [Fact]
     public void NormalGuiDiscoversOpenFxUnlessDisabled()
     {
@@ -61,6 +67,7 @@ public class EditorOptionsTests
         Assert.Equal(["--new-project"], options.Remaining);
     }
 
+    /// <summary>Keep explicit and smoke startup policies distinct.</summary>
     [Fact]
     public void ExplicitOpenFxAndSmokeKeepTheirStartupPolicy()
     {
@@ -75,6 +82,7 @@ public class EditorOptionsTests
         Assert.Equal(["--smoke", "welcome"], disabledSmoke.Remaining);
     }
 
+    /// <summary>Select execution and discovery modes independently.</summary>
     [Fact]
     public void OpenFxBackendIsIndependentOfDiscovery()
     {
@@ -91,6 +99,7 @@ public class EditorOptionsTests
         Assert.Throws<ArgumentException>(() => EditorOptions.Parse(["--no-ofx", "--ofx-worker"]));
     }
 
+    /// <summary>Reject contradictory hosting modes.</summary>
     [Fact]
     public void ConflictingOpenFxOptionsFailClosed()
     {

@@ -18,8 +18,10 @@ internal sealed partial class Workspace
     private readonly Button stopExtensionButton;
     private readonly DispatcherTimer extensionExpiry = new() { Interval = TimeSpan.FromSeconds(60) };
 
+    /// <summary>Expire the extension edit window when its time budget ends.</summary>
     private void ExpireExtension(object? sender, EventArgs args) => EndExtensionEdit(false);
 
+    /// <summary>Release state held for the current extension edit.</summary>
     private void EndExtensionEdit(bool commit)
     {
         if (extensionToken == null) return;
@@ -38,6 +40,7 @@ internal sealed partial class Workspace
         }
     }
 
+    /// <summary>Ask for approval before accepting an extension proposal.</summary>
     private async Task<bool> ConfirmExtension(EditProposal plan)
     {
         if (extensionApproved) return true;
@@ -66,6 +69,7 @@ internal sealed partial class Workspace
         finally { editPrompt = null; }
     }
 
+    /// <summary>Route an extension request and encode its reply.</summary>
     private async Task<string> DispatchExtension(string line)
     {
         var request = JsonNode.Parse(line)!.AsObject();
@@ -73,6 +77,7 @@ internal sealed partial class Workspace
         if (method is not ("edit.begin" or "edit.abort" or "edit.commit" or EditProposal.Add or EditProposal.Split))
             return document.AnswerExtension(line);
         var reply = new JsonObject { ["jsonrpc"] = "2.0", ["id"] = request["id"]!.DeepClone() };
+        // Attach a structured failure to the original request.
         string Error(int code, string message, string? entity = null)
         {
             reply["error"] = new JsonObject { ["code"] = code, ["message"] = message };
@@ -81,11 +86,13 @@ internal sealed partial class Workspace
             if (entity != null) reply["error"]!["data"] = new JsonObject { ["entity"] = entity };
             return reply.ToJsonString();
         }
+        // Return the successful payload under the same request identity.
         string Result(JsonObject value)
         {
             reply["result"] = value;
             return reply.ToJsonString();
         }
+        // Use monotonic time for the extension deadline.
         bool Expired() => Stopwatch.GetElapsedTime(extensionStarted) >= TimeSpan.FromSeconds(60);
         if (extensionToken != null && Expired()) EndExtensionEdit(false);
         if (request["params"] is not JsonObject args) return Error(-32602, "Expected object");
