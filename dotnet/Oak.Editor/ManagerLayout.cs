@@ -8,10 +8,11 @@ using Quercus;
 
 internal sealed partial class Workspace
 {
-    private readonly TextBlock managerEmpty = new() { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
-    private readonly Button managerImport = new();
+    private readonly Oak.Views.ProjectManagerView managerView = new();
+    private TextBlock managerEmpty => managerView.EmptyMessage;
+    private Button managerImport => managerView.ImportButton;
+    private StackPanel managerAccessories => managerView.Accessories;
     private Control columnLabels = null!;
-    private readonly StackPanel managerAccessories = new() { Spacing = 6 };
     /// <summary>Choose foreground colors for the project manager.</summary>
     private static IBrush HubInk(string dark, string light) => Brush.Parse(App.Defaults.Light ? light : dark);
     private static IBrush HubMuted => HubInk("#A7B0BD", "#515E72");
@@ -45,7 +46,7 @@ internal sealed partial class Workspace
     private const string PlusIcon = "M8,1 H10 V8 H17 V10 H10 V17 H8 V10 H1 V8 H8 Z";
 
     /// <summary>Bind a manager action to a themed button.</summary>
-    private static Button HubButton(Button button, string icon, string label, bool primary = false)
+    private static void HubButton(Button button, string icon, string label)
     {
         AutomationProperties.SetName(button, label);
         button.Content = HubLineup("Auto,*", HubIcon(icon), HubLabel(label));
@@ -53,93 +54,52 @@ internal sealed partial class Workspace
         button.HorizontalAlignment = HorizontalAlignment.Stretch;
         button.Padding = new Thickness(11, 8);
         button.CornerRadius = new(5);
-        if (primary)
-        {
-            button.Background = Brush.Parse("#226BCC");
-            button.Foreground = Brushes.White;
-        }
-        return button;
     }
 
     /// <summary>Arrange project navigation and library contents.</summary>
     private Control ManagerLayout()
     {
         using var image = typeof(Workspace).Assembly.GetManifestResourceStream("Oak.Manager.Icon")!;
-        var root = new Oak.Views.ProjectManagerView
-        {
-            DataContext = new Oak.Views.ManagerModel(ManagerText("title", Local("项目管理器", "Project manager")),
+        var root = managerView;
+        root.DataContext = new Oak.Views.ManagerModel(ManagerText("title", Local("项目管理器", "Project manager")),
                 Labels.Translate("ui.ManagerLayout.project_libraries", "Project libraries"),
                 Labels.Translate("ui.ManagerLayout.files", "Files"), HubMuted, HubLine,
-                HubInk("#17191E", "#FAFBFD"), HubInk("#202329", "#EBEFF5"), HubInk("#233954", "#DBEBFE"))
-        };
+                HubInk("#17191E", "#FAFBFD"), HubInk("#202329", "#EBEFF5"), HubInk("#233954", "#DBEBFE"),
+                HubInk("#FDA8A8", "#A02328"));
         root.Logo.Source = new Bitmap(image);
-        root.ActiveLibrary.Child = activeLibrary;
-        // Create a navigation entry.
-        Button Link(string text, string icon, Action action, string? tip = null)
+        void Link(Button button, string text, string icon, Action action, string? tip = null)
         {
-            var button = HubButton(ActionButton(text, action), icon, text);
-            button.Background = Brushes.Transparent;
+            HubButton(button, icon, text);
+            button.Click += (_, _) => Try(action);
             ToolTip.SetTip(button, tip ?? text);
-            return button;
         }
-        // Represent a recently used library in the sidebar.
-        Control PriorLibraryLink()
+        Link(root.OpenLibrary, Labels.Translate("ui.ManagerLayout.open_library", "Open library…"), FolderIcon, () => Pick(Operation.Library), "Ctrl+L");
+        Link(root.DefaultLibrary, Labels.Translate("ui.ManagerLayout.use_default_library", "Use default library"), "M1,10 L10,1 19,10 V19 H12 V12 H8 V19 H1 Z", () => opening = RestoreLibrary(true));
+        if (Oak.Application.OakPaths.Current.PriorLibrary is { } path)
         {
-            if (Oak.Application.OakPaths.Current.PriorLibrary is not { } path) return new Border { IsVisible = false };
-            return Link(Labels.Translate("ui.ManagerLayout.open_legacy_library", "Open legacy library"), FolderIcon,
+            root.LegacyLibrary.IsVisible = true;
+            Link(root.LegacyLibrary, Labels.Translate("ui.ManagerLayout.open_legacy_library", "Open legacy library"), FolderIcon,
                 () => opening = RestoreLibrary(explicitPath: path), path);
         }
-        var rail = root.Rail;
-        rail.Children.InsertRange(3, new Control[]
+        Link(root.RemoteLibrary, Labels.Translate("ui.ManagerLayout.connect_remote_library", "Connect remote project library…"), "M0,1 H20 V9 H0 Z M3,4 V6 H6 V4 Z M0,11 H20 V19 H0 Z M3,14 V16 H6 V14 Z", ConnectRemoteLibrary);
+        Link(root.OpenCopy, Labels.Translate("ui.ManagerLayout.open_project_copy", "Open project copy…"), "M2,1 H12 L18,7 V19 H2 Z M4,3 V17 H16 V9 H10 V3 Z", () => Pick(Operation.Open), Labels.Open + "   Ctrl+O");
+        Link(root.Backups, Labels.Translate("ui.ManagerLayout.backups_folder", "Backups folder"), FolderIcon, () =>
         {
-            Link(Labels.Translate("ui.ManagerLayout.open_library", "Open library…"), FolderIcon, () => Pick(Operation.Library), "Ctrl+L"),
-            Link(Labels.Translate("ui.ManagerLayout.use_default_library", "Use default library"), "M1,10 L10,1 19,10 V19 H12 V12 H8 V19 H1 Z", () => opening = RestoreLibrary(true)),
-            PriorLibraryLink(),
-            Link(Labels.Translate("ui.ManagerLayout.connect_remote_library", "Connect remote project library…"), "M0,1 H20 V9 H0 Z M3,4 V6 H6 V4 Z M0,11 H20 V19 H0 Z M3,14 V16 H6 V14 Z", ConnectRemoteLibrary),
-            managerAccessories
+            Directory.CreateDirectory(LibraryBackupFolder);
+            using var launched = System.Diagnostics.Process.Start(
+                new System.Diagnostics.ProcessStartInfo(LibraryBackupFolder) { UseShellExecute = true });
         });
-        rail.Children.AddRange(new Control[]
-        {
-            Link(Labels.Translate("ui.ManagerLayout.open_project_copy", "Open project copy…"), "M2,1 H12 L18,7 V19 H2 Z M4,3 V17 H16 V9 H10 V3 Z", () => Pick(Operation.Open), Labels.Open + "   Ctrl+O"),
-            Link(Labels.Translate("ui.ManagerLayout.backups_folder", "Backups folder"), FolderIcon, () =>
-            {
-                Directory.CreateDirectory(LibraryBackupFolder);
-                using var launched = System.Diagnostics.Process.Start(
-                    new System.Diagnostics.ProcessStartInfo(LibraryBackupFolder) { UseShellExecute = true });
-            })
-        });
-        if (App.CanRetryOpenFx) rail.Children.Add(launchPlugins = RetryPluginButton());
-        recoverySection = new Expander
-        {
-            Header = Labels.Translate("ui.ManagerLayout.recover_projects", "Recover projects"), Content = recoveries,
-            Margin = new Thickness(0, 14, 0, 0), IsVisible = false, HorizontalAlignment = HorizontalAlignment.Stretch
-        };
-        rail.Children.Add(recoverySection);
-        var create = HubButton(ActionButton(Labels.NewProject, () => opening = NewProject(), "Ctrl+N"),
-            PlusIcon, Labels.NewProject, true);
-        create.Tag = "manager-create";
+        if (App.CanRetryOpenFx) root.Rail.Children.Insert(root.Rail.Children.Count - 1, launchPlugins = RetryPluginButton());
+        recoverySection = root.Recovery;
+        recoverySection.Header = Labels.Translate("ui.ManagerLayout.recover_projects", "Recover projects");
+        recoverySection.Content = recoveries;
+        Link(root.CreateButton, Labels.NewProject, PlusIcon, () => opening = NewProject(), "Ctrl+N");
         HubButton(managerImport, "M9,0 H11 V9 L15,5 17,7 10,14 3,7 5,5 9,9 Z M1,13 H3 V17 H17 V13 H19 V19 H1 Z",
             Labels.Translate("ui.ManagerLayout.import_ove", "Import OVE"));
         managerImport.Click += (_, _) => { if (targetLibrary is { } target) Try(() => opening = ImportLibrary(target.Path)); };
-        managerImport.IsEnabled = false;
-        Grid.SetColumn(managerImport, 1);
-        Grid.SetColumn(create, 2);
-        root.Heading.Children.AddRange([managerImport, create]);
-        var footer = HubLineup("*,Auto,Auto,Auto,Auto", projectSelection, projectRename, projectDuplicate, projectDelete, projectOpen);
-        projectOpen.MinWidth = 88;
-        projectOpen.HorizontalContentAlignment = HorizontalAlignment.Center;
-        projectOpen.Background = Brush.Parse("#226BCC");
-        projectOpen.Foreground = Brushes.White;
-        projectDelete.Foreground = HubInk("#FDA8A8", "#A02328");
-        projectSelection.TextWrapping = TextWrapping.NoWrap;
-        projectSelection.TextTrimming = TextTrimming.CharacterEllipsis;
-        projectSelection.Foreground = HubMuted;
         ToolTip.SetTip(managerImport, Labels.Translate("ui.ManagerLayout.import_writes_to_this_library_and", "Import writes to this library and may upgrade its format"));
         root.Projects.Content = projects;
-        root.ListArea.Children.Add(managerEmpty);
-        managerEmpty.Foreground = HubMuted;
         managerEmpty.Text = Labels.Translate("ui.ManagerLayout.open_a_library_or_create_a", "Open a library or create a project");
-        root.Footer.Child = footer;
         Grid.SetRow(projectHub, 1);
         root.MainArea.Children.Insert(1, projectHub);
         UpdateProjectSelection();

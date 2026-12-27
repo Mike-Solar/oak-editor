@@ -45,49 +45,17 @@ internal sealed partial class Workspace
     private readonly Oak.Views.AssistantView assistantView = new();
     private TextBox question => assistantView.PromptBox;
     private SelectableTextBlock answer = new() { TextWrapping = TextWrapping.Wrap };
-    private readonly CheckBox shareProject = new()
-    {
-        Content = new TextBlock { Text = Labels.AiProject, TextWrapping = TextWrapping.Wrap }, IsChecked = false
-    };
-    private readonly CheckBox shareMedia = new()
-    {
-        Content = new TextBlock { Text = Labels.AiMedia, TextWrapping = TextWrapping.Wrap }, IsChecked = false
-    };
-    private readonly CheckBox shareNodes = new()
-    {
-        Content = new TextBlock
-        {
-            Text = Labels.Translate("avalonia.AiNodes",
-                Local("允许发送内置节点和 OpenFX 插件清单", "Share built-in node and OpenFX plugin lists")),
-            TextWrapping = TextWrapping.Wrap
-        },
-        IsChecked = false
-    };
-    private readonly CheckBox shareAnyFrame = new()
-    {
-        Content = new TextBlock
-        {
-            Text = Labels.Translate("ui.AssistantPanel.always_allow_ai_requests_for_any", "Always allow AI requests for any media or sequence frame"),
-            TextWrapping = TextWrapping.Wrap
-        },
-        IsChecked = false
-    };
+    private CheckBox shareProject => assistantView.ShareProject;
+    private CheckBox shareMedia => assistantView.ShareMedia;
+    private CheckBox shareNodes => assistantView.ShareNodes;
+    private CheckBox shareAnyFrame => assistantView.ShareAnyFrame;
     // These preferences belong to the configured endpoint.
-    private readonly CheckBox shareSpeech = new()
-    {
-        Content = new TextBlock { Text = Labels.Translate("ui.AssistantPanel.allow_transcript_and_silence_searches_across", "Allow transcript and silence searches across all media and sequences (text and timing only)"),
-            TextWrapping = TextWrapping.Wrap }
-    };
-    private readonly CheckBox autoEdit = new()
-    {
-        Content = new TextBlock { Text = Labels.Translate("ui.AssistantPanel.autonomous_edit_inspect_all_imported_media", "Autonomous edit · inspect all imported media and any frame, edit the current sequence"), TextWrapping = TextWrapping.Wrap },
-        IsChecked = false
-    };
-    private readonly CheckBox allowEdit = new()
-    {
-        Content = new TextBlock { Text = Labels.AiEdits, TextWrapping = TextWrapping.Wrap },
-        IsEnabled = false, IsChecked = false
-    };
+    private CheckBox shareSpeech => assistantView.ShareSpeech;
+    private CheckBox autoEdit => assistantView.AutoEdit;
+    private void UpdateEditGrant() =>
+        allowEdit.IsEnabled = assistantCancel == null && shareProject.IsChecked == true && autoEdit.IsChecked != true;
+
+    private CheckBox allowEdit => assistantView.AllowEdit;
     private readonly StackPanel suggestion = new() { Spacing = 6 };
     private readonly StackPanel conversation = new() { Spacing = 10, Margin = new Thickness(2, 4, 8, 4) };
     private readonly ScrollViewer conversationScroll = new()
@@ -204,7 +172,8 @@ internal sealed partial class Workspace
         configureAi.FontSize = 11;
         configureAi.Padding = new Thickness(9, 4);
         layout.DataContext = new Oak.Views.AssistantModel(modelLabel, Labels.AiPrompt, assistantTextBrush,
-            assistantMutedBrush, assistantComposerBrush, assistantBorderBrush);
+            assistantMutedBrush, assistantComposerBrush, assistantBorderBrush, Labels.Translate("avalonia.AiNodes",
+                Local("允许发送内置节点和 OpenFX 插件清单", "Share built-in node and OpenFX plugin lists")));
         var modelBar = layout.Models;
         Grid.SetColumn(configureAi, 2);
         modelBar.Children.Add(configureAi);
@@ -241,13 +210,12 @@ internal sealed partial class Workspace
         suggestion.Children.CollectionChanged += (_, _) => suggestionCard.IsVisible = suggestion.Children.Count != 0;
 
         contextOptions = layout.Options;
-        foreach (var option in new[] { shareFrame, shareAnyFrame, shareShots, shareProject, shareMedia, shareNodes, shareSpeech, allowEdit })
-            contextOptions.Children.Insert(contextOptions.Children.Count - 1, option);
+        UpdateEditGrant();
         var contextOptionsScroll = layout.OptionsScroll;
         contextToggle = layout.ContextToggle;
         shareProject.IsCheckedChanged += (_, _) =>
         {
-            allowEdit.IsEnabled = shareProject.IsChecked == true && autoEdit.IsChecked != true && assistantCancel == null;
+            UpdateEditGrant();
             SaveGrants();
         };
         shareFrame.IsCheckedChanged += (_, _) => SaveGrants();
@@ -257,11 +225,7 @@ internal sealed partial class Workspace
         shareNodes.IsCheckedChanged += (_, _) => SaveGrants();
         autoEdit.IsCheckedChanged += (_, _) =>
         {
-            bool direct = autoEdit.IsChecked == true;
-            shareAnyFrame.IsVisible = !direct;
-            shareProject.IsVisible = shareMedia.IsVisible = shareNodes.IsVisible = allowEdit.IsVisible = !direct;
-
-            allowEdit.IsEnabled = assistantCancel == null && shareProject.IsChecked == true && !direct;
+            UpdateEditGrant();
             SaveGrants();
         };
         shareSpeech.IsCheckedChanged += (_, _) => SaveGrants();
@@ -275,7 +239,7 @@ internal sealed partial class Workspace
         // Keep compact controls fixed above the scrollable options list so expanding
         // context options never clips or scrolls the mode toggles out of view.
         var modeToggles = layout.Modes;
-        modeToggles.Children.AddRange([autoEdit, assistantYolo]);
+        modeToggles.Children.Add(assistantYolo);
         var context = layout.ContextPanel;
 
         question.AddHandler(InputElement.KeyDownEvent, OnAssistantQuestionKeyDown, RoutingStrategies.Tunnel);
@@ -1134,7 +1098,7 @@ internal sealed partial class Workspace
                 if (!windowClosed)
                 {
                     autoEdit.IsEnabled = true;
-                    allowEdit.IsEnabled = shareProject.IsChecked == true && autoEdit.IsChecked != true;
+                    UpdateEditGrant();
                     shareSpeech.IsEnabled = shareFrame.IsEnabled = shareAnyFrame.IsEnabled = shareShots.IsEnabled = shareProject.IsEnabled = shareMedia.IsEnabled = shareNodes.IsEnabled = question.IsEnabled = true;
                     UpdateAssistantEmptyState();
                     UpdateAssistantSendButton(false);

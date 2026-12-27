@@ -6,14 +6,8 @@ using Quercus;
 
 internal sealed partial class Workspace
 {
-    private readonly CheckBox shareFrame = new()
-    {
-        Content = new TextBlock { Text = Labels.Translate("ui.AssistantVision.send_the_sequence_frame_at_the", "Send the sequence frame at the playhead"), TextWrapping = TextWrapping.Wrap }
-    };
-    private readonly CheckBox shareShots = new()
-    {
-        Content = new TextBlock { Text = Labels.Translate("ui.AssistantVision.send_sequence_shot_samples_up_to", "Send sequence shot samples (up to 8 frames)"), TextWrapping = TextWrapping.Wrap }
-    };
+    private CheckBox shareFrame => assistantView.ShareFrame;
+    private CheckBox shareShots => assistantView.ShareShots;
     private bool loadingGrants;
     private string? loadedGrantsEndpoint;
     private static string GrantDirectory => Path.Combine(OakPaths.Current.Config, "assistant-context");

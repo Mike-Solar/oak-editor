@@ -41,10 +41,12 @@ internal sealed partial class Workspace
         Labels.Translate("manager." + key, fallback);
 
     /// <summary>Bind an action to the selected project.</summary>
-    private Button ProjectActionButton(string key, string zh, string en, string tag, Action action)
+    private Button ProjectActionButton(string key, string zh, string en, string tag, Action action, Button? target = null)
     {
         string text = ManagerText(key, Local(zh, en));
-        var button = ActionButton(text, action);
+        var button = target ?? new Button();
+        button.Content = text;
+        button.Click += (_, _) => Try(action);
         button.Tag = tag;
         AutomationProperties.SetName(button, text);
         return button;
@@ -55,14 +57,8 @@ internal sealed partial class Workspace
     {
         string search = ManagerText("search", Local("搜索项目名称", "Search projects"));
         string sort = ManagerText("sort", Local("排序", "Sort"));
-        activeLibrary = new TextBlock
-        {
-            TextWrapping = TextWrapping.NoWrap,
-            TextTrimming = TextTrimming.CharacterEllipsis,
-            VerticalAlignment = VerticalAlignment.Center,
-            Foreground = HubMuted
-        };
-        projectSelection = new TextBlock { TextWrapping = TextWrapping.Wrap };
+        activeLibrary = managerView.LibraryLabel;
+        projectSelection = managerView.SelectionLabel;
         projectCount = new TextBlock
         {
             Foreground = HubMuted,
@@ -86,13 +82,13 @@ internal sealed partial class Workspace
         AutomationProperties.SetName(projectSort, sort);
         AutomationProperties.SetName(projects, Labels.Translate("ui.ProjectHub.projects", "Projects"));
 
-        projectOpen = ProjectActionButton("open", "打开 / 编辑", "Open / Edit", "project-open", () => OpenProject(selectedProject));
+        projectOpen = ProjectActionButton("open", "打开 / 编辑", "Open / Edit", "project-open", () => OpenProject(selectedProject), managerView.OpenButton);
         projectRename = ProjectActionButton("rename", "重命名…", "Rename…", "project-rename",
-            () => InvokeSelectedProjectAction(RenameProjectAction));
+            () => InvokeSelectedProjectAction(RenameProjectAction), managerView.RenameButton);
         projectDuplicate = ProjectActionButton("duplicate", "在此库中复制项目", "Duplicate in this library", "project-duplicate",
-            () => InvokeSelectedProjectAction(DuplicateProjectAction));
+            () => InvokeSelectedProjectAction(DuplicateProjectAction), managerView.DuplicateButton);
         projectDelete = ProjectActionButton("delete", "删除", "Delete", "project-delete",
-            () => InvokeSelectedProjectAction(DeleteProjectAction));
+            () => InvokeSelectedProjectAction(DeleteProjectAction), managerView.DeleteButton);
         projectListMode = ProjectActionButton("list", "列表", "List", "project-list", () => SetProjectLayout(false));
         projectGridMode = ProjectActionButton("grid", "网格", "Grid", "project-grid", () => SetProjectLayout(true));
         ToolTip.SetTip(projectOpen, Labels.Translate("ui.ProjectHub.enter_or_double_click_to_open", "Enter or double-click to open"));

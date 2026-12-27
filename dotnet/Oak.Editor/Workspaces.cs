@@ -40,7 +40,8 @@ internal sealed partial class Workspace
     {
         if(picking || switching || document==null) return;
         EnsureApplied();
-        transport.Stop();
+        if (id is "effects" or "color") transport.ResetDevices();
+        else transport.Stop();
         sequenceViewer.EndOverlay();
         if (enlarged!=null) TogglePanel();
         bool fx=id is "effects" or "color";

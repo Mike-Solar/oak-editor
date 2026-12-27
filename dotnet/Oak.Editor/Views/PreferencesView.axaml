@@ -24,7 +24,7 @@
         </TabItem>
         <TabItem Header="{Binding Proxy}">
           <StackPanel Margin="12" Spacing="8">
-            <CheckBox x:Name="PreviewProxy" Content="{Binding PreviewProxyLabel}"/>
+            <CheckBox x:Name="PreviewProxy" IsChecked="{Binding UseProxyMedia, Mode=TwoWay}" Content="{Binding PreviewProxyLabel}"/>
             <StackPanel Spacing="5">
               <TextBlock Text="{Binding ProxySizeLabel}"/>
               <ComboBox x:Name="ProxySize" AutomationProperties.Name="{Binding ProxySizeLabel}"/>
@@ -43,18 +43,18 @@
               <TextBlock Text="{Binding QualityLabel}"/>
               <NumericUpDown Width="135" Minimum="0" Maximum="51" Increment="1" FormatString="0" x:Name="Quality" AutomationProperties.Name="{Binding QualityLabel}"/>
             </StackPanel>
-            <CheckBox x:Name="Audio" Content="{Binding AudioLabel}"/>
-            <CheckBox x:Name="EnableGenerated" Content="{Binding EnableGeneratedLabel}"/>
-            <CheckBox x:Name="AutoProxy" Content="{Binding AutoProxyLabel}"/>
+            <CheckBox x:Name="Audio" IsChecked="{Binding Audio, Mode=TwoWay}" Content="{Binding AudioLabel}"/>
+            <CheckBox x:Name="EnableGenerated" IsChecked="{Binding EnableGenerated, Mode=TwoWay}" Content="{Binding EnableGeneratedLabel}"/>
+            <CheckBox x:Name="AutoProxy" IsChecked="{Binding AutoProxy, Mode=TwoWay}" Content="{Binding AutoProxyLabel}"/>
             <TextBlock Text="{Binding ProxyHelp}"/>
           </StackPanel>
         </TabItem>
         <TabItem Header="{Binding RenderTab}">
           <StackPanel Margin="12" Spacing="10">
-            <CheckBox x:Name="UseIcc"/>
+            <CheckBox x:Name="UseIcc" IsChecked="{Binding UseDisplayProfile, Mode=TwoWay}"/>
             <StackPanel Spacing="5">
               <TextBlock Text="{Binding ProfilePathLabel}"/>
-              <TextBox PlaceholderText="{Binding ProfileHint}" x:Name="ProfilePath" AutomationProperties.Name="{Binding ProfilePathLabel}"/>
+              <TextBox PlaceholderText="{Binding ProfileHint}" x:Name="ProfilePath" Text="{Binding DisplayProfilePath, Mode=TwoWay}" AutomationProperties.Name="{Binding ProfilePathLabel}"/>
             </StackPanel>
             <Button x:Name="BrowseIcc" Content="{Binding BrowseProfile}"/>
             <StackPanel Spacing="5">
@@ -68,7 +68,7 @@
           <StackPanel Margin="12" Spacing="10">
             <StackPanel Spacing="5">
               <TextBlock Text="{Binding CacheRootLabel}"/>
-              <TextBox x:Name="CacheRoot" AutomationProperties.Name="{Binding CacheRootLabel}"/>
+              <TextBox x:Name="CacheRoot" Text="{Binding CacheRoot, Mode=TwoWay}" AutomationProperties.Name="{Binding CacheRootLabel}"/>
             </StackPanel>
             <Button x:Name="Browse" Content="{Binding BrowseCache}"/>
             <TextBlock TextWrapping="Wrap" Text="{Binding CacheHelp}"/>

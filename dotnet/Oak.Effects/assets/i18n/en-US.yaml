@@ -235,7 +235,6 @@
 "effects.project_or_composition": "Project or composition"
 "effects.video_or_image": "Video or image"
 "effects.audio_track": "Audio track"
-"effects.changing_settings_clears_this_composition_s_undo_history": "Changing settings clears this composition’s undo history."
 "effects.saved_0": "Saved {0}"
 "effects.exported_0": "Exported {0}"
 "effects.export_cancelled": "Export cancelled"

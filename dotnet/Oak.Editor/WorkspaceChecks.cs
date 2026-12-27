@@ -1058,6 +1058,17 @@ internal sealed partial class Workspace
         }
         await VerifyTransportButtons(sourceViewer, withAudio);
         await VerifyTransportButtons(sequenceViewer, withAudio);
+        if (withAudio)
+        {
+            SelectPage("effects");
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            await Task.Run(() =>
+            {
+                using var lease = new PreviewDevice(timeout.Token);
+                lease.Device.Stop();
+            });
+            SelectPage("edit");
+        }
         await VerifyTimelineSpace();
         new ScopeView().VerifySparseHistogram();
         for (int mode = 1; mode <= 3; mode++)

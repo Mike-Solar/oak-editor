@@ -22,7 +22,9 @@
   </Grid>
   <Border Grid.Row="4" x:Name="SuggestionCard" Margin="12,8,12,0" Padding="10" BorderThickness="1" CornerRadius="7"/>
   <StackPanel Grid.Row="5" x:Name="ContextPanel" Spacing="5" Margin="12,7,12,0">
-    <WrapPanel x:Name="Modes"/>
+    <WrapPanel x:Name="Modes">
+        <CheckBox x:Name="AutoEdit"><TextBlock Text="{Binding AutoEditText}" TextWrapping="Wrap"/></CheckBox>
+    </WrapPanel>
     <Grid x:Name="Destination" ColumnDefinitions="Auto,*">
       <TextBlock x:Name="DestinationPath" Grid.Column="1" FontSize="11" Foreground="{Binding MutedBrush}"
                  TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Margin="8,0,0,0"/>
@@ -31,6 +33,14 @@
                   Background="Transparent" BorderThickness="0" Padding="0,3" HorizontalContentAlignment="Left" HorizontalAlignment="Stretch"/>
     <ScrollViewer x:Name="OptionsScroll" IsVisible="False" MaxHeight="160" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
       <StackPanel x:Name="Options" Spacing="7" Margin="8,2,0,2" IsVisible="False">
+        <CheckBox x:Name="ShareFrame"><TextBlock Text="{Binding ShareFrameText}" TextWrapping="Wrap"/></CheckBox>
+        <CheckBox x:Name="ShareAnyFrame" IsVisible="{Binding !#AutoEdit.IsChecked}"><TextBlock Text="{Binding ShareAnyFrameText}" TextWrapping="Wrap"/></CheckBox>
+        <CheckBox x:Name="ShareShots"><TextBlock Text="{Binding ShareShotsText}" TextWrapping="Wrap"/></CheckBox>
+        <CheckBox x:Name="ShareProject" IsVisible="{Binding !#AutoEdit.IsChecked}"><TextBlock Text="{Binding ShareProjectText}" TextWrapping="Wrap"/></CheckBox>
+        <CheckBox x:Name="ShareMedia" IsVisible="{Binding !#AutoEdit.IsChecked}"><TextBlock Text="{Binding ShareMediaText}" TextWrapping="Wrap"/></CheckBox>
+        <CheckBox x:Name="ShareNodes" IsVisible="{Binding !#AutoEdit.IsChecked}"><TextBlock Text="{Binding ShareNodesText}" TextWrapping="Wrap"/></CheckBox>
+        <CheckBox x:Name="ShareSpeech"><TextBlock Text="{Binding ShareSpeechText}" TextWrapping="Wrap"/></CheckBox>
+        <CheckBox x:Name="AllowEdit" IsVisible="{Binding !#AutoEdit.IsChecked}"><TextBlock Text="{Binding AllowEditText}" TextWrapping="Wrap"/></CheckBox>
         <TextBlock Text="{Binding GrantHint}" TextWrapping="Wrap" Foreground="{Binding MutedBrush}" FontSize="11"/>
       </StackPanel>
     </ScrollViewer>

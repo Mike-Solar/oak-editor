@@ -8,10 +8,18 @@ public sealed record MediaPanelModel(string SearchHint)
 }
 
 public sealed record AssistantModel(string ModelLabel, string Prompt, IBrush TextBrush, IBrush MutedBrush,
-    IBrush ComposerBrush, IBrush BorderBrush)
+    IBrush ComposerBrush, IBrush BorderBrush, string ShareNodesText)
 {
     public string Welcome => Labels.Translate("ui.AssistantPanel.how_can_i_help", "How can I help?");
     public string Hint => Labels.Translate("ui.AssistantPanel.ask_about_edits_media_or_nodes", "Ask about edits, media or nodes");
+    public string ShareFrameText => Labels.Translate("ui.AssistantVision.send_the_sequence_frame_at_the", "Send the sequence frame at the playhead");
+    public string ShareAnyFrameText => Labels.Translate("ui.AssistantPanel.always_allow_ai_requests_for_any", "Always allow AI requests for any media or sequence frame");
+    public string ShareShotsText => Labels.Translate("ui.AssistantVision.send_sequence_shot_samples_up_to", "Send sequence shot samples (up to 8 frames)");
+    public string ShareProjectText => Labels.AiProject;
+    public string ShareMediaText => Labels.AiMedia;
+    public string ShareSpeechText => Labels.Translate("ui.AssistantPanel.allow_transcript_and_silence_searches_across", "Allow transcript and silence searches across all media and sequences (text and timing only)");
+    public string AllowEditText => Labels.AiEdits;
+    public string AutoEditText => Labels.Translate("ui.AssistantPanel.autonomous_edit_inspect_all_imported_media", "Autonomous edit · inspect all imported media and any frame, edit the current sequence");
     public string GrantHint => Labels.Translate("ui.AssistantPanel.selections_are_saved_per_endpoint_frames", "Selections are saved per endpoint. Frames require a vision model.");
     public string? Question { get; set; }
 }
@@ -94,6 +102,13 @@ public sealed record PreferencesModel(string Title,string Accept,string Cancel,s
     public string SnapshotHelp => Labels.Translate("ui.Preferences.zero_takes_a_snapshot_on_every", "Zero takes a snapshot on every changed library save. Autosave still runs every 20 seconds.");
     public string ProjectTab => T("preferences.section.project", "项目", "Project");
     public int SelectedLanguage {get;set;}
+    public bool UseProxyMedia { get; set; }
+    public bool Audio { get; set; }
+    public bool EnableGenerated { get; set; }
+    public bool AutoProxy { get; set; }
+    public bool UseDisplayProfile { get; set; }
+    public string? DisplayProfilePath { get; set; }
+    public string? CacheRoot { get; set; }
     public bool GridEnabled {get;set;}
     public bool UpdateEnabled {get;set;}
 }
@@ -132,7 +147,7 @@ public sealed partial class EditorMenu : Menu
 }
 
 public sealed record ManagerModel(string Title, string Libraries, string Files, IBrush Muted, IBrush Line,
-    IBrush Surface, IBrush Sidebar, IBrush Active);
+    IBrush Surface, IBrush Sidebar, IBrush Active, IBrush Danger);
 
 public sealed partial class ProjectManagerView : Grid
 {

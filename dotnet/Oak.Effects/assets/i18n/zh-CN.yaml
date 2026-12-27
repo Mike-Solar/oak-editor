@@ -235,7 +235,6 @@
 "effects.project_or_composition": "工程或合成"
 "effects.video_or_image": "视频或图片"
 "effects.audio_track": "音轨"
-"effects.changing_settings_clears_this_composition_s_undo_history": "更改设置会清空此合成的撤销历史。"
 "effects.saved_0": "已保存 {0}"
 "effects.exported_0": "已导出 {0}"
 "effects.export_cancelled": "已取消导出"

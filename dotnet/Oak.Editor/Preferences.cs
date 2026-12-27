@@ -25,6 +25,13 @@ internal sealed partial class Workspace
             LanguagePacks.PersonalDirectory, Labels.GridView, T("preferences.check_updates","启动时检查更新","Check for updates on startup"))
         {
             SelectedLanguage = Math.Max(0,Array.IndexOf(codes,preferences.Language)),
+            UseProxyMedia = preferences.UseProxyMedia,
+            Audio = preferences.Audio,
+            EnableGenerated = preferences.EnableGenerated,
+            AutoProxy = preferences.AutoProxy,
+            UseDisplayProfile = preferences.UseDisplayProfile,
+            DisplayProfilePath = preferences.DisplayProfilePath,
+            CacheRoot = preferences.CacheRoot,
             GridEnabled = preferences.Grid, UpdateEnabled = preferences.CheckUpdates
         };
         var screen = Screens.ScreenFromWindow(this) ?? Screens.Primary;
@@ -45,14 +52,6 @@ internal sealed partial class Workspace
         crf.Value = preferences.Crf;
         w.IsEnabled = h.IsEnabled = size.SelectedIndex == 0;
         size.SelectionChanged += (_, _) => w.IsEnabled = h.IsEnabled = size.SelectedIndex == 0;
-        var audio = dialog.Audio;
-        var autoProxy = dialog.AutoProxy;
-        var use = dialog.EnableGenerated;
-        var previewProxy = dialog.PreviewProxy;
-        audio.IsChecked = preferences.Audio;
-        autoProxy.IsChecked = preferences.AutoProxy;
-        use.IsChecked = preferences.EnableGenerated;
-        previewProxy.IsChecked = preferences.UseProxyMedia;
         var keyboard = KeyboardPreferences();
         var devices = AudioPreferences();
         var save = dialog.ApplyButton;
@@ -65,12 +64,10 @@ internal sealed partial class Workspace
         depth.IsEnabled = !WindowBackend.SdrOnly;
         bool canMap = WindowBackend.SdrOnly && DisplayPolicy.UseProfile(DisplayPolicy.Host, Quercus.DisplayProfile.WindowsAcm, true);
         var useIcc = dialog.UseIcc;
-        useIcc.IsChecked = preferences.UseDisplayProfile;
         useIcc.IsEnabled = canMap;
         useIcc.Content = canMap ? T("preferences.color.enable", "使用显示器 ICC 配置", "Use display ICC profile")
             : Labels.Translate("ui.Preferences.the_system_manages_display_color", "The system manages display color");
         var iccPath = dialog.ProfilePath;
-        iccPath.Text = preferences.DisplayProfilePath;
         var browseIcc = dialog.BrowseIcc;
         browseIcc.IsEnabled = iccPath.IsEnabled = canMap && preferences.UseDisplayProfile;
         useIcc.IsCheckedChanged += (_, _) => browseIcc.IsEnabled = iccPath.IsEnabled = canMap && useIcc.IsChecked == true;
@@ -78,7 +75,6 @@ internal sealed partial class Workspace
             ? Labels.Translate("ui.Preferences.this_desktop_backend_only_supports_8", "This desktop backend only supports 8-bit SDR.")
             : Labels.Translate("ui.Preferences.10_bit_mode_follows_the_frame", "10-bit mode follows the frame and display. 8-bit compatibility mode maps HDR to SDR. Restart to apply.");
         var cacheRoot = dialog.CacheRoot;
-        cacheRoot.Text = preferences.CacheRoot;
         cacheRoot.PlaceholderText = OakPaths.Current.Cache;
         var browse = dialog.Browse;
         var snapshot = dialog.Snapshot;
@@ -132,14 +128,14 @@ internal sealed partial class Workspace
                 var nextAi = ai.Draft();
                 ai.Validate();
                 var next = new EditorPreferences(codes[model.SelectedLanguage], Read(w), Read(h), 1 << size.SelectedIndex,
-                    Read(crf), audio.IsChecked == true, use.IsChecked == true, model.GridEnabled, preferences.Light,
+                    Read(crf), model.Audio, model.EnableGenerated, model.GridEnabled, preferences.Light,
                     devices.Output(), devices.Input(), model.UpdateEnabled,
                     WindowBackend.SdrOnly ? preferences.DisplayBits : depth.SelectedIndex == 1 ? 8 : 10,
-                    previewProxy.IsChecked == true, cacheRoot.Text ?? "", Read(snapshot),
+                    model.UseProxyMedia, model.CacheRoot ?? "", Read(snapshot),
                     transition.Value ?? throw new ArgumentException(Labels.NoData),
-                    useIcc.IsChecked == true, iccPath.Text ?? "", backend.SelectedIndex == 1, bookmark.Text ?? "",
+                    model.UseDisplayProfile, model.DisplayProfilePath ?? "", backend.SelectedIndex == 1, bookmark.Text ?? "",
                     service.Text ?? "", preferences.LibraryUser, preferences.LibraryDatabase, preferences.LibraryUseService,
-                    autoProxy.IsChecked == true);
+                    model.AutoProxy);
                 if (canMap && next.UseDisplayProfile && next.DisplayProfilePath.Length != 0 &&
                     (next.DisplayProfilePath != preferences.DisplayProfilePath || !preferences.UseDisplayProfile))
                     Quercus.DisplayProfile.Open(next.DisplayProfilePath).Dispose();

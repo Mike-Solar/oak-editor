@@ -350,13 +350,7 @@ public sealed partial class Editor : INotifyPropertyChanged, IDisposable
         Reload();
     }
     public void Add(JsonObject item) => Edit(ls => ls.Add((JsonNode)item), 0);
-    internal static (int, int) Time(double seconds)
-    {
-        int scale = 1000000;
-        while (scale > 1 && Math.Abs(seconds) * scale > int.MaxValue)
-            scale /= 10;
-        return (checked((int)Math.Round(seconds * scale)), scale);
-    }
+    internal static (int, int) Time(double seconds) => Oak.Application.FrameTime.CompositionTime(seconds);
     public void SetInput(EffectInput input)
     {
         double value = double.Parse(input.Value, CultureInfo.InvariantCulture);
