@@ -159,6 +159,8 @@ public sealed class ResponsesTests
             using var rejected = await browser.GetAsync(callback + "wrong", stop.Token);
             Assert.Equal(HttpStatusCode.BadRequest, rejected.StatusCode);
             using var accepted = await browser.GetAsync(callback + query["state"], stop.Token);
+            Assert.Equal(HttpStatusCode.OK, accepted.StatusCode);
+            Assert.Equal("Oak — You can return to the editor.", await accepted.Content.ReadAsStringAsync(stop.Token));
             await pending;
             Assert.Throws<InvalidDataException>(() => ChatGptLogin.Verify(jwt, jwks, "issued", "wrong"));
             Assert.Throws<InvalidDataException>(() => ChatGptLogin.Verify(jwt, jwks, "wrong", nonce));

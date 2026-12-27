@@ -91,6 +91,10 @@ public sealed class ChatGptLogin
         {
             var callback = await listener.GetContextAsync().WaitAsync(token).ConfigureAwait(false);
             using var response = callback.Response;
+            // HTTP.sys can reset an outstanding chunked response when the one-shot
+            // listener stops. Send a finite response and close the connection after it.
+            response.KeepAlive = false;
+            response.ContentLength64 = 0;
             var query = callback.Request.QueryString;
             if (callback.Request.HttpMethod != "GET" || callback.Request.Url?.AbsolutePath != "/auth/callback" ||
                 query["state"] != state)
@@ -100,7 +104,9 @@ public sealed class ChatGptLogin
             }
             response.Headers["Cache-Control"] = "no-store";
             response.ContentType = "text/plain; charset=utf-8";
-            await response.OutputStream.WriteAsync("Oak — You can return to the editor."u8.ToArray(), token);
+            var page = "Oak — You can return to the editor."u8.ToArray();
+            response.ContentLength64 = page.Length;
+            await response.OutputStream.WriteAsync(page, token);
             code = query["code"] ?? "";
             string issued = query["client_id"] ?? client;
             if (query["error"] != null || code.Length == 0 || issued is "" or Register ||
