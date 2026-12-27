@@ -1,0 +1,114 @@
+using Avalonia;
+using Avalonia.Automation;
+using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
+using Avalonia.Markup.Xaml;
+using Avalonia.Media;
+using OakEffects;
+using Quercus;
+using System.Xml.Linq;
+
+internal sealed partial class Workspace
+{
+    private readonly ContentControl compositor;
+    private readonly StackPanel pageStrip;
+    private EffectsView? effectsView;
+
+    private void ConfigurePages()
+    {
+        L.Initialize(Application.Current!);
+        foreach (var button in pageStrip.Children.OfType<ToggleButton>())
+        {
+            var id=(string)button.Tag!;
+            using var stream=typeof(Workspace).Assembly.GetManifestResourceStream($"Workspace.{id}.svg")!;
+            var path=XDocument.Load(stream).Root!.Elements().Single();
+            button.Content=new Avalonia.Controls.Shapes.Path
+            {
+                Width=22,Height=22,StrokeThickness=1.65,Stretch=Stretch.Uniform,
+                StrokeLineCap=PenLineCap.Round,StrokeJoin=PenLineJoin.Round,
+                Stroke=button.Foreground, Data=Geometry.Parse((string)path.Attribute("d")!)
+            };
+            string label=L.T(char.ToUpperInvariant(id[0])+id[1..]);
+            ToolTip.SetTip(button,label);
+            AutomationProperties.SetName(button,label);
+            button.IsChecked=id=="edit";
+            button.Click+=(_,_)=>Try(()=>SelectPage(id));
+        }
+    }
+
+    private void SelectPage(string id)
+    {
+        if(picking || switching || document==null) return;
+        EnsureApplied();
+        transport.Stop();
+        sequenceViewer.EndOverlay();
+        if (enlarged!=null) TogglePanel();
+        bool fx=id is "effects" or "color";
+        if (fx && effectsView==null)
+        {
+            var view=new EffectsView
+            {
+                HostSave=copy=>Pick(Operation.Save,current:!copy),
+                HostHistory=HistoryStep,
+                QueueWindow=()=>ShowExportQueue(),
+                SelectedFootage=()=>chosenMedia,
+                Submit=(path,job)=>Export(0,path,ExportPreset.H264,false,null,composition:job)
+            };
+            try {view.Connect(document,selected??DefaultFormat);}
+            catch {view.Dispose();throw;}
+            compositor.Content=effectsView=view;
+        }
+        if(!fx) effectsView?.Deactivate();
+        shellBody.IsVisible=!fx;
+        compositor.IsVisible=fx;
+        if(fx)
+        {
+            effectsView!.ShowPage(id=="color");
+            effectsView.Focus();
+        }
+        else if(id=="media")left.FocusPanel(1);
+        else if(id=="deliver")ShowExportQueue();
+        else {center.FocusPanel(0);timeline.Focus();}
+        foreach (var button in pageStrip.Children.OfType<ToggleButton>())
+        {
+            button.IsChecked=Equals(button.Tag,id);
+            ((Avalonia.Controls.Shapes.Path)button.Content!).Stroke=button.IsChecked==true ? Brush.Parse("#B8A3FF") : button.Foreground;
+        }
+    }
+}
+
+internal sealed partial class Workspace
+{
+    internal async Task VerifyEffectsHost()
+    {
+        var session=EditorSession.Create();
+        session.CreateSequence("Effects",640,360,new Rational(30,1));
+        Begin(session);
+        var seq=document.Sequences.Single();
+        SelectPage("media");
+        SelectPage("effects");
+        var tools=new Oak.Application.AutonomousTools(document,seq,false,true);
+        var denied=new Oak.Application.AutonomousTools(document,seq,false,false);
+        if(denied.OpenAITools().ToJsonString().Contains("composition_list"))throw new Exception("Grant bypass");
+        tools.Call("composition_create",new(){["name"]="FX",["seconds"]=3});
+        tools.Call("composition_add_text",new(){["scene"]=0,["text"]="Oak"});
+        var layers=tools.Call("composition_layers",new(){["scene"]=0});
+        if(layers["layers"]!.AsArray().Count!=1)throw new Exception("Layer missing");
+        Refresh();
+        SelectPage("color");
+        string before=document.EffectsSnapshot;
+        tools.Call("composition_set_text",new(){["scene"]=0,["layer"]="1",["text"]="中文"});
+        if(document.EffectsSnapshot==before)throw new Exception("No change");
+        tools.Call("undo",new());
+        if(document.EffectsSnapshot!=before)throw new Exception("Undo failed");
+        document.Redo();
+        try {tools.CheckCurrent();throw new Exception("Stale tools");}catch(InvalidOperationException){}
+        SelectPage("edit");
+        SelectPage("effects");
+        using var restored=EditorSession.RestoreOve(session.CaptureOve());
+        if(restored.EffectsSnapshot()!=document.EffectsSnapshot)throw new Exception("Snapshot mismatch");
+        await Task.Delay(400);
+        Console.WriteLine("EFFECTS_HOST_OK");
+        Close();
+    }
+}

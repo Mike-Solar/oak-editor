@@ -1,0 +1,18 @@
+<Grid xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:v="using:Oak.Views"
+    x:Class="Oak.Views.AssistantView" x:DataType="v:AssistantModel" RowDefinitions="Auto,Auto,Auto,*,Auto,Auto,Auto">
+  <Grid x:Name="HeaderRow" ColumnDefinitions="Auto,*,Auto" Margin="12,10">
+    <TextBlock Text="Oak AI" FontSize="13" FontWeight="SemiBold" Foreground="{Binding TextBrush}" VerticalAlignment="Center"/>
+    <StackPanel x:Name="Actions" Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center"/>
+  </Grid>
+  <Grid x:Name="Models" Grid.Row="2" ColumnDefinitions="Auto,*,Auto" Margin="12,0,12,4">
+    <TextBlock Text="{Binding ModelLabel}" FontSize="11" Foreground="{Binding MutedBrush}" VerticalAlignment="Center"/>
+  </Grid>
+  <Grid Grid.Row="3" x:Name="History" Margin="12,0" ClipToBounds="True"/>
+  <Grid Grid.Row="6" x:Name="Composer" ColumnDefinitions="*,Auto" Margin="12,8,12,12">
+    <Border Background="{Binding ComposerBrush}" BorderBrush="{Binding BorderBrush}" BorderThickness="1" CornerRadius="8">
+      <TextBox x:Name="PromptBox" PlaceholderText="{Binding Prompt}" Text="{Binding Question,Mode=TwoWay}"
+               AcceptsReturn="True" MaxLength="8192" TextWrapping="Wrap" MinHeight="64" MaxHeight="144"
+               Background="Transparent" Foreground="{Binding TextBrush}" BorderThickness="0" Padding="10,8" MinWidth="0"/>
+    </Border>
+  </Grid>
+</Grid>

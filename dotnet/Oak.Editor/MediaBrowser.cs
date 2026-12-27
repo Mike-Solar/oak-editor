@@ -12,7 +12,8 @@ using Quercus;
 
 internal sealed partial class Workspace
 {
-    private readonly TextBox mediaSearch = new() { PlaceholderText = Labels.SearchMedia };
+    private readonly Oak.Views.MediaPanel browserView = new();
+    private TextBox mediaSearch => browserView.SearchBox;
     private readonly ComboBox bins = new() { IsVisible = false };
     private readonly Grid binNavigation = new() { ColumnDefinitions = new("Auto,*"), ColumnSpacing = 2 };
     private readonly Button binParent = new();
@@ -22,15 +23,10 @@ internal sealed partial class Workspace
         HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
         VerticalScrollBarVisibility = ScrollBarVisibility.Disabled
     };
-    private readonly ScrollViewer mediaScroll = new() { HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
-    private readonly WrapPanel mediaActions = new();
-    private readonly TextBlock mediaCount = new() { Foreground = Brushes.Silver, VerticalAlignment = VerticalAlignment.Center };
-    private readonly TextBlock browserProjectName = new()
-    {
-        FontWeight = FontWeight.SemiBold,
-        TextTrimming = TextTrimming.CharacterEllipsis,
-        VerticalAlignment = VerticalAlignment.Center
-    };
+    private ScrollViewer mediaScroll => browserView.MediaViewport;
+    private WrapPanel mediaActions => browserView.SelectionActions;
+    private TextBlock mediaCount => browserView.CountLabel;
+    private TextBlock browserProjectName => browserView.ProjectTitle;
     private Panel rows = new StackPanel();
     private Button listMode = null!, gridMode = null!;
     private bool gridMedia = App.Defaults.Grid, loadingBins;
@@ -59,28 +55,25 @@ internal sealed partial class Workspace
             Item(Labels.Translate("ui.MediaBrowser.rename_project", "Rename project"), RenameProject),
             Item(Labels.Translate("ui.MediaBrowser.project_properties", "Project properties"), EditProjectSettings),
         } };
-        var projectHeader = new Border
-        {
-            Background = Panels.Surface,
-            CornerRadius = new CornerRadius(3),
-            Padding = new Thickness(6, 3),
-            Child = browserProjectName
-        };
+        var panel = browserView;
+        panel.DataContext = new Oak.Views.MediaPanelModel(Labels.SearchMedia);
+        var projectHeader = panel.ProjectHeader;
+        projectHeader.Background = Panels.Surface;
         projectHeader.ContextMenu = ProjectMenu();
 
         listMode = ActionButton(Labels.ListView, () => SetBrowser(false));
         gridMode = ActionButton(Labels.GridView, () => SetBrowser(true));
-        var tools = new WrapPanel { Children = {
+        Control[] actions = [
             ActionButton(Labels.Import, () => Pick(Operation.Import), "Ctrl+I"),
             ActionButton(Labels.Create, NewSequenceDialog),
             ActionButton(Labels.Translate("ui.MediaBrowser.new_folder", "New folder"), NewBinFolder),
-            ActionButton(Labels.SaveCopy, () => Pick(Operation.Save), "Ctrl+Shift+S"), listMode, gridMode, mediaCount } };
+            ActionButton(Labels.SaveCopy, () => Pick(Operation.Save), "Ctrl+Shift+S"), listMode, gridMode ];
+        for (int i=0;i<actions.Length;i++) panel.Actions.Children.Insert(i,actions[i]);
         AutomationProperties.SetName(mediaSearch, Labels.SearchMedia);
         mediaSearch.TextChanged += (_, _) => Try(DrawBrowser);
         bins.SelectionChanged += (_, _) => { if (!loadingBins) Try(DrawBrowser); };
         mediaScroll.ScrollChanged += (_, _) => RefreshPosters();
-        var top = new StackPanel { Spacing = 4, Children = { projectHeader, tools, BuildBinNavigation(), mediaSearch } };
-        var bottom = mediaActions;
+        panel.Tools.Children.Insert(2, BuildBinNavigation());
         mediaScroll.ContextMenu = new ContextMenu { Items = {
             Item(Labels.Create, NewSequenceDialog),
             Item(Labels.Translate("ui.MediaBrowser.new_folder", "New folder"), NewBinFolder),
@@ -91,9 +84,6 @@ internal sealed partial class Workspace
             Item(Labels.Translate("ui.MediaBrowser.rename_project", "Rename project"), RenameProject),
             Item(Labels.Translate("ui.MediaBrowser.project_properties", "Project properties"), EditProjectSettings),
         } };
-        DockPanel.SetDock(top, Dock.Top);
-        DockPanel.SetDock(bottom, Dock.Bottom);
-        var panel = new DockPanel { Background = Brushes.Transparent, Margin = new Thickness(6), Children = { top, bottom, mediaScroll } };
         DragDrop.SetAllowDrop(panel, true);
         DragDrop.AddDragOverHandler(panel, (_, e) => ExternalFiles(e, false));
         DragDrop.AddDropHandler(panel, (_, e) => ExternalFiles(e, true));

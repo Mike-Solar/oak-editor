@@ -13,6 +13,7 @@ public sealed class LanguagePacks
 {
     private const string English = "en-US";
     private readonly Dictionary<string, Dictionary<string, string>> packs = new(StringComparer.OrdinalIgnoreCase);
+    public IReadOnlyDictionary<string,string> EnglishEntries => packs[English];
     public string Active { get; private set; } = English;
     public IEnumerable<string> Codes => packs.Keys.Order(StringComparer.OrdinalIgnoreCase);
     public string Name(string code) => packs[code].GetValueOrDefault("language.name", code);
@@ -48,10 +49,9 @@ public sealed class LanguagePacks
             .Split(':', StringSplitOptions.RemoveEmptyEntries).Where(Path.IsPathFullyQualified)
             .Reverse().Select(path => Path.Combine(path, "oak", "i18n"));
 
-    public LanguagePacks(IEnumerable<string> paths, string requested)
+    public LanguagePacks(IEnumerable<string> paths, string requested, string prefix = "Oak.i18n.")
     {
         var assembly = typeof(LanguagePacks).Assembly;
-        const string prefix = "Oak.i18n.";
         foreach (var name in assembly.GetManifestResourceNames().Where(n => n.StartsWith(prefix, StringComparison.Ordinal)))
         {
             using var reader = new StreamReader(assembly.GetManifestResourceStream(name)!);

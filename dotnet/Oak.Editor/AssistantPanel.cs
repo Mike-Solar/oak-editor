@@ -40,13 +40,8 @@ internal sealed partial class Workspace
         foreach (var entry in assistantBrushes) entry.Brush.Color = light ? entry.Light : entry.Dark;
     }
 
-    private readonly TextBox question = new()
-    {
-        PlaceholderText = Labels.AiPrompt, AcceptsReturn = true, MaxLength = 8192,
-        TextWrapping = TextWrapping.Wrap, MinHeight = 64, MaxHeight = 144,
-        Background = Brushes.Transparent, Foreground = assistantTextBrush, BorderThickness = new Thickness(0),
-        Padding = new Thickness(10, 8), MinWidth = 0
-    };
+    private readonly Oak.Views.AssistantView assistantView = new();
+    private TextBox question => assistantView.PromptBox;
     private SelectableTextBlock answer = new() { TextWrapping = TextWrapping.Wrap };
     private readonly CheckBox shareProject = new()
     {
@@ -180,28 +175,11 @@ internal sealed partial class Workspace
         AutomationProperties.SetName(retryAssistant, Labels.AiRetry);
         ToolTip.SetTip(retryAssistant, Labels.Translate("ui.AssistantPanel.re_send_the_last_message", "Re-send the last message"));
 
-        var actions = new StackPanel
-        {
-            Orientation = Orientation.Horizontal,
-            Spacing = 6,
-            VerticalAlignment = VerticalAlignment.Center,
-            Children = { retryAssistant, chatHistory, clearChat }
-        };
-
-        var header = new Grid
-        {
-            ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"),
-            Margin = new Thickness(12, 10)
-        };
-        header.Children.Add(new TextBlock
-        {
-            Text = "Oak AI", FontSize = 13, FontWeight = FontWeight.SemiBold,
-            Foreground = assistantTextBrush, VerticalAlignment = VerticalAlignment.Center
-        });
-        Grid.SetColumn(target, 1);
-        header.Children.Add(target);
-        Grid.SetColumn(actions, 2);
-        header.Children.Add(actions);
+        var layout = assistantView;
+        layout.Background = assistantPanelBrush;
+        layout.Actions.Children.AddRange([retryAssistant,chatHistory,clearChat]);
+        Grid.SetColumn(target,1);
+        layout.HeaderRow.Children.Insert(1,target);
 
         assistantStrip = new TextBlock
         {
@@ -229,15 +207,9 @@ internal sealed partial class Workspace
         var configureAi = ActionButton(Labels.Translate("ui.AssistantPanel.ai_settings", "AI settings"), ShowAssistantSetup);
         configureAi.FontSize = 11;
         configureAi.Padding = new Thickness(9, 4);
-        var modelBar = new Grid
-        {
-            ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"), Margin = new Thickness(12, 0, 12, 4)
-        };
-        modelBar.Children.Add(new TextBlock
-        {
-            Text = modelLabel, FontSize = 11, Foreground = assistantMutedBrush,
-            VerticalAlignment = VerticalAlignment.Center
-        });
+        layout.DataContext = new Oak.Views.AssistantModel(modelLabel, Labels.AiPrompt, assistantTextBrush,
+            assistantMutedBrush, assistantComposerBrush, assistantBorderBrush);
+        var modelBar = layout.Models;
         Grid.SetColumn(assistantModelChoices, 1);
         modelBar.Children.Add(assistantModelChoices);
         Grid.SetColumn(configureAi, 2);
@@ -304,7 +276,7 @@ internal sealed partial class Workspace
             ClipToBounds = true
         };
         assistantEmptyScroll.SizeChanged += (_, _) => emptyViewport.MinHeight = assistantEmptyScroll.Bounds.Height;
-        var history = new Grid { Margin = new Thickness(12, 0), ClipToBounds = true };
+        var history = layout.History;
         history.Children.Add(conversationScroll);
         history.Children.Add(assistantEmptyScroll);
 
@@ -402,41 +374,16 @@ internal sealed partial class Workspace
         sendQuestion.Foreground = assistantTextBrush;
         question.TextChanging += (_, _) => UpdateAssistantSendButton(assistantCancel != null);
 
-        var composerBox = new Border
-        {
-            Child = question, Background = assistantComposerBrush,
-            BorderBrush = assistantBorderBrush, BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(8)
-        };
-        var composer = new Grid
-        {
-            ColumnDefinitions = new ColumnDefinitions("*,Auto"),
-            Margin = new Thickness(12, 8, 12, 12)
-        };
-        composer.Children.Add(composerBox);
         Grid.SetColumn(sendQuestion, 1);
-        composer.Children.Add(sendQuestion);
-
-        var layout = new Grid
-        {
-            Background = assistantPanelBrush,
-            RowDefinitions = new RowDefinitions("Auto,Auto,Auto,*,Auto,Auto,Auto")
-        };
+        layout.Composer.Children.Add(sendQuestion);
         layout.SizeChanged += (_, e) =>
             context.MaxHeight = Math.Clamp(e.NewSize.Height * 0.30, 50, 260);
-        layout.Children.Add(header);
         Grid.SetRow(assistantStrip, 1);
-        layout.Children.Add(assistantStrip);
-        Grid.SetRow(modelBar, 2);
-        layout.Children.Add(modelBar);
-        Grid.SetRow(history, 3);
-        layout.Children.Add(history);
+        layout.Children.Insert(1,assistantStrip);
         Grid.SetRow(suggestionCard, 4);
-        layout.Children.Add(suggestionCard);
+        layout.Children.Insert(4,suggestionCard);
         Grid.SetRow(context, 5);
-        layout.Children.Add(context);
-        Grid.SetRow(composer, 6);
-        layout.Children.Add(composer);
+        layout.Children.Insert(5,context);
         assistantPanel = layout;
         void ApplyTheme() => ApplyAssistantTheme(layout.ActualThemeVariant == ThemeVariant.Light);
         layout.ActualThemeVariantChanged += (_, _) => ApplyTheme();

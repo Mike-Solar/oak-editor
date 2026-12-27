@@ -44,6 +44,7 @@ public sealed partial class AutonomousTools
         RegisterClips();
         RegisterTitles();
         RegisterEffects();
+        RegisterCompositions();
         RegisterSound();
     }
 

@@ -142,15 +142,15 @@ internal sealed partial class Workspace
     }
 
     private async Task Export(ulong sequence, string path, ExportPreset preset, bool burnCaptions,
-        VideoQuality? quality, ExportSettings? settings = null, bool queueOnly = false, ExportReplacement? replacement = null)
+        VideoQuality? quality, ExportSettings? settings = null, bool queueOnly = false, ExportReplacement? replacement = null, OakEffects.CompositionExport? composition = null)
     {
         string name = Path.GetFileName(path);
         settings ??= new();
         ExportJob job;
         try
         {
-            job = new(path, document.Sequences.Single(s => s.Id == sequence), preset, burnCaptions,
-                quality, settings, settings.Duration(document.Length(sequence)));
+            job = new(path, composition?.Format ?? document.Sequences.Single(s => s.Id == sequence), preset, burnCaptions,
+                quality, settings, composition?.Duration ?? settings.Duration(document.Length(sequence)));
         }
         catch (Exception error) { status.Text = $"{name} · {error.Message}"; return; }
 
@@ -176,7 +176,9 @@ internal sealed partial class Workspace
                 row.Content = $"{Labels.CancelExport} · {name} · {value:P0}";
                 UpdateExportQueue();
             });
-            var work = document.ExportAsync(sequence, path, preset, progress, cancel.Token,
+            var work = composition != null
+                ? document.ExportEffects(path, () => () => composition.Encode(path,progress,cancel.Token), job.Gate.Task,cancel.Token)
+                : document.ExportAsync(sequence, path, preset, progress, cancel.Token,
                 burnCaptions, quality, settings, job.Gate.Task, replacement);
             exports.Add(row, cancel);
             exportHistory.Add(job);

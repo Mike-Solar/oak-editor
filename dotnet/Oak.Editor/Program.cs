@@ -266,6 +266,7 @@ internal sealed class App : Avalonia.Application
                         window.VerifyLanguageMenu();
                         window.Close();
                     }
+                    else if (media == "effects") await window.VerifyEffectsHost();
                     else if (media == "about") window.VerifyAbout();
                     else if (media == "uhd") await window.VerifyUhd();
                     else if (media == "multitrack") await window.VerifyMultitrackPlayback();
@@ -306,7 +307,7 @@ internal sealed partial class Workspace : Window
             ? state : OakPaths.Current.State;
 
     private readonly string recovery = Path.Combine(WorkspaceState, "recovery");
-    private readonly TextBlock status = new() { TextWrapping = Avalonia.Media.TextWrapping.Wrap };
+    private readonly TextBlock status;
     private readonly PreviewTransport transport = new();
     private readonly Viewer sourceViewer, sequenceViewer;
 
@@ -334,7 +335,7 @@ internal sealed partial class Workspace : Window
     private readonly DispatcherTimer pluginTimer = new() { Interval = TimeSpan.FromMilliseconds(40) };
     private readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromSeconds(2) };
     private readonly Button undo, redo, apply;
-    private readonly Menu menu = new();
+    private readonly Menu menu;
     private readonly MenuItem undoItem, redoItem;
     private ProjectDocument document = null!;
     private ulong? selection;
@@ -359,6 +360,13 @@ internal sealed partial class Workspace : Window
 
     public Workspace()
     {
+        var shell = new Oak.Views.Shell();
+        status = shell.FindControl<TextBlock>("Status")!;
+        menu = shell.FindControl<Menu>("Commands")!;
+        shellBody = shell.FindControl<Grid>("Body")!;
+        compositor = shell.FindControl<ContentControl>("Compositor")!;
+        pageStrip = shell.FindControl<StackPanel>("Pages")!;
+        var operations = shell.FindControl<StackPanel>("Operations")!;
         AttachShortcuts(this);
         if (!App.Smoke && File.Exists(ShortcutPath))
         {
@@ -380,12 +388,7 @@ internal sealed partial class Workspace : Window
         apply = ActionButton(Labels.Apply, Apply);
         undoItem = Item(Labels.Undo, () => HistoryStep(false), "Ctrl+Z");
         redoItem = Item(Labels.Redo, () => HistoryStep(true), "Ctrl+Shift+Z");
-        var shell = new DockPanel { Margin = new Thickness(4) };
-        DockPanel.SetDock(menu, Dock.Top);
-        shell.Children.Add(menu);
         UpdateMenu();
-        DockPanel.SetDock(status, Dock.Bottom);
-        shell.Children.Add(status);
         cancelPlugin = ActionButton(Labels.CancelPlugin, () =>
         {
             // Saving can retire this frame before the next progress tick. Consume
@@ -395,15 +398,15 @@ internal sealed partial class Workspace : Window
         });
         cancelPlugin.IsVisible = false;
         DockPanel.SetDock(cancelPlugin, Dock.Bottom);
-        shell.Children.Add(cancelPlugin);
+        operations.Children.Insert(0, cancelPlugin);
         stopExtensionButton = ActionButton(Labels.StopExtension, StopExtension);
         stopExtensionButton.IsVisible = false;
         DockPanel.SetDock(stopExtensionButton, Dock.Bottom);
-        shell.Children.Add(stopExtensionButton);
+        operations.Children.Insert(0, stopExtensionButton);
         exportPanel.Content = exportRows;
         DockPanel.SetDock(exportPanel, Dock.Bottom);
-        shell.Children.Add(exportPanel);
-        shell.Children.Add(shellBody);
+        operations.Children.Insert(0, exportPanel);
+        ConfigurePages();
         Content = shell;
         BuildProjectHub();
         shellBody.Children.Add(ManagerLayout());
@@ -495,6 +498,7 @@ internal sealed partial class Workspace : Window
         CancelAssistantForReset();
         pluginTimer.Stop();
         windowClosed = true;
+        effectsView?.Dispose();
         camerasVisible = false;
         return shutdown.Stop(StopExtension, stopReader.Dispose, () => proxyCancel?.Cancel(), timer.Stop,
             StopBrowser, () => timeline?.Thumbnails.Stop(), () => timeline?.Waves.Stop(),
@@ -679,6 +683,7 @@ internal sealed partial class Workspace : Window
         document = new(session, recovery, libraryName);
         ReleaseLibrary();
         BuildLayout();
+        pageStrip.IsVisible=true;
         UpdateMenu();
         status.Text = Labels.WorkingCopy;
         Refresh();
@@ -720,6 +725,7 @@ internal sealed partial class Workspace : Window
 
     private void Refresh(bool keepSequenceFields = false)
     {
+        effectsView?.Synchronize();
         undoItem.IsEnabled = undo.IsEnabled = CanUndo;
         redoItem.IsEnabled = redo.IsEnabled = CanRedo;
         var sequences = document.Sequences;
@@ -1226,7 +1232,7 @@ internal sealed partial class Workspace : Window
     protected override void OnKeyDown(KeyEventArgs e)
     {
         base.OnKeyDown(e);
-        HandleShortcut(this, e);
+        if (!compositor.IsVisible) HandleShortcut(this, e);
     }
 
     internal void HandleShortcut(object? sender, KeyEventArgs e)

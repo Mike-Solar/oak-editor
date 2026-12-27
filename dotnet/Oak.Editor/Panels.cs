@@ -441,7 +441,7 @@ internal sealed partial class Panels : DockPanel
 internal sealed partial class Workspace
 {
     private readonly StackPanel history = new() { Spacing = 2 };
-    private readonly Grid shellBody = new();
+    private Grid shellBody;
     internal IObservable<bool> PanelAvailability => shellBody.GetObservable(IsEnabledProperty);
     private Panels left = null!, center = null!;
     private readonly OutputMeter meter = new();
@@ -460,21 +460,23 @@ internal sealed partial class Workspace
 
     private static GridSplitter NewSplitter(GridResizeDirection direction)
     {
-        bool columns = direction == GridResizeDirection.Columns;
-        var splitter = new GridSplitter
-        {
-            Background = Separator,
-            ResizeDirection = direction,
-            ResizeBehavior = GridResizeBehavior.PreviousAndNext,
-            Cursor = new Cursor(columns ? StandardCursorType.SizeWestEast : StandardCursorType.SizeNorthSouth),
-            HorizontalAlignment = HorizontalAlignment.Stretch,
-            VerticalAlignment = VerticalAlignment.Stretch,
-            Width = columns ? SplitterSize : double.NaN,
-            Height = columns ? double.NaN : SplitterSize
-        };
+        var layout = new Oak.Views.DockLayout();
+        var grid = direction == GridResizeDirection.Rows ? layout : (Grid)layout.Children[0];
+        var splitter = grid.Children.OfType<GridSplitter>().First();
+        grid.Children.Remove(splitter);
+        BindSplitter(splitter);
+        return splitter;
+    }
+
+    private static void BindSplitter(GridSplitter splitter)
+    {
+        splitter.Background = Separator;
+        splitter.ResizeBehavior = GridResizeBehavior.PreviousAndNext;
+        splitter.HorizontalAlignment = HorizontalAlignment.Stretch;
+        splitter.VerticalAlignment = VerticalAlignment.Stretch;
         splitter.PointerEntered += (_, _) => splitter.Background = Panels.Accent;
         splitter.PointerExited += (_, _) => splitter.Background = Separator;
-        return splitter;
+
     }
 
     // Keep the visual parent stable. Reparenting a Wayland viewer can tear
@@ -603,25 +605,17 @@ internal sealed partial class Workspace
             (Labels.Captions, captions), (Labels.Ai, BuildAssistant()), (Labels.Properties, ListPanel(properties)));
         // Colour the existing gaps so even two edge-to-edge black frames
         // have distinct panel boundaries, without shrinking either viewport.
-        var top = new Grid
-        {
-            ColumnDefinitions = new("22*,6,51*,6,27*"), ColumnSpacing = 0,
-            Background = Separator
-        };
-        top.ColumnDefinitions[0].MinWidth = 140;
-        top.ColumnDefinitions[2].MinWidth = 220;
-        top.ColumnDefinitions[4].MinWidth = 150;
-        var leftSplitter = NewSplitter(GridResizeDirection.Columns);
-        var rightSplitter = NewSplitter(GridResizeDirection.Columns);
-        Grid.SetColumn(leftSplitter, 1);
-        Grid.SetColumn(rightSplitter, 3);
+        var layout = new Oak.Views.DockLayout();
+        var top = (Grid)layout.Children[0];
+        foreach (var splitter in top.Children.OfType<GridSplitter>()) BindSplitter(splitter);
+        BindSplitter((GridSplitter)layout.Children[1]);
         Grid.SetColumn(left, 0);
         Grid.SetColumn(monitors, 2);
         Grid.SetColumn(right, 4);
         top.Children.Add(left);
-        top.Children.Add(leftSplitter);
+
         top.Children.Add(monitors);
-        top.Children.Add(rightSplitter);
+
         top.Children.Add(right);
         addTitle = ActionButton(Labels.AddTextClip, () => TextDialog(null, ""));
         addVideo = ActionButton(Labels.NewVideo, () => AddTrack(TrackMedia.Video));
@@ -690,14 +684,13 @@ internal sealed partial class Workspace
         });
         Grid.SetRow(lower, 2);
         shellBody.Children.Clear();
-        shellBody.RowDefinitions = new("53*,6,47*");
-        shellBody.RowDefinitions[0].MinHeight = 160;
-        shellBody.RowDefinitions[2].MinHeight = 120;
-        shellBody.RowSpacing = 0;
-        var splitter = NewSplitter(GridResizeDirection.Rows);
-        Grid.SetRow(splitter, 1);
-        shellBody.Children.Add(top);
-        shellBody.Children.Add(splitter);
+        layout.IsEnabled = shellBody.IsEnabled;
+        layout.Background = shellBody.Background;
+        var container = (Grid)shellBody.Parent!;
+        container.Children.Remove(shellBody);
+        container.Children.Insert(0, layout);
+        shellBody = layout;
+        compositor.Bind(IsEnabledProperty, shellBody.GetObservable(IsEnabledProperty));
         shellBody.Children.Add(lower);
     }
 
