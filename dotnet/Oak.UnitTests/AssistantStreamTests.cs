@@ -516,13 +516,16 @@ public sealed class AssistantStreamTests
             "OAK_AI_API_KEY" => "fixture",
             "OAK_AI_BASE_URL" => "https://example.invalid/v1" + (responses ? "/responses" : ""),
             _ => "fixture"
-        }, new IdleHandler(stream)) { IdleTimeout = TimeSpan.FromSeconds(1) };
+        }, new IdleHandler(stream)) { IdleTimeout = TimeSpan.FromSeconds(5) };
         int parts = 0;
         client.ReasoningReceived += _ => parts++;
         var result = client.AskAsync("test", false, false, _ => "", default);
-        for (int i = 0; i < 5; i++)
+        // Span more than one idle window while allowing for delayed continuations
+        // on loaded Windows runners. A fixed request deadline would still fail.
+        const int chunks = 12;
+        for (int i = 0; i < chunks; i++)
         {
-            await Task.Delay(300);
+            await Task.Delay(500);
             stream.Push(responses
                 ? "data: {\"type\":\"response.reasoning_summary_text.delta\",\"delta\":\"step\"}\n\n"
                 : DeltaEvent(new JsonObject { ["reasoning_content"] = "step" }));
@@ -531,7 +534,7 @@ public sealed class AssistantStreamTests
             ? "data: {\"type\":\"response.completed\",\"response\":{\"output\":[{\"type\":\"message\",\"content\":[{\"text\":\"ok\"}]}]}}\n\n"
             : DeltaContent("ok") + Done);
         Assert.Equal("ok", await result.WaitAsync(TimeSpan.FromSeconds(4)));
-        Assert.Equal(5, parts);
+        Assert.Equal(chunks, parts);
     }
 
     /// <summary>Keepalive comments cannot hide a stalled generation.</summary>
